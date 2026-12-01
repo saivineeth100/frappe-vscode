@@ -1,38 +1,28 @@
+import * as cp from 'child_process';
 import * as vscode from 'vscode';
 
-export  function benchcommandsRunner(command: string, args: string | null = null) {
+export function benchcommandsRunner(command: string, args: string | null = null): string | undefined {
     try {
-        const cp = require('child_process');
-        let argument = args;
-        let operation: string = command + ' ' + argument;
-        let cmd = 'bench ' + (args === null ? command : operation);
-        const proc =  cp.spawnSync(cmd, {
+        const operation = command + ' ' + args;
+        const cmd = 'bench ' + (args === null ? command : operation);
+        const cwd = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+        const proc = cp.spawnSync(cmd, {
+            cwd,
             shell: true,
             encoding: 'utf8',
         });
-        let procData = "";
-        if (proc !== null) {
-            if (proc.stdout !== null && proc.stdout.toString() !== '') {
-                procData = proc.stdout.toString();
-            }
-            if (proc.stderr !== null && proc.stderr.toString() !== '') {
-                const procErr = proc.stderr.toString;
-                // MessageUtils.showErrorMessage("The '" + operation + "' process failed: " + procErr);
-                procData = procErr;
-            }
+        if (proc.status !== 0) {
+            return undefined;
         }
-        return procData;
-    } catch (error) {
-
-        return null;
+        const procData = proc.stdout ? proc.stdout.toString().trim() : '';
+        return procData || undefined;
+    } catch {
+        return undefined;
     }
 }
-export  function runBenchFindCommand() {
-    try {
-        let resp =  benchcommandsRunner("find");
-        return resp?.replace(" found!\n","");
 
-    } catch (error) {
-        throw error;
-    }
+export function runBenchFindCommand(): string | undefined {
+    const resp = benchcommandsRunner('find');
+    const cleaned = resp?.replace(' found!', '').trim();
+    return cleaned || undefined;
 }

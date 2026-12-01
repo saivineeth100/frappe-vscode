@@ -1,0 +1,25 @@
+{
+  "name": "frappe-vscode with Frappe v16",
+  "dockerComposeFile": "docker-compose.yml",
+  "service": "frappe",
+  "workspaceFolder": "/workspace/frappe-vscode",
+  "remoteUser": "frappe",
+  "shutdownAction": "stopCompose",
+  "forwardPorts": [8000, 9000, 6787],
+  "portsAttributes": {
+    "8000": { "label": "Frappe web", "onAutoForward": "notify" },
+    "9000": { "label": "Frappe realtime", "onAutoForward": "silent" },
+    "6787": { "label": "Frappe asset watcher", "onAutoForward": "silent" }
+  },
+  "postCreateCommand": "npm ci && python -m pip install --disable-pip-version-check --user -r requirements-dev.txt && python -m pip install --disable-pip-version-check --target bundled/libs --implementation py --no-deps --upgrade -r requirements.txt && bash .devcontainer/setup-bench.sh",
+  "customizations": {
+    "vscode": {
+      "extensions": ["ms-python.python", "ms-python.debugpy", "dbaeumer.vscode-eslint"],
+      "settings": {
+        "frappe-vscode.benchPath": "/home/frappe/bench-data/frappe-bench",
+        "frappe-vscode.interpreter": ["/home/frappe/bench-data/frappe-bench/env/bin/python"],
+        "terminal.integrated.defaultProfile.linux": "bash"
+      }
+    }
+  }
+}

@@ -56,6 +56,11 @@ def _update_npm_packages(session: nox.Session) -> None:
         "vscode-languageclient",
         "@types/vscode",
         "@types/node",
+        # TypeScript 7 (Go native compiler) drops the JS compiler API required by
+        # ts-loader and typescript-eslint (<6.1.0). Keep TS capped at 6.0.x until both
+        # tools support TS 7.
+        "typescript",
+        "typescript-eslint",
     }
     package_json_path = pathlib.Path(__file__).parent / "package.json"
     package_json = json.loads(package_json_path.read_text(encoding="utf-8"))
@@ -101,14 +106,14 @@ def setup(session: nox.Session) -> None:
     _setup_template_environment(session)
 
 
-@nox.session()
+@nox.session(python=["3.11", "3.12", "3.13", "3.14"])
 def tests(session: nox.Session) -> None:
     """Runs all the tests for the extension."""
     session.install("-r", "src/test/python_tests/requirements.txt")
     session.run("pytest", "src/test/python_tests")
 
 
-@nox.session()
+@nox.session(python=["3.11", "3.12", "3.13", "3.14"])
 def lint(session: nox.Session) -> None:
     """Runs linter and formatter checks on python files."""
     session.install("-r", "./requirements.txt")
@@ -144,7 +149,7 @@ def lint(session: nox.Session) -> None:
 @nox.session()
 def build_package(session: nox.Session) -> None:
     """Builds VSIX package for publishing."""
-    _check_files(["README.md", "LICENSE", "SECURITY.md", "SUPPORT.md"])
+    _check_files(["README.md", "LICENSE", "SUPPORT.md"])
     _setup_template_environment(session)
     session.run("npm", "install", external=True)
     session.run("npm", "run", "vsce-package", external=True)

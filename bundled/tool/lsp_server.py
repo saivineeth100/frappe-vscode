@@ -3,6 +3,7 @@
 """Implementation of tool support over LSP."""
 from __future__ import annotations
 
+import asyncio
 import copy
 import json
 import os
@@ -41,7 +42,8 @@ from frappe_vscode.doc_manager import DocChanges, DocManager
 import lsp_jsonrpc as jsonrpc
 import lsp_utils as utils
 import lsprotocol.types as lsp
-from pygls import server, uris, workspace
+from pygls import uris, workspace
+from pygls.lsp.server import LanguageServer
 from frappe_vscode.frapee_parser import FrappeParser
 from frappe_vscode import FRAPPE_PARSER
 
@@ -51,7 +53,7 @@ RUNNER = pathlib.Path(__file__).parent / "lsp_runner.py"
 
 MAX_WORKERS = 5
 
-LSP_SERVER = server.LanguageServer(
+LSP_SERVER = LanguageServer(
     name="Frappe Support for VSCode", version="0.1", max_workers=MAX_WORKERS
 )
 
@@ -149,16 +151,54 @@ def suggest_completion(params: lsp.CompletionParams) -> None:
 
 
 @LSP_SERVER.feature("frappe/get_data")
-def send_frappe_data(params: lsp.InitializeParams) -> None:
-    data_type = params.dataType
+def send_frappe_data(params: Any) -> Any:
+    data_type = (
+        params.get("dataType")
+        if isinstance(params, dict)
+        else getattr(params, "dataType", None)
+    )
     match data_type:
         case "app":
-            return list(FRAPPE_PARSER.FrappeApps.values())
+            apps = list(FRAPPE_PARSER.FrappeApps.values())
+            log_to_output(f"frappe/get_data(app) -> returning {len(apps)} app(s)")
+            return apps
+    return []
+
+
+@LSP_SERVER.feature("frappe/refresh")
+async def refresh_frappe_data(_params: Any = None) -> None:
+    """Re-index Frappe apps without restarting the language server process."""
+    global PARSER_TASK
+    bench_location = GLOBAL_SETTINGS.get("benchLocation")
+    if not bench_location:
+        log_warning("benchLocation is empty; cannot refresh Frappe apps.")
+        LSP_SERVER.protocol.notify(
+            "frappe/parser_intiliazed", {"appCount": 0, "docTypeCount": 0}
+        )
+        return
+    if PARSER_TASK and not PARSER_TASK.done():
+        PARSER_TASK.cancel()
+    PARSER_TASK = asyncio.create_task(_run_parser_init(bench_location))
 
 
 # **********************************************************
 # Required Language Server Initialization and Exit handlers.
 # **********************************************************
+PARSER_TASK: asyncio.Task | None = None
+
+
+async def _run_parser_init(bench_location: str) -> None:
+    log_always(f"Starting Frappe parser for bench: {bench_location}")
+    try:
+        await FRAPPE_PARSER.Intialize(bench_location, LSP_SERVER)
+    except Exception:
+        log_error(f"Failed to initialize Frappe parser:\n{traceback.format_exc()}")
+        LSP_SERVER.protocol.notify(
+            "frappe/parser_intiliazed",
+            {"appCount": 0, "docTypeCount": 0, "error": True},
+        )
+
+
 @LSP_SERVER.feature(lsp.INITIALIZE)
 async def initialize(params: lsp.InitializeParams) -> None:
     """LSP handler for initialize request."""
@@ -167,10 +207,11 @@ async def initialize(params: lsp.InitializeParams) -> None:
     paths = "\r\n   ".join(sys.path)
     log_to_output(f"sys.path used to run Server:\r\n   {paths}")
 
-    GLOBAL_SETTINGS.update(**params.initialization_options.get("globalSettings", {}))
-    benchLocation = params.initialization_options.get("benchLocation")
+    init_options = params.initialization_options or {}
+    GLOBAL_SETTINGS.update(**init_options.get("globalSettings", {}))
+    benchLocation = init_options.get("benchLocation")
     GLOBAL_SETTINGS.update({"benchLocation": benchLocation})
-    settings = params.initialization_options["settings"]
+    settings = init_options.get("settings", [])
     _update_workspace_settings(settings)
     log_to_output(
         f"Settings used to run Server:\r\n{json.dumps(settings, indent=4, ensure_ascii=False)}\r\n"
@@ -178,8 +219,23 @@ async def initialize(params: lsp.InitializeParams) -> None:
     log_to_output(
         f"Global settings:\r\n{json.dumps(GLOBAL_SETTINGS, indent=4, ensure_ascii=False)}\r\n"
     )
+    log_always("Language server initialize handler finished.")
 
-    await FRAPPE_PARSER.Intialize(benchLocation, LSP_SERVER)
+
+@LSP_SERVER.feature(lsp.INITIALIZED)
+async def on_initialized(_params: lsp.InitializedParams) -> None:
+    """Kick off Frappe app indexing after LSP handshake completes."""
+    global PARSER_TASK
+    bench_location = GLOBAL_SETTINGS.get("benchLocation")
+    if bench_location:
+        if PARSER_TASK and not PARSER_TASK.done():
+            PARSER_TASK.cancel()
+        PARSER_TASK = asyncio.create_task(_run_parser_init(bench_location))
+    else:
+        log_warning("benchLocation is empty; skipping Frappe parser initialization.")
+        LSP_SERVER.protocol.notify(
+            "frappe/parser_intiliazed", {"appCount": 0, "docTypeCount": 0}
+        )
 
 
 @LSP_SERVER.feature(lsp.EXIT)
@@ -483,25 +539,37 @@ def _run_tool(extra_args: Sequence[str]) -> utils.RunResult:
 def log_to_output(
     message: str, msg_type: lsp.MessageType = lsp.MessageType.Log
 ) -> None:
-    LSP_SERVER.show_message_log(message, msg_type)
+    LSP_SERVER.window_log_message(lsp.LogMessageParams(type=msg_type, message=message))
 
 
 def log_error(message: str) -> None:
-    LSP_SERVER.show_message_log(message, lsp.MessageType.Error)
+    LSP_SERVER.window_log_message(
+        lsp.LogMessageParams(type=lsp.MessageType.Error, message=message)
+    )
     if os.getenv("LS_SHOW_NOTIFICATION", "off") in ["onError", "onWarning", "always"]:
-        LSP_SERVER.show_message(message, lsp.MessageType.Error)
+        LSP_SERVER.window_show_message(
+            lsp.ShowMessageParams(type=lsp.MessageType.Error, message=message)
+        )
 
 
 def log_warning(message: str) -> None:
-    LSP_SERVER.show_message_log(message, lsp.MessageType.Warning)
+    LSP_SERVER.window_log_message(
+        lsp.LogMessageParams(type=lsp.MessageType.Warning, message=message)
+    )
     if os.getenv("LS_SHOW_NOTIFICATION", "off") in ["onWarning", "always"]:
-        LSP_SERVER.show_message(message, lsp.MessageType.Warning)
+        LSP_SERVER.window_show_message(
+            lsp.ShowMessageParams(type=lsp.MessageType.Warning, message=message)
+        )
 
 
 def log_always(message: str) -> None:
-    LSP_SERVER.show_message_log(message, lsp.MessageType.Info)
+    LSP_SERVER.window_log_message(
+        lsp.LogMessageParams(type=lsp.MessageType.Info, message=message)
+    )
     if os.getenv("LS_SHOW_NOTIFICATION", "off") in ["always"]:
-        LSP_SERVER.show_message(message, lsp.MessageType.Info)
+        LSP_SERVER.window_show_message(
+            lsp.ShowMessageParams(type=lsp.MessageType.Info, message=message)
+        )
 
 
 # *****************************************************

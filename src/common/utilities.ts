@@ -4,7 +4,7 @@
 import * as fs from 'fs-extra';
 import * as path from 'path';
 import { LogLevel, Uri, WorkspaceFolder } from 'vscode';
-import { Trace } from 'vscode-jsonrpc/node';
+import { Trace } from 'vscode-languageclient/node';
 import { getWorkspaceFolders } from './vscodeapi';
 
 function logLevelToTrace(logLevel: LogLevel): Trace {

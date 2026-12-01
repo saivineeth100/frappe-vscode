@@ -17,7 +17,10 @@ export class FrappeModule {
 export class FrappeReport {
     Name: string;
     ModuleName: string;
+    AppName?: string;
     Path: string;
+    ReportType?: string;
+    IsStandard?: boolean;
 
     constructor(name: string, moduleName: string, path: string) {
         this.Name = name;
@@ -42,7 +45,9 @@ export class FrappeApp {
 export class FrappeDocType {
     Name: string;
     ModuleName: string;
+    AppName?: string;
     Path: string;
+    description?: string | null;
     Fields: { [key: string]: FrappeDocTypeField };
 
     constructor(name: string, moduleName: string, path: string) {

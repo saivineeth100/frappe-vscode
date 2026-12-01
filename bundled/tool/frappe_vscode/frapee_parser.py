@@ -1,9 +1,11 @@
 import os
 import json
+import time
 
 import asyncio
 from collections import OrderedDict
 
+import lsprotocol.types as lsp
 from frappe_vscode.models.frappe_app import (
     FrappeApp,
     FrappeDocType,
@@ -14,6 +16,11 @@ from frappe_vscode.models.frappe_app import (
 
 
 import frappe
+
+
+def _log(lsp_server, message: str, msg_type: lsp.MessageType = lsp.MessageType.Info) -> None:
+    if lsp_server is not None:
+        lsp_server.window_log_message(lsp.LogMessageParams(type=msg_type, message=message))
 
 
 class FrappeParser:
@@ -29,38 +36,100 @@ class FrappeParser:
         self.BenchLocation = None
 
     async def Intialize(self, benchLocation: str, LSP_SERVER):
+        start_time = time.perf_counter()
+        self.FrappeApps = {}
+        self.FrappeDocTypeNames = OrderedDict()
+        self.FrappeDocTypes = {}
         self.BenchLocation = benchLocation
+        apps_json_path = os.path.join(self.BenchLocation, "sites", "apps.json")
+        if not os.path.exists(apps_json_path):
+            _log(
+                LSP_SERVER,
+                f"apps.json not found at {apps_json_path}; skipping app walk.",
+                lsp.MessageType.Warning,
+            )
+            LSP_SERVER.protocol.notify(
+                "frappe/parser_intiliazed", {"appCount": 0, "docTypeCount": 0}
+            )
+            return
         apps: dict = json.loads(
             frappe.read_file(
-                os.path.join(self.BenchLocation, "sites", "apps.json"),
+                apps_json_path,
                 raise_not_found=True,
             )
         )
-        for app_name in apps:
-            app_dict = apps.get(app_name)
+        app_names = list(apps.keys())
+        _log(
+            LSP_SERVER,
+            f"Walking {len(app_names)} Frappe app(s) from {apps_json_path}: {', '.join(app_names)}",
+        )
+        for index, app_name in enumerate(app_names, start=1):
+            app_start = time.perf_counter()
+            app_dict = apps.get(app_name) or {}
             app = FrappeApp(
                 app_name,
                 app_dict.get("version"),
                 os.path.join(self.BenchLocation, "apps", app_name),
             )
+            progress_msg = (
+                f"Loading Frappe apps ({index}/{len(app_names)}: {app_name})..."
+            )
+            _log(
+                LSP_SERVER,
+                f"[{index}/{len(app_names)}] Walking app '{app_name}' (version: {app.Version})...",
+            )
+            if LSP_SERVER is not None:
+                LSP_SERVER.protocol.notify(
+                    "frappe/parser_progress", {"message": progress_msg}
+                )
+            await asyncio.sleep(0)
             self.FrappeApps.setdefault(app_name, app)
-            await self._intializeModules(app)
+            await self._intializeModules(app, LSP_SERVER)
+            doc_count = sum(len(m.DocTypes) for m in app.Modules.values())
+            rep_count = sum(len(m.Reports) for m in app.Modules.values())
+            _log(
+                LSP_SERVER,
+                f"[{index}/{len(app_names)}] Finished app '{app_name}': "
+                f"{len(app.Modules)} module(s), {doc_count} DocType(s), {rep_count} report(s) "
+                f"in {time.perf_counter() - app_start:.2f}s",
+            )
         self.FrappeDocTypeNames = get_ordered_dict(self.FrappeDocTypeNames)
 
-        LSP_SERVER.send_notification("frappe/parser_intiliazed")
+        _log(
+            LSP_SERVER,
+            f"Frappe parser done: {len(self.FrappeApps)} app(s), "
+            f"{len(self.FrappeDocTypes)} DocType(s) indexed in {time.perf_counter() - start_time:.2f}s.",
+        )
+        LSP_SERVER.protocol.notify(
+            "frappe/parser_intiliazed",
+            {
+                "appCount": len(self.FrappeApps),
+                "docTypeCount": len(self.FrappeDocTypes),
+            },
+        )
 
-    async def _intializeModules(self, app: FrappeApp):
+    async def _intializeModules(self, app: FrappeApp, LSP_SERVER=None):
         main_module_path = os.path.join(app.Path, app.Name)
         app_modules_path = os.path.join(main_module_path, "modules.txt")
         contents: str = frappe.read_file(app_modules_path)
+        if not contents:
+            _log(
+                LSP_SERVER,
+                f"No modules.txt found for app '{app.Name}' at {app_modules_path}.",
+                lsp.MessageType.Warning,
+            )
+            return
         modules = contents.splitlines()
         for module_name in modules:
-
+            module_name = module_name.strip()
+            if not module_name:
+                continue
             module_path = os.path.join(main_module_path, frappe.scrub(module_name))
             module = FrappeModule(module_name, app.Name, module_path)
             app.Modules.setdefault(module_name, module)
             await self._intializeDocTypes(module)
             await self._intializeReports(module)
+            await asyncio.sleep(0)
         app.Modules = get_ordered_dict(app.Modules)
 
     async def _intializeDocTypes(self, module: FrappeModule):
@@ -72,11 +141,13 @@ class FrappeParser:
             doc_type_dir = os.path.join(doc_type_parent_dir, dir)
             doc_type_json_file = os.path.join(doc_type_dir, f"{dir}.json")
             json_text = frappe.read_file(doc_type_json_file)
-            if json_text == None:
-                return
+            if json_text is None:
+                continue
             doc_type_json = json.loads(json_text)
             doc_type_fields: list = doc_type_json.get("fields", [])
             doc_type_name: str = doc_type_json.get("name")
+            if not doc_type_name:
+                continue
             doc_type = FrappeDocType(
                 doc_type_name, module.Name, module.AppName, doc_type_dir
             )
@@ -95,7 +166,7 @@ class FrappeParser:
                     field_name,
                     field_type,
                     doc_type_field.get("label"),
-                    doc_type_field.get("reqd") == 0,
+                    bool(doc_type_field.get("reqd")),
                 )
                 doc_type.Fields.setdefault(field_name, field)
             doc_type.Fields = get_ordered_dict(doc_type.Fields)
@@ -109,10 +180,12 @@ class FrappeParser:
             report_dir = os.path.join(report_parent_dir, dir)
             report_json_file = os.path.join(report_dir, f"{dir}.json")
             json_text = frappe.read_file(report_json_file)
-            if json_text == None:
-                return
+            if json_text is None:
+                continue
             report_json = json.loads(json_text)
             report_name: str = report_json.get("report_name")
+            if not report_name:
+                continue
             report = FrappeReport(
                 report_name,
                 report_json.get("report_type"),

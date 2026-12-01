@@ -4,9 +4,25 @@
     "version": "2.0.0",
     "tasks": [
         {
-            "type": "npm",
-            "script": "watch",
-            "problemMatcher": ["$ts-webpack-watch", "$tslint-webpack-watch"],
+            "label": "npm: watch",
+            "type": "shell",
+            "command": "npm run watch",
+            "problemMatcher": {
+                "owner": "webpack",
+                "pattern": [
+                    {
+                        "regexp": "^(__frappe_vscode_never_matches__)$",
+                        "kind": "file",
+                        "file": 1,
+                        "message": 1
+                    }
+                ],
+                "background": {
+                    "activeOnStart": true,
+                    "beginsPattern": "Compiler.*starting|File .* was modified",
+                    "endsPattern": "Compiler.*is watching files for updates"
+                }
+            },
             "isBackground": true,
             "presentation": {
                 "reveal": "never",
@@ -18,20 +34,18 @@
             }
         },
         {
+            "label": "npm: package",
             "type": "npm",
-            "script": "watch-tests",
-            "problemMatcher": "$tsc-watch",
-            "isBackground": true,
-            "presentation": {
-                "reveal": "never",
-                "group": "watchers"
-            },
+            "script": "package",
+            "problemMatcher": [],
             "group": "build"
         },
         {
-            "label": "tasks: watch-tests",
-            "dependsOn": ["npm: watch", "npm: watch-tests"],
-            "problemMatcher": []
+            "label": "npm: typecheck",
+            "type": "npm",
+            "script": "typecheck",
+            "problemMatcher": ["$tsc"],
+            "group": "build"
         }
     ]
 }

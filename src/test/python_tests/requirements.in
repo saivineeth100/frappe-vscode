@@ -1,7 +1,6 @@
 # This file is used to generate ./src/test/python_tests/requirements.txt.
 # NOTE:
-# Use Python 3.8 or greater which ever is the minimum version of the python
-# you plan on supporting when creating the environment or using pip-tools.
+# Use Python 3.14.10 when creating the environment or regenerating the lock.
 # Only run the commands below to manully upgrade packages in requirements.txt:
 # 1) python -m pip install pip-tools
 # 2) pip-compile --generate-hashes --upgrade ./src/test/python_tests/requirements.in
@@ -9,6 +8,8 @@
 # run the above commands manually.
 
 # Packages needed by the testing framework.
-pytest
-PyHamcrest
-python-jsonrpc-server
+pytest==9.2.0
+PyHamcrest==2.1.0
+python-jsonrpc-server==0.4.0
+# python-jsonrpc-server uses ujson; pin a release with CPython 3.14 wheels.
+ujson==6.1.0

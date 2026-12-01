@@ -1,0 +1,48 @@
+services:
+  mariadb:
+    image: docker.io/mariadb:11.8
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --skip-character-set-client-handshake
+      - --innodb-snapshot-isolation=OFF
+    environment:
+      MYSQL_ROOT_PASSWORD: '123'
+      MARIADB_AUTO_UPGRADE: '1'
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      start_period: 5s
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    volumes:
+      - mariadb-data:/var/lib/mysql
+
+  redis-cache:
+    image: docker.io/redis:alpine
+
+  redis-queue:
+    image: docker.io/redis:alpine
+
+  frappe:
+    image: docker.io/frappe/bench:latest
+    user: root
+    command: >
+      bash -c 'chown -R frappe:frappe /home/frappe/bench-data && exec sleep infinity'
+    environment:
+      SHELL: /bin/bash
+    depends_on:
+      mariadb:
+        condition: service_healthy
+      redis-cache:
+        condition: service_started
+      redis-queue:
+        condition: service_started
+    volumes:
+      - ..:/workspace/frappe-vscode:cached
+      - frappe-bench:/home/frappe/bench-data
+    working_dir: /workspace/frappe-vscode
+
+volumes:
+  mariadb-data:
+  frappe-bench:

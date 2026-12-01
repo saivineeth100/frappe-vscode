@@ -27,7 +27,12 @@ if debugger_path:
 
     # 5678 is the default port, If you need to change it update it here
     # and in launch.json.
-    debugpy.connect(5678)
+    try:
+        debugpy.connect(5678)
+    except Exception as ex:
+        # Allow Reload Window / Restart Server to keep running the LSP server
+        # when the one-shot VS Code debugpy listener on port 5678 is closed.
+        print(f"debugpy.connect(5678) skipped: {ex}", file=sys.stderr)
 
     # This will ensure that execution is paused as soon as the debugger
     # connects to VS Code. If you don't want to pause here comment this

@@ -48,7 +48,7 @@ async function createServer(
     const args =
         newEnv.USE_DEBUGPY === 'False' || !isDebugScript
             ? settings.interpreter.slice(1).concat([SERVER_SCRIPT_PATH])
-            : settings.interpreter.slice(1).concat([DEBUG_SERVER_SCRIPT_PATH]);
+            : settings.interpreter.slice(1).concat(['-Xfrozen_modules=off', DEBUG_SERVER_SCRIPT_PATH]);
     traceInfo(`Server run command: ${[command, ...args].join(' ')}`);
 
     const serverOptions: ServerOptions = {
@@ -83,11 +83,18 @@ export async function restartServer(
     serverName: string,
     outputChannel: LogOutputChannel,
     benchLocation: string,
-    lsClient?: LanguageClient
+    lsClient?: LanguageClient,
+    onClientCreated?: (client: LanguageClient) => void,
 ): Promise<LanguageClient | undefined> {
     if (lsClient) {
         traceInfo(`Server: Stop requested`);
-        await lsClient.stop();
+        try {
+            if (lsClient.isRunning()) {
+                await lsClient.stop();
+            }
+        } catch (ex) {
+            traceVerbose(`Server: Stop ignored (${ex})`);
+        }
         _disposables.forEach((d) => d.dispose());
         _disposables = [];
     }
@@ -99,6 +106,7 @@ export async function restartServer(
         globalSettings: await getGlobalSettings(serverId, false),
         benchLocation: benchLocation
     });
+    onClientCreated?.(newLSClient);
     traceInfo(`Server: Start requested.`);
     _disposables.push(
         newLSClient.onDidChangeState((e) => {

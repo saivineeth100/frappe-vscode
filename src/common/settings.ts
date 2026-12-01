@@ -106,6 +106,7 @@ export function checkIfConfigurationChanged(e: ConfigurationChangeEvent, namespa
         `${namespace}.args`,
         `${namespace}.path`,
         `${namespace}.interpreter`,
+        `${namespace}.benchPath`,
         `${namespace}.importStrategy`,
         `${namespace}.showNotifications`,
     ];
