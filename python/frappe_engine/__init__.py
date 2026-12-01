@@ -10,8 +10,10 @@ from .models import (
     BenchDiscovery,
     BenchSnapshot,
     ClassSymbol,
+    DiagnosticItem,
     DocTypeField,
     DocTypeSchema,
+    EffectiveDocType,
     FrappeCallSite,
     FunctionSymbol,
     HookEntry,
@@ -23,12 +25,15 @@ from .models import (
     OpaqueHookValue,
     OverrideChain,
     ParamInfo,
+    PropertyOverride,
     PythonFileAnalysis,
     ReportInfo,
     SyntaxErrorInfo,
     scrub,
 )
 from .parso_analyzer import CursorCallContext, analyze_python, extract_call_at_position
+from .schema_compressor import compress_doctype_schema
+from .schema_merger import SchemaMerger
 from .security import (
     FileTooLargeError,
     SensitivePathError,
@@ -37,6 +42,7 @@ from .security import (
     normalize_path,
     safe_read_text,
 )
+from .validator import FrappeValidator
 
 __all__ = [
     "CACHE_SCHEMA_VERSION",
@@ -47,11 +53,14 @@ __all__ = [
     "ClassSymbol",
     "CursorCallContext",
     "DepInspector",
+    "DiagnosticItem",
     "DocTypeField",
     "DocTypeSchema",
+    "EffectiveDocType",
     "FileTooLargeError",
     "FrappeCallSite",
     "FrappeEngine",
+    "FrappeValidator",
     "FunctionSymbol",
     "HookEntry",
     "JSFileAnalysis",
@@ -62,13 +71,16 @@ __all__ = [
     "OpaqueHookValue",
     "OverrideChain",
     "ParamInfo",
+    "PropertyOverride",
     "PythonFileAnalysis",
     "ReportInfo",
+    "SchemaMerger",
     "SensitivePathError",
     "SyntaxErrorInfo",
     "analyze_js",
     "analyze_python",
     "assert_path_allowed",
+    "compress_doctype_schema",
     "discover_bench",
     "evaluate_bench_hooks",
     "evaluate_hooks_text",

@@ -344,3 +344,64 @@ class MergedHooks:
     opaque_hooks: list[OpaqueHookValue] = field(default_factory=list)
     evaluated_files: list[str] = field(default_factory=list)
 
+
+# ---------------------------------------------------------------------------
+# Phase 3: Effective schema & deterministic validation models
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class PropertyOverride:
+    """Provenance record for a Property Setter mutation."""
+
+    app_name: str
+    field_name: str | None
+    property_name: str
+    old_value: Any
+    new_value: Any
+
+
+@dataclass
+class EffectiveDocType:
+    """Merged base DocType + fixture Custom Fields + Property Setters + behavioral surface."""
+
+    name: str
+    app_name: str
+    module: str
+    schema_scope: str = "static_workspace_and_fixtures"
+    description: str | None = None
+    issingle: bool = False
+    istable: bool = False
+    is_submittable: bool = False
+    is_tree: bool = False
+    autoname: str | None = None
+    track_changes: bool = False
+    fields: dict[str, DocTypeField] = field(default_factory=dict)
+    property_overrides: list[PropertyOverride] = field(default_factory=list)
+    child_tables: dict[str, "EffectiveDocType"] = field(default_factory=dict)
+    controller_methods: list[dict[str, Any]] = field(default_factory=list)
+    override_methods: list[dict[str, Any]] = field(default_factory=list)
+    doc_events: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    client_scripts: list[dict[str, Any]] = field(default_factory=list)
+    links: list[dict[str, Any]] = field(default_factory=list)
+    permissions: list[dict[str, Any]] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class DiagnosticItem:
+    """Standardized deterministic validation diagnostic."""
+
+    rule_id: str
+    severity: Literal["error", "warning", "info"]
+    file: str
+    line: int
+    col: int
+    end_line: int
+    end_col: int
+    message: str
+    suggested_fix: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+

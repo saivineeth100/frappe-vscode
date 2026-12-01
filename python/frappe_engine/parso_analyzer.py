@@ -506,7 +506,16 @@ def analyze_python(
             decs, _, _ = _extract_decorators(node)
             bases: list[str] = []
             try:
-                bases = [b.get_code().strip() for b in node.get_super_arglist()]
+                super_arg = node.get_super_arglist()
+                if super_arg is not None:
+                    if super_arg.type == "arglist":
+                        bases = [
+                            b.get_code().strip()
+                            for b in super_arg.children
+                            if not (b.type == "operator" and b.value == ",")
+                        ]
+                    else:
+                        bases = [super_arg.get_code().strip()]
             except Exception:  # pylint: disable=broad-except
                 pass
             cls_sym = ClassSymbol(

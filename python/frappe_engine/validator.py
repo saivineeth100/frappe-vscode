@@ -1,0 +1,548 @@
+"""Unified deterministic validation engine for Python, JS, hooks.py, and DocType JSON."""
+
+from __future__ import annotations
+
+import json
+import os
+import pathlib
+import re
+from typing import TYPE_CHECKING, Literal
+
+from .dep_inspector import DepInspector
+from .hooks_evaluator import evaluate_bench_hooks, evaluate_hooks_text
+from .js_analyzer import analyze_js
+from .models import DiagnosticItem, MergedHooks
+from .parso_analyzer import analyze_python
+from .schema_merger import LIFECYCLE_METHOD_NAMES, SchemaMerger
+from .security import FileTooLargeError, SensitivePathError, is_sensitive_path, normalize_path
+
+if TYPE_CHECKING:
+    from .bench_graph import FrappeEngine
+
+STANDARD_DOC_FIELDS = frozenset(
+    {
+        "name",
+        "owner",
+        "creation",
+        "modified",
+        "modified_by",
+        "docstatus",
+        "idx",
+        "doctype",
+        "_user_tags",
+        "_comments",
+        "_assign",
+        "_liked_by",
+    }
+)
+CHILD_DOC_FIELDS = frozenset({"parent", "parentfield", "parenttype"})
+TREE_DOC_FIELDS = frozenset({"lft", "rgt", "old_parent"})
+
+_SQL_EXPR_HINT_RE = re.compile(r"[()*]|(\s+as\s+)", re.IGNORECASE)
+_TAB_PREFIX_RE = re.compile(r"^`?tab[^`]+`?\.")
+_DOTTED_PATH_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+$")
+
+
+def _major_version(version_str: str | None) -> int | None:
+    if not version_str:
+        return None
+    m = re.match(r"^\s*v?(\d+)", version_str)
+    return int(m.group(1)) if m else None
+
+
+class FrappeValidator:
+    """Deterministic static validator operating on live buffers, disk files, or snippets."""
+
+    def __init__(
+        self,
+        engine: "FrappeEngine",
+        schema_merger: SchemaMerger | None = None,
+        hooks: MergedHooks | None = None,
+        dep_inspector: DepInspector | None = None,
+    ) -> None:
+        self.engine = engine
+        self.dep_inspector = dep_inspector or DepInspector(engine)
+        self._hooks = hooks
+        self.schema_merger = schema_merger or SchemaMerger(
+            engine, hooks=hooks, dep_inspector=self.dep_inspector
+        )
+
+    def _get_hooks(self) -> MergedHooks:
+        if self._hooks is None:
+            self._hooks = evaluate_bench_hooks(self.engine)
+        return self._hooks
+
+    def _allowed_roots(self) -> tuple[str, ...]:
+        disc = self.engine.get_snapshot().discovery
+        roots = list(disc.workspace_roots)
+        if disc.bench_root:
+            roots.append(disc.bench_root)
+        roots.extend(disc.app_paths.values())
+        return tuple(dict.fromkeys(roots))
+
+    def validate_file(self, file_path: str) -> list[DiagnosticItem]:
+        """Validate a workspace file (reading live editor buffer first, gated by security.py)."""
+        allowed = self._allowed_roots()
+        if is_sensitive_path(file_path, allowed):
+            return [
+                DiagnosticItem(
+                    rule_id="FRAPPE_SECURITY_DENIED",
+                    severity="error",
+                    file=file_path,
+                    line=1,
+                    col=0,
+                    end_line=1,
+                    end_col=0,
+                    message="Access denied to protected or out-of-scope file.",
+                )
+            ]
+
+        try:
+            code, _ = self.engine.get_text(file_path)
+        except SensitivePathError:
+            return [
+                DiagnosticItem(
+                    rule_id="FRAPPE_SECURITY_DENIED",
+                    severity="error",
+                    file=file_path,
+                    line=1,
+                    col=0,
+                    end_line=1,
+                    end_col=0,
+                    message="Access denied to protected or out-of-scope file.",
+                )
+            ]
+        except (OSError, FileTooLargeError) as exc:
+            return [
+                DiagnosticItem(
+                    rule_id="FRAPPE_IO_ERROR",
+                    severity="error",
+                    file=file_path,
+                    line=1,
+                    col=0,
+                    end_line=1,
+                    end_col=0,
+                    message=str(exc),
+                )
+            ]
+
+        lower = file_path.lower()
+        if lower.endswith(".py"):
+            language: Literal["python", "javascript", "json"] = "python"
+        elif lower.endswith(".js"):
+            language = "javascript"
+        elif lower.endswith(".json"):
+            language = "json"
+        else:
+            return []
+
+        return self.validate_snippet(code, language, file_path=file_path)
+
+    def validate_snippet(
+        self,
+        code: str,
+        language: Literal["python", "javascript", "json"],
+        doctype_context: str | None = None,
+        file_path: str = "<snippet>",
+    ) -> list[DiagnosticItem]:
+        """Run deterministic rules on an inline code snippet or loaded file text."""
+        diagnostics: list[DiagnosticItem] = []
+        self._check_core_modification(file_path, diagnostics)
+
+        if language == "json":
+            self._validate_json(code, file_path, diagnostics)
+            return diagnostics
+        if language == "javascript":
+            self._validate_js(code, file_path, doctype_context, diagnostics)
+            return diagnostics
+
+        self._validate_python(code, file_path, doctype_context, diagnostics)
+        if os.path.basename(file_path).lower() == "hooks.py":
+            self._validate_hooks_py(code, file_path, diagnostics)
+        return diagnostics
+
+    def _check_core_modification(
+        self, file_path: str, diagnostics: list[DiagnosticItem]
+    ) -> None:
+        if file_path.startswith("<"):
+            return
+        snap = self.engine.get_snapshot()
+        custom_apps = [a for a in snap.discovery.app_order if a not in ("frappe", "erpnext", "hrms")]
+        if not custom_apps:
+            return
+        norm = normalize_path(file_path).replace("\\", "/")
+        for core in ("frappe", "erpnext"):
+            core_path = snap.discovery.app_paths.get(core)
+            if core_path:
+                norm_core = core_path.replace("\\", "/").rstrip("/") + "/"
+                if norm.startswith(norm_core):
+                    diagnostics.append(
+                        DiagnosticItem(
+                            rule_id="FRAPPE_CORE_MODIFICATION",
+                            severity="warning",
+                            file=file_path,
+                            line=1,
+                            col=0,
+                            end_line=1,
+                            end_col=0,
+                            message=(
+                                f"Editing core app '{core}' directly when custom app(s) "
+                                f"({', '.join(custom_apps)}) exist risks losing changes on bench update."
+                            ),
+                            suggested_fix="Extend via Custom Fields, doc_events, or override_doctype_class in your custom app.",
+                        )
+                    )
+                    return
+
+    def _validate_json(
+        self, code: str, file_path: str, diagnostics: list[DiagnosticItem]
+    ) -> None:
+        try:
+            json.loads(code)
+        except json.JSONDecodeError as err:
+            diagnostics.append(
+                DiagnosticItem(
+                    rule_id="FRAPPE_SYNTAX",
+                    severity="error",
+                    file=file_path,
+                    line=err.lineno,
+                    col=max(0, err.colno - 1),
+                    end_line=err.lineno,
+                    end_col=max(0, err.colno),
+                    message=f"Invalid JSON: {err.msg}",
+                )
+            )
+
+    def _validate_js(
+        self,
+        code: str,
+        file_path: str,
+        doctype_context: str | None,
+        diagnostics: list[DiagnosticItem],
+    ) -> None:
+        _ = doctype_context
+        analysis = analyze_js(code, file_path=file_path)
+        for err in analysis.syntax_errors:
+            diagnostics.append(
+                DiagnosticItem(
+                    rule_id="FRAPPE_SYNTAX",
+                    severity="error",
+                    file=file_path,
+                    line=err.line,
+                    col=err.col,
+                    end_line=err.end_line,
+                    end_col=err.end_col,
+                    message=err.message,
+                )
+            )
+
+        snap = self.engine.get_snapshot()
+        has_doctypes = bool(snap.doctypes)
+        for reg in analysis.form_handlers:
+            if has_doctypes and self.engine.get_doctype(reg.doctype) is None:
+                diagnostics.append(
+                    DiagnosticItem(
+                        rule_id="FRAPPE_UNKNOWN_DOCTYPE",
+                        severity="error",
+                        file=file_path,
+                        line=reg.line,
+                        col=reg.col,
+                        end_line=reg.end_line,
+                        end_col=reg.end_col,
+                        message=f"DocType '{reg.doctype}' was not found in the indexed bench.",
+                    )
+                )
+
+        frappe_ver = _major_version(snap.discovery.app_versions.get("frappe"))
+        if frappe_ver is None or frappe_ver >= 14:
+            for line, col in analysis.cur_frm_usages:
+                diagnostics.append(
+                    DiagnosticItem(
+                        rule_id="FRAPPE_DEPRECATED_CUR_FRM",
+                        severity="warning",
+                        file=file_path,
+                        line=line,
+                        col=col,
+                        end_line=line,
+                        end_col=col + len("cur_frm"),
+                        message="`cur_frm` is deprecated in modern Frappe; use the `frm` argument passed to `frappe.ui.form.on` handlers.",
+                        suggested_fix="Replace `cur_frm` with `frm`.",
+                    )
+                )
+
+    def _is_field_valid_for_doctype(self, dt_name: str, field_expr: str) -> bool:
+        raw = field_expr.strip()
+        if not raw or _SQL_EXPR_HINT_RE.search(raw):
+            return True
+        cleaned = _TAB_PREFIX_RE.sub("", raw).strip()
+        if not cleaned:
+            return True
+
+        eff = self.schema_merger.get_effective_doctype(dt_name)
+        if eff is None:
+            return True
+
+        if "." in cleaned:
+            child_field, child_col = cleaned.split(".", 1)
+            child_eff = eff.child_tables.get(child_field)
+            if child_eff is not None:
+                return (
+                    child_col in child_eff.fields
+                    or child_col in STANDARD_DOC_FIELDS
+                    or child_col in CHILD_DOC_FIELDS
+                )
+            return True
+
+        if cleaned in eff.fields or cleaned in STANDARD_DOC_FIELDS:
+            return True
+        if eff.istable and cleaned in CHILD_DOC_FIELDS:
+            return True
+        if eff.is_tree and cleaned in TREE_DOC_FIELDS:
+            return True
+        return False
+
+    def _validate_python(
+        self,
+        code: str,
+        file_path: str,
+        doctype_context: str | None,
+        diagnostics: list[DiagnosticItem],
+    ) -> None:
+        snap = self.engine.get_snapshot()
+        analysis = analyze_python(
+            code, file_path=file_path, py_version=snap.discovery.python_version
+        )
+        for err in analysis.syntax_errors:
+            diagnostics.append(
+                DiagnosticItem(
+                    rule_id="FRAPPE_SYNTAX",
+                    severity="error",
+                    file=file_path,
+                    line=err.line,
+                    col=err.col,
+                    end_line=err.end_line,
+                    end_col=err.end_col,
+                    message=err.message,
+                )
+            )
+
+        has_doctypes = bool(snap.doctypes)
+        for call in analysis.frappe_calls:
+            if call.callee == "frappe.db.sql" and call.sql_arg_is_unsafe:
+                diagnostics.append(
+                    DiagnosticItem(
+                        rule_id="FRAPPE_UNSAFE_SQL",
+                        severity="warning",
+                        file=file_path,
+                        line=call.line,
+                        col=call.col,
+                        end_line=call.end_line,
+                        end_col=call.end_col,
+                        message="Avoid string interpolation/concatenation inside `frappe.db.sql`; use parameterized `%s` or `%(name)s` placeholders or `frappe.qb`.",
+                        suggested_fix="Pass query parameters as the second argument or rewrite using `frappe.qb`.",
+                    )
+                )
+
+            target_dt = call.doctype_arg or doctype_context
+            if call.doctype_arg and not call.doctype_is_dynamic and has_doctypes:
+                if self.engine.get_doctype(call.doctype_arg) is None:
+                    diagnostics.append(
+                        DiagnosticItem(
+                            rule_id="FRAPPE_UNKNOWN_DOCTYPE",
+                            severity="error",
+                            file=file_path,
+                            line=call.line,
+                            col=call.col,
+                            end_line=call.end_line,
+                            end_col=call.end_col,
+                            message=f"DocType '{call.doctype_arg}' was not found in the indexed bench.",
+                        )
+                    )
+                    continue
+
+            if target_dt and has_doctypes and self.engine.get_doctype(target_dt) is not None:
+                for field_arg in call.field_args:
+                    if not self._is_field_valid_for_doctype(target_dt, field_arg):
+                        diagnostics.append(
+                            DiagnosticItem(
+                                rule_id="FRAPPE_UNKNOWN_FIELD",
+                                severity="error",
+                                file=file_path,
+                                line=call.line,
+                                col=call.col,
+                                end_line=call.end_line,
+                                end_col=call.end_col,
+                                message=f"Field '{field_arg}' does not exist on effective DocType '{target_dt}'.",
+                            )
+                        )
+
+        # Check frappe.db.commit() inside Document lifecycle methods or doc_events hooks
+        doc_event_targets: set[str] = set()
+        hooks = self._get_hooks()
+        for ev_map in hooks.doc_events.values():
+            for entries in ev_map.values():
+                for entry in entries:
+                    doc_event_targets.add(entry.target)
+
+        mod_dotted_prefix = self._infer_dotted_module(file_path)
+        for cls in analysis.classes:
+            is_doc_subclass = any("Document" in b or "Controller" in b for b in cls.bases)
+            for fn in cls.methods:
+                if not fn.calls_db_commit:
+                    continue
+                is_lifecycle = is_doc_subclass and fn.name in LIFECYCLE_METHOD_NAMES
+                is_hooked = bool(
+                    mod_dotted_prefix and f"{mod_dotted_prefix}.{cls.name}.{fn.name}" in doc_event_targets
+                )
+                if is_lifecycle or is_hooked:
+                    for commit_line in fn.calls_db_commit:
+                        diagnostics.append(
+                            DiagnosticItem(
+                                rule_id="FRAPPE_COMMIT_IN_HOOK",
+                                severity="error",
+                                file=file_path,
+                                line=commit_line,
+                                col=0,
+                                end_line=commit_line,
+                                end_col=80,
+                                message=(
+                                    f"Do not call `frappe.db.commit()` inside lifecycle hook `{fn.name}()`; "
+                                    "Frappe manages the request/job transaction boundary."
+                                ),
+                                suggested_fix="Remove `frappe.db.commit()` and let Frappe commit or rollback atomically.",
+                            )
+                        )
+
+        for fn in analysis.functions:
+            if not fn.calls_db_commit:
+                continue
+            if mod_dotted_prefix and f"{mod_dotted_prefix}.{fn.name}" in doc_event_targets:
+                for commit_line in fn.calls_db_commit:
+                    diagnostics.append(
+                        DiagnosticItem(
+                            rule_id="FRAPPE_COMMIT_IN_HOOK",
+                            severity="error",
+                            file=file_path,
+                            line=commit_line,
+                            col=0,
+                            end_line=commit_line,
+                            end_col=80,
+                            message=(
+                                f"Do not call `frappe.db.commit()` inside `doc_events` hook `{fn.name}()`."
+                            ),
+                            suggested_fix="Remove `frappe.db.commit()` from the doc_event handler.",
+                        )
+                    )
+
+    def _infer_dotted_module(self, file_path: str) -> str | None:
+        if file_path.startswith("<"):
+            return None
+        norm = pathlib.Path(normalize_path(file_path))
+        snap = self.engine.get_snapshot()
+        for app_name, app_path in snap.discovery.app_paths.items():
+            app_root = pathlib.Path(app_path)
+            try:
+                rel = norm.relative_to(app_root)
+            except ValueError:
+                continue
+            parts = list(rel.parts)
+            if not parts:
+                return None
+            if parts[-1] == "__init__.py":
+                parts = parts[:-1]
+            else:
+                parts[-1] = pathlib.Path(parts[-1]).stem
+            return ".".join(parts)
+        return None
+
+    def _validate_hooks_py(
+        self, code: str, file_path: str, diagnostics: list[DiagnosticItem]
+    ) -> None:
+        snap = self.engine.get_snapshot()
+        app_name = "custom_app"
+        app_version = None
+        norm = normalize_path(file_path)
+        for cand_name, cand_path in snap.discovery.app_paths.items():
+            try:
+                if os.path.commonpath([norm, cand_path]) == cand_path:
+                    app_name = cand_name
+                    app_version = snap.discovery.app_versions.get(cand_name)
+                    break
+            except ValueError:
+                continue
+
+        hooks_dict, opaques = evaluate_hooks_text(
+            code,
+            app_name=app_name,
+            file_path=file_path,
+            app_version=app_version,
+            py_version=snap.discovery.python_version,
+        )
+
+        lines = code.splitlines()
+
+        def _line_for(target: str) -> int:
+            for idx, ln in enumerate(lines, start=1):
+                if target in ln:
+                    return idx
+            return 1
+
+        dotted_targets: list[str] = []
+        doc_events = hooks_dict.get("doc_events")
+        if isinstance(doc_events, dict):
+            for ev_map in doc_events.values():
+                if isinstance(ev_map, dict):
+                    for val in ev_map.values():
+                        if isinstance(val, str):
+                            dotted_targets.append(val)
+                        elif isinstance(val, list):
+                            dotted_targets.extend(v for v in val if isinstance(v, str))
+
+        for key in ("override_doctype_class", "override_whitelisted_methods"):
+            mapping = hooks_dict.get(key)
+            if isinstance(mapping, dict):
+                dotted_targets.extend(v for v in mapping.values() if isinstance(v, str))
+
+        sched = hooks_dict.get("scheduler_events")
+        if isinstance(sched, dict):
+            for val in sched.values():
+                if isinstance(val, list):
+                    dotted_targets.extend(v for v in val if isinstance(v, str))
+                elif isinstance(val, dict):
+                    for sub in val.values():
+                        if isinstance(sub, list):
+                            dotted_targets.extend(v for v in sub if isinstance(v, str))
+
+        for target in dict.fromkeys(dotted_targets):
+            if not _DOTTED_PATH_RE.match(target):
+                continue
+            res = self.dep_inspector.resolve_symbol(target)
+            if not res.get("found"):
+                ln = _line_for(target)
+                diagnostics.append(
+                    DiagnosticItem(
+                        rule_id="FRAPPE_BROKEN_HOOK",
+                        severity="error",
+                        file=file_path,
+                        line=ln,
+                        col=0,
+                        end_line=ln,
+                        end_col=len(lines[ln - 1]) if 0 <= ln - 1 < len(lines) else 80,
+                        message=f"Hook target `{target}` could not be resolved in the bench.",
+                        suggested_fix="Verify module path and symbol spelling.",
+                    )
+                )
+
+        for opq in opaques:
+            diagnostics.append(
+                DiagnosticItem(
+                    rule_id="FRAPPE_OPAQUE_HOOK",
+                    severity="info",
+                    file=file_path,
+                    line=opq.line,
+                    col=0,
+                    end_line=opq.line,
+                    end_col=80,
+                    message=f"Dynamic `{opq.hook_name}` expression cannot be statically verified: `{opq.raw_expr}`.",
+                )
+            )

@@ -1,0 +1,330 @@
+"""Phase 3 tests: effective schema merger, token compressor, validator rules, and security."""
+
+from __future__ import annotations
+
+import json
+import os
+import pathlib
+import sys
+import tempfile
+import unittest
+
+PYTHON_DIR = pathlib.Path(__file__).resolve().parent.parent
+BUNDLED_LIBS_DIR = PYTHON_DIR.parent / "bundled" / "libs"
+
+if str(PYTHON_DIR) not in sys.path:
+    sys.path.insert(0, str(PYTHON_DIR))
+if BUNDLED_LIBS_DIR.is_dir() and str(BUNDLED_LIBS_DIR) not in sys.path:
+    sys.path.append(str(BUNDLED_LIBS_DIR))
+
+from frappe_engine import (  # pylint: disable=import-error,wrong-import-position
+    FrappeEngine,
+    FrappeValidator,
+    SchemaMerger,
+    compress_doctype_schema,
+)
+
+
+def _write(path: pathlib.Path, content: str) -> pathlib.Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+    return path
+
+
+class TestPhase3SchemaAndValidator(unittest.TestCase):
+    """Verify schema merging, >=75% token compression, validation rules, and false-positive guards."""
+
+    def test_sales_invoice_compression_exceeds_75_percent(self) -> None:
+        raw_fields = []
+        for idx in range(130):
+            if idx % 10 == 0:
+                raw_fields.append(
+                    {
+                        "fieldname": f"section_break_{idx}",
+                        "fieldtype": "Section Break",
+                        "label": f"Section {idx}",
+                        "idx": idx,
+                        "print_hide": 0,
+                        "in_list_view": 0,
+                        "in_standard_filter": 0,
+                        "read_only": 0,
+                        "hidden": 0,
+                        "reqd": 0,
+                        "permlevel": 0,
+                        "owner": "Administrator",
+                        "creation": "2024-01-01 00:00:00.000000",
+                        "modified": "2024-01-01 00:00:00.000000",
+                        "modified_by": "Administrator",
+                    }
+                )
+            else:
+                raw_fields.append(
+                    {
+                        "fieldname": f"field_{idx}",
+                        "fieldtype": "Link" if idx == 1 else "Data",
+                        "label": f"Field {idx}",
+                        "options": "Customer" if idx == 1 else None,
+                        "reqd": 1 if idx == 1 else 0,
+                        "idx": idx,
+                        "print_hide": 0,
+                        "in_list_view": 0,
+                        "in_standard_filter": 0,
+                        "in_global_search": 0,
+                        "allow_in_quick_entry": 0,
+                        "translatable": 1,
+                        "read_only": 0,
+                        "hidden": 0,
+                        "permlevel": 0,
+                        "owner": "Administrator",
+                        "creation": "2024-01-01 00:00:00.000000",
+                        "modified": "2024-01-01 00:00:00.000000",
+                        "modified_by": "Administrator",
+                    }
+                )
+        raw_fields.append(
+            {
+                "fieldname": "items",
+                "fieldtype": "Table",
+                "label": "Items",
+                "options": "Sales Invoice Item",
+                "reqd": 1,
+            }
+        )
+        raw_si = {
+            "name": "Sales Invoice",
+            "module": "Accounts",
+            "is_submittable": 1,
+            "track_changes": 1,
+            "autoname": "naming_series:",
+            "creation": "2024-01-01 00:00:00",
+            "modified": "2024-01-01 00:00:00",
+            "modified_by": "Administrator",
+            "owner": "Administrator",
+            "fields": raw_fields,
+            "permissions": [{"role": f"Role {r}", "read": 1, "write": 1, "submit": 1} for r in range(12)],
+        }
+        raw_json_str = json.dumps(raw_si)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bench = pathlib.Path(tmp) / "bench"
+            _write(bench / "Procfile", "web: bench serve\n")
+            _write(bench / "sites" / "apps.txt", "erpnext\ncustom_app\n")
+            _write(bench / "apps" / "erpnext" / "erpnext" / "modules.txt", "Accounts\n")
+            _write(
+                bench / "apps" / "erpnext" / "erpnext" / "accounts" / "doctype" / "sales_invoice" / "sales_invoice.json",
+                raw_json_str,
+            )
+            _write(
+                bench / "apps" / "erpnext" / "erpnext" / "accounts" / "doctype" / "sales_invoice_item" / "sales_invoice_item.json",
+                json.dumps(
+                    {
+                        "name": "Sales Invoice Item",
+                        "module": "Accounts",
+                        "istable": 1,
+                        "fields": [
+                            {"fieldname": "item_code", "fieldtype": "Link", "options": "Item", "reqd": 1},
+                            {"fieldname": "qty", "fieldtype": "Float", "reqd": 1},
+                        ],
+                    }
+                ),
+            )
+            _write(
+                bench / "apps" / "custom_app" / "custom_app" / "fixtures" / "custom_field.json",
+                json.dumps(
+                    [
+                        {
+                            "doctype": "Custom Field",
+                            "dt": "Sales Invoice",
+                            "fieldname": "custom_gst_type",
+                            "fieldtype": "Select",
+                            "label": "GST Type",
+                            "options": "B2B\nB2C",
+                            "insert_after": "field_1",
+                        }
+                    ]
+                ),
+            )
+
+            engine = FrappeEngine(storage_dir=str(pathlib.Path(tmp) / "storage"))
+            try:
+                engine.initialize([str(bench)])
+                merger = SchemaMerger(engine)
+                eff = merger.get_effective_doctype("Sales Invoice")
+                self.assertIsNotNone(eff)
+                self.assertEqual(eff.schema_scope, "static_workspace_and_fixtures")
+                compressed = compress_doctype_schema(eff)
+                comp_str = json.dumps(compressed, separators=(",", ":"))
+                reduction = 1.0 - (len(comp_str) / len(raw_json_str))
+                self.assertGreaterEqual(reduction, 0.75)
+
+                field_names = [f["name"] for f in compressed["fields"]]
+                self.assertEqual(field_names[0], "field_1")
+                self.assertEqual(field_names[1], "custom_gst_type")
+                self.assertIn("items", compressed["child_tables"])
+                self.assertEqual(compressed["child_tables"]["items"]["doctype"], "Sales Invoice Item")
+            finally:
+                engine.close()
+
+    def test_fixtures_and_module_custom_json_precedence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bench = pathlib.Path(tmp) / "bench"
+            _write(bench / "Procfile", "web: bench serve\n")
+            _write(bench / "sites" / "apps.txt", "erpnext\napp_a\napp_b\n")
+            _write(bench / "apps" / "erpnext" / "erpnext" / "modules.txt", "Selling\n")
+            _write(
+                bench / "apps" / "erpnext" / "erpnext" / "selling" / "doctype" / "customer" / "customer.json",
+                json.dumps(
+                    {
+                        "name": "Customer",
+                        "module": "Selling",
+                        "fields": [{"fieldname": "customer_name", "fieldtype": "Data", "reqd": 1}],
+                    }
+                ),
+            )
+            _write(
+                bench / "apps" / "app_a" / "app_a" / "fixtures" / "property_setter.json",
+                json.dumps(
+                    [
+                        {
+                            "doctype": "Property Setter",
+                            "doc_type": "Customer",
+                            "field_name": "customer_name",
+                            "property": "read_only",
+                            "value": "1",
+                        }
+                    ]
+                ),
+            )
+            _write(
+                bench / "apps" / "app_b" / "app_b" / "selling" / "custom" / "customer.json",
+                json.dumps(
+                    {
+                        "doctype": "Customer",
+                        "custom_fields": [
+                            {
+                                "fieldname": "custom_tier",
+                                "fieldtype": "Select",
+                                "options": "Gold\nSilver",
+                                "insert_after": "customer_name",
+                            }
+                        ],
+                        "property_setters": [
+                            {
+                                "doc_type": "Customer",
+                                "field_name": "customer_name",
+                                "property": "read_only",
+                                "value": "0",
+                            }
+                        ],
+                    }
+                ),
+            )
+
+            engine = FrappeEngine(storage_dir=str(pathlib.Path(tmp) / "storage"))
+            try:
+                engine.initialize([str(bench)])
+                eff = SchemaMerger(engine).get_effective_doctype("Customer")
+                self.assertIn("custom_tier", eff.fields)
+                self.assertEqual(eff.fields["custom_tier"].source, "custom_field:app_b")
+                # app_b ran after app_a so read_only reverts to False
+                self.assertFalse(eff.fields["customer_name"].read_only)
+                self.assertEqual(len(eff.property_overrides), 2)
+            finally:
+                engine.close()
+
+    def test_validator_rules_and_false_positive_guards(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bench = pathlib.Path(tmp) / "bench"
+            _write(bench / "Procfile", "web: bench serve\n")
+            _write(bench / "sites" / "apps.txt", "frappe\nmy_app\n")
+            _write(bench / "apps" / "frappe" / "frappe" / "__init__.py", '__version__ = "15.2.0"\n')
+            _write(bench / "apps" / "frappe" / "frappe" / "modules.txt", "Core\n")
+            _write(
+                bench / "apps" / "frappe" / "frappe" / "core" / "doctype" / "sales_order" / "sales_order.json",
+                json.dumps(
+                    {
+                        "name": "Sales Order",
+                        "module": "Core",
+                        "fields": [
+                            {"fieldname": "customer", "fieldtype": "Link", "options": "Customer"},
+                            {"fieldname": "items", "fieldtype": "Table", "options": "Sales Order Item"},
+                        ],
+                    }
+                ),
+            )
+            _write(
+                bench / "apps" / "frappe" / "frappe" / "core" / "doctype" / "sales_order_item" / "sales_order_item.json",
+                json.dumps(
+                    {
+                        "name": "Sales Order Item",
+                        "module": "Core",
+                        "istable": 1,
+                        "fields": [{"fieldname": "item_code", "fieldtype": "Data"}],
+                    }
+                ),
+            )
+            _write(
+                bench / "apps" / "my_app" / "my_app" / "hooks.py",
+                'doc_events = {"Sales Order": {"validate": "my_app.events.missing_fn"}}\n',
+            )
+            core_py = _write(
+                bench / "apps" / "frappe" / "frappe" / "core" / "edit_core.py",
+                "x = 1\n",
+            )
+            site_cfg = _write(bench / "sites" / "site1" / "site_config.json", '{"db_password": "123"}')
+
+            engine = FrappeEngine(storage_dir=str(pathlib.Path(tmp) / "storage"))
+            try:
+                engine.initialize([str(bench)])
+                validator = FrappeValidator(engine)
+
+                bad_py = """
+class SalesOrder(Document):
+    def validate(self):
+        frappe.db.commit()
+        frappe.get_doc("NonExistent DocType", "X")
+        frappe.db.get_value("Sales Order", "SO-1", "bogus_field")
+        frappe.db.sql(f"SELECT name FROM `tabSales Order` WHERE name='{self.name}'")
+"""
+                diags = validator.validate_snippet(bad_py, "python", file_path=str(bench / "apps" / "my_app" / "my_app" / "bad.py"))
+                rules = {d.rule_id for d in diags}
+                self.assertIn("FRAPPE_COMMIT_IN_HOOK", rules)
+                self.assertIn("FRAPPE_UNKNOWN_DOCTYPE", rules)
+                self.assertIn("FRAPPE_UNKNOWN_FIELD", rules)
+                self.assertIn("FRAPPE_UNSAFE_SQL", rules)
+
+                # Valid patterns must NOT false-positive
+                good_py = """
+def safe_fn(dt_var):
+    frappe.get_doc(dt_var, "X")
+    frappe.get_all("Sales Order", fields=["name", "docstatus", "customer", "items.item_code", "SUM(idx) as total"])
+    frappe.db.sql("SELECT name FROM `tabSales Order` WHERE customer=%s", ("C-1",))
+"""
+                good_diags = validator.validate_snippet(good_py, "python", file_path=str(bench / "apps" / "my_app" / "my_app" / "good.py"))
+                self.assertEqual(good_diags, [])
+
+                # hooks.py broken path check
+                hook_diags = validator.validate_file(str(bench / "apps" / "my_app" / "my_app" / "hooks.py"))
+                self.assertIn("FRAPPE_BROKEN_HOOK", {d.rule_id for d in hook_diags})
+
+                # Core modification warning
+                core_diags = validator.validate_file(str(core_py))
+                self.assertIn("FRAPPE_CORE_MODIFICATION", {d.rule_id for d in core_diags})
+
+                # JS cur_frm deprecation
+                js_diags = validator.validate_snippet(
+                    'frappe.ui.form.on("Sales Order", { refresh(frm) { cur_frm.refresh(); } });',
+                    "javascript",
+                )
+                self.assertIn("FRAPPE_DEPRECATED_CUR_FRM", {d.rule_id for d in js_diags})
+
+                # Security denial without leaking contents
+                sec_diags = validator.validate_file(str(site_cfg))
+                self.assertEqual([d.rule_id for d in sec_diags], ["FRAPPE_SECURITY_DENIED"])
+                self.assertNotIn("db_password", sec_diags[0].message)
+            finally:
+                engine.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

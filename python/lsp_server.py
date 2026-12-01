@@ -8,6 +8,7 @@ import os
 import pathlib
 import re
 import sys
+import threading
 import traceback
 from typing import Any, Optional
 
@@ -35,6 +36,7 @@ from pygls import uris
 
 resolve_bundle_path(__file__)
 
+from frappe_engine import FrappeValidator, SchemaMerger
 from frappe_vscode import DEP_INSPECTOR, FRAPPE_PARSER
 from frappe_vscode.utils import get_doc_type_suggestions
 
@@ -50,6 +52,8 @@ TOOL_SERVER = ToolServer(
 )
 LSP_SERVER = TOOL_SERVER.server
 WORKSPACE_ROOTS: list[str] = []
+_DIAG_LOCK = threading.Lock()
+_DIAG_TIMERS: dict[str, threading.Timer] = {}
 
 
 def _uri_to_path_or_uri(uri: str) -> str:
@@ -60,6 +64,74 @@ def _uri_to_path_or_uri(uri: str) -> str:
     except Exception:  # pylint: disable=broad-except
         pass
     return uri
+
+
+def _should_validate_uri(uri: str, fs_path: str) -> bool:
+    if not uri.startswith("file://"):
+        return False
+    snap = FRAPPE_PARSER.engine.get_snapshot()
+    if snap.discovery.mode == "none":
+        return False
+    lower = fs_path.lower()
+    if lower.endswith((".py", ".js")):
+        return True
+    if lower.endswith(".json"):
+        norm = os.path.normcase(os.path.realpath(os.path.abspath(fs_path)))
+        meta = snap.file_index.get(norm)
+        return meta is not None and meta[1] == "doctype_json"
+    return False
+
+
+def _publish_diagnostics_now(uri: str) -> None:
+    fs_path = _uri_to_path_or_uri(uri)
+    if not _should_validate_uri(uri, fs_path):
+        return
+    try:
+        merger = SchemaMerger(FRAPPE_PARSER.engine, dep_inspector=DEP_INSPECTOR)
+        validator = FrappeValidator(
+            FRAPPE_PARSER.engine, schema_merger=merger, dep_inspector=DEP_INSPECTOR
+        )
+        items = validator.validate_file(fs_path)
+        sev_map = {
+            "error": lsp.DiagnosticSeverity.Error,
+            "warning": lsp.DiagnosticSeverity.Warning,
+            "info": lsp.DiagnosticSeverity.Information,
+        }
+        lsp_diags = [
+            lsp.Diagnostic(
+                range=lsp.Range(
+                    start=lsp.Position(line=max(0, d.line - 1), character=max(0, d.col)),
+                    end=lsp.Position(line=max(0, d.end_line - 1), character=max(0, d.end_col)),
+                ),
+                severity=sev_map.get(d.severity, lsp.DiagnosticSeverity.Warning),
+                code=d.rule_id,
+                source="frappe-vscode",
+                message=d.message,
+            )
+            for d in items
+        ]
+        LSP_SERVER.text_document_publish_diagnostics(
+            lsp.PublishDiagnosticsParams(uri=uri, diagnostics=lsp_diags)
+        )
+    except Exception:  # pylint: disable=broad-except
+        pass
+
+
+def _schedule_diagnostics(uri: str, delay_s: float = 0.25) -> None:
+    fs_path = _uri_to_path_or_uri(uri)
+    if not _should_validate_uri(uri, fs_path):
+        return
+    with _DIAG_LOCK:
+        prev = _DIAG_TIMERS.pop(uri, None)
+        if prev is not None:
+            prev.cancel()
+        if delay_s <= 0:
+            _publish_diagnostics_now(uri)
+            return
+        timer = threading.Timer(delay_s, _publish_diagnostics_now, args=(uri,))
+        timer.daemon = True
+        _DIAG_TIMERS[uri] = timer
+        timer.start()
 
 
 def _sync_doc_buffer(uri: str) -> None:
@@ -79,6 +151,7 @@ def _sync_doc_buffer(uri: str) -> None:
 def did_open(params: lsp.DidOpenTextDocumentParams) -> None:
     """LSP handler for textDocument/didOpen request."""
     _sync_doc_buffer(params.text_document.uri)
+    _schedule_diagnostics(params.text_document.uri, delay_s=0.05)
 
 
 @LSP_SERVER.feature(lsp.TEXT_DOCUMENT_DID_SAVE)
@@ -89,20 +162,30 @@ def did_save(params: lsp.DidSaveTextDocumentParams) -> None:
         fs_path = _uri_to_path_or_uri(params.text_document.uri)
         FRAPPE_PARSER.engine.reconcile_paths([fs_path], [])
         FRAPPE_PARSER.sync_from_snapshot()
+        _schedule_diagnostics(params.text_document.uri, delay_s=0.0)
 
 
 @LSP_SERVER.feature(lsp.TEXT_DOCUMENT_DID_CLOSE)
 def did_close(params: lsp.DidCloseTextDocumentParams) -> None:
     """LSP handler for textDocument/didClose request."""
-    LSP_SERVER.workspace.get_text_document(params.text_document.uri)
-    if params.text_document.uri.startswith("file://"):
-        FRAPPE_PARSER.engine.remove_buffer(_uri_to_path_or_uri(params.text_document.uri))
+    uri = params.text_document.uri
+    LSP_SERVER.workspace.get_text_document(uri)
+    with _DIAG_LOCK:
+        prev = _DIAG_TIMERS.pop(uri, None)
+        if prev is not None:
+            prev.cancel()
+    if uri.startswith("file://"):
+        FRAPPE_PARSER.engine.remove_buffer(_uri_to_path_or_uri(uri))
         FRAPPE_PARSER.sync_from_snapshot()
+        LSP_SERVER.text_document_publish_diagnostics(
+            lsp.PublishDiagnosticsParams(uri=uri, diagnostics=[])
+        )
 
 
 @LSP_SERVER.feature(lsp.TEXT_DOCUMENT_DID_CHANGE)
 def did_change(params: lsp.DidChangeTextDocumentParams) -> None:
     _sync_doc_buffer(params.text_document.uri)
+    _schedule_diagnostics(params.text_document.uri, delay_s=0.25)
 
 
 _JS_FORM_ON_RE = re.compile(r'frappe\.ui\.form\.on\(\s*(["\'])([^"\']*)$')
