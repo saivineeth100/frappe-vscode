@@ -1,9 +1,10 @@
-"""Phase 2 tests: parso analyzer, JS scanner, hooks evaluator, dep_inspector, and LSP helpers."""
+"""Tests for static analyzers (parso, JS, hooks.py, dependencies), fuzzing, and LSP helpers."""
 
 from __future__ import annotations
 
 import json
 import pathlib
+import random
 import sys
 import tempfile
 import unittest
@@ -40,8 +41,8 @@ def _write(path: pathlib.Path, content: str) -> pathlib.Path:
     return path
 
 
-class TestPhase2AnalysisAndHooks(unittest.TestCase):
-    """Verify parso, js_analyzer, hooks_evaluator, dep_inspector, and LSP completion."""
+class TestStaticAnalysis(unittest.TestCase):
+    """Verify parso, JS scanner, hooks evaluator, dep_inspector, fuzz resilience, and completions."""
 
     def test_parso_broken_class_and_half_typed_call_recovery(self) -> None:
         broken_code = '''
@@ -229,6 +230,28 @@ override_doctype_class = {"Sales Invoice": get_dynamic_override()}
                 self.assertIn("Sales Invoice", labels)
             finally:
                 FRAPPE_PARSER.engine.close()
+
+    def test_broken_syntax_fuzz_never_raises(self) -> None:
+        rng = random.Random(42)
+        py_sample = (
+            'import frappe\nclass Invoice(Document):\n    @frappe.whitelist(allow_guest=True)\n'
+            '    def validate(self):\n        x = frappe.db.get_value("Sales Invoice", self.name, ["customer"])\n'
+        )
+        js_sample = (
+            'frappe.ui.form.on("Sales Invoice", {\n'
+            '  refresh(frm) { cur_frm.set_value("a", "b"); frappe.call({method: "x.y"}); }\n});\n'
+        )
+        hooks_sample = (
+            'app_name = "my_app"\ndoc_events = {"Sales Invoice": {"validate": f"{app_name}.x.y"}}\n'
+            'doc_events["Customer"] = {"on_update": foo()}\n'
+        )
+        for _ in range(40):
+            cut_py = rng.randint(0, len(py_sample))
+            analyze_python(py_sample[:cut_py], file_path="fuzz.py")
+            cut_js = rng.randint(0, len(js_sample))
+            analyze_js(js_sample[:cut_js], file_path="fuzz.js")
+            cut_hk = rng.randint(0, len(hooks_sample))
+            evaluate_hooks_text(hooks_sample[:cut_hk], app_name="my_app", file_path="hooks.py")
 
 
 if __name__ == "__main__":

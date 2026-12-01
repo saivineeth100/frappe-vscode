@@ -1,4 +1,4 @@
-"""Phase 1 tests: parso bundling, security gate, bench discovery, SQLite WAL cache, and live buffers."""
+"""Tests for bench discovery, SQLite WAL caching, security boundaries, and live buffers."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import json
 import os
 import pathlib
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -39,12 +40,10 @@ def _make_doctype_json(name: str, module: str, fields: list[dict]) -> str:
     return json.dumps({"name": name, "module": module, "fields": fields}, indent=2)
 
 
-class TestPhase1CoreEngine(unittest.TestCase):
-    """Verify Phase 1 engine decoupling, caching, security, and live buffer sync."""
+class TestBenchEngine(unittest.TestCase):
+    """Verify headless engine discovery, WAL cache lifecycle, security gate, and buffer sync."""
 
     def test_parso_loads_from_bundled_libs(self) -> None:
-        import subprocess
-
         proc = subprocess.run(
             [
                 sys.executable,

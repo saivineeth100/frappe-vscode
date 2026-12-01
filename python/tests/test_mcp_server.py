@@ -1,4 +1,4 @@
-"""Phase 4 tests: Streamable HTTP MCP server, security boundaries, 6 tools/2 resources/3 prompts, and mcp_stdio."""
+"""Tests for Streamable HTTP MCP server, stdio CLI, and opt-in bench_bridge."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 import urllib.parse
 
@@ -20,7 +21,12 @@ if str(PYTHON_DIR) not in sys.path:
 if BUNDLED_LIBS_DIR.is_dir() and str(BUNDLED_LIBS_DIR) not in sys.path:
     sys.path.append(str(BUNDLED_LIBS_DIR))
 
-from frappe_engine import FrappeEngine  # pylint: disable=import-error,wrong-import-position
+from frappe_engine import (  # pylint: disable=import-error,wrong-import-position
+    BenchBridge,
+    BenchBridgeDisabledError,
+    BenchBridgeValidationError,
+    FrappeEngine,
+)
 from mcp_protocol import McpProtocolRouter  # pylint: disable=import-error,wrong-import-position
 from mcp_server import EmbeddedMcpHttpServer  # pylint: disable=import-error,wrong-import-position
 
@@ -53,14 +59,15 @@ def _http_req(
         conn.close()
 
 
-class TestPhase4McpServerAndStdio(unittest.TestCase):
-    """Verify Streamable HTTP protocol, auth, live-buffer MCP validation, and stdio CLI."""
+class TestMcpServerAndBenchBridge(unittest.TestCase):
+    """Verify Streamable HTTP protocol, stdio CLI, and opt-in bench_bridge safety."""
 
     def _build_fixture_bench(self, root: pathlib.Path) -> tuple[pathlib.Path, pathlib.Path]:
         bench = root / "bench"
         _write(bench / "Procfile", "web: bench serve\n")
         _write(bench / "sites" / "apps.txt", "frappe\nmy_app\n")
         _write(bench / "sites" / "currentsite.txt", "site1.local\n")
+        _write(bench / "sites" / "site1.local" / "site_config.json", '{"db_name": "site1"}')
         _write(bench / "apps" / "frappe" / "frappe" / "__init__.py", '__version__ = "15.5.0"\n')
         _write(bench / "apps" / "frappe" / "frappe" / "modules.txt", "Core\n")
         _write(
@@ -140,7 +147,7 @@ class TestPhase4McpServerAndStdio(unittest.TestCase):
                 self.assertIn("POST", hdrs.get("allow", ""))
 
                 # POST initialize -> 200 + Mcp-Session-Id
-                status, hdrs, raw = _http_req(
+                status, hdrs, _ = _http_req(
                     port,
                     "POST",
                     body={
@@ -338,6 +345,87 @@ class TestPhase4McpServerAndStdio(unittest.TestCase):
                 if proc.stderr and not proc.stderr.closed:
                     proc.stderr.close()
                 proc.wait(timeout=5)
+
+    def test_bench_bridge_disabled_by_default_and_mcp_gating(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            bench, _ = self._build_fixture_bench(root)
+            engine = FrappeEngine(storage_dir=str(root / "storage"))
+            try:
+                engine.initialize([str(bench)])
+                bridge = BenchBridge(engine, allow_bench_execution=False)
+                with self.assertRaises(BenchBridgeDisabledError):
+                    bridge.run_frappe_tests("site1.local", "my_app", "my_app.tests.test_api")
+                with self.assertRaises(BenchBridgeDisabledError):
+                    bridge.inspect_live_customizations("site1.local", "Sales Invoice")
+
+                router_off = McpProtocolRouter(engine, allow_bench_execution=False)
+                tool_names_off = {t["name"] for t in router_off.list_tools()}
+                self.assertNotIn("run_frappe_tests", tool_names_off)
+                self.assertNotIn("inspect_live_customizations", tool_names_off)
+
+                resp = router_off.call_tool(
+                    "run_frappe_tests", {"site": "site1.local", "app": "my_app", "module": "my_app.tests"}
+                )
+                self.assertTrue(resp["isError"])
+            finally:
+                engine.close()
+
+    def test_bench_bridge_rejects_injection_and_runs_allowlisted(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            bench, _ = self._build_fixture_bench(root)
+            engine = FrappeEngine(storage_dir=str(root / "storage"))
+            captured_calls: list[dict] = []
+
+            def _fake_runner(cmd, **kwargs):
+                captured_calls.append({"cmd": cmd, "kwargs": kwargs})
+                if "--site" in cmd:
+                    return types.SimpleNamespace(
+                        returncode=0,
+                        stdout="Ran 4 tests in 0.42s\n\nOK\n",
+                        stderr="",
+                    )
+                return types.SimpleNamespace(
+                    returncode=0,
+                    stdout=json.dumps(
+                        {
+                            "custom_fields": [{"fieldname": "custom_live", "fieldtype": "Data"}],
+                            "property_setters": [],
+                        }
+                    ),
+                    stderr="",
+                )
+
+            try:
+                engine.initialize([str(bench)])
+                bridge = BenchBridge(engine, allow_bench_execution=True, runner=_fake_runner)
+                bridge._resolve_bench_executable = lambda: "bench"  # type: ignore[method-assign]
+
+                for bad_site in ("../etc", "site1; rm -rf /", "nonexistent.site"):
+                    with self.assertRaises(BenchBridgeValidationError):
+                        bridge.run_frappe_tests(bad_site, "my_app", "my_app.tests")
+
+                with self.assertRaises(BenchBridgeValidationError):
+                    bridge.run_frappe_tests("site1.local", "unknown_app", "my_app.tests")
+
+                with self.assertRaises(BenchBridgeValidationError):
+                    bridge.run_frappe_tests("site1.local", "my_app", "bad;module")
+
+                with self.assertRaises(BenchBridgeValidationError):
+                    bridge.inspect_live_customizations("site1.local", "Sales;DROP TABLE")
+
+                test_res = bridge.run_frappe_tests("site1.local", "my_app", "my_app.tests.test_api")
+                self.assertTrue(test_res["passed"])
+                self.assertEqual(test_res["tests_ran"], 4)
+                self.assertFalse(captured_calls[-1]["kwargs"]["shell"])
+
+                live_res = bridge.inspect_live_customizations("site1.local", "Sales Invoice")
+                self.assertEqual(live_res["schema_scope"], "live_bench_enriched")
+                self.assertEqual(live_res["custom_fields"][0]["fieldname"], "custom_live")
+                self.assertFalse(captured_calls[-1]["kwargs"]["shell"])
+            finally:
+                engine.close()
 
 
 if __name__ == "__main__":

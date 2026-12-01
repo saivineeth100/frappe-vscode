@@ -1,4 +1,4 @@
-"""Phase 5 tests: bundled Agent Skills frontmatter, package.json contributions, and .vscodeignore."""
+"""Tests for bundled Agent Skills frontmatter, package.json contributions, and .vscodeignore."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ def _parse_yaml_frontmatter(text: str) -> dict[str, str]:
     return out
 
 
-class TestPhase5AgentSkills(unittest.TestCase):
+class TestSkillsAndPackaging(unittest.TestCase):
     """Verify bundled Agent Skills and VS Code manifest contribution integrity."""
 
     def test_package_json_chat_skills_and_instructions_exist(self) -> None:

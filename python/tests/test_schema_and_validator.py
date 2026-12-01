@@ -1,9 +1,8 @@
-"""Phase 3 tests: effective schema merger, token compressor, validator rules, and security."""
+"""Tests for effective schema merging, token compression, and deterministic validation rules."""
 
 from __future__ import annotations
 
 import json
-import os
 import pathlib
 import sys
 import tempfile
@@ -31,7 +30,7 @@ def _write(path: pathlib.Path, content: str) -> pathlib.Path:
     return path
 
 
-class TestPhase3SchemaAndValidator(unittest.TestCase):
+class TestSchemaAndValidator(unittest.TestCase):
     """Verify schema merging, >=75% token compression, validation rules, and false-positive guards."""
 
     def test_sales_invoice_compression_exceeds_75_percent(self) -> None:
