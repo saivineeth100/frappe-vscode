@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { TreeViewHelper } from '../tree_view_helper';
+import { IHooksSummary, TreeViewHelper } from '../tree_view_helper';
 import { FrappeApp, FrappeModule, FrappeDocType, FrappeDocTypeField, FrappeReport } from '../models/FrappeApp';
 
 function getFieldIcon(fieldType: string): vscode.ThemeIcon {
@@ -195,6 +195,34 @@ export class FrappeAppDocTypeFieldTree extends CustomTreeItem {
     }
 }
 
+export class FrappeAiSectionTree extends CustomTreeItem {
+    constructor(public readonly hooksSummary?: IHooksSummary) {
+        super('AI & MCP', vscode.TreeItemCollapsibleState.Collapsed);
+        this.contextValue = 'ai_section';
+        this.iconPath = new vscode.ThemeIcon('sparkle');
+        if (hooksSummary) {
+            this.description = `${hooksSummary.docEventCount} hooks · ${hooksSummary.overrideCount} overrides`;
+        }
+    }
+}
+
+class AiInfoTreeItem extends CustomTreeItem {
+    constructor(
+        label: string,
+        description: string,
+        iconId: string,
+        collapsibleState: vscode.TreeItemCollapsibleState = vscode.TreeItemCollapsibleState.None,
+        command?: vscode.Command,
+        public readonly hooksSummary?: IHooksSummary,
+    ) {
+        super(label, collapsibleState);
+        this.contextValue = 'ai_info';
+        this.description = description;
+        this.iconPath = new vscode.ThemeIcon(iconId);
+        this.command = command;
+    }
+}
+
 export class FrappeTreeViewProvider implements vscode.TreeDataProvider<CustomTreeItem> {
     treeViewHelper: TreeViewHelper;
 
@@ -254,6 +282,76 @@ export class FrappeTreeViewProvider implements vscode.TreeDataProvider<CustomTre
                 return reports;
             }
         }
+        if (element instanceof FrappeAiSectionTree) {
+            const items: CustomTreeItem[] = [];
+            const benchInfo = this.treeViewHelper.benchInfo;
+            const mcpStatus = await this.treeViewHelper.getMcpStatus();
+            const hooksSummary = element.hooksSummary ?? (await this.treeViewHelper.getHooksSummary());
+
+            items.push(
+                new AiInfoTreeItem(
+                    'Bench Mode',
+                    `${benchInfo?.mode ?? 'bench'} · Python ${benchInfo?.pythonVersion ?? '?'}`,
+                    'server-environment',
+                ),
+            );
+            items.push(
+                new AiInfoTreeItem(
+                    'MCP Endpoint',
+                    mcpStatus?.running
+                        ? `127.0.0.1:${mcpStatus.port} (${mcpStatus.toolCount ?? 0} tools)`
+                        : 'Disabled',
+                    mcpStatus?.running ? 'plug' : 'circle-slash',
+                ),
+            );
+            if (hooksSummary) {
+                const opaqueLabel =
+                    hooksSummary.opaqueCount > 0 ? ` · ${hooksSummary.opaqueCount} opaque` : '';
+                items.push(
+                    new AiInfoTreeItem(
+                        'Hooks Summary',
+                        `${hooksSummary.docEventCount} doc_events · ${hooksSummary.overrideCount} overrides${opaqueLabel}`,
+                        hooksSummary.opaqueCount > 0 ? 'warning' : 'git-merge',
+                        hooksSummary.opaqueCount > 0
+                            ? vscode.TreeItemCollapsibleState.Collapsed
+                            : vscode.TreeItemCollapsibleState.None,
+                        undefined,
+                        hooksSummary,
+                    ),
+                );
+            }
+            items.push(
+                new AiInfoTreeItem('Export .mcp.json', 'Cursor / Claude Code / CLI', 'export', vscode.TreeItemCollapsibleState.None, {
+                    command: 'frappe-vscode.copyMcpConfig',
+                    title: 'Copy / Generate MCP Config',
+                }),
+                new AiInfoTreeItem('Sync AI Skills', '.agents / .github / .cursor', 'sync', vscode.TreeItemCollapsibleState.None, {
+                    command: 'frappe-vscode.syncSkills',
+                    title: 'Sync AI Agent Skills to Workspace',
+                }),
+                new AiInfoTreeItem('Reindex Bench Cache', 'Clear & rebuild SQLite cache', 'refresh', vscode.TreeItemCollapsibleState.None, {
+                    command: 'frappe-vscode.reindexBench',
+                    title: 'Reindex Bench Cache',
+                }),
+            );
+            return items;
+        }
+        if (element instanceof AiInfoTreeItem && element.hooksSummary) {
+            return element.hooksSummary.opaqueHooks.map(
+                (o) =>
+                    new AiInfoTreeItem(
+                        `${o.app}: ${o.hook}`,
+                        `line ${o.line} · ${o.raw}`,
+                        'warning',
+                        vscode.TreeItemCollapsibleState.None,
+                        {
+                            command: 'frappe-vscode.openFileAtLine',
+                            title: 'Open Hook Location',
+                            arguments: [o.file, o.line],
+                        },
+                    ),
+            );
+        }
         if (element instanceof FrappeDocTypeTree) {
             const docTypeFields: FrappeAppDocTypeFieldTree[] = [];
             for (const fieldKey in element.docType.Fields) {
@@ -263,15 +361,17 @@ export class FrappeTreeViewProvider implements vscode.TreeDataProvider<CustomTre
             return docTypeFields;
         }
         if (element === undefined || element === null) {
-            const frappApps: FrappeAppTree[] = [];
+            const rootItems: CustomTreeItem[] = [];
+            const hooksSummary = await this.treeViewHelper.getHooksSummary();
+            rootItems.push(new FrappeAiSectionTree(hooksSummary));
             const apps = await this.treeViewHelper.getDataFromServer();
             if (!Array.isArray(apps)) {
-                return frappApps;
+                return rootItems;
             }
             for (const app of apps) {
-                frappApps.push(new FrappeAppTree(app.Name, app, app.Version, vscode.TreeItemCollapsibleState.Collapsed));
+                rootItems.push(new FrappeAppTree(app.Name, app, app.Version, vscode.TreeItemCollapsibleState.Collapsed));
             }
-            return frappApps;
+            return rootItems;
         }
         return undefined;
     }

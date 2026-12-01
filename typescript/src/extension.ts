@@ -211,7 +211,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
     // Setup logging
     const outputChannel = createOutputChannel(serverName);
-    context.subscriptions.push(outputChannel, registerLogger(outputChannel));
+    const mcpOutputChannel = createOutputChannel('Frappe AI / MCP');
+    context.subscriptions.push(outputChannel, mcpOutputChannel, registerLogger(outputChannel));
 
     const pythonProvider = new PythonEnvironmentsProvider(TOOL_CONFIG);
     context.subscriptions.push(pythonProvider);
@@ -410,8 +411,29 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                                 client.onNotification('frappe/mcpReady', (payload: McpReadyPayload) => {
                                     if (payload?.url && payload?.token) {
                                         mcpProvider?.updateEndpoint(mcpKey, payload);
+                                        mcpOutputChannel.info(
+                                            `MCP Streamable HTTP listening at ${payload.url} (mode=${payload.mode ?? 'bench'})`,
+                                        );
                                     }
                                 }),
+                            );
+                            registerDisposable(
+                                client.onNotification(
+                                    'frappe/mcpLog',
+                                    (event: {
+                                        tool?: string;
+                                        durationMs?: number;
+                                        payloadBytes?: number;
+                                        truncated?: boolean;
+                                        error?: boolean;
+                                    }) => {
+                                        const tag = event?.error ? 'ERROR' : 'OK';
+                                        const trunc = event?.truncated ? ' [truncated]' : '';
+                                        mcpOutputChannel.info(
+                                            `[${tag}] ${event?.tool ?? 'unknown'} · ${event?.durationMs ?? 0}ms · ${event?.payloadBytes ?? 0}B${trunc}`,
+                                        );
+                                    },
+                                ),
                             );
                             registerBenchFileWatcher(watchRoot, activeMode, client, registerDisposable);
                         },
@@ -511,6 +533,49 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                 extensionRootDir: EXTENSION_ROOT_DIR,
                 apps: activeBenchApps,
             });
+        }),
+        registerCommand(`${serverId}.openFileAtLine`, async (filePath?: string, line?: number) => {
+            if (!filePath || !(await fs.pathExists(filePath))) {
+                return;
+            }
+            const doc = await vscode.workspace.openTextDocument(filePath);
+            const editor = await vscode.window.showTextDocument(doc, { preview: true });
+            const lineIdx = Math.max(0, (line ?? 1) - 1);
+            const pos = new vscode.Position(lineIdx, 0);
+            editor.selection = new vscode.Selection(pos, pos);
+            editor.revealRange(new vscode.Range(pos, pos), vscode.TextEditorRevealType.InCenter);
+        }),
+        registerCommand(`${serverId}.showQuickMenu`, async () => {
+            const picked = await vscode.window.showQuickPick(
+                [
+                    { label: '$(search) Find DocType', command: `${serverId}.findDocType` },
+                    { label: '$(plug) View MCP Server Status & Port', command: '__mcpStatus' },
+                    { label: '$(export) Copy / Export .mcp.json for External Agents', command: `${serverId}.copyMcpConfig` },
+                    { label: '$(sparkle) Sync AI Agent Skills to Workspace', command: `${serverId}.syncSkills` },
+                    { label: '$(sync) Reindex Bench Cache', command: `${serverId}.reindexBench` },
+                    { label: '$(output) Open Frappe AI / MCP Output Logs', command: '__openMcpLogs' },
+                ],
+                { placeHolder: 'Frappe Framework & AI Actions' },
+            );
+            if (!picked) {
+                return;
+            }
+            if (picked.command === '__openMcpLogs') {
+                mcpOutputChannel.show();
+                return;
+            }
+            if (picked.command === '__mcpStatus') {
+                const status = await treeViewHelper?.getMcpStatus();
+                if (status?.running) {
+                    vscode.window.showInformationMessage(
+                        `Frappe MCP Server running on 127.0.0.1:${status.port} (${status.toolCount ?? 0} tools, ${status.resourceCount ?? 0} resources).`,
+                    );
+                } else {
+                    vscode.window.showInformationMessage('Frappe MCP Server is currently stopped or disabled.');
+                }
+                return;
+            }
+            await vscode.commands.executeCommand(picked.command);
         }),
         registerCommand(`${serverId}.findDocType`, async () => {
             const apps = await treeViewHelper?.getDataFromServer();

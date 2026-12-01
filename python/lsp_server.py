@@ -435,6 +435,15 @@ def _is_mcp_enabled() -> bool:
     return True
 
 
+def _is_bench_execution_allowed() -> bool:
+    if TOOL_SERVER.global_settings.get("mcp.allowBenchExecution") is True:
+        return True
+    for ws_settings in TOOL_SERVER.workspace_settings.values():
+        if ws_settings.get("mcp.allowBenchExecution") is True:
+            return True
+    return False
+
+
 def _emit_mcp_telemetry(event: dict[str, Any]) -> None:
     try:
         LSP_SERVER.protocol.notify("frappe/mcpLog", event)
@@ -449,13 +458,17 @@ def _ensure_mcp_server_started(snapshot: Any) -> None:
             MCP_HTTP_SERVER.stop()
             MCP_HTTP_SERVER = None
         return
+    allow_exec = _is_bench_execution_allowed()
     if MCP_HTTP_SERVER is None:
         router = McpProtocolRouter(
             FRAPPE_PARSER.engine,
             refresh_before_call=False,
             telemetry_cb=_emit_mcp_telemetry,
+            allow_bench_execution=allow_exec,
         )
         MCP_HTTP_SERVER = EmbeddedMcpHttpServer(router)
+    else:
+        MCP_HTTP_SERVER.router.bench_bridge.allow_bench_execution = allow_exec
     url, token = MCP_HTTP_SERVER.start()
     _MCP_READY_SEQ += 1
     disc = snapshot.discovery

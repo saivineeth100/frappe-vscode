@@ -1,138 +1,217 @@
-# Copyright (c) Microsoft Corporation. All rights reserved.
-# Licensed under the MIT License.
-"""
-Test for linting over LSP.
-"""
+"""End-to-end LSP integration tests against python/lsp_server.py (stdlib unittest)."""
 
-from threading import Event
+from __future__ import annotations
 
-from hamcrest import assert_that, is_
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
 
-from .lsp_test_client import constants, defaults, session, utils
-
-TEST_FILE_PATH = constants.TEST_DATA / "sample1" / "sample.py"
-TEST_FILE_URI = utils.as_uri(str(TEST_FILE_PATH))
-SERVER_INFO = utils.get_server_info_defaults()
-TIMEOUT = 10  # 10 seconds
+PYTHON_DIR = pathlib.Path(__file__).resolve().parent.parent
+SERVER_SCRIPT = PYTHON_DIR / "lsp_server.py"
 
 
-def test_linting_example():
-    """Test to linting on file open."""
-    contents = TEST_FILE_PATH.read_text()
-
-    actual = []
-    with session.LspSession() as ls_session:
-        ls_session.initialize(defaults.VSCODE_DEFAULT_INITIALIZE)
-
-        done = Event()
-
-        def _handler(params):
-            nonlocal actual
-            actual = params
-            done.set()
-
-        ls_session.set_notification_callback(session.PUBLISH_DIAGNOSTICS, _handler)
-
-        ls_session.notify_did_open(
-            {
-                "textDocument": {
-                    "uri": TEST_FILE_URI,
-                    "languageId": "python",
-                    "version": 1,
-                    "text": contents,
-                }
-            }
-        )
-
-        # wait for some time to receive all notifications
-        done.wait(TIMEOUT)
-
-        # TODO: Add your linter specific diagnostic result here
-        expected = {
-            "uri": TEST_FILE_URI,
-            "diagnostics": [
-                {
-                    # "range": {
-                    #     "start": {"line": 0, "character": 0},
-                    #     "end": {"line": 0, "character": 0},
-                    # },
-                    # "message": "Missing module docstring",
-                    # "severity": 3,
-                    # "code": "C0114:missing-module-docstring",
-                    "source": SERVER_INFO["name"],
-                },
-                {
-                    # "range": {
-                    #     "start": {"line": 2, "character": 6},
-                    #     "end": {
-                    #         "line": 2,
-                    #         "character": 7,
-                    #     },
-                    # },
-                    # "message": "Undefined variable 'x'",
-                    # "severity": 1,
-                    # "code": "E0602:undefined-variable",
-                    "source": SERVER_INFO["name"],
-                },
-                {
-                    # "range": {
-                    #     "start": {"line": 0, "character": 0},
-                    #     "end": {
-                    #         "line": 0,
-                    #         "character": 10,
-                    #     },
-                    # },
-                    # "message": "Unused import sys",
-                    # "severity": 2,
-                    # "code": "W0611:unused-import",
-                    "source": SERVER_INFO["name"],
-                },
-            ],
-        }
-
-    assert_that(actual, is_(expected))
+def _write(path: pathlib.Path, content: str) -> pathlib.Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+    return path
 
 
-def test_formatting_example():
-    """Test formatting a python file."""
-    FORMATTED_TEST_FILE_PATH = constants.TEST_DATA / "sample1" / "sample.py"
-    UNFORMATTED_TEST_FILE_PATH = constants.TEST_DATA / "sample1" / "sample.unformatted"
+def _encode_lsp_msg(payload: dict) -> bytes:
+    body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    header = f"Content-Length: {len(body)}\r\n\r\n".encode("ascii")
+    return header + body
 
-    contents = UNFORMATTED_TEST_FILE_PATH.read_text()
-    lines = contents.splitlines(keepends=False)
 
-    actual = []
-    with utils.PythonFile(contents, UNFORMATTED_TEST_FILE_PATH.parent) as pf:
-        uri = utils.as_uri(str(pf.fullpath))
+def _read_lsp_msg(stream) -> dict:
+    headers: dict[str, str] = {}
+    while True:
+        line = stream.readline()
+        if not line:
+            raise EOFError("LSP stdout closed")
+        decoded = line.decode("ascii", errors="replace").strip()
+        if not decoded:
+            break
+        if ":" in decoded:
+            k, v = decoded.split(":", 1)
+            headers[k.strip().lower()] = v.strip()
+    length = int(headers["content-length"])
+    raw_body = stream.read(length)
+    return json.loads(raw_body.decode("utf-8"))
 
-        with session.LspSession() as ls_session:
-            ls_session.initialize()
-            ls_session.notify_did_open(
-                {
-                    "textDocument": {
-                        "uri": uri,
-                        "languageId": "python",
-                        "version": 1,
-                        "text": contents,
+
+class TestLspServerEndToEnd(unittest.TestCase):
+    """Verify real LSP stdio handshake, Frappe indexing, MCP startup, completion, and diagnostics."""
+
+    def test_lsp_handshake_completion_and_diagnostics(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            bench = root / "bench"
+            storage = root / "storage"
+            _write(bench / "Procfile", "web: bench serve\n")
+            _write(bench / "sites" / "apps.txt", "frappe\n")
+            _write(bench / "apps" / "frappe" / "frappe" / "__init__.py", '__version__ = "15.7.0"\n')
+            _write(bench / "apps" / "frappe" / "frappe" / "modules.txt", "Core\n")
+            _write(
+                bench / "apps" / "frappe" / "frappe" / "core" / "doctype" / "user" / "user.json",
+                json.dumps(
+                    {
+                        "name": "User",
+                        "module": "Core",
+                        "fields": [{"fieldname": "email", "fieldtype": "Data", "reqd": 1}],
                     }
-                }
+                ),
             )
-            actual = ls_session.text_document_formatting(
-                {
-                    "textDocument": {"uri": uri},
-                    # `options` is not used by black
-                    "options": {"tabSize": 4, "insertSpaces": True},
-                }
+            sample_py = _write(
+                bench / "apps" / "frappe" / "frappe" / "sample.py",
+                'def bad():\n    frappe.get_doc("MissingDocType", "1")\n',
             )
 
-    expected = [
-        {
-            "range": {
-                "start": {"line": 0, "character": 0},
-                "end": {"line": len(lines), "character": 0},
-            },
-            "newText": FORMATTED_TEST_FILE_PATH.read_text(),
-        }
-    ]
+            env = dict(os.environ)
+            env["FRAPPE_BENCH_PATH"] = str(bench)
+            env["FRAPPE_VSCODE_STORAGE_DIR"] = str(storage)
+            env["PYTHONUTF8"] = "1"
 
-    assert_that(actual, is_(expected))
+            proc = subprocess.Popen(
+                [sys.executable, str(SERVER_SCRIPT)],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                env=env,
+            )
+            try:
+                assert proc.stdin is not None and proc.stdout is not None
+                bench_uri = bench.as_uri()
+                proc.stdin.write(
+                    _encode_lsp_msg(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 1,
+                            "method": "initialize",
+                            "params": {
+                                "processId": os.getpid(),
+                                "rootUri": bench_uri,
+                                "workspaceFolders": [{"uri": bench_uri, "name": "bench"}],
+                                "initializationOptions": {
+                                    "benchLocation": str(bench),
+                                    "globalSettings": {"benchPath": str(bench)},
+                                    "settings": [],
+                                },
+                                "capabilities": {},
+                            },
+                        }
+                    )
+                )
+                proc.stdin.flush()
+
+                # Wait for initialize response
+                while True:
+                    msg = _read_lsp_msg(proc.stdout)
+                    if msg.get("id") == 1:
+                        break
+
+                proc.stdin.write(_encode_lsp_msg({"jsonrpc": "2.0", "method": "initialized", "params": {}}))
+                proc.stdin.flush()
+
+                seen_notifications: dict[str, dict] = {}
+                for _ in range(40):
+                    msg = _read_lsp_msg(proc.stdout)
+                    if "method" in msg:
+                        seen_notifications[msg["method"]] = msg.get("params") or {}
+                    if "frappe/mcpReady" in seen_notifications and "frappe/parser_intiliazed" in seen_notifications:
+                        break
+
+                self.assertTrue(seen_notifications.get("frappe/benchDetected", {}).get("isBenchWorkspace"))
+                self.assertIn("http://127.0.0.1:", seen_notifications.get("frappe/mcpReady", {}).get("url", ""))
+                self.assertEqual(seen_notifications["frappe/parser_intiliazed"]["docTypeCount"], 1)
+
+                # Open file and verify diagnostics + completion
+                sample_uri = sample_py.as_uri()
+                proc.stdin.write(
+                    _encode_lsp_msg(
+                        {
+                            "jsonrpc": "2.0",
+                            "method": "textDocument/didOpen",
+                            "params": {
+                                "textDocument": {
+                                    "uri": sample_uri,
+                                    "languageId": "python",
+                                    "version": 1,
+                                    "text": sample_py.read_text(encoding="utf-8"),
+                                }
+                            },
+                        }
+                    )
+                )
+                proc.stdin.flush()
+
+                diag_params = None
+                for _ in range(20):
+                    msg = _read_lsp_msg(proc.stdout)
+                    if msg.get("method") == "textDocument/publishDiagnostics":
+                        diag_params = msg["params"]
+                        break
+                self.assertIsNotNone(diag_params)
+                self.assertIn("FRAPPE_UNKNOWN_DOCTYPE", {d["code"] for d in diag_params["diagnostics"]})
+
+                # Completion on incomplete line
+                proc.stdin.write(
+                    _encode_lsp_msg(
+                        {
+                            "jsonrpc": "2.0",
+                            "method": "textDocument/didChange",
+                            "params": {
+                                "textDocument": {"uri": sample_uri, "version": 2},
+                                "contentChanges": [{"text": 'x = frappe.get_doc("Us'}],
+                            },
+                        }
+                    )
+                )
+                proc.stdin.write(
+                    _encode_lsp_msg(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 2,
+                            "method": "textDocument/completion",
+                            "params": {
+                                "textDocument": {"uri": sample_uri},
+                                "position": {"line": 0, "character": len('x = frappe.get_doc("Us')},
+                            },
+                        }
+                    )
+                )
+                proc.stdin.flush()
+
+                comp_result = None
+                for _ in range(20):
+                    msg = _read_lsp_msg(proc.stdout)
+                    if msg.get("id") == 2:
+                        comp_result = msg["result"]
+                        break
+                self.assertIsNotNone(comp_result)
+                self.assertIn("User", [item["label"] for item in comp_result["items"]])
+
+                # Clean shutdown + exit
+                proc.stdin.write(_encode_lsp_msg({"jsonrpc": "2.0", "id": 99, "method": "shutdown"}))
+                proc.stdin.flush()
+                for _ in range(20):
+                    msg = _read_lsp_msg(proc.stdout)
+                    if msg.get("id") == 99:
+                        break
+                proc.stdin.write(_encode_lsp_msg({"jsonrpc": "2.0", "method": "exit"}))
+                proc.stdin.flush()
+                proc.wait(timeout=5)
+            finally:
+                for stream in (proc.stdin, proc.stdout, proc.stderr):
+                    if stream and not stream.closed:
+                        stream.close()
+                if proc.poll() is None:
+                    proc.terminate()
+                    proc.wait(timeout=5)
+
+
+if __name__ == "__main__":
+    unittest.main()

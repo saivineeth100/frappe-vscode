@@ -1,7 +1,7 @@
 {
     "name": "frappe-vscode",
     "displayName": "Frappe Framework Support for VS Code",
-    "description": "code suggestion and snippets for frappe apps",
+    "description": "Deterministic language intelligence, embedded MCP server, and Agent Skills for AI-assisted Frappe & ERPNext development",
     "version": "0.0.2",
     "preview": true,
     "serverInfo": {
@@ -29,7 +29,10 @@
         "python",
         "frappe",
         "erpnext",
-        "frappe-inteliisense"
+        "mcp",
+        "ai",
+        "agent-skills",
+        "lsp"
     ],
     "engines": {
         "vscode": "^1.109.0"
@@ -159,6 +162,12 @@
                     "description": "Start the embedded localhost Frappe MCP server and register it with VS Code AI tools.",
                     "scope": "window",
                     "type": "boolean"
+                },
+                "frappe-vscode.mcp.allowBenchExecution": {
+                    "default": false,
+                    "description": "Opt-in to allowlisted local bench execution MCP tools (run_frappe_tests, inspect_live_customizations). Disabled by default.",
+                    "scope": "resource",
+                    "type": "boolean"
                 }
             }
         },
@@ -254,6 +263,11 @@
                 "category": "Frappe VSCode",
                 "command": "frappe-vscode.syncSkills",
                 "icon": "$(sparkle)"
+            },
+            {
+                "title": "Show Quick Menu",
+                "category": "Frappe VSCode",
+                "command": "frappe-vscode.showQuickMenu"
             }
         ],
         "menus": {

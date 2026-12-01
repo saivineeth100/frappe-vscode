@@ -15,8 +15,8 @@ flowchart LR
     B -- "sys.path" --> D["bundled/libs/<br/>(pygls, lsprotocol, attrs, cattrs, packaging)"]
 ```
 
-- **TypeScript client (`typescript/src/`)**: Activates on Python files (`onLanguage:python`, `workspaceContains:*.py`), locates the Frappe Bench (`frappe-vscode.benchPath` or `bench find`), resolves the bench's Python interpreter via `ms-python.python` (or `frappe-vscode.interpreter`), starts the language server, and renders the **Frappe → Apps** TreeView (`frappe_apps`).
-- **Python language server (`python/`)**: Runs under the **bench's Python interpreter** because `frapee_parser.py` imports `frappe` directly to read `sites/apps.json`, modules, DocTypes, and Reports. Shared server utilities (`lsp_common/`) live alongside `frappe_vscode/` in `python/`, and pure-Python LSP dependencies live in `bundled/libs/` so users do not need `pygls` or `lsprotocol` installed in their bench environment.
+- **TypeScript client (`typescript/src/`)**: Activates on Python/JS files and Frappe bench markers, locates the Frappe Bench (`frappe-vscode.benchPath`, upward directory walk, `bench find`, or single-app fallback), resolves the Python interpreter via `ms-python.python` (or `frappe-vscode.interpreter`), starts the language server, registers the embedded MCP server (`McpServerDefinitionProvider`), and renders the **Frappe → Apps** TreeView (`frappe_apps`).
+- **Python language server (`python/`)**: Runs `lsp_server.py` atop headless `frappe_engine/` (pure-Python static parsing via `parso`, SQLite WAL cache, and zero runtime `import frappe`) and hosts the localhost Streamable HTTP MCP server (`mcp_server.py`). Pure-Python dependencies live in `bundled/libs/`.
 
 ---
 
@@ -47,7 +47,7 @@ flowchart LR
 
 | Component | Supported Version | Notes |
 | --- | --- | --- |
-| **VS Code** | `^1.101.0` | Matches `engines.vscode` and `@types/vscode` (`1.101.0`, Node 22 runtime) |
+| **VS Code** | `^1.109.0` | Matches `engines.vscode` and `@types/vscode` (`chatSkills`, `chatInstructions`, `mcpServerDefinitionProviders`) |
 | **Node.js** | `22.x` or `24.x` | `.nvmrc` pins `22`; `@vscode/vsce` v4 requires Node `>=22` |
 | **Python (Bench & Server)** | `3.11` – `3.14` | Matches `pygls` 3.0.0 (`>=3.11`) |
 | **Frappe Framework** | **v15** (`>=3.11,<3.15`) & **v16** (`>=3.14,<3.15`) | Tested against Frappe `version-15` and `version-16` |
@@ -245,15 +245,13 @@ Runs `pylint`, `black --check`, `isort --check` on `python/`, `noxfile.py`, foll
 
 ## 12. Testing
 
-> [!NOTE]
-> `src/test/python_tests/test_server.py` currently contains leftover template tests (linting/formatting stubs) that are not implemented for `frappe-vscode` and are expected to fail until replaced with Frappe-specific LSP tests. CI does not execute `pytest`.
-
-To run the Python test harness locally anyway:
+Run the Python unit, MCP, security, fuzz, and end-to-end LSP tests:
 
 ```bash
-python -m pip install -r src/test/python_tests/requirements.txt
-pytest src/test/python_tests
-# or via nox across Python 3.11–3.14:
+python -m compileall -q python
+python -m unittest discover -s python/tests -p "test_*.py" -v
+# or via pytest / nox:
+pytest python/tests
 nox --session tests
 ```
 
@@ -294,7 +292,7 @@ Always verify what files will ship before publishing:
 npx vsce ls
 ```
 
-Confirm that `dist/extension.js`, `python/**`, and `bundled/libs/**` are present, and `typescript/`, `python/tests/`, `docs/`, `newplan/`, `.devcontainer/`, `node_modules/`, and `*.dist-info` are absent.
+Confirm that `dist/extension.js`, `python/**`, `skills/**`, and `bundled/libs/**` are present, and `typescript/`, `python/tests/`, `docs/`, `newplan/`, `.devcontainer/`, `node_modules/`, and `*.dist-info` are absent.
 
 Test the built `.vsix` locally in VS Code:
 

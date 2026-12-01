@@ -10,6 +10,7 @@ from collections.abc import Callable
 from typing import Any
 
 from frappe_engine import (
+    BenchBridge,
     DepInspector,
     FrappeEngine,
     FrappeValidator,
@@ -93,11 +94,16 @@ class McpProtocolRouter:
         *,
         refresh_before_call: bool = False,
         telemetry_cb: Callable[[dict[str, Any]], None] | None = None,
+        allow_bench_execution: bool = False,
+        bench_bridge: BenchBridge | None = None,
     ) -> None:
         self.engine = engine
         self.refresh_before_call = refresh_before_call
         self.telemetry_cb = telemetry_cb
         self.server_version = _load_ext_version()
+        self.bench_bridge = bench_bridge or BenchBridge(
+            engine, allow_bench_execution=allow_bench_execution
+        )
 
     def _maybe_refresh(self) -> None:
         if self.refresh_before_call:
@@ -186,7 +192,7 @@ class McpProtocolRouter:
         raise KeyError(method)
 
     def list_tools(self) -> list[dict[str, Any]]:
-        return [
+        tools = [
             {
                 "name": "get_effective_doctype",
                 "description": (
@@ -287,6 +293,43 @@ class McpProtocolRouter:
                 },
             },
         ]
+        if self.bench_bridge.allow_bench_execution:
+            tools.extend(
+                [
+                    {
+                        "name": "run_frappe_tests",
+                        "description": (
+                            "Run allowlisted Frappe unit tests (`bench --site <site> run-tests --app <app> --module <module>`) "
+                            "and return a concise pass/fail summary."
+                        ),
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": {
+                                "site": {"type": "string"},
+                                "app": {"type": "string"},
+                                "module": {"type": "string"},
+                            },
+                            "required": ["site", "app", "module"],
+                        },
+                    },
+                    {
+                        "name": "inspect_live_customizations",
+                        "description": (
+                            "Read-only query of live Custom Field and Property Setter records for a DocType "
+                            "in the active dev site."
+                        ),
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": {
+                                "site": {"type": "string"},
+                                "doctype": {"type": "string"},
+                            },
+                            "required": ["site", "doctype"],
+                        },
+                    },
+                ]
+            )
+        return tools
 
     def call_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         self._maybe_refresh()
@@ -306,6 +349,18 @@ class McpProtocolRouter:
                 payload = self._tool_find_doctype_references(args)
             elif name == "validate_frappe_file":
                 payload, is_error = self._tool_validate_file(args)
+            elif name == "run_frappe_tests":
+                payload = self.bench_bridge.run_frappe_tests(
+                    str(args.get("site") or ""),
+                    str(args.get("app") or ""),
+                    str(args.get("module") or ""),
+                )
+                is_error = not bool(payload.get("passed"))
+            elif name == "inspect_live_customizations":
+                payload = self.bench_bridge.inspect_live_customizations(
+                    str(args.get("site") or ""),
+                    str(args.get("doctype") or ""),
+                )
             else:
                 raise KeyError(name)
         except KeyError:

@@ -1,5 +1,10 @@
 """Headless Frappe domain engine (zero LSP/VS Code/frappe runtime dependencies)."""
 
+from .bench_bridge import (
+    BenchBridge,
+    BenchBridgeDisabledError,
+    BenchBridgeValidationError,
+)
 from .bench_graph import CacheStore, FrappeEngine, discover_bench
 from .dep_inspector import DepInspector
 from .hooks_evaluator import evaluate_bench_hooks, evaluate_hooks_text
@@ -47,6 +52,9 @@ from .validator import FrappeValidator
 __all__ = [
     "CACHE_SCHEMA_VERSION",
     "AppInfo",
+    "BenchBridge",
+    "BenchBridgeDisabledError",
+    "BenchBridgeValidationError",
     "BenchDiscovery",
     "BenchSnapshot",
     "CacheStore",
