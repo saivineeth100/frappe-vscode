@@ -4,5 +4,6 @@ attrs==26.1.0
 cattrs==26.2.1
 lsprotocol==2025.0.0
 packaging==26.4
+parso==0.8.7
 pygls==3.0.0
 typing-extensions==4.16.0

@@ -48,7 +48,12 @@
     },
     "activationEvents": [
         "onLanguage:python",
+        "onLanguage:javascript",
         "workspaceContains:*.py",
+        "workspaceContains:sites/apps.txt",
+        "workspaceContains:sites/apps.json",
+        "workspaceContains:hooks.py",
+        "workspaceContains:*/hooks.py",
         "onView:frappe_apps"
     ],
     "main": "./dist/extension.js",

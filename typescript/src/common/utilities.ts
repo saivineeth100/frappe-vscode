@@ -73,11 +73,15 @@ export async function getProjectRoot(): Promise<WorkspaceFolder> {
 export function getDocumentSelector(): Array<{ scheme?: string; language: string }> {
     // In virtual workspaces, omit scheme to match any scheme (e.g. vscode-vfs)
     return isVirtualWorkspace()
-        ? [{ language: 'python' }]
+        ? [{ language: 'python' }, { language: 'javascript' }, { language: 'json' }]
         : [
               { scheme: 'file', language: 'python' },
               { scheme: 'untitled', language: 'python' },
               { scheme: 'vscode-notebook', language: 'python' },
               { scheme: 'vscode-notebook-cell', language: 'python' },
+              { scheme: 'file', language: 'javascript' },
+              { scheme: 'untitled', language: 'javascript' },
+              { scheme: 'file', language: 'json' },
+              { scheme: 'untitled', language: 'json' },
           ];
 }

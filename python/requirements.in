@@ -11,3 +11,4 @@
 # Required packages
 pygls==3.0.0
 packaging==26.4
+parso>=0.8.5,<0.9

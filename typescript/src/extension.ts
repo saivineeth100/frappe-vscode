@@ -10,6 +10,7 @@ import {
     getInterpreterFromSetting,
     getLSClientTraceLevel,
     getProjectRoot,
+    getWorkspaceFolders,
     getWorkspaceSettings,
     loadServerDefaults,
     onDidChangeConfiguration,
@@ -21,9 +22,10 @@ import {
     traceError,
     traceLog,
     traceVerbose,
+    traceWarn,
     updateStatus,
 } from './common';
-import { runBenchFindCommand } from './commands/bench_commands';
+import { discoverBenchLocation } from './commands/bench_commands';
 import { EXTENSION_ROOT_DIR, TOOL_CONFIG } from './common/constants';
 import { FrappeLanguageClient, TreeViewHelper } from './tree_view_helper';
 import { CustomTreeItem, FrappeDocTypeTree, FrappeReportTree, FrappeTreeViewProvider } from './views/apps_provider';
@@ -63,6 +65,97 @@ function isInterpreterInBench(interpreterPath: string, benchLocation: string): b
     return normalizedInterpreter.includes(normalizedBench);
 }
 
+function isIgnoredWatchPath(fsPath: string): boolean {
+    const normalized = fsPath.replace(/\\/g, '/').toLowerCase();
+    return (
+        normalized.includes('/.git/') ||
+        normalized.includes('/node_modules/') ||
+        normalized.includes('/__pycache__/') ||
+        normalized.includes('/env/') ||
+        normalized.includes('/.venv/') ||
+        normalized.includes('/venv/') ||
+        /\/sites\/[^/]+\/(private|public|logs|locks)\//.test(normalized)
+    );
+}
+
+function registerBenchFileWatcher(
+    watchRoot: string,
+    mode: 'bench' | 'single_app',
+    client: FrappeLanguageClient,
+    registerDisposable: (d: vscode.Disposable) => void,
+): void {
+    const patterns =
+        mode === 'bench'
+            ? [
+                  new vscode.RelativePattern(watchRoot, 'apps/**'),
+                  new vscode.RelativePattern(watchRoot, 'sites/apps.txt'),
+                  new vscode.RelativePattern(watchRoot, 'sites/apps.json'),
+              ]
+            : [new vscode.RelativePattern(watchRoot, '**')];
+
+    const pendingChanged = new Set<string>();
+    const pendingDeleted = new Set<string>();
+    let debounceTimer: NodeJS.Timeout | undefined;
+
+    const flush = () => {
+        debounceTimer = undefined;
+        if (pendingChanged.size === 0 && pendingDeleted.size === 0) {
+            return;
+        }
+        const changed = Array.from(pendingChanged);
+        const deleted = Array.from(pendingDeleted);
+        pendingChanged.clear();
+        pendingDeleted.clear();
+        if (client.isRunning()) {
+            void client.sendNotification('frappe/filesChanged', { changed, deleted });
+        }
+    };
+
+    const scheduleFlush = () => {
+        if (debounceTimer) {
+            clearTimeout(debounceTimer);
+        }
+        debounceTimer = setTimeout(flush, 750);
+    };
+
+    const onChangeOrCreate = (uri: vscode.Uri) => {
+        if (uri.scheme !== 'file' || isIgnoredWatchPath(uri.fsPath)) {
+            return;
+        }
+        pendingDeleted.delete(uri.fsPath);
+        pendingChanged.add(uri.fsPath);
+        scheduleFlush();
+    };
+
+    const onDelete = (uri: vscode.Uri) => {
+        if (uri.scheme !== 'file' || isIgnoredWatchPath(uri.fsPath)) {
+            return;
+        }
+        pendingChanged.delete(uri.fsPath);
+        pendingDeleted.add(uri.fsPath);
+        scheduleFlush();
+    };
+
+    for (const pattern of patterns) {
+        const watcher = vscode.workspace.createFileSystemWatcher(pattern);
+        registerDisposable(watcher);
+        registerDisposable(watcher.onDidCreate(onChangeOrCreate));
+        registerDisposable(watcher.onDidChange(onChangeOrCreate));
+        registerDisposable(watcher.onDidDelete(onDelete));
+    }
+
+    registerDisposable({
+        dispose: () => {
+            if (debounceTimer) {
+                clearTimeout(debounceTimer);
+                debounceTimer = undefined;
+            }
+            pendingChanged.clear();
+            pendingDeleted.clear();
+        },
+    });
+}
+
 let lsClient: FrappeLanguageClient | undefined;
 let serverDisposables: vscode.Disposable[] = [];
 let treeViewHelper: TreeViewHelper | undefined;
@@ -70,7 +163,16 @@ let isRestarting = false;
 let restartTimer: NodeJS.Timeout | undefined;
 let disposed = false;
 
+async function setBenchContextKey(value: boolean): Promise<void> {
+    try {
+        await vscode.commands.executeCommand('setContext', 'frappe-vscode.isBenchWorkspace', value);
+    } catch {
+        // Ignore during host teardown
+    }
+}
+
 async function stopCurrentClient(): Promise<void> {
+    await setBenchContextKey(false);
     for (const disposable of serverDisposables) {
         try {
             disposable.dispose();
@@ -153,17 +255,21 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         }
         isRestarting = true;
         try {
+            const workspaceRoots = getWorkspaceFolders().map((folder) => folder.uri.fsPath);
             let benchLocation: string | undefined;
+            let discoveryMode: 'bench' | 'single_app' | 'none' = 'none';
             try {
                 const configuredBenchPath = vscode.workspace
                     .getConfiguration(serverId)
                     .get<string>('benchPath')
                     ?.trim();
-                benchLocation = configuredBenchPath || runBenchFindCommand();
+                const discovery = await discoverBenchLocation(workspaceRoots, configuredBenchPath);
+                benchLocation = discovery.benchLocation;
+                discoveryMode = discovery.mode;
             } catch (error) {
                 traceError(`Failed to locate Frappe bench: ${error}`);
             }
-            if (!benchLocation) {
+            if (discoveryMode === 'none') {
                 await stopCurrentClient();
                 treeViewHelper?.attachClient(undefined);
                 traceError(
@@ -178,7 +284,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                 );
                 return;
             }
-            traceLog(`Using Frappe bench: ${benchLocation}`);
+            traceLog(
+                benchLocation
+                    ? `Using Frappe bench: ${benchLocation}`
+                    : 'Running Frappe extension in single-app workspace mode.',
+            );
 
             const projectRoot = await getProjectRoot();
             if (disposed) {
@@ -202,16 +312,19 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                     );
                     canStart = true;
                 }
-            } else if (
-                workspaceSetting.interpreter.length > 0 &&
-                isInterpreterInBench(workspaceSetting.interpreter[0], benchLocation)
-            ) {
-                traceVerbose(`Using interpreter from Python extension: ${workspaceSetting.interpreter.join(' ')}`);
+            } else if (workspaceSetting.interpreter.length > 0) {
+                if (benchLocation && !isInterpreterInBench(workspaceSetting.interpreter[0], benchLocation)) {
+                    traceWarn(
+                        `Selected Python interpreter (${workspaceSetting.interpreter[0]}) is outside bench (${benchLocation}); continuing in static analysis mode.`,
+                    );
+                } else {
+                    traceVerbose(`Using interpreter from Python extension: ${workspaceSetting.interpreter.join(' ')}`);
+                }
                 canStart = true;
             } else {
                 traceError(
-                    'Python interpreter missing or outside Frappe bench:\r\n' +
-                        '[Option 1] Select the bench python interpreter using ms-python.python.\r\n' +
+                    'Python interpreter missing:\r\n' +
+                        '[Option 1] Select a Python 3.11+ interpreter using ms-python.python.\r\n' +
                         `[Option 2] Set an interpreter using "${serverId}.interpreter" setting.\r\n` +
                         'Please use Python 3.11 or greater (Frappe v15+).',
                 );
@@ -221,14 +334,17 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                 await stopCurrentClient();
                 treeViewHelper?.attachClient(undefined);
                 updateStatus(
-                    'Python interpreter missing or outside Frappe bench.',
+                    'Python interpreter missing or unsupported.',
                     vscode.LanguageStatusSeverity.Error,
                 );
                 treeViewHelper?.setError(
-                    'Python interpreter missing or outside Frappe bench. Select the bench interpreter or set "frappe-vscode.interpreter".',
+                    'Python interpreter missing or unsupported. Select a Python 3.11+ interpreter or set "frappe-vscode.interpreter".',
                 );
                 return;
             }
+
+            const storageDir = context.globalStorageUri.fsPath;
+            await fs.ensureDir(storageDir);
 
             treeViewHelper?.setLoading('Starting Frappe language server...');
             for (const disposable of serverDisposables) {
@@ -241,6 +357,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
             serverDisposables = [];
 
             const resolvedBenchLocation = benchLocation;
+            const activeMode: 'bench' | 'single_app' = discoveryMode === 'bench' ? 'bench' : 'single_app';
+            const watchRoot = resolvedBenchLocation || projectRoot.uri.fsPath;
             const result = await restartServer(
                 {
                     settings: workspaceSetting,
@@ -252,10 +370,18 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                     hooks: {
                         getLaunchEnvironment: () => ({
                             // eslint-disable-next-line @typescript-eslint/naming-convention
-                            FRAPPE_BENCH_PATH: resolvedBenchLocation,
+                            FRAPPE_BENCH_PATH: resolvedBenchLocation ?? '',
+                            // eslint-disable-next-line @typescript-eslint/naming-convention
+                            FRAPPE_VSCODE_STORAGE_DIR: storageDir,
                         }),
                         configureClient: ({ client, registerDisposable }) => {
                             treeViewHelper?.attachClient(client, registerDisposable);
+                            registerDisposable(
+                                client.onNotification('frappe/benchDetected', (payload: { isBenchWorkspace?: boolean }) => {
+                                    void setBenchContextKey(Boolean(payload?.isBenchWorkspace));
+                                }),
+                            );
+                            registerBenchFileWatcher(watchRoot, activeMode, client, registerDisposable);
                         },
                     },
                 },
