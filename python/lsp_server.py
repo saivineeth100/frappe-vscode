@@ -36,9 +36,11 @@ from pygls import uris
 
 resolve_bundle_path(__file__)
 
-from frappe_engine import FrappeValidator, SchemaMerger
+from frappe_engine import FrappeValidator, SchemaMerger, evaluate_bench_hooks
 from frappe_vscode import DEP_INSPECTOR, FRAPPE_PARSER
 from frappe_vscode.utils import get_doc_type_suggestions
+from mcp_protocol import McpProtocolRouter
+from mcp_server import EmbeddedMcpHttpServer
 
 TOOL_MODULE = "frappe-vscode"
 TOOL_DISPLAY = "Frappe Support for VSCode"
@@ -54,6 +56,8 @@ LSP_SERVER = TOOL_SERVER.server
 WORKSPACE_ROOTS: list[str] = []
 _DIAG_LOCK = threading.Lock()
 _DIAG_TIMERS: dict[str, threading.Timer] = {}
+MCP_HTTP_SERVER: EmbeddedMcpHttpServer | None = None
+_MCP_READY_SEQ = 0
 
 
 def _uri_to_path_or_uri(uri: str) -> str:
@@ -355,10 +359,121 @@ async def refresh_frappe_data(_params: Any = None) -> None:
     PARSER_TASK = asyncio.create_task(_run_parser_init(bench_location))
 
 
+@LSP_SERVER.feature("frappe/get_mcp_status")
+def get_mcp_status(_params: Any = None) -> dict[str, Any]:
+    """Return redacted MCP server status (never exposes Bearer token)."""
+    snap = FRAPPE_PARSER.engine.get_snapshot()
+    if MCP_HTTP_SERVER is None or MCP_HTTP_SERVER.port is None:
+        return {
+            "running": False,
+            "port": None,
+            "url": None,
+            "benchRoot": snap.discovery.bench_root,
+            "mode": snap.discovery.mode,
+            "toolCount": 0,
+            "resourceCount": 0,
+            "promptCount": 0,
+        }
+    router = MCP_HTTP_SERVER.router
+    return {
+        "running": True,
+        "port": MCP_HTTP_SERVER.port,
+        "url": MCP_HTTP_SERVER.url,
+        "benchRoot": snap.discovery.bench_root,
+        "mode": snap.discovery.mode,
+        "toolCount": len(router.list_tools()),
+        "resourceCount": len(router.list_resources()),
+        "promptCount": len(router.list_prompts()),
+    }
+
+
+@LSP_SERVER.feature("frappe/get_hooks_summary")
+def get_hooks_summary(_params: Any = None) -> dict[str, Any]:
+    hooks = evaluate_bench_hooks(FRAPPE_PARSER.engine)
+    doc_event_count = sum(
+        len(entries) for ev_map in hooks.doc_events.values() for entries in ev_map.values()
+    )
+    override_count = len(hooks.override_doctype_class) + len(hooks.override_whitelisted_methods)
+    return {
+        "docEventCount": doc_event_count,
+        "overrideCount": override_count,
+        "opaqueCount": len(hooks.opaque_hooks),
+        "opaqueHooks": [
+            {
+                "app": o.app_name,
+                "hook": o.hook_name,
+                "file": o.file_path,
+                "line": o.line,
+                "raw": o.raw_expr,
+            }
+            for o in hooks.opaque_hooks
+        ],
+    }
+
+
+@LSP_SERVER.feature("frappe/reindex")
+async def reindex_bench(_params: Any = None) -> None:
+    """Clear SQLite cache and perform a fresh bench re-index."""
+    cache = getattr(FRAPPE_PARSER.engine, "_cache", None)
+    if cache is not None:
+        cache.clear_all()
+    await refresh_frappe_data()
+
+
 # **********************************************************
 # Required Language Server Initialization and Exit handlers.
 # **********************************************************
 PARSER_TASK: asyncio.Task | None = None
+
+
+def _is_mcp_enabled() -> bool:
+    if TOOL_SERVER.global_settings.get("mcp.enabled") is False:
+        return False
+    for ws_settings in TOOL_SERVER.workspace_settings.values():
+        if ws_settings.get("mcp.enabled") is False:
+            return False
+    return True
+
+
+def _emit_mcp_telemetry(event: dict[str, Any]) -> None:
+    try:
+        LSP_SERVER.protocol.notify("frappe/mcpLog", event)
+    except Exception:  # pylint: disable=broad-except
+        pass
+
+
+def _ensure_mcp_server_started(snapshot: Any) -> None:
+    global MCP_HTTP_SERVER, _MCP_READY_SEQ
+    if not _is_mcp_enabled() or snapshot.discovery.mode == "none":
+        if MCP_HTTP_SERVER is not None:
+            MCP_HTTP_SERVER.stop()
+            MCP_HTTP_SERVER = None
+        return
+    if MCP_HTTP_SERVER is None:
+        router = McpProtocolRouter(
+            FRAPPE_PARSER.engine,
+            refresh_before_call=False,
+            telemetry_cb=_emit_mcp_telemetry,
+        )
+        MCP_HTTP_SERVER = EmbeddedMcpHttpServer(router)
+    url, token = MCP_HTTP_SERVER.start()
+    _MCP_READY_SEQ += 1
+    disc = snapshot.discovery
+    TOOL_SERVER.log_always(f"Frappe MCP HTTP server listening on {url}")
+    LSP_SERVER.protocol.notify(
+        "frappe/mcpReady",
+        {
+            "url": url,
+            "token": token,
+            "benchRoot": disc.bench_root,
+            "mode": disc.mode,
+            "apps": [
+                {"name": name, "version": disc.app_versions.get(name)}
+                for name in disc.app_order
+            ],
+            "version": f"{MCP_HTTP_SERVER.router.server_version}-{_MCP_READY_SEQ}",
+        },
+    )
 
 
 async def _run_parser_init(bench_location: str | None) -> None:
@@ -366,7 +481,8 @@ async def _run_parser_init(bench_location: str | None) -> None:
         f"Starting Frappe engine for bench={bench_location or 'auto'}, roots={WORKSPACE_ROOTS}"
     )
     try:
-        await FRAPPE_PARSER.Intialize(bench_location, LSP_SERVER, WORKSPACE_ROOTS)
+        snapshot = await FRAPPE_PARSER.Intialize(bench_location, LSP_SERVER, WORKSPACE_ROOTS)
+        _ensure_mcp_server_started(snapshot)
     except Exception:  # pylint: disable=broad-except
         TOOL_SERVER.log_error(
             f"Failed to initialize Frappe parser:\n{traceback.format_exc()}"
@@ -438,6 +554,8 @@ async def on_initialized(_params: lsp.InitializedParams) -> None:
 @LSP_SERVER.feature(lsp.EXIT)
 def on_exit(_params: Optional[Any] = None) -> None:
     """Handle clean up on exit."""
+    if MCP_HTTP_SERVER is not None:
+        MCP_HTTP_SERVER.stop()
     FRAPPE_PARSER.engine.close()
     TOOL_SERVER.handle_exit()
 
@@ -445,6 +563,8 @@ def on_exit(_params: Optional[Any] = None) -> None:
 @LSP_SERVER.feature(lsp.SHUTDOWN)
 def on_shutdown(_params: Optional[Any] = None) -> None:
     """Handle clean up on shutdown."""
+    if MCP_HTTP_SERVER is not None:
+        MCP_HTTP_SERVER.stop()
     FRAPPE_PARSER.engine.close()
     TOOL_SERVER.handle_shutdown()
 

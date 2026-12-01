@@ -1,0 +1,813 @@
+"""Shared zero-dependency MCP JSON-RPC 2.0 router (tools, resources, prompts)."""
+
+from __future__ import annotations
+
+import json
+import os
+import pathlib
+import time
+from collections.abc import Callable
+from typing import Any
+
+from frappe_engine import (
+    DepInspector,
+    FrappeEngine,
+    FrappeValidator,
+    SchemaMerger,
+    analyze_js,
+    analyze_python,
+    compress_doctype_schema,
+    evaluate_bench_hooks,
+)
+from frappe_engine.security import FileTooLargeError, SensitivePathError
+
+SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26")
+MAX_TEXT_PAYLOAD_BYTES = 64 * 1024
+
+
+def _load_ext_version() -> str:
+    pkg = pathlib.Path(__file__).resolve().parent.parent / "package.json"
+    if pkg.is_file():
+        try:
+            return str(json.loads(pkg.read_text(encoding="utf-8")).get("version", "0.0.0-dev"))
+        except (OSError, ValueError):
+            pass
+    return "0.0.0-dev"
+
+
+def _infer_dotted_module(file_path: str, app_paths: dict[str, str]) -> str | None:
+    norm = pathlib.Path(os.path.realpath(file_path))
+    for app_path in app_paths.values():
+        try:
+            rel = norm.relative_to(pathlib.Path(os.path.realpath(app_path)))
+        except ValueError:
+            continue
+        parts = list(rel.parts)
+        if not parts:
+            return None
+        if parts[-1] == "__init__.py":
+            parts = parts[:-1]
+        else:
+            parts[-1] = pathlib.Path(parts[-1]).stem
+        return ".".join(parts)
+    return None
+
+
+def _cap_json_text(payload: Any, *, max_bytes: int = MAX_TEXT_PAYLOAD_BYTES) -> tuple[str, bool]:
+    text = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
+    raw_bytes = len(text.encode("utf-8"))
+    if raw_bytes <= max_bytes:
+        return text, False
+    if isinstance(payload, dict):
+        trimmed = dict(payload)
+        trimmed["truncated"] = True
+        trimmed["truncation_hint"] = (
+            f"Payload ({raw_bytes} bytes) exceeded {max_bytes} byte ceiling; refine filters or pagination."
+        )
+        for list_key in ("items", "references", "results", "fields", "diagnostics", "opaque_hooks"):
+            if isinstance(trimmed.get(list_key), list) and len(trimmed[list_key]) > 5:
+                items = trimmed[list_key]
+                while len(items) > 1:
+                    items = items[: max(1, len(items) // 2)]
+                    trimmed[list_key] = items
+                    candidate = json.dumps(trimmed, separators=(",", ":"), ensure_ascii=False)
+                    if len(candidate.encode("utf-8")) <= max_bytes:
+                        return candidate, True
+        return json.dumps(
+            {
+                "truncated": True,
+                "truncation_hint": trimmed["truncation_hint"],
+                "keys": list(payload.keys()),
+            },
+            separators=(",", ":"),
+        ), True
+    return text[:max_bytes], True
+
+
+class McpProtocolRouter:
+    """Stateless JSON-RPC 2.0 dispatcher for Frappe MCP tools, resources, and prompts."""
+
+    def __init__(
+        self,
+        engine: FrappeEngine,
+        *,
+        refresh_before_call: bool = False,
+        telemetry_cb: Callable[[dict[str, Any]], None] | None = None,
+    ) -> None:
+        self.engine = engine
+        self.refresh_before_call = refresh_before_call
+        self.telemetry_cb = telemetry_cb
+        self.server_version = _load_ext_version()
+
+    def _maybe_refresh(self) -> None:
+        if self.refresh_before_call:
+            ttl = float(os.getenv("FRAPPE_MCP_STAT_TTL", "2.0"))
+            self.engine.refresh_if_stale(ttl_seconds=ttl)
+
+    def _make_services(self):
+        hooks = evaluate_bench_hooks(self.engine)
+        dep = DepInspector(self.engine)
+        merger = SchemaMerger(self.engine, hooks=hooks, dep_inspector=dep)
+        validator = FrappeValidator(
+            self.engine, schema_merger=merger, hooks=hooks, dep_inspector=dep
+        )
+        return hooks, dep, merger, validator
+
+    def handle_request(self, message: dict[str, Any]) -> dict[str, Any] | None:
+        """Process a single JSON-RPC 2.0 message; returns None for notifications."""
+        msg_id = message.get("id")
+        method = message.get("method")
+        params = message.get("params") or {}
+
+        if not isinstance(method, str):
+            if msg_id is None:
+                return None
+            return {
+                "jsonrpc": "2.0",
+                "id": msg_id,
+                "error": {"code": -32600, "message": "Invalid Request: missing method"},
+            }
+
+        # Notifications have no id
+        if msg_id is None:
+            return None
+
+        try:
+            result = self._dispatch(method, params)
+            return {"jsonrpc": "2.0", "id": msg_id, "result": result}
+        except KeyError as exc:
+            return {
+                "jsonrpc": "2.0",
+                "id": msg_id,
+                "error": {"code": -32601, "message": f"Method not found: {exc.args[0]}"},
+            }
+        except ValueError as exc:
+            return {
+                "jsonrpc": "2.0",
+                "id": msg_id,
+                "error": {"code": -32602, "message": str(exc)},
+            }
+        except Exception as exc:  # pylint: disable=broad-except
+            return {
+                "jsonrpc": "2.0",
+                "id": msg_id,
+                "error": {"code": -32603, "message": f"Internal error: {exc}"},
+            }
+
+    def _dispatch(self, method: str, params: dict[str, Any]) -> Any:
+        if method == "initialize":
+            req_ver = params.get("protocolVersion")
+            proto = (
+                req_ver if req_ver in SUPPORTED_PROTOCOL_VERSIONS else SUPPORTED_PROTOCOL_VERSIONS[0]
+            )
+            return {
+                "protocolVersion": proto,
+                "capabilities": {
+                    "tools": {"listChanged": True},
+                    "resources": {"subscribe": False, "listChanged": True},
+                    "prompts": {"listChanged": False},
+                },
+                "serverInfo": {"name": "frappe-vscode", "version": self.server_version},
+            }
+        if method == "ping":
+            return {}
+        if method == "tools/list":
+            return {"tools": self.list_tools()}
+        if method == "tools/call":
+            return self.call_tool(str(params.get("name") or ""), params.get("arguments") or {})
+        if method == "resources/list":
+            return {"resources": self.list_resources()}
+        if method == "resources/read":
+            return self.read_resource(str(params.get("uri") or ""))
+        if method == "prompts/list":
+            return {"prompts": self.list_prompts()}
+        if method == "prompts/get":
+            return self.get_prompt(str(params.get("name") or ""), params.get("arguments") or {})
+        raise KeyError(method)
+
+    def list_tools(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "name": "get_effective_doctype",
+                "description": (
+                    "Return the token-compressed effective DocType schema merging base JSON, "
+                    "exported Custom Fields, Property Setters, child tables, and controller/override methods."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "doctype": {"type": "string", "description": "Canonical DocType name"},
+                        "field_filter": {"type": "string", "description": "Optional substring filter"},
+                        "include_child_tables": {
+                            "type": "string",
+                            "enum": ["none", "summary", "full"],
+                            "default": "summary",
+                        },
+                        "include_methods": {"type": "boolean", "default": True},
+                        "include_permissions": {"type": "boolean", "default": False},
+                    },
+                    "required": ["doctype"],
+                },
+            },
+            {
+                "name": "trace_doctype_hooks",
+                "description": (
+                    "Trace cross-app execution hooks for a DocType in sites/apps.txt order "
+                    "(doc_events, wildcard '*' events, override_doctype_class, doctype_js, and opaque hooks)."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "doctype": {"type": "string"},
+                        "event": {"type": "string", "description": "Optional lifecycle event filter"},
+                    },
+                    "required": ["doctype"],
+                },
+            },
+            {
+                "name": "resolve_frappe_symbol",
+                "description": (
+                    "Safely resolve a dotted Python symbol across frappe, erpnext, custom apps, "
+                    "or installed site-packages without executing code."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "dotted_path": {"type": "string"},
+                    },
+                    "required": ["dotted_path"],
+                },
+            },
+            {
+                "name": "search_whitelisted_apis",
+                "description": "Search @frappe.whitelist() endpoints across the indexed bench.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": "string"},
+                        "app": {"type": "string"},
+                        "allow_guest_only": {"type": "boolean", "default": False},
+                        "limit": {"type": "integer", "default": 20, "minimum": 1, "maximum": 50},
+                        "offset": {"type": "integer", "default": 0, "minimum": 0},
+                    },
+                    "required": ["query"],
+                },
+            },
+            {
+                "name": "find_doctype_references",
+                "description": (
+                    "Find Link/Dynamic Link fields, hooks.py entries, and Python/JS call sites "
+                    "referencing a DocType."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "doctype": {"type": "string"},
+                        "fieldname": {"type": "string"},
+                        "limit": {"type": "integer", "default": 30, "minimum": 1, "maximum": 100},
+                        "offset": {"type": "integer", "default": 0, "minimum": 0},
+                    },
+                    "required": ["doctype"],
+                },
+            },
+            {
+                "name": "validate_frappe_file",
+                "description": (
+                    "Run the deterministic Frappe validator on a workspace file (reading live unsaved "
+                    "editor buffer if open) or an inline code snippet."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "file_path": {"type": "string"},
+                        "code": {"type": "string"},
+                        "language": {"type": "string", "enum": ["python", "javascript", "json"]},
+                        "doctype_context": {"type": "string"},
+                    },
+                },
+            },
+        ]
+
+    def call_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        self._maybe_refresh()
+        start = time.perf_counter()
+        is_error = False
+        payload: Any
+        try:
+            if name == "get_effective_doctype":
+                payload, is_error = self._tool_get_effective_doctype(args)
+            elif name == "trace_doctype_hooks":
+                payload = self._tool_trace_doctype_hooks(args)
+            elif name == "resolve_frappe_symbol":
+                payload, is_error = self._tool_resolve_symbol(args)
+            elif name == "search_whitelisted_apis":
+                payload = self._tool_search_whitelisted_apis(args)
+            elif name == "find_doctype_references":
+                payload = self._tool_find_doctype_references(args)
+            elif name == "validate_frappe_file":
+                payload, is_error = self._tool_validate_file(args)
+            else:
+                raise KeyError(name)
+        except KeyError:
+            raise
+        except Exception as exc:  # pylint: disable=broad-except
+            payload = {"error": str(exc)}
+            is_error = True
+
+        text, truncated = _cap_json_text(payload)
+        duration_ms = round((time.perf_counter() - start) * 1000.0, 2)
+        if self.telemetry_cb is not None:
+            self.telemetry_cb(
+                {
+                    "tool": name,
+                    "durationMs": duration_ms,
+                    "payloadBytes": len(text.encode("utf-8")),
+                    "truncated": truncated,
+                    "error": is_error,
+                }
+            )
+        return {
+            "content": [{"type": "text", "text": text}],
+            "isError": is_error,
+        }
+
+    def _tool_get_effective_doctype(self, args: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+        doctype = str(args.get("doctype") or "").strip()
+        if not doctype:
+            return {"error": "Missing required argument: doctype"}, True
+        _, _, merger, _ = self._make_services()
+        eff = merger.get_effective_doctype(doctype)
+        if eff is None:
+            suggestions = self.engine.search_doctypes(doctype, max_count=5)
+            return {
+                "error": f"DocType '{doctype}' not found in indexed bench.",
+                "suggestions": suggestions,
+            }, True
+        child_mode = str(args.get("include_child_tables") or "summary")
+        if child_mode not in ("none", "summary", "full"):
+            child_mode = "summary"
+        compressed = compress_doctype_schema(
+            eff,
+            field_filter=args.get("field_filter"),
+            include_child_tables=child_mode,  # type: ignore[arg-type]
+            include_methods=bool(args.get("include_methods", True)),
+            include_permissions=bool(args.get("include_permissions", False)),
+        )
+        return compressed, False
+
+    def _tool_trace_doctype_hooks(self, args: dict[str, Any]) -> dict[str, Any]:
+        doctype = str(args.get("doctype") or "").strip()
+        event_filter = str(args.get("event") or "").strip() or None
+        hooks, _, _, _ = self._make_services()
+
+        doc_events_out: dict[str, list[dict[str, Any]]] = {}
+        for dt_key in (doctype, "*"):
+            ev_map = hooks.doc_events.get(dt_key) or {}
+            for ev_name, entries in ev_map.items():
+                if event_filter and ev_name != event_filter:
+                    continue
+                bucket = doc_events_out.setdefault(ev_name, [])
+                for entry in entries:
+                    bucket.append(
+                        {
+                            "app": entry.app_name,
+                            "target": entry.target,
+                            "wildcard": dt_key == "*",
+                            "file": entry.file_path,
+                            "line": entry.line,
+                        }
+                    )
+
+        override_chain = hooks.override_doctype_class.get(doctype)
+        overrides = (
+            {
+                "history": [
+                    {"app": e.app_name, "target": e.target, "file": e.file_path, "line": e.line}
+                    for e in override_chain.entries
+                ],
+                "effective_winner": (
+                    {
+                        "app": override_chain.effective_winner.app_name,
+                        "target": override_chain.effective_winner.target,
+                    }
+                    if override_chain.effective_winner
+                    else None
+                ),
+            }
+            if override_chain
+            else None
+        )
+
+        return {
+            "doctype": doctype,
+            "doc_events": doc_events_out,
+            "override_doctype_class": overrides,
+            "doctype_js": [
+                {"app": e.app_name, "path": e.target, "line": e.line}
+                for e in hooks.doctype_js.get(doctype, [])
+            ],
+            "doctype_list_js": [
+                {"app": e.app_name, "path": e.target, "line": e.line}
+                for e in hooks.doctype_list_js.get(doctype, [])
+            ],
+            "opaque_hooks": [
+                {"app": o.app_name, "hook": o.hook_name, "line": o.line, "raw": o.raw_expr}
+                for o in hooks.opaque_hooks
+                if o.hook_name in ("doc_events", "override_doctype_class", "doctype_js", "doctype_list_js")
+            ],
+        }
+
+    def _tool_resolve_symbol(self, args: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+        dotted = str(args.get("dotted_path") or "").strip()
+        if not dotted:
+            return {"error": "Missing required argument: dotted_path"}, True
+        _, dep, _, _ = self._make_services()
+        res = dep.resolve_symbol(dotted)
+        return res, not bool(res.get("found"))
+
+    def _tool_search_whitelisted_apis(self, args: dict[str, Any]) -> dict[str, Any]:
+        query = str(args.get("query") or "").lower().strip()
+        app_filter = str(args.get("app") or "").strip() or None
+        allow_guest_only = bool(args.get("allow_guest_only", False))
+        limit = min(50, max(1, int(args.get("limit") or 20)))
+        offset = max(0, int(args.get("offset") or 0))
+
+        snap = self.engine.get_snapshot()
+        py_ver = snap.discovery.python_version
+        matches: list[dict[str, Any]] = []
+
+        for fpath, (app_name, fkind) in sorted(snap.file_index.items()):
+            if fkind != "python":
+                continue
+            if app_filter and app_name != app_filter:
+                continue
+            try:
+                text, _ = self.engine.get_text(fpath)
+            except (OSError, SensitivePathError, FileTooLargeError):
+                continue
+            if "whitelist" not in text:
+                continue
+            analysis = analyze_python(text, file_path=fpath, py_version=py_ver)
+            mod_dotted = _infer_dotted_module(fpath, snap.discovery.app_paths)
+
+            all_funcs = list(analysis.functions) + [
+                m for c in analysis.classes for m in c.methods
+            ]
+            for fn in all_funcs:
+                if not fn.is_whitelisted:
+                    continue
+                if allow_guest_only and not fn.allow_guest:
+                    continue
+                dotted = f"{mod_dotted}.{fn.qualname}" if mod_dotted else fn.qualname
+                if query and query not in dotted.lower() and query not in (fn.docstring or "").lower():
+                    continue
+                matches.append(
+                    {
+                        "dotted_path": dotted,
+                        "app": app_name,
+                        "allow_guest": fn.allow_guest,
+                        "params": [p.name for p in fn.params],
+                        "docstring": fn.docstring,
+                        "file": fpath,
+                        "line": fn.line,
+                    }
+                )
+
+        total = len(matches)
+        page = matches[offset : offset + limit]
+        return {
+            "query": query,
+            "total_count": total,
+            "offset": offset,
+            "limit": limit,
+            "truncated": offset + len(page) < total,
+            "results": page,
+        }
+
+    def _tool_find_doctype_references(self, args: dict[str, Any]) -> dict[str, Any]:
+        doctype = str(args.get("doctype") or "").strip()
+        fieldname = str(args.get("fieldname") or "").strip() or None
+        limit = min(100, max(1, int(args.get("limit") or 30)))
+        offset = max(0, int(args.get("offset") or 0))
+
+        snap = self.engine.get_snapshot()
+        refs: list[dict[str, Any]] = []
+
+        # 1. Link / Table fields across indexed DocTypes
+        for dt_name, dt_schema in sorted(snap.doctypes.items()):
+            for fobj in dt_schema.fields.values():
+                if fobj.fieldtype in ("Link", "Table", "Table MultiSelect") and fobj.options == doctype:
+                    if fieldname and fobj.fieldname != fieldname:
+                        continue
+                    refs.append(
+                        {
+                            "kind": "doctype_field",
+                            "source_doctype": dt_name,
+                            "app": dt_schema.app_name,
+                            "fieldname": fobj.fieldname,
+                            "fieldtype": fobj.fieldtype,
+                            "file": dt_schema.json_path,
+                        }
+                    )
+
+        # 2. hooks.py references
+        hooks, _, _, _ = self._make_services()
+        for ev_name, entries in (hooks.doc_events.get(doctype) or {}).items():
+            for e in entries:
+                refs.append(
+                    {
+                        "kind": "hook_doc_event",
+                        "event": ev_name,
+                        "app": e.app_name,
+                        "target": e.target,
+                        "file": e.file_path,
+                        "line": e.line,
+                    }
+                )
+        if doctype in hooks.override_doctype_class:
+            for e in hooks.override_doctype_class[doctype].entries:
+                refs.append(
+                    {
+                        "kind": "hook_override_class",
+                        "app": e.app_name,
+                        "target": e.target,
+                        "file": e.file_path,
+                        "line": e.line,
+                    }
+                )
+
+        # 3. Python and JS call sites
+        py_ver = snap.discovery.python_version
+        for fpath, (app_name, fkind) in sorted(snap.file_index.items()):
+            if fkind not in ("python", "js"):
+                continue
+            try:
+                text, _ = self.engine.get_text(fpath)
+            except (OSError, SensitivePathError, FileTooLargeError):
+                continue
+            if doctype not in text:
+                continue
+            if fkind == "python":
+                analysis = analyze_python(text, file_path=fpath, py_version=py_ver)
+                for call in analysis.frappe_calls:
+                    if call.doctype_arg == doctype:
+                        if fieldname and fieldname not in call.field_args:
+                            continue
+                        refs.append(
+                            {
+                                "kind": "python_call",
+                                "app": app_name,
+                                "callee": call.callee,
+                                "file": fpath,
+                                "line": call.line,
+                            }
+                        )
+            else:
+                js_res = analyze_js(text, file_path=fpath)
+                for call in js_res.calls:
+                    if call.doctype_arg == doctype:
+                        refs.append(
+                            {
+                                "kind": "js_call",
+                                "app": app_name,
+                                "callee": call.callee,
+                                "file": fpath,
+                                "line": call.line,
+                            }
+                        )
+
+        total = len(refs)
+        page = refs[offset : offset + limit]
+        return {
+            "doctype": doctype,
+            "total_count": total,
+            "offset": offset,
+            "limit": limit,
+            "truncated": offset + len(page) < total,
+            "references": page,
+        }
+
+    def _tool_validate_file(self, args: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+        _, _, _, validator = self._make_services()
+        file_path = args.get("file_path")
+        code = args.get("code")
+        language = args.get("language")
+        doctype_context = args.get("doctype_context")
+
+        if file_path:
+            file_path_str = str(file_path)
+            buffer_source = "disk"
+            try:
+                _, buffer_source = self.engine.get_text(file_path_str)
+            except Exception:  # pylint: disable=broad-except
+                buffer_source = "denied_or_missing"
+            diags = validator.validate_file(file_path_str)
+            has_sec_err = any(d.rule_id == "FRAPPE_SECURITY_DENIED" for d in diags)
+            return {
+                "file_path": file_path_str,
+                "buffer_source": buffer_source,
+                "diagnostic_count": len(diags),
+                "diagnostics": [d.to_dict() for d in diags],
+            }, has_sec_err
+
+        if code is not None:
+            lang = str(language or "python")
+            if lang not in ("python", "javascript", "json"):
+                return {"error": f"Unsupported language: {lang}"}, True
+            diags = validator.validate_snippet(
+                str(code),
+                lang,  # type: ignore[arg-type]
+                doctype_context=str(doctype_context) if doctype_context else None,
+            )
+            return {
+                "buffer_source": "inline_snippet",
+                "diagnostic_count": len(diags),
+                "diagnostics": [d.to_dict() for d in diags],
+            }, False
+
+        return {"error": "Provide either 'file_path' or 'code'."}, True
+
+    def list_resources(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "uri": "frappe://bench/overview",
+                "name": "Frappe Bench Overview",
+                "description": "Bench mode, installed apps in sites/apps.txt order, versions, and Python version.",
+                "mimeType": "application/json",
+            },
+            {
+                "uri": "frappe://hooks/merged",
+                "name": "Merged Bench Hooks",
+                "description": "Ordered cross-app doc_events, overrides, fixtures, scheduler_events, and opaque hook pointers.",
+                "mimeType": "application/json",
+            },
+        ]
+
+    def read_resource(self, uri: str) -> dict[str, Any]:
+        self._maybe_refresh()
+        if uri == "frappe://bench/overview":
+            snap = self.engine.get_snapshot()
+            disc = snap.discovery
+            payload = {
+                "mode": disc.mode,
+                "bench_root": disc.bench_root,
+                "default_site": disc.default_site,
+                "python_version": f"{disc.python_version[0]}.{disc.python_version[1]}",
+                "doctype_count": len(snap.doctypes),
+                "apps": [
+                    {
+                        "name": app_name,
+                        "version": disc.app_versions.get(app_name),
+                        "path": disc.app_paths.get(app_name),
+                        "doctype_count": sum(
+                            len(m.doctypes) for m in snap.apps[app_name].modules.values()
+                        )
+                        if app_name in snap.apps
+                        else 0,
+                    }
+                    for app_name in disc.app_order
+                ],
+            }
+            text, _ = _cap_json_text(payload)
+            return {
+                "contents": [
+                    {"uri": uri, "mimeType": "application/json", "text": text}
+                ]
+            }
+
+        if uri == "frappe://hooks/merged":
+            hooks, _, _, _ = self._make_services()
+            payload = {
+                "evaluated_files": hooks.evaluated_files,
+                "doc_events": {
+                    dt: {
+                        ev: [{"app": e.app_name, "target": e.target, "line": e.line} for e in entries]
+                        for ev, entries in ev_map.items()
+                    }
+                    for dt, ev_map in hooks.doc_events.items()
+                },
+                "override_doctype_class": {
+                    dt: {
+                        "effective_winner": chain.effective_winner.target
+                        if chain.effective_winner
+                        else None,
+                        "history": [
+                            {"app": e.app_name, "target": e.target, "line": e.line}
+                            for e in chain.entries
+                        ],
+                    }
+                    for dt, chain in hooks.override_doctype_class.items()
+                },
+                "override_whitelisted_methods": {
+                    k: {
+                        "effective_winner": chain.effective_winner.target
+                        if chain.effective_winner
+                        else None,
+                        "history": [
+                            {"app": e.app_name, "target": e.target, "line": e.line}
+                            for e in chain.entries
+                        ],
+                    }
+                    for k, chain in hooks.override_whitelisted_methods.items()
+                },
+                "fixtures": hooks.fixtures,
+                "scheduler_events": {
+                    freq: [{"app": e.app_name, "target": e.target, "line": e.line} for e in entries]
+                    for freq, entries in hooks.scheduler_events.items()
+                },
+                "opaque_hooks": [
+                    {
+                        "app": o.app_name,
+                        "hook": o.hook_name,
+                        "file": o.file_path,
+                        "line": o.line,
+                        "raw": o.raw_expr,
+                    }
+                    for o in hooks.opaque_hooks
+                ],
+            }
+            text, _ = _cap_json_text(payload)
+            return {
+                "contents": [
+                    {"uri": uri, "mimeType": "application/json", "text": text}
+                ]
+            }
+
+        raise ValueError(f"Unknown resource URI: {uri}")
+
+    def list_prompts(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "name": "scaffold-safe-override",
+                "description": "Inspect effective DocType schema and existing hooks before writing an upgrade-safe extension.",
+                "arguments": [
+                    {"name": "doctype", "description": "Target DocType name", "required": True},
+                    {"name": "goal", "description": "Desired customization behavior", "required": False},
+                ],
+            },
+            {
+                "name": "create-whitelisted-api",
+                "description": "Create a permission-checked @frappe.whitelist() endpoint and matching client call.",
+                "arguments": [
+                    {"name": "app", "description": "Custom app name", "required": True},
+                    {"name": "feature_description", "description": "Endpoint purpose", "required": True},
+                ],
+            },
+            {
+                "name": "write-idempotent-patch",
+                "description": "Write an idempotent patches.txt migration script for Frappe v14+/v15+.",
+                "arguments": [
+                    {"name": "app", "description": "Custom app name", "required": True},
+                    {"name": "patch_purpose", "description": "Migration goal", "required": True},
+                ],
+            },
+        ]
+
+    def get_prompt(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        if name == "scaffold-safe-override":
+            doctype = str(args.get("doctype") or "<DocType>")
+            goal = str(args.get("goal") or "extend business logic safely")
+            text = (
+                f"Safely customize DocType `{doctype}` to {goal}:\n"
+                f"1. Read `frappe://bench/overview` to verify Frappe/ERPNext versions.\n"
+                f"2. Call `get_effective_doctype(doctype='{doctype}')` to inspect real fields, custom fields, and child tables.\n"
+                f"3. Call `trace_doctype_hooks(doctype='{doctype}')` to check existing `doc_events` and `override_doctype_class` chains.\n"
+                "4. Prefer Custom Field / Property Setter fixtures or `doc_events` in the custom app; use `override_doctype_class` with `super()` only when necessary. Never edit `apps/frappe` or `apps/erpnext`.\n"
+                "5. Finish by running `validate_frappe_file` on every modified file."
+            )
+            return {
+                "description": f"Safe override workflow for {doctype}",
+                "messages": [{"role": "user", "content": {"type": "text", "text": text}}],
+            }
+
+        if name == "create-whitelisted-api":
+            app = str(args.get("app") or "<custom_app>")
+            desc = str(args.get("feature_description") or "custom API")
+            text = (
+                f"Create a secure `@frappe.whitelist()` endpoint in `{app}` for: {desc}.\n"
+                "1. Call `search_whitelisted_apis` to confirm no duplicate endpoint exists.\n"
+                "2. Add explicit permission checks (`frappe.has_permission(..., throw=True)` / `frappe.only_for(...)`) unless intentionally guest-accessible.\n"
+                "3. Use `frappe.qb` or parameterized `frappe.db.sql`, and type-annotated parameters.\n"
+                "4. Validate both the Python endpoint and any JS `frappe.call` / `frm.call` caller with `validate_frappe_file`."
+            )
+            return {
+                "description": f"Whitelisted API workflow for {app}",
+                "messages": [{"role": "user", "content": {"type": "text", "text": text}}],
+            }
+
+        if name == "write-idempotent-patch":
+            app = str(args.get("app") or "<custom_app>")
+            purpose = str(args.get("patch_purpose") or "migrate records")
+            text = (
+                f"Write an idempotent Frappe patch in `{app}` to {purpose}:\n"
+                "1. Inspect affected DocType schemas via `get_effective_doctype`.\n"
+                "2. Register the patch under `[post_model_sync]` (or `[pre_model_sync]` if schema-dependent) in `patches.txt`.\n"
+                "3. Call `frappe.reload_doc(...)` if relying on updated DocType metadata, guard against re-runs idempotently, and batch-commit large updates.\n"
+                "4. Validate the patch module with `validate_frappe_file`."
+            )
+            return {
+                "description": f"Idempotent patch workflow for {app}",
+                "messages": [{"role": "user", "content": {"type": "text", "text": text}}],
+            }
+
+        raise ValueError(f"Unknown prompt: {name}")

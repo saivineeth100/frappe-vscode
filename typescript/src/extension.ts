@@ -27,6 +27,7 @@ import {
 } from './common';
 import { discoverBenchLocation } from './commands/bench_commands';
 import { EXTENSION_ROOT_DIR, TOOL_CONFIG } from './common/constants';
+import { exportMcpConfigCommand, FrappeMcpProvider, McpReadyPayload } from './mcp/mcpProvider';
 import { FrappeLanguageClient, TreeViewHelper } from './tree_view_helper';
 import { CustomTreeItem, FrappeDocTypeTree, FrappeReportTree, FrappeTreeViewProvider } from './views/apps_provider';
 
@@ -159,6 +160,9 @@ function registerBenchFileWatcher(
 let lsClient: FrappeLanguageClient | undefined;
 let serverDisposables: vscode.Disposable[] = [];
 let treeViewHelper: TreeViewHelper | undefined;
+let mcpProvider: FrappeMcpProvider | undefined;
+let activeBenchRoot: string | undefined;
+let activeInterpreterPath: string | undefined;
 let isRestarting = false;
 let restartTimer: NodeJS.Timeout | undefined;
 let disposed = false;
@@ -173,6 +177,8 @@ async function setBenchContextKey(value: boolean): Promise<void> {
 
 async function stopCurrentClient(): Promise<void> {
     await setBenchContextKey(false);
+    mcpProvider?.clearAll();
+    activeBenchRoot = undefined;
     for (const disposable of serverDisposables) {
         try {
             disposable.dispose();
@@ -227,6 +233,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     traceVerbose(`Full Server Info: ${JSON.stringify(serverInfo)}`);
 
     treeViewHelper = new TreeViewHelper();
+    mcpProvider = new FrappeMcpProvider();
+    if (typeof vscode.lm?.registerMcpServerDefinitionProvider === 'function') {
+        context.subscriptions.push(
+            mcpProvider,
+            vscode.lm.registerMcpServerDefinitionProvider('frappe-vscode.mcp', mcpProvider),
+        );
+    } else {
+        context.subscriptions.push(mcpProvider);
+    }
     const appTreeViewProvider = new FrappeTreeViewProvider(treeViewHelper);
     const appTreeView = vscode.window.createTreeView('frappe_apps', {
         treeDataProvider: appTreeViewProvider,
@@ -357,8 +372,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
             serverDisposables = [];
 
             const resolvedBenchLocation = benchLocation;
+            activeBenchRoot = resolvedBenchLocation;
+            activeInterpreterPath = workspaceSetting.interpreter[0];
             const activeMode: 'bench' | 'single_app' = discoveryMode === 'bench' ? 'bench' : 'single_app';
             const watchRoot = resolvedBenchLocation || projectRoot.uri.fsPath;
+            const mcpKey = resolvedBenchLocation || projectRoot.uri.fsPath;
             const result = await restartServer(
                 {
                     settings: workspaceSetting,
@@ -379,6 +397,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                             registerDisposable(
                                 client.onNotification('frappe/benchDetected', (payload: { isBenchWorkspace?: boolean }) => {
                                     void setBenchContextKey(Boolean(payload?.isBenchWorkspace));
+                                }),
+                            );
+                            registerDisposable(
+                                client.onNotification('frappe/mcpReady', (payload: McpReadyPayload) => {
+                                    if (payload?.url && payload?.token) {
+                                        mcpProvider?.updateEndpoint(mcpKey, payload);
+                                    }
                                 }),
                             );
                             registerBenchFileWatcher(watchRoot, activeMode, client, registerDisposable);
@@ -456,6 +481,22 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
             if (name) {
                 await vscode.env.clipboard.writeText(name);
                 vscode.window.setStatusBarMessage(`Copied "${name}"`, 2500);
+            }
+        }),
+        registerCommand(`${serverId}.copyMcpConfig`, async () => {
+            await fs.ensureDir(context.globalStorageUri.fsPath);
+            await exportMcpConfigCommand({
+                extensionPath: EXTENSION_ROOT_DIR,
+                storageDir: context.globalStorageUri.fsPath,
+                benchRoot: activeBenchRoot,
+                interpreterPath: activeInterpreterPath,
+            });
+        }),
+        registerCommand(`${serverId}.reindexBench`, async () => {
+            if (lsClient && lsClient.isRunning()) {
+                await lsClient.sendNotification('frappe/reindex');
+            } else {
+                await runServer();
             }
         }),
         registerCommand(`${serverId}.findDocType`, async () => {

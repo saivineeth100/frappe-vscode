@@ -7,6 +7,8 @@ import { ToolDefinition } from './types';
 
 export interface FrappeSettings {
     benchPath: string;
+    // eslint-disable-next-line @typescript-eslint/naming-convention
+    'mcp.enabled': boolean;
 }
 
 export const EXTENSION_ROOT_DIR = resolveExtensionRoot(__dirname);
@@ -24,6 +26,8 @@ export const TOOL_CONFIG: ToolDefinition<FrappeSettings> = {
     debugServerScript: DEBUG_SERVER_SCRIPT_PATH,
     settingsDefaults: {
         benchPath: '',
+        // eslint-disable-next-line @typescript-eslint/naming-convention
+        'mcp.enabled': true,
     },
-    trackedSettings: ['args', 'path', 'interpreter', 'benchPath', 'importStrategy', 'showNotifications'],
+    trackedSettings: ['args', 'path', 'interpreter', 'benchPath', 'importStrategy', 'showNotifications', 'mcp.enabled'],
 };

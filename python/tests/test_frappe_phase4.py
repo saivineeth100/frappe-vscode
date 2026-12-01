@@ -1,0 +1,344 @@
+"""Phase 4 tests: Streamable HTTP MCP server, security boundaries, 6 tools/2 resources/3 prompts, and mcp_stdio."""
+
+from __future__ import annotations
+
+import http.client
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+import urllib.parse
+
+PYTHON_DIR = pathlib.Path(__file__).resolve().parent.parent
+BUNDLED_LIBS_DIR = PYTHON_DIR.parent / "bundled" / "libs"
+
+if str(PYTHON_DIR) not in sys.path:
+    sys.path.insert(0, str(PYTHON_DIR))
+if BUNDLED_LIBS_DIR.is_dir() and str(BUNDLED_LIBS_DIR) not in sys.path:
+    sys.path.append(str(BUNDLED_LIBS_DIR))
+
+from frappe_engine import FrappeEngine  # pylint: disable=import-error,wrong-import-position
+from mcp_protocol import McpProtocolRouter  # pylint: disable=import-error,wrong-import-position
+from mcp_server import EmbeddedMcpHttpServer  # pylint: disable=import-error,wrong-import-position
+
+
+def _write(path: pathlib.Path, content: str) -> pathlib.Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+    return path
+
+
+def _http_req(
+    port: int,
+    method: str,
+    path: str = "/mcp",
+    body: dict | None = None,
+    headers: dict[str, str] | None = None,
+) -> tuple[int, dict[str, str], bytes]:
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        req_headers = dict(headers or {})
+        raw_body = b""
+        if body is not None:
+            raw_body = json.dumps(body).encode("utf-8")
+            req_headers.setdefault("Content-Type", "application/json")
+        conn.request(method, path, body=raw_body if body is not None else None, headers=req_headers)
+        resp = conn.getresponse()
+        resp_headers = {k.lower(): v for k, v in resp.getheaders()}
+        return resp.status, resp_headers, resp.read()
+    finally:
+        conn.close()
+
+
+class TestPhase4McpServerAndStdio(unittest.TestCase):
+    """Verify Streamable HTTP protocol, auth, live-buffer MCP validation, and stdio CLI."""
+
+    def _build_fixture_bench(self, root: pathlib.Path) -> tuple[pathlib.Path, pathlib.Path]:
+        bench = root / "bench"
+        _write(bench / "Procfile", "web: bench serve\n")
+        _write(bench / "sites" / "apps.txt", "frappe\nmy_app\n")
+        _write(bench / "sites" / "currentsite.txt", "site1.local\n")
+        _write(bench / "apps" / "frappe" / "frappe" / "__init__.py", '__version__ = "15.5.0"\n')
+        _write(bench / "apps" / "frappe" / "frappe" / "modules.txt", "Core\n")
+        _write(
+            bench / "apps" / "frappe" / "frappe" / "core" / "doctype" / "sales_invoice" / "sales_invoice.json",
+            json.dumps(
+                {
+                    "name": "Sales Invoice",
+                    "module": "Core",
+                    "fields": [{"fieldname": "customer", "fieldtype": "Link", "options": "Customer"}],
+                }
+            ),
+        )
+        _write(
+            bench / "apps" / "my_app" / "my_app" / "__init__.py",
+            '__version__ = "0.2.0"\n',
+        )
+        _write(
+            bench / "apps" / "my_app" / "my_app" / "hooks.py",
+            'doc_events = {"Sales Invoice": {"validate": "my_app.api.check_invoice"}}\n',
+        )
+        api_py = _write(
+            bench / "apps" / "my_app" / "my_app" / "api.py",
+            'import frappe\n\n'
+            '@frappe.whitelist()\n'
+            'def check_invoice(doc, method=None):\n'
+            '    """Validate invoice."""\n'
+            '    return frappe.db.get_value("Sales Invoice", doc.name, "customer")\n',
+        )
+        return bench, api_py
+
+    def test_streamable_http_security_sessions_and_all_capabilities(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            bench, api_py = self._build_fixture_bench(root)
+            engine = FrappeEngine(storage_dir=str(root / "storage"))
+            router = McpProtocolRouter(engine)
+            server = EmbeddedMcpHttpServer(router)
+            try:
+                engine.initialize([str(bench)])
+                url, token = server.start()
+                port = urllib.parse.urlparse(url).port
+                assert port is not None
+
+                # Security checks
+                status, _, _ = _http_req(port, "POST", body={"jsonrpc": "2.0", "id": 1, "method": "ping"})
+                self.assertEqual(status, 401)
+
+                status, _, _ = _http_req(
+                    port,
+                    "POST",
+                    body={"jsonrpc": "2.0", "id": 1, "method": "ping"},
+                    headers={"Authorization": "Bearer wrong-token"},
+                )
+                self.assertEqual(status, 403)
+
+                status, _, _ = _http_req(
+                    port,
+                    "POST",
+                    body={"jsonrpc": "2.0", "id": 1, "method": "ping"},
+                    headers={"Authorization": f"Bearer {token}", "Origin": "https://evil.example"},
+                )
+                self.assertEqual(status, 403)
+
+                status, _, _ = _http_req(
+                    port,
+                    "POST",
+                    body={"jsonrpc": "2.0", "id": 1, "method": "ping"},
+                    headers={"Authorization": f"Bearer {token}", "Host": "evil.example:9999"},
+                )
+                self.assertEqual(status, 403)
+
+                auth_headers = {"Authorization": f"Bearer {token}"}
+
+                # GET /mcp -> 405 Method Not Allowed
+                status, hdrs, _ = _http_req(port, "GET", headers=auth_headers)
+                self.assertEqual(status, 405)
+                self.assertIn("POST", hdrs.get("allow", ""))
+
+                # POST initialize -> 200 + Mcp-Session-Id
+                status, hdrs, raw = _http_req(
+                    port,
+                    "POST",
+                    body={
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "initialize",
+                        "params": {"protocolVersion": "2025-03-26"},
+                    },
+                    headers=auth_headers,
+                )
+                self.assertEqual(status, 200)
+                sid = hdrs.get("mcp-session-id")
+                self.assertTrue(sid)
+                sess_headers = {**auth_headers, "Mcp-Session-Id": sid}
+
+                # Notification -> 202 Accepted
+                status, _, _ = _http_req(
+                    port,
+                    "POST",
+                    body={"jsonrpc": "2.0", "method": "notifications/initialized"},
+                    headers=sess_headers,
+                )
+                self.assertEqual(status, 202)
+
+                # List tools / resources / prompts
+                _, _, raw_tools = _http_req(
+                    port, "POST", body={"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, headers=sess_headers
+                )
+                tools = json.loads(raw_tools)["result"]["tools"]
+                self.assertEqual(len(tools), 6)
+
+                _, _, raw_res = _http_req(
+                    port, "POST", body={"jsonrpc": "2.0", "id": 3, "method": "resources/list"}, headers=sess_headers
+                )
+                self.assertEqual(len(json.loads(raw_res)["result"]["resources"]), 2)
+
+                _, _, raw_prompts = _http_req(
+                    port, "POST", body={"jsonrpc": "2.0", "id": 4, "method": "prompts/list"}, headers=sess_headers
+                )
+                self.assertEqual(len(json.loads(raw_prompts)["result"]["prompts"]), 3)
+
+                # Call tools
+                _, _, raw_dt = _http_req(
+                    port,
+                    "POST",
+                    body={
+                        "jsonrpc": "2.0",
+                        "id": 5,
+                        "method": "tools/call",
+                        "params": {"name": "get_effective_doctype", "arguments": {"doctype": "Sales Invoice"}},
+                    },
+                    headers=sess_headers,
+                )
+                dt_payload = json.loads(json.loads(raw_dt)["result"]["content"][0]["text"])
+                self.assertEqual(dt_payload["doctype"], "Sales Invoice")
+
+                _, _, raw_wl = _http_req(
+                    port,
+                    "POST",
+                    body={
+                        "jsonrpc": "2.0",
+                        "id": 6,
+                        "method": "tools/call",
+                        "params": {"name": "search_whitelisted_apis", "arguments": {"query": "check_invoice"}},
+                    },
+                    headers=sess_headers,
+                )
+                wl_payload = json.loads(json.loads(raw_wl)["result"]["content"][0]["text"])
+                self.assertEqual(wl_payload["total_count"], 1)
+
+                # Live unsaved buffer validation overrides disk copy
+                engine.set_buffer(
+                    str(api_py),
+                    'def check_invoice(doc):\n    frappe.db.get_value("Sales Invoice", doc.name, "nonexistent_col")\n',
+                    "python",
+                    version=2,
+                )
+                _, _, raw_val = _http_req(
+                    port,
+                    "POST",
+                    body={
+                        "jsonrpc": "2.0",
+                        "id": 7,
+                        "method": "tools/call",
+                        "params": {"name": "validate_frappe_file", "arguments": {"file_path": str(api_py)}},
+                    },
+                    headers=sess_headers,
+                )
+                val_payload = json.loads(json.loads(raw_val)["result"]["content"][0]["text"])
+                self.assertEqual(val_payload["buffer_source"], "live_editor")
+                self.assertIn("FRAPPE_UNKNOWN_FIELD", {d["rule_id"] for d in val_payload["diagnostics"]})
+
+                # Read resources
+                _, _, raw_ov = _http_req(
+                    port,
+                    "POST",
+                    body={
+                        "jsonrpc": "2.0",
+                        "id": 8,
+                        "method": "resources/read",
+                        "params": {"uri": "frappe://bench/overview"},
+                    },
+                    headers=sess_headers,
+                )
+                ov_data = json.loads(json.loads(raw_ov)["result"]["contents"][0]["text"])
+                self.assertEqual(ov_data["default_site"], "site1.local")
+
+                # DELETE /mcp terminates session -> 204; subsequent request -> 404
+                status, _, _ = _http_req(port, "DELETE", headers=sess_headers)
+                self.assertEqual(status, 204)
+                status, _, _ = _http_req(
+                    port,
+                    "POST",
+                    body={"jsonrpc": "2.0", "id": 9, "method": "ping"},
+                    headers=sess_headers,
+                )
+                self.assertEqual(status, 404)
+            finally:
+                server.stop()
+                engine.close()
+
+    def test_mcp_stdio_roundtrip_and_ttl_refresh(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            bench, _ = self._build_fixture_bench(root)
+            storage = root / "storage"
+            stdio_script = PYTHON_DIR / "mcp_stdio.py"
+
+            env = dict(os.environ)
+            env["FRAPPE_MCP_STAT_TTL"] = "0"
+
+            proc = subprocess.Popen(
+                [sys.executable, str(stdio_script), "--bench", str(bench), "--storage-dir", str(storage)],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                env=env,
+            )
+            try:
+                assert proc.stdin is not None and proc.stdout is not None
+                proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize"}) + "\n")
+                proc.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
+                proc.stdin.write(
+                    json.dumps(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 2,
+                            "method": "tools/call",
+                            "params": {"name": "get_effective_doctype", "arguments": {"doctype": "Sales Invoice"}},
+                        }
+                    )
+                    + "\n"
+                )
+                proc.stdin.flush()
+
+                init_line = json.loads(proc.stdout.readline())
+                self.assertEqual(init_line["result"]["serverInfo"]["name"], "frappe-vscode")
+
+                dt_line = json.loads(proc.stdout.readline())
+                dt_obj = json.loads(dt_line["result"]["content"][0]["text"])
+                self.assertEqual(dt_obj["doctype"], "Sales Invoice")
+
+                # Add a new DocType on disk while stdio process is running -> TTL=0 refresh picks it up
+                _write(
+                    bench / "apps" / "frappe" / "frappe" / "core" / "doctype" / "todo" / "todo.json",
+                    json.dumps(
+                        {
+                            "name": "ToDo",
+                            "module": "Core",
+                            "fields": [{"fieldname": "description", "fieldtype": "Text"}],
+                        }
+                    ),
+                )
+                proc.stdin.write(
+                    json.dumps(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 3,
+                            "method": "tools/call",
+                            "params": {"name": "get_effective_doctype", "arguments": {"doctype": "ToDo"}},
+                        }
+                    )
+                    + "\n"
+                )
+                proc.stdin.flush()
+                todo_line = json.loads(proc.stdout.readline())
+                todo_obj = json.loads(todo_line["result"]["content"][0]["text"])
+                self.assertEqual(todo_obj["doctype"], "ToDo")
+            finally:
+                if proc.stdin and not proc.stdin.closed:
+                    proc.stdin.close()
+                if proc.stdout and not proc.stdout.closed:
+                    proc.stdout.close()
+                if proc.stderr and not proc.stderr.closed:
+                    proc.stderr.close()
+                proc.wait(timeout=5)
+
+
+if __name__ == "__main__":
+    unittest.main()
