@@ -3,7 +3,12 @@
 .devcontainer/**
 out/**
 node_modules/**
-src/**
+typescript/**
+python/tests/**
+python/pyproject.toml
+python/requirements*.txt
+python/requirements*.in
+python/_debug_server.py
 docs/**
 newplan/**
 .gitignore
@@ -31,6 +36,4 @@ noxfile.py
 .pylintrc
 **/requirements.txt
 **/requirements.in
-requirements-dev.txt
 runtime.txt
-**/tool/_debug_server.py

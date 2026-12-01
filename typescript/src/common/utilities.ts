@@ -3,9 +3,9 @@
 
 import * as fs from 'fs-extra';
 import * as path from 'path';
-import { LogLevel, Uri, WorkspaceFolder } from 'vscode';
+import { ConfigurationScope, LogLevel, Uri, WorkspaceFolder } from 'vscode';
 import { Trace } from 'vscode-languageclient/node';
-import { getWorkspaceFolders } from './vscodeapi';
+import { getConfiguration, getWorkspaceFolders, isVirtualWorkspace } from './vscodeapi';
 
 function logLevelToTrace(logLevel: LogLevel): Trace {
     switch (logLevel) {
@@ -31,8 +31,12 @@ export function getLSClientTraceLevel(channelLogLevel: LogLevel, globalLogLevel:
     if (globalLogLevel === LogLevel.Off) {
         return logLevelToTrace(channelLogLevel);
     }
-    const level = logLevelToTrace(channelLogLevel <= globalLogLevel ? channelLogLevel : globalLogLevel);
-    return level;
+    return logLevelToTrace(channelLogLevel <= globalLogLevel ? channelLogLevel : globalLogLevel);
+}
+
+export function getInterpreterFromSetting(namespace: string, scope?: ConfigurationScope): string[] | undefined {
+    const config = getConfiguration(namespace, scope);
+    return config.get<string[]>('interpreter');
 }
 
 export async function getProjectRoot(): Promise<WorkspaceFolder> {
@@ -47,7 +51,7 @@ export async function getProjectRoot(): Promise<WorkspaceFolder> {
         return workspaces[0];
     } else {
         let rootWorkspace = workspaces[0];
-        let root = undefined;
+        let root: string | undefined = undefined;
         for (const w of workspaces) {
             if (await fs.pathExists(w.uri.fsPath)) {
                 root = w.uri.fsPath;
@@ -64,4 +68,16 @@ export async function getProjectRoot(): Promise<WorkspaceFolder> {
         }
         return rootWorkspace;
     }
+}
+
+export function getDocumentSelector(): Array<{ scheme?: string; language: string }> {
+    // In virtual workspaces, omit scheme to match any scheme (e.g. vscode-vfs)
+    return isVirtualWorkspace()
+        ? [{ language: 'python' }]
+        : [
+              { scheme: 'file', language: 'python' },
+              { scheme: 'untitled', language: 'python' },
+              { scheme: 'vscode-notebook', language: 'python' },
+              { scheme: 'vscode-notebook-cell', language: 'python' },
+          ];
 }

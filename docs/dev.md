@@ -10,13 +10,13 @@ The extension has two runtime parts communicating over JSON-RPC / Language Serve
 
 ```mermaid
 flowchart LR
-    A["VS Code Extension Host<br/>(TypeScript → dist/extension.js)"] -- "vscode-languageclient (stdio)" --> B["bundled/tool/lsp_server.py<br/>(pygls 3.0.0)"]
+    A["VS Code Extension Host<br/>(TypeScript → dist/extension.js)"] -- "vscode-languageclient (stdio)" --> B["python/lsp_server.py<br/>(pygls 3.0.0)"]
     B -- "import frappe" --> C["Bench Python env<br/>(frappe-bench/env/bin/python)"]
     B -- "sys.path" --> D["bundled/libs/<br/>(pygls, lsprotocol, attrs, cattrs, packaging)"]
 ```
 
-- **TypeScript client (`src/`)**: Activates on Python files (`onLanguage:python`, `workspaceContains:*.py`), locates the Frappe Bench (`frappe-vscode.benchPath` or `bench find`), resolves the bench's Python interpreter via `ms-python.python` (or `frappe-vscode.interpreter`), starts the language server, and renders the **Frappe → Apps** TreeView (`frappe_apps`).
-- **Python language server (`bundled/tool/`)**: Runs under the **bench's Python interpreter** because `frapee_parser.py` imports `frappe` directly to read `sites/apps.json`, modules, DocTypes, and Reports. Pure-Python LSP dependencies live in `bundled/libs/` so users do not need `pygls` or `lsprotocol` installed in their bench environment.
+- **TypeScript client (`typescript/src/`)**: Activates on Python files (`onLanguage:python`, `workspaceContains:*.py`), locates the Frappe Bench (`frappe-vscode.benchPath` or `bench find`), resolves the bench's Python interpreter via `ms-python.python` (or `frappe-vscode.interpreter`), starts the language server, and renders the **Frappe → Apps** TreeView (`frappe_apps`).
+- **Python language server (`python/`)**: Runs under the **bench's Python interpreter** because `frapee_parser.py` imports `frappe` directly to read `sites/apps.json`, modules, DocTypes, and Reports. Shared server utilities (`lsp_common/`) live alongside `frappe_vscode/` in `python/`, and pure-Python LSP dependencies live in `bundled/libs/` so users do not need `pygls` or `lsprotocol` installed in their bench environment.
 
 ---
 
@@ -24,16 +24,18 @@ flowchart LR
 
 | Path | Purpose |
 | --- | --- |
-| `src/` | TypeScript extension host code (`extension.ts`, `tree_view_helper.ts`, `commands/`, `common/`, `models/`, `views/`) |
-| `bundled/tool/` | Python LSP server (`lsp_server.py`, `_debug_server.py`, `frappe_vscode/` parser & completion handlers) |
+| `typescript/src/` | TypeScript extension host code (`extension.ts`, `tree_view_helper.ts`, `commands/`, `common/`, `models/`, `views/`) |
+| `typescript/tsconfig.json` / `typescript/eslint.config.mjs` | Strict TypeScript and ESLint 10 flat configuration |
+| `python/` | Python LSP server (`lsp_server.py`, `_debug_server.py`, `frappe_vscode/`, `lsp_common/`) |
+| `python/tests/` | Python test suite (`pytest` / `unittest`) |
+| `python/pyproject.toml` | Python tooling config (`black`, `isort`, `pytest`) |
+| `python/requirements.in` / `python/requirements.txt` | Top-level and pinned runtime Python dependencies bundled into `bundled/libs/` |
+| `python/requirements-dev.txt` | Python dev tooling (`nox`, `pip-tools`) |
 | `bundled/libs/` | Git-ignored directory populated with pure-Python runtime deps for the VSIX bundle |
 | `dist/` | Git-ignored webpack output (`dist/extension.js` + source maps) |
-| `requirements.in` / `requirements.txt` | Top-level and pinned runtime Python dependencies bundled into `bundled/libs/` |
-| `requirements-dev.txt` | Python dev tooling (`nox`, `pip-tools`) |
 | `runtime.txt` | Default Python version (`python-3.14.10`) for Frappe v16 / Dev Container |
 | `package.json` / `package-lock.json` | Extension manifest, settings schema, npm scripts, and Node dependencies |
-| `eslint.config.mjs` | ESLint v10 flat config for `src/**/*.ts` |
-| `tsconfig.json` / `webpack.config.js` | TypeScript 6 compiler and webpack 5 bundle configuration |
+| `tsconfig.json` / `webpack.config.js` | Root TypeScript config (extends `typescript/tsconfig.json`) and webpack 5 bundle configuration |
 | `noxfile.py` | Python task runner (`setup`, `tests`, `lint`, `build_package`, `update_packages`) |
 | `.devcontainer/` | Docker Compose + Dev Container provisioning Frappe v16 (or v15), MariaDB 11.8, and Redis |
 | `.github/workflows/ci.yml` | GitHub Actions CI (lint, typecheck, webpack bundle, Python 3.11 & 3.14 bundle checks, VSIX artifact) |
@@ -145,13 +147,13 @@ python -m pip install --disable-pip-version-check \
   --implementation py \
   --no-deps \
   --upgrade \
-  -r ./requirements.txt
+  -r ./python/requirements.txt
 ```
 
-Or via Nox (which also runs `pip-compile` if `requirements.in` changed):
+Or via Nox (which also runs `pip-compile` if `python/requirements.in` changed):
 
 ```bash
-python -m pip install -r requirements-dev.txt
+python -m pip install -r python/requirements-dev.txt
 nox --session setup
 ```
 
@@ -186,8 +188,8 @@ npm run package
 Launch configurations are defined in [.vscode/launch.json](../.vscode/launch.json):
 
 1. **`Debug Extension and Python`** *(recommended)*:
-   - Starts `npm: watch` (`webpack --watch`), launches the Extension Development Host with `USE_DEBUGPY=True`, and attaches `debugpy` on `localhost:5678` to `bundled/tool/_debug_server.py`.
-   - Set breakpoints in both `src/**/*.ts` and `bundled/tool/**/*.py`.
+   - Starts `npm: watch` (`webpack --watch`), launches the Extension Development Host with `USE_DEBUGPY=True`, and attaches `debugpy` on `localhost:5678` to `python/_debug_server.py`.
+   - Set breakpoints in both `typescript/src/**/*.ts` and `python/**/*.py`.
    - When stopping, ensure both the Extension Host and Python debug sessions terminate (`stopAll: true` is configured, or click Stop on both if one lingers).
 2. **`Debug Extension Only`**:
    - Launches only the TypeScript extension host without attaching Python `debugpy`.
@@ -227,8 +229,8 @@ Commands:
 ### TypeScript & YAML
 
 ```bash
-npm run lint          # ESLint 10 (eslint.config.mjs) on src/**/*.ts
-npm run format-check  # Prettier check on src/**/*.ts and .github/**/*.yml
+npm run lint          # ESLint 10 (typescript/eslint.config.mjs) on typescript/src/**/*.ts
+npm run format-check  # Prettier check on typescript/src/**/*.ts and .github/**/*.yml
 ```
 
 ### Python (via Nox)
@@ -237,7 +239,7 @@ npm run format-check  # Prettier check on src/**/*.ts and .github/**/*.yml
 nox --session lint
 ```
 
-Runs `pylint`, `black --check`, `isort --check` on `bundled/tool/`, `src/test/python_tests/`, `noxfile.py`, followed by `npm run lint`.
+Runs `pylint`, `black --check`, `isort --check` on `python/`, `noxfile.py`, followed by `npm run lint`.
 
 ---
 
@@ -292,7 +294,7 @@ Always verify what files will ship before publishing:
 npx vsce ls
 ```
 
-Confirm that `dist/extension.js`, `bundled/tool/**`, and `bundled/libs/**` are present, and `src/`, `docs/`, `newplan/`, `.devcontainer/`, `node_modules/`, and `*.dist-info` are absent.
+Confirm that `dist/extension.js`, `python/**`, and `bundled/libs/**` are present, and `typescript/`, `python/tests/`, `docs/`, `newplan/`, `.devcontainer/`, `node_modules/`, and `*.dist-info` are absent.
 
 Test the built `.vsix` locally in VS Code:
 

@@ -1,0 +1,29 @@
+// Copyright (c) Microsoft Corporation. All rights reserved.
+// Licensed under the MIT License.
+
+import * as path from 'path';
+import { resolveExtensionRoot } from './setup';
+import { ToolDefinition } from './types';
+
+export interface FrappeSettings {
+    benchPath: string;
+}
+
+export const EXTENSION_ROOT_DIR = resolveExtensionRoot(__dirname);
+export const PYTHON_SCRIPTS_DIR = path.join(EXTENSION_ROOT_DIR, 'python');
+export const SERVER_SCRIPT_PATH = path.join(PYTHON_SCRIPTS_DIR, 'lsp_server.py');
+export const DEBUG_SERVER_SCRIPT_PATH = path.join(PYTHON_SCRIPTS_DIR, '_debug_server.py');
+
+export const TOOL_CONFIG: ToolDefinition<FrappeSettings> = {
+    toolId: 'frappe-vscode',
+    toolDisplayName: 'Frappe Framework Support for VS Code',
+    toolModule: 'frappe-vscode',
+    minimumPythonVersion: { major: 3, minor: 11 },
+    configFiles: [],
+    serverScript: SERVER_SCRIPT_PATH,
+    debugServerScript: DEBUG_SERVER_SCRIPT_PATH,
+    settingsDefaults: {
+        benchPath: '',
+    },
+    trackedSettings: ['args', 'path', 'interpreter', 'benchPath', 'importStrategy', 'showNotifications'],
+};

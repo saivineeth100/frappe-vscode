@@ -58,8 +58,8 @@
         "watch": "webpack --watch",
         "package": "webpack --mode production --devtool source-map --config ./webpack.config.js",
         "typecheck": "tsc -p . --noEmit",
-        "lint": "eslint src",
-        "format-check": "prettier --check \"src/**/*.ts\" \".github/**/*.yml\"",
+        "lint": "eslint typescript/src --config typescript/eslint.config.mjs",
+        "format-check": "prettier --check \"typescript/src/**/*.ts\" \".github/**/*.yml\"",
         "vsce-package": "vsce package -o frappe-vscode.vsix",
         "vsce-publish": "vsce publish"
     },
@@ -153,6 +153,11 @@
         },
         "commands": [
             {
+                "title": "Show Logs",
+                "category": "Frappe VSCode",
+                "command": "frappe-vscode.showLogs"
+            },
+            {
                 "title": "Restart Server",
                 "category": "Frappe VSCode",
                 "command": "frappe-vscode.restart"
@@ -222,6 +227,7 @@
     },
     "dependencies": {
         "@vscode/python-extension": "^1.0.6",
+        "dotenv": "^17.4.1",
         "fs-extra": "^11.4.1",
         "vscode-languageclient": "^12.0.0"
     },

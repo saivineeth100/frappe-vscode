@@ -21,7 +21,7 @@ def _install_bundle(session: nox.Session) -> None:
         "--no-deps",
         "--upgrade",
         "-r",
-        "./requirements.txt",
+        "./python/requirements.txt",
     )
 
 
@@ -35,13 +35,19 @@ def _check_files(names: List[str]) -> None:
 
 
 def _update_pip_packages(session: nox.Session) -> None:
-    session.run("pip-compile", "--generate-hashes", "--resolver=backtracking", "--upgrade", "./requirements.in")
     session.run(
         "pip-compile",
         "--generate-hashes",
         "--resolver=backtracking",
         "--upgrade",
-        "./src/test/python_tests/requirements.in",
+        "./python/requirements.in",
+    )
+    session.run(
+        "pip-compile",
+        "--generate-hashes",
+        "--resolver=backtracking",
+        "--upgrade",
+        "./python/tests/requirements.in",
     )
 
 
@@ -77,17 +83,10 @@ def _update_npm_packages(session: nox.Session) -> None:
             latest = "^" + data["dist-tags"]["latest"]
             package_json["devDependencies"][package] = latest
 
-    # Ensure engine matches the package
-    if (
-        package_json["engines"]["vscode"]
-        != package_json["devDependencies"]["@types/vscode"]
-    ):
-        print(
-            "Please check VS Code engine version and @types/vscode version in package.json."
-        )
+    if package_json["engines"]["vscode"] != package_json["devDependencies"]["@types/vscode"]:
+        print("Please check VS Code engine version and @types/vscode version in package.json.")
 
     new_package_json = json.dumps(package_json, indent=4)
-    # JSON dumps uses \n for line ending on all platforms by default
     if not new_package_json.endswith("\n"):
         new_package_json += "\n"
     package_json_path.write_text(new_package_json, encoding="utf-8")
@@ -102,47 +101,35 @@ def _setup_template_environment(session: nox.Session) -> None:
 
 @nox.session()
 def setup(session: nox.Session) -> None:
-    """Sets up the template for development."""
+    """Sets up the project for development."""
     _setup_template_environment(session)
 
 
 @nox.session(python=["3.11", "3.12", "3.13", "3.14"])
 def tests(session: nox.Session) -> None:
     """Runs all the tests for the extension."""
-    session.install("-r", "src/test/python_tests/requirements.txt")
-    session.run("pytest", "src/test/python_tests")
+    session.install("-r", "python/tests/requirements.txt")
+    session.run("pytest", "python/tests")
 
 
 @nox.session(python=["3.11", "3.12", "3.13", "3.14"])
 def lint(session: nox.Session) -> None:
-    """Runs linter and formatter checks on python files."""
-    session.install("-r", "./requirements.txt")
-    session.install("-r", "src/test/python_tests/requirements.txt")
+    """Runs linter and formatter checks on python and typescript files."""
+    session.install("-r", "./python/requirements.txt")
+    session.install("-r", "python/tests/requirements.txt")
 
     session.install("pylint")
-    session.run("pylint", "-d", "W0511", "./bundled/tool")
-    session.run(
-        "pylint",
-        "-d",
-        "W0511",
-        "--ignore=./src/test/python_tests/test_data",
-        "./src/test/python_tests",
-    )
+    session.run("pylint", "-d", "W0511", "--ignore=./python/tests/test_data", "./python")
     session.run("pylint", "-d", "W0511", "noxfile.py")
 
-    # check formatting using black
     session.install("black")
-    session.run("black", "--check", "./bundled/tool")
-    session.run("black", "--check", "./src/test/python_tests")
+    session.run("black", "--check", "./python")
     session.run("black", "--check", "noxfile.py")
 
-    # check import sorting using isort
     session.install("isort")
-    session.run("isort", "--check", "./bundled/tool")
-    session.run("isort", "--check", "./src/test/python_tests")
+    session.run("isort", "--check", "./python")
     session.run("isort", "--check", "noxfile.py")
 
-    # check typescript code
     session.run("npm", "run", "lint", external=True)
 
 

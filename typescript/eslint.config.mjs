@@ -2,10 +2,10 @@ import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
     {
-        ignores: ['out/**', 'dist/**', 'bundled/**', '**/*.d.ts'],
+        ignores: ['out/**', 'dist/**', 'bundled/**', 'python/**', '**/*.d.ts'],
     },
     {
-        files: ['src/**/*.ts'],
+        files: ['typescript/src/**/*.ts', 'src/**/*.ts'],
         languageOptions: {
             parser: tseslint.parser,
             ecmaVersion: 2022,

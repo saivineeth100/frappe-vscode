@@ -1,0 +1,12 @@
+# Tooling configuration for the VS Code extension's bundled Python LSP server.
+# This directory is packaged inside the .vsix extension rather than published as a Python package.
+
+[tool.isort]
+profile = "black"
+
+[tool.black]
+line-length = 88
+target-version = ["py311"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

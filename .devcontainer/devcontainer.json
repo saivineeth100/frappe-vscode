@@ -11,7 +11,7 @@
     "9000": { "label": "Frappe realtime", "onAutoForward": "silent" },
     "6787": { "label": "Frappe asset watcher", "onAutoForward": "silent" }
   },
-  "postCreateCommand": "npm ci && python -m pip install --disable-pip-version-check --user -r requirements-dev.txt && python -m pip install --disable-pip-version-check --target bundled/libs --implementation py --no-deps --upgrade -r requirements.txt && bash .devcontainer/setup-bench.sh",
+  "postCreateCommand": "npm ci && python -m pip install --disable-pip-version-check --user -r python/requirements-dev.txt && python -m pip install --disable-pip-version-check --target bundled/libs --implementation py --no-deps --upgrade -r python/requirements.txt && bash .devcontainer/setup-bench.sh",
   "customizations": {
     "vscode": {
       "extensions": ["ms-python.python", "ms-python.debugpy", "dbaeumer.vscode-eslint"],
