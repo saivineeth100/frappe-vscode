@@ -210,10 +210,10 @@ Launch configurations are defined in [.vscode/launch.json](../.vscode/launch.jso
 | `frappe-vscode.showNotifications` | `"off" \| "onError" \| "onWarning" \| "always"` | `"off"` | `machine` | Controls popup notifications emitted by the language server. |
 
 Commands:
-- **`Frappe VSCode: Refresh Apps`** (`frappe-vscode.refreshApps`): Re-indexes Frappe apps, modules, DocTypes, and Reports on the running language server without restarting the Python process.
-- **`Frappe VSCode: Restart Server`** (`frappe-vscode.restart`): Reloads configuration and restarts the language server process.
-- **`Frappe VSCode: Find DocType`** (`frappe-vscode.findDocType`): Opens a QuickPick across all indexed DocTypes to jump directly to a DocType controller.
-- **`Frappe VSCode: Open Python Controller`** / **`Open JSON Schema`** / **`Copy Name`**: TreeView item actions for DocTypes, Reports, and Fields.
+- **`Frappe: Refresh Apps`** (`frappe-vscode.refreshApps`): Re-indexes Frappe apps, modules, DocTypes, and Reports on the running language server without restarting the Python process.
+- **`Frappe: Restart Server`** (`frappe-vscode.restart`): Reloads configuration and restarts the language server process.
+- **`Frappe: Find DocType`** (`frappe-vscode.findDocType`): Opens a QuickPick across all indexed DocTypes to jump directly to a DocType controller.
+- **`Frappe: Open Python Controller`** / **`Open JSON Schema`** / **`Copy Name`**: TreeView item actions for DocTypes, Reports, and Fields.
 
 ---
 
@@ -452,6 +452,6 @@ GitHub Actions (`.github/workflows/ci.yml`) runs on every push and pull request 
 | --- | --- | --- |
 | `ModuleNotFoundError: No module named 'lsprotocol'` (or `'pygls'`) | `bundled/libs/` is empty or stale | Re-run `python -m pip install -t ./bundled/libs --implementation py --no-deps --upgrade -r ./requirements.txt` (or rebuild the Dev Container). |
 | `Python version 3.x is not supported` in Output logs | Bench interpreter is older than Python 3.11 | Use a Frappe v15+ bench (Python 3.11–3.14) or point `frappe-vscode.interpreter` to a Python 3.11+ env. |
-| Extension activates but **Frappe → Apps** view stays empty | `bench find` failed from workspace root | Set `"frappe-vscode.benchPath"` to the absolute path of your `frappe-bench` directory and run `Frappe VSCode: Restart Server`. |
+| Extension activates but **Frappe → Apps** view stays empty | `bench find` failed from workspace root | Set `"frappe-vscode.benchPath"` to the absolute path of your `frappe-bench` directory and run `Frappe: Restart Server`. |
 | `npm ci` / `vsce` fails with Node engine error | Node `<22` active | Switch to Node 22+ (`nvm use` reads `.nvmrc`). |
 | `git` reports `detected dubious ownership in repository` on Windows | Repo owned by `BUILTIN\Administrators` | Run `git config --global --add safe.directory D:/SourceCode/OpenSource/Frappe/frappe-vscode`. |

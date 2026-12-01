@@ -8,8 +8,8 @@ All notable changes to the `frappe-vscode` extension are documented here.
 - Headless `python/frappe_engine/` core with bundled pure-Python `parso 0.8.7`, SQLite WAL disk cache (`globalStorageUri`), live `.py`/`.js`/`.json` editor buffer overlay, and non-overridable secret/symlink denylist (`security.py`).
 - Error-tolerant `parso_analyzer.py`, pure-Python state-machine `js_analyzer.py`, budgeted static `hooks_evaluator.py`, and non-executing `PathFinder` `dep_inspector.py`.
 - Effective DocType `schema_merger.py` (base JSON + `fixtures/*.json` + `<module>/custom/*.json` + controller/override methods), `schema_compressor.py` (`>=75%` token reduction), and unified deterministic `validator.py` wired to LSP diagnostics.
-- Zero-dependency stdlib Streamable HTTP MCP server (`mcp_server.py`) with VS Code `McpServerDefinitionProvider` auto-registration, plus `mcp_stdio.py` and `Frappe VSCode: Copy / Generate MCP Config` for external agents.
-- Bundled Frappe/ERPNext `chatInstructions` and 5 `chatSkills` (`skills/`) gated on `frappe-vscode.isBenchWorkspace`, plus `Frappe VSCode: Sync AI Agent Skills to Workspace`.
+- Zero-dependency stdlib Streamable HTTP MCP server (`mcp_server.py`) with VS Code `McpServerDefinitionProvider` auto-registration, plus `mcp_stdio.py` and `Frappe: Copy / Generate MCP Config` for external agents.
+- Bundled Frappe/ERPNext `chatInstructions` and 5 `chatSkills` (`skills/`) gated on `frappe-vscode.isBenchWorkspace`, plus `Frappe: Sync AI Agent Skills to Workspace`.
 - Optional gated `bench_bridge.py` (`frappe-vscode.mcp.allowBenchExecution`, disabled by default), dedicated `Frappe AI / MCP` Output Channel, Status Bar QuickPick menu, and TreeView **AI & MCP** section.
 - End-to-end LSP and engine/MCP/security/fuzz test suites (`python/tests/test_*.py`).
 

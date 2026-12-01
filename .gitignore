@@ -11,3 +11,11 @@ bundled/libs/
 **/__pycache__
 **/.pytest_cache
 **/.vs
+newplan/frappe-vscode-ai-plan/00-architecture-overview.md
+newplan/frappe-vscode-ai-plan/01-phase-1-core-engine-and-indexing.md
+newplan/frappe-vscode-ai-plan/02-phase-2-parso-analysis-and-hooks.md
+newplan/frappe-vscode-ai-plan/03-phase-3-schema-merger-and-validator.md
+newplan/frappe-vscode-ai-plan/04-phase-4-mcp-server-and-vscode.md
+newplan/frappe-vscode-ai-plan/05-phase-5-agent-skills-and-sync.md
+newplan/frappe-vscode-ai-plan/06-phase-6-bench-bridge-and-release.md
+newplan/frappe-vscode-ai-plan/README.md

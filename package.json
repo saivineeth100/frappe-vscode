@@ -208,65 +208,65 @@
         "commands": [
             {
                 "title": "Show Logs",
-                "category": "Frappe VSCode",
+                "category": "Frappe",
                 "command": "frappe-vscode.showLogs"
             },
             {
                 "title": "Restart Server",
-                "category": "Frappe VSCode",
+                "category": "Frappe",
                 "command": "frappe-vscode.restart"
             },
             {
                 "title": "Refresh Apps",
-                "category": "Frappe VSCode",
+                "category": "Frappe",
                 "command": "frappe-vscode.refreshApps",
                 "icon": "$(refresh)"
             },
             {
                 "title": "Find DocType",
-                "category": "Frappe VSCode",
+                "category": "Frappe",
                 "command": "frappe-vscode.findDocType",
                 "icon": "$(search)"
             },
             {
                 "title": "Open Python Controller",
-                "category": "Frappe VSCode",
+                "category": "Frappe",
                 "command": "frappe-vscode.openDocTypeController",
                 "icon": "$(go-to-file)"
             },
             {
                 "title": "Open JSON Schema",
-                "category": "Frappe VSCode",
+                "category": "Frappe",
                 "command": "frappe-vscode.openDocTypeSchema",
                 "icon": "$(json)"
             },
             {
                 "title": "Copy Name",
-                "category": "Frappe VSCode",
+                "category": "Frappe",
                 "command": "frappe-vscode.copyName",
                 "icon": "$(copy)"
             },
             {
                 "title": "Copy / Generate MCP Config",
-                "category": "Frappe VSCode",
+                "category": "Frappe",
                 "command": "frappe-vscode.copyMcpConfig",
                 "icon": "$(plug)"
             },
             {
                 "title": "Reindex Bench Cache",
-                "category": "Frappe VSCode",
+                "category": "Frappe",
                 "command": "frappe-vscode.reindexBench",
                 "icon": "$(sync)"
             },
             {
                 "title": "Sync AI Agent Skills to Workspace",
-                "category": "Frappe VSCode",
+                "category": "Frappe",
                 "command": "frappe-vscode.syncSkills",
                 "icon": "$(sparkle)"
             },
             {
                 "title": "Show Quick Menu",
-                "category": "Frappe VSCode",
+                "category": "Frappe",
                 "command": "frappe-vscode.showQuickMenu"
             }
         ],
