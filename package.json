@@ -168,6 +168,34 @@
                 "label": "Frappe Bench MCP"
             }
         ],
+        "chatInstructions": [
+            {
+                "path": "./skills/frappe-workspace.instructions.md",
+                "when": "frappe-vscode.isBenchWorkspace"
+            }
+        ],
+        "chatSkills": [
+            {
+                "path": "./skills/frappe-controllers/SKILL.md",
+                "when": "frappe-vscode.isBenchWorkspace"
+            },
+            {
+                "path": "./skills/erpnext-safe-extensions/SKILL.md",
+                "when": "frappe-vscode.isBenchWorkspace"
+            },
+            {
+                "path": "./skills/frappe-queries-and-perf/SKILL.md",
+                "when": "frappe-vscode.isBenchWorkspace"
+            },
+            {
+                "path": "./skills/frappe-client-scripts/SKILL.md",
+                "when": "frappe-vscode.isBenchWorkspace"
+            },
+            {
+                "path": "./skills/frappe-patches-and-fixtures/SKILL.md",
+                "when": "frappe-vscode.isBenchWorkspace"
+            }
+        ],
         "commands": [
             {
                 "title": "Show Logs",
@@ -220,6 +248,12 @@
                 "category": "Frappe VSCode",
                 "command": "frappe-vscode.reindexBench",
                 "icon": "$(sync)"
+            },
+            {
+                "title": "Sync AI Agent Skills to Workspace",
+                "category": "Frappe VSCode",
+                "command": "frappe-vscode.syncSkills",
+                "icon": "$(sparkle)"
             }
         ],
         "menus": {

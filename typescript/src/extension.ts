@@ -28,6 +28,7 @@ import {
 import { discoverBenchLocation } from './commands/bench_commands';
 import { EXTENSION_ROOT_DIR, TOOL_CONFIG } from './common/constants';
 import { exportMcpConfigCommand, FrappeMcpProvider, McpReadyPayload } from './mcp/mcpProvider';
+import { SkillAppVersion, syncSkillsToWorkspace } from './skills/skillSync';
 import { FrappeLanguageClient, TreeViewHelper } from './tree_view_helper';
 import { CustomTreeItem, FrappeDocTypeTree, FrappeReportTree, FrappeTreeViewProvider } from './views/apps_provider';
 
@@ -163,6 +164,7 @@ let treeViewHelper: TreeViewHelper | undefined;
 let mcpProvider: FrappeMcpProvider | undefined;
 let activeBenchRoot: string | undefined;
 let activeInterpreterPath: string | undefined;
+let activeBenchApps: SkillAppVersion[] = [];
 let isRestarting = false;
 let restartTimer: NodeJS.Timeout | undefined;
 let disposed = false;
@@ -179,6 +181,7 @@ async function stopCurrentClient(): Promise<void> {
     await setBenchContextKey(false);
     mcpProvider?.clearAll();
     activeBenchRoot = undefined;
+    activeBenchApps = [];
     for (const disposable of serverDisposables) {
         try {
             disposable.dispose();
@@ -395,9 +398,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                         configureClient: ({ client, registerDisposable }) => {
                             treeViewHelper?.attachClient(client, registerDisposable);
                             registerDisposable(
-                                client.onNotification('frappe/benchDetected', (payload: { isBenchWorkspace?: boolean }) => {
-                                    void setBenchContextKey(Boolean(payload?.isBenchWorkspace));
-                                }),
+                                client.onNotification(
+                                    'frappe/benchDetected',
+                                    (payload: { isBenchWorkspace?: boolean; apps?: SkillAppVersion[] }) => {
+                                        activeBenchApps = Array.isArray(payload?.apps) ? payload.apps : [];
+                                        void setBenchContextKey(Boolean(payload?.isBenchWorkspace));
+                                    },
+                                ),
                             );
                             registerDisposable(
                                 client.onNotification('frappe/mcpReady', (payload: McpReadyPayload) => {
@@ -498,6 +505,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
             } else {
                 await runServer();
             }
+        }),
+        registerCommand(`${serverId}.syncSkills`, async () => {
+            await syncSkillsToWorkspace({
+                extensionRootDir: EXTENSION_ROOT_DIR,
+                apps: activeBenchApps,
+            });
         }),
         registerCommand(`${serverId}.findDocType`, async () => {
             const apps = await treeViewHelper?.getDataFromServer();
