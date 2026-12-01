@@ -1,0 +1,551 @@
+"""Bounded static parso CST evaluator for Frappe hooks.py files (zero exec/eval)."""
+
+from __future__ import annotations
+
+import ast
+from typing import TYPE_CHECKING, Any
+
+import parso.tree
+
+from .models import (
+    HookEntry,
+    MergedHooks,
+    OpaqueHookValue,
+    OverrideChain,
+)
+from .parso_analyzer import get_parso_grammar
+from .security import FileTooLargeError, SensitivePathError
+
+if TYPE_CHECKING:
+    from .bench_graph import FrappeEngine
+
+MAX_EVAL_DEPTH = 16
+MAX_EVAL_STEPS = 5000
+
+_OPAQUE_SENTINEL = object()
+
+_TRACKED_HOOK_NAMES = frozenset(
+    {
+        "doc_events",
+        "override_doctype_class",
+        "override_whitelisted_methods",
+        "doctype_js",
+        "doctype_list_js",
+        "doctype_tree_js",
+        "doctype_calendar_js",
+        "fixtures",
+        "scheduler_events",
+        "permission_query_conditions",
+        "has_permission",
+    }
+)
+
+
+class _BudgetExceeded(Exception):
+    """Raised internally when static CST evaluation exceeds step/depth budget."""
+
+
+class _OpaqueExpr(Exception):
+    """Raised internally when an expression depends on runtime/dynamic state."""
+
+
+class _HooksEvaluator:
+    def __init__(self, app_name: str, file_path: str, app_version: str | None) -> None:
+        self.app_name = app_name
+        self.file_path = file_path
+        self.env: dict[str, Any] = {}
+        if app_version is not None:
+            self.env["__version__"] = app_version
+        self.opaque_hooks: list[OpaqueHookValue] = []
+        self.steps = 0
+
+    def _tick(self) -> None:
+        self.steps += 1
+        if self.steps > MAX_EVAL_STEPS:
+            raise _BudgetExceeded()
+
+    def _record_opaque(self, hook_name: str, node: parso.tree.NodeOrLeaf) -> None:
+        self.opaque_hooks.append(
+            OpaqueHookValue(
+                app_name=self.app_name,
+                hook_name=hook_name,
+                file_path=self.file_path,
+                line=node.start_pos[0],
+                raw_expr=node.get_code().strip(),
+            )
+        )
+
+    def evaluate_module(self, tree: Any) -> dict[str, Any]:
+        for stmt in getattr(tree, "children", []):
+            try:
+                self._eval_stmt(stmt, depth=0)
+            except (_BudgetExceeded, _OpaqueExpr):
+                continue
+        return {k: v for k, v in self.env.items() if k in _TRACKED_HOOK_NAMES}
+
+    def _eval_stmt(self, node: parso.tree.NodeOrLeaf, depth: int) -> None:
+        self._tick()
+        if depth > MAX_EVAL_DEPTH:
+            raise _BudgetExceeded()
+
+        ntype = node.type
+        if ntype in ("file_input", "simple_stmt"):
+            for ch in getattr(node, "children", []):
+                self._eval_stmt(ch, depth + 1)
+            return
+
+        if ntype == "import_from":
+            mod_names = [n.value for n in node.get_from_names()]
+            if not mod_names and "__version__" in self.env:
+                # Handle: from . import __version__ as app_version
+                for path_parts in node.get_paths():
+                    if not path_parts:
+                        continue
+                    leaf = path_parts[-1]
+                    if leaf.value == "__version__":
+                        parent = leaf.parent
+                        alias = (
+                            parent.children[-1].value
+                            if parent is not None
+                            and parent.type == "import_as_name"
+                            and len(parent.children) >= 3
+                            else "__version__"
+                        )
+                        self.env[alias] = self.env["__version__"]
+            return
+
+        if ntype == "expr_stmt":
+            self._eval_expr_stmt(node, depth + 1)
+            return
+
+        if ntype == "atom_expr":
+            self._eval_mutating_call(node, depth + 1)
+            return
+
+        if ntype in ("if_stmt", "for_stmt", "while_stmt", "try_stmt", "funcdef", "classdef"):
+            # Flag any tracked hook names referenced inside runtime control flow
+            code = node.get_code()
+            for hook_name in _TRACKED_HOOK_NAMES:
+                if hook_name in code:
+                    self._record_opaque(hook_name, node)
+            return
+
+    def _eval_expr_stmt(self, node: Any, depth: int) -> None:
+        children = getattr(node, "children", [])
+        if len(children) < 3:
+            return
+        lhs = children[0]
+        op = getattr(children[1], "value", None)
+        rhs = children[2]
+
+        if op == "=" and lhs.type == "name":
+            target_name = lhs.value
+            try:
+                self.env[target_name] = self._eval_expr(rhs, depth + 1)
+            except (_OpaqueExpr, _BudgetExceeded):
+                self._record_opaque(target_name, rhs)
+            return
+
+        if op == "+=" and lhs.type == "name":
+            target_name = lhs.value
+            try:
+                add_val = self._eval_expr(rhs, depth + 1)
+                cur = self.env.get(target_name)
+                if isinstance(cur, list) and isinstance(add_val, list):
+                    cur.extend(add_val)
+                elif isinstance(cur, str) and isinstance(add_val, str):
+                    self.env[target_name] = cur + add_val
+                else:
+                    raise _OpaqueExpr()
+            except (_OpaqueExpr, _BudgetExceeded):
+                self._record_opaque(target_name, node)
+            return
+
+        if op == "=" and lhs.type == "atom_expr":
+            # Subscript assignment: doc_events["Sales Invoice"] = {...}
+            lhs_ch = getattr(lhs, "children", [])
+            if lhs_ch and lhs_ch[0].type == "name":
+                root_name = lhs_ch[0].value
+                try:
+                    container = self.env.get(root_name)
+                    if not isinstance(container, dict):
+                        raise _OpaqueExpr()
+                    keys: list[Any] = []
+                    for tr in lhs_ch[1:]:
+                        if tr.type == "trailer" and len(tr.children) >= 3 and tr.children[0].value == "[":
+                            keys.append(self._eval_expr(tr.children[1], depth + 1))
+                        else:
+                            raise _OpaqueExpr()
+                    val = self._eval_expr(rhs, depth + 1)
+                    target = container
+                    for k in keys[:-1]:
+                        if not isinstance(target.get(k), dict):
+                            target[k] = {}
+                        target = target[k]
+                    target[keys[-1]] = val
+                except (_OpaqueExpr, _BudgetExceeded, TypeError):
+                    self._record_opaque(root_name, node)
+
+    def _eval_mutating_call(self, node: Any, depth: int) -> None:
+        children = getattr(node, "children", [])
+        if len(children) != 3 or children[0].type != "name":
+            return
+        target_name = children[0].value
+        attr_tr, call_tr = children[1], children[2]
+        if (
+            attr_tr.type != "trailer"
+            or len(attr_tr.children) < 2
+            or getattr(attr_tr.children[0], "value", None) != "."
+            or call_tr.type != "trailer"
+            or getattr(call_tr.children[0], "value", None) != "("
+        ):
+            return
+        method = attr_tr.children[1].value
+        if method not in ("update", "append", "extend", "setdefault"):
+            return
+        container = self.env.get(target_name)
+        args = self._extract_call_positional_args(call_tr, depth + 1)
+        if args is None:
+            self._record_opaque(target_name, node)
+            return
+        try:
+            if method == "update" and isinstance(container, dict) and len(args) == 1 and isinstance(args[0], dict):
+                container.update(args[0])
+            elif method == "append" and isinstance(container, list) and len(args) == 1:
+                container.append(args[0])
+            elif method == "extend" and isinstance(container, list) and len(args) == 1 and isinstance(args[0], list):
+                container.extend(args[0])
+            elif method == "setdefault" and isinstance(container, dict) and len(args) == 2:
+                container.setdefault(args[0], args[1])
+            else:
+                self._record_opaque(target_name, node)
+        except Exception:  # pylint: disable=broad-except
+            self._record_opaque(target_name, node)
+
+    def _extract_call_positional_args(self, trailer: Any, depth: int) -> list[Any] | None:
+        children = getattr(trailer, "children", [])
+        if len(children) < 2 or getattr(children[-1], "value", None) != ")":
+            return None
+        if len(children) == 2:
+            return []
+        inner = children[1]
+        items = inner.children if inner.type == "arglist" else [inner]
+        out: list[Any] = []
+        for item in items:
+            if item.type == "operator" and item.value == ",":
+                continue
+            try:
+                out.append(self._eval_expr(item, depth + 1))
+            except (_OpaqueExpr, _BudgetExceeded):
+                return None
+        return out
+
+    def _eval_expr(self, node: parso.tree.NodeOrLeaf, depth: int) -> Any:
+        self._tick()
+        if depth > MAX_EVAL_DEPTH:
+            raise _BudgetExceeded()
+
+        ntype = node.type
+        if ntype == "string":
+            return ast.literal_eval(node.value)
+        if ntype == "strings":
+            return "".join(ast.literal_eval(c.value) for c in node.children if c.type == "string")
+        if ntype == "number":
+            return ast.literal_eval(node.value)
+        if ntype == "keyword":
+            if node.value == "True":
+                return True
+            if node.value == "False":
+                return False
+            if node.value == "None":
+                return None
+            raise _OpaqueExpr()
+        if ntype == "name":
+            if node.value in self.env:
+                return self.env[node.value]
+            raise _OpaqueExpr()
+        if ntype == "fstring":
+            return self._eval_fstring(node, depth + 1)
+        if ntype == "arith_expr":
+            return self._eval_add_chain(node, depth + 1)
+        if ntype == "atom":
+            return self._eval_atom(node, depth + 1)
+        if ntype == "testlist_star_expr":
+            items = [
+                self._eval_expr(c, depth + 1)
+                for c in node.children
+                if not (c.type == "operator" and c.value == ",")
+            ]
+            return tuple(items)
+        raise _OpaqueExpr()
+
+    def _eval_fstring(self, node: Any, depth: int) -> str:
+        parts: list[str] = []
+        for ch in node.children:
+            if ch.type == "fstring_start":
+                continue
+            if ch.type == "fstring_end":
+                continue
+            if ch.type == "fstring_string":
+                parts.append(ch.value)
+            elif ch.type == "fstring_expr":
+                expr_ch = [c for c in ch.children if c.type not in ("operator",) and getattr(c, "value", "") not in ("{", "}")]
+                if len(expr_ch) != 1:
+                    raise _OpaqueExpr()
+                val = self._eval_expr(expr_ch[0], depth + 1)
+                if not isinstance(val, (str, int, float)):
+                    raise _OpaqueExpr()
+                parts.append(str(val))
+            else:
+                raise _OpaqueExpr()
+        return "".join(parts)
+
+    def _eval_add_chain(self, node: Any, depth: int) -> Any:
+        children = node.children
+        acc = self._eval_expr(children[0], depth + 1)
+        i = 1
+        while i + 1 < len(children):
+            op = getattr(children[i], "value", None)
+            if op != "+":
+                raise _OpaqueExpr()
+            rhs = self._eval_expr(children[i + 1], depth + 1)
+            if isinstance(acc, str) and isinstance(rhs, str):
+                acc = acc + rhs
+            elif isinstance(acc, list) and isinstance(rhs, list):
+                acc = acc + rhs
+            else:
+                raise _OpaqueExpr()
+            i += 2
+        return acc
+
+    def _eval_atom(self, node: Any, depth: int) -> Any:
+        ch = node.children
+        if len(ch) < 2:
+            raise _OpaqueExpr()
+        opener = getattr(ch[0], "value", None)
+        closer = getattr(ch[-1], "value", None)
+        if opener == "(" and closer == ")":
+            if len(ch) == 2:
+                return ()
+            inner = ch[1]
+            if inner.type == "testlist_comp":
+                return tuple(
+                    self._eval_expr(c, depth + 1)
+                    for c in inner.children
+                    if not (c.type == "operator" and c.value == ",")
+                )
+            return self._eval_expr(inner, depth + 1)
+        if opener == "[" and closer == "]":
+            if len(ch) == 2:
+                return []
+            inner = ch[1]
+            if inner.type == "testlist_comp":
+                if any(c.type in ("sync_comp_for", "comp_for") for c in inner.children):
+                    raise _OpaqueExpr()
+                return [
+                    self._eval_expr(c, depth + 1)
+                    for c in inner.children
+                    if not (c.type == "operator" and c.value == ",")
+                ]
+            return [self._eval_expr(inner, depth + 1)]
+        if opener == "{" and closer == "}":
+            if len(ch) == 2:
+                return {}
+            inner = ch[1]
+            if inner.type != "dictorsetmaker":
+                raise _OpaqueExpr()
+            if any(c.type in ("sync_comp_for", "comp_for") for c in inner.children):
+                raise _OpaqueExpr()
+            is_dict = any(c.type == "operator" and c.value == ":" for c in inner.children)
+            if not is_dict:
+                return {
+                    self._eval_expr(c, depth + 1)
+                    for c in inner.children
+                    if not (c.type == "operator" and c.value == ",")
+                }
+            result: dict[Any, Any] = {}
+            items = inner.children
+            idx = 0
+            while idx < len(items):
+                cur = items[idx]
+                if cur.type == "operator" and cur.value == ",":
+                    idx += 1
+                    continue
+                if idx + 2 < len(items) and items[idx + 1].type == "operator" and items[idx + 1].value == ":":
+                    k = self._eval_expr(cur, depth + 1)
+                    v = self._eval_expr(items[idx + 2], depth + 1)
+                    result[k] = v
+                    idx += 3
+                else:
+                    raise _OpaqueExpr()
+            return result
+        raise _OpaqueExpr()
+
+
+def evaluate_hooks_text(
+    code: str,
+    app_name: str,
+    file_path: str = "<memory>",
+    *,
+    app_version: str | None = None,
+    py_version: tuple[int, int] = (3, 12),
+) -> tuple[dict[str, Any], list[OpaqueHookValue]]:
+    """Statically evaluate a single hooks.py source string with parso."""
+    grammar = get_parso_grammar(py_version)
+    tree = grammar.parse(code, error_recovery=True)
+    evaluator = _HooksEvaluator(app_name=app_name, file_path=file_path, app_version=app_version)
+    hooks_dict = evaluator.evaluate_module(tree)
+    return hooks_dict, evaluator.opaque_hooks
+
+
+def _normalize_targets(val: Any) -> list[str]:
+    if isinstance(val, str):
+        return [val]
+    if isinstance(val, (list, tuple)):
+        return [str(v) for v in val if isinstance(v, str)]
+    return []
+
+
+def _find_hook_line(code: str, needle: str) -> int:
+    for idx, line in enumerate(code.splitlines(), start=1):
+        if needle in line:
+            return idx
+    return 1
+
+
+def evaluate_bench_hooks(engine: "FrappeEngine") -> MergedHooks:
+    """Evaluate all installed apps' hooks.py files in sites/apps.txt precedence order."""
+    snapshot = engine.get_snapshot()
+    disc = snapshot.discovery
+    merged = MergedHooks()
+
+    for app_name in disc.app_order:
+        app_info = snapshot.apps.get(app_name)
+        if app_info is None:
+            continue
+        hooks_path = f"{app_info.path}/{app_name}/hooks.py"
+        try:
+            code, _ = engine.get_text(hooks_path)
+        except (OSError, SensitivePathError, FileTooLargeError):
+            continue
+
+        merged.evaluated_files.append(hooks_path)
+        hooks_dict, opaques = evaluate_hooks_text(
+            code,
+            app_name=app_name,
+            file_path=hooks_path,
+            app_version=app_info.version,
+            py_version=disc.python_version,
+        )
+        merged.opaque_hooks.extend(opaques)
+
+        # 1. doc_events (accumulated list in apps.txt order)
+        doc_events = hooks_dict.get("doc_events")
+        if isinstance(doc_events, dict):
+            for dt_key, event_map in doc_events.items():
+                if not isinstance(dt_key, str) or not isinstance(event_map, dict):
+                    continue
+                dt_bucket = merged.doc_events.setdefault(dt_key, {})
+                for event_name, targets in event_map.items():
+                    if not isinstance(event_name, str):
+                        continue
+                    ev_bucket = dt_bucket.setdefault(event_name, [])
+                    for target in _normalize_targets(targets):
+                        ev_bucket.append(
+                            HookEntry(
+                                app_name=app_name,
+                                target=target,
+                                file_path=hooks_path,
+                                line=_find_hook_line(code, target),
+                            )
+                        )
+
+        # 2. override_doctype_class & override_whitelisted_methods (last-app-wins + history)
+        for hook_key, dest in (
+            ("override_doctype_class", merged.override_doctype_class),
+            ("override_whitelisted_methods", merged.override_whitelisted_methods),
+        ):
+            mapping = hooks_dict.get(hook_key)
+            if isinstance(mapping, dict):
+                for key, target in mapping.items():
+                    if not isinstance(key, str) or not isinstance(target, str):
+                        continue
+                    chain = dest.setdefault(key, OverrideChain(key=key))
+                    chain.entries.append(
+                        HookEntry(
+                            app_name=app_name,
+                            target=target,
+                            file_path=hooks_path,
+                            line=_find_hook_line(code, target),
+                        )
+                    )
+
+        # 3. Client script mappings
+        for hook_key, dest in (
+            ("doctype_js", merged.doctype_js),
+            ("doctype_list_js", merged.doctype_list_js),
+            ("doctype_tree_js", merged.doctype_tree_js),
+            ("doctype_calendar_js", merged.doctype_calendar_js),
+        ):
+            mapping = hooks_dict.get(hook_key)
+            if isinstance(mapping, dict):
+                for dt_name, targets in mapping.items():
+                    if not isinstance(dt_name, str):
+                        continue
+                    bucket = dest.setdefault(dt_name, [])
+                    for target in _normalize_targets(targets):
+                        bucket.append(
+                            HookEntry(
+                                app_name=app_name,
+                                target=target,
+                                file_path=hooks_path,
+                                line=_find_hook_line(code, target),
+                            )
+                        )
+
+        # 4. fixtures (strings or dicts with "dt"/"doctype")
+        fixtures = hooks_dict.get("fixtures")
+        if isinstance(fixtures, list):
+            for item in fixtures:
+                if isinstance(item, str):
+                    merged.fixtures.append({"app": app_name, "dt": item, "filters": None})
+                elif isinstance(item, dict):
+                    dt_val = item.get("dt") or item.get("doctype")
+                    if isinstance(dt_val, str):
+                        merged.fixtures.append(
+                            {"app": app_name, "dt": dt_val, "filters": item.get("filters")}
+                        )
+
+        # 5. scheduler_events, permission_query_conditions, has_permission
+        sched = hooks_dict.get("scheduler_events")
+        if isinstance(sched, dict):
+            for freq, targets in sched.items():
+                if not isinstance(freq, str):
+                    continue
+                if isinstance(targets, dict):
+                    for cron_expr, cron_targets in targets.items():
+                        bucket = merged.scheduler_events.setdefault(f"cron:{cron_expr}", [])
+                        for target in _normalize_targets(cron_targets):
+                            bucket.append(
+                                HookEntry(app_name, target, hooks_path, _find_hook_line(code, target))
+                            )
+                else:
+                    bucket = merged.scheduler_events.setdefault(freq, [])
+                    for target in _normalize_targets(targets):
+                        bucket.append(
+                            HookEntry(app_name, target, hooks_path, _find_hook_line(code, target))
+                        )
+
+        for hook_key, dest in (
+            ("permission_query_conditions", merged.permission_query_conditions),
+            ("has_permission", merged.has_permission),
+        ):
+            mapping = hooks_dict.get(hook_key)
+            if isinstance(mapping, dict):
+                for dt_name, target in mapping.items():
+                    if isinstance(dt_name, str) and isinstance(target, str):
+                        dest.setdefault(dt_name, []).append(
+                            HookEntry(app_name, target, hooks_path, _find_hook_line(code, target))
+                        )
+
+    return merged

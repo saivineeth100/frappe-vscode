@@ -4,9 +4,9 @@
 from __future__ import annotations
 
 import asyncio
-import copy
 import os
 import pathlib
+import re
 import sys
 import traceback
 from typing import Any, Optional
@@ -35,8 +35,8 @@ from pygls import uris
 
 resolve_bundle_path(__file__)
 
-from frappe_vscode import FRAPPE_PARSER
-from frappe_vscode.doc_manager import DocChanges
+from frappe_vscode import DEP_INSPECTOR, FRAPPE_PARSER
+from frappe_vscode.utils import get_doc_type_suggestions
 
 TOOL_MODULE = "frappe-vscode"
 TOOL_DISPLAY = "Frappe Support for VSCode"
@@ -102,40 +102,10 @@ def did_close(params: lsp.DidCloseTextDocumentParams) -> None:
 
 @LSP_SERVER.feature(lsp.TEXT_DOCUMENT_DID_CHANGE)
 def did_change(params: lsp.DidChangeTextDocumentParams) -> None:
-    from frappe_vscode import DOC_MANAGER
-    from frappe_vscode.doc_type_helpers import getFunctionDetails
-
     _sync_doc_buffer(params.text_document.uri)
-    text_doc = LSP_SERVER.workspace.get_text_document(params.text_document.uri)
-    if (text_doc.language_id or "").lower() not in ("python", ""):
-        return
-    try:
-        if len(params.content_changes) != 1:
-            return
-        first_change = params.content_changes[0]
-        if first_change.range is None:
-            return
-        start_range = copy.deepcopy(first_change.range.start)
-        function_details = getFunctionDetails(first_change.range.start, text_doc)
-        if function_details is None:
-            doc = DOC_MANAGER.get_doc(params.text_document.uri)
-            if doc is None:
-                return
-            current_pos = doc.StartPosition.character + len(doc.ChangedText)
-            if current_pos == start_range.character + len(first_change.text):
-                doc.ChangedText += first_change.text
-            else:
-                doc.ChangedText = doc.ChangedText[: -(first_change.range_length or 0)]
-            return
-        t_range = copy.deepcopy(start_range)
-        t_range.line += 1
-        t_range.character += 1 + len(first_change.text)
-        DOC_MANAGER.add_to_docs(
-            params.text_document.uri,
-            DocChanges("", t_range, full_text=text_doc.source),
-        )
-    except Exception:  # pylint: disable=broad-except
-        pass
+
+
+_JS_FORM_ON_RE = re.compile(r'frappe\.ui\.form\.on\(\s*(["\'])([^"\']*)$')
 
 
 @LSP_SERVER.feature(lsp.TEXT_DOCUMENT_COMPLETION)
@@ -143,9 +113,107 @@ def suggest_completion(params: lsp.CompletionParams) -> Any:
     from frappe_vscode.doc_type_helpers import FrappeSuggestionHelper
 
     text_doc = LSP_SERVER.workspace.get_text_document(params.text_document.uri)
-    if (text_doc.language_id or "").lower() not in ("python", ""):
+    lang = (text_doc.language_id or "").lower()
+    if lang in ("python", ""):
+        return FrappeSuggestionHelper(params.position, text_doc, FRAPPE_PARSER)
+    if lang == "javascript":
+        lines = text_doc.source.splitlines()
+        if 0 <= params.position.line < len(lines):
+            before = lines[params.position.line][: params.position.character]
+            m = _JS_FORM_ON_RE.search(before)
+            if m:
+                return get_doc_type_suggestions(FRAPPE_PARSER, m.group(2), True)
+    return None
+
+
+def _extract_quoted_token_at(line_text: str, character: int) -> str | None:
+    for m in re.finditer(r'(["\'])([^"\']+)\1', line_text):
+        if m.start(2) <= character <= m.end(2):
+            return m.group(2)
+    return None
+
+
+@LSP_SERVER.feature(lsp.TEXT_DOCUMENT_HOVER)
+def provide_hover(params: lsp.HoverParams) -> lsp.Hover | None:
+    text_doc = LSP_SERVER.workspace.get_text_document(params.text_document.uri)
+    lines = text_doc.source.splitlines()
+    if not (0 <= params.position.line < len(lines)):
         return None
-    return FrappeSuggestionHelper(params.position, text_doc, FRAPPE_PARSER)
+    token = _extract_quoted_token_at(lines[params.position.line], params.position.character)
+    if not token:
+        return None
+
+    dt = FRAPPE_PARSER.engine.get_doctype(token)
+    if dt is not None:
+        field_count = len([f for f in dt.fields.values() if f.fieldtype not in ("Section Break", "Column Break", "Tab Break")])
+        flags = [flag for flag, enabled in (("Submittable", dt.is_submittable), ("Child Table", dt.istable), ("Single", dt.issingle), ("Tree", dt.is_tree)) if enabled]
+        md = [
+            f"### DocType: `{dt.name}`",
+            f"- **App:** `{dt.app_name}` · **Module:** `{dt.module}`",
+            f"- **Fields:** {field_count}",
+        ]
+        if flags:
+            md.append(f"- **Flags:** {', '.join(flags)}")
+        if dt.description:
+            md.append(f"\n{dt.description}")
+        return lsp.Hover(
+            contents=lsp.MarkupContent(kind=lsp.MarkupKind.Markdown, value="\n".join(md))
+        )
+
+    if "." in token:
+        resolved = DEP_INSPECTOR.resolve_symbol(token)
+        if resolved.get("found"):
+            parts = [f"### `{resolved['dotted_path']}` ({resolved.get('kind', 'symbol')})"]
+            if resolved.get("signature"):
+                parts.append(f"```python\n{resolved['signature']}\n```")
+            if resolved.get("file_path"):
+                parts.append(f"Defined at `{resolved['file_path']}:{resolved.get('line', 1)}`")
+            if resolved.get("docstring"):
+                parts.append(f"\n{resolved['docstring']}")
+            return lsp.Hover(
+                contents=lsp.MarkupContent(kind=lsp.MarkupKind.Markdown, value="\n".join(parts))
+            )
+    return None
+
+
+@LSP_SERVER.feature(lsp.TEXT_DOCUMENT_DEFINITION)
+def provide_definition(params: lsp.DefinitionParams) -> lsp.Location | None:
+    text_doc = LSP_SERVER.workspace.get_text_document(params.text_document.uri)
+    lines = text_doc.source.splitlines()
+    if not (0 <= params.position.line < len(lines)):
+        return None
+    token = _extract_quoted_token_at(lines[params.position.line], params.position.character)
+    if not token:
+        return None
+
+    dt = FRAPPE_PARSER.engine.get_doctype(token)
+    if dt is not None:
+        py_candidate = pathlib.Path(dt.dir_path) / f"{pathlib.Path(dt.dir_path).name}.py"
+        target_path = os.fspath(py_candidate) if py_candidate.is_file() else dt.json_path
+        target_uri = uris.from_fs_path(target_path)
+        if target_uri:
+            return lsp.Location(
+                uri=target_uri,
+                range=lsp.Range(
+                    start=lsp.Position(line=0, character=0),
+                    end=lsp.Position(line=0, character=0),
+                ),
+            )
+
+    if "." in token:
+        resolved = DEP_INSPECTOR.resolve_symbol(token)
+        if resolved.get("found") and resolved.get("file_path"):
+            target_uri = uris.from_fs_path(resolved["file_path"])
+            if target_uri:
+                line_idx = max(0, int(resolved.get("line", 1)) - 1)
+                return lsp.Location(
+                    uri=target_uri,
+                    range=lsp.Range(
+                        start=lsp.Position(line=line_idx, character=0),
+                        end=lsp.Position(line=line_idx, character=0),
+                    ),
+                )
+    return None
 
 
 @LSP_SERVER.feature("frappe/get_data")

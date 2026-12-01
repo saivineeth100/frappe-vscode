@@ -441,6 +441,29 @@ class CacheStore:
             self._conn.execute("DELETE FROM dep_symbols;")
             self._conn.commit()
 
+    def get_dep_module(self, module_path: str, file_path: str, mtime_ns: int, file_size: int) -> str | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT file_path, mtime_ns, file_size, payload_json FROM dep_symbols WHERE module_path = ?;",
+                (module_path,),
+            ).fetchone()
+            if row and row[0] == file_path and row[1] == mtime_ns and row[2] == file_size:
+                return row[3]
+            return None
+
+    def put_dep_module(
+        self, module_path: str, file_path: str, mtime_ns: int, file_size: int, payload_json: str
+    ) -> None:
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT OR REPLACE INTO dep_symbols(module_path, file_path, mtime_ns, file_size, payload_json)
+                VALUES (?, ?, ?, ?, ?);
+                """,
+                (module_path, file_path, mtime_ns, file_size, payload_json),
+            )
+            self._conn.commit()
+
     def close(self) -> None:
         with self._lock:
             self._conn.close()

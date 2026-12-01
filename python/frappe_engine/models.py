@@ -174,3 +174,173 @@ class BenchSnapshot:
     doctype_lookup: dict[str, str]
     file_index: dict[str, tuple[str, str]] = field(default_factory=dict)
     file_payloads: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+
+# ---------------------------------------------------------------------------
+# Phase 2: Static Python, JS, and hooks.py analysis models
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class SyntaxErrorInfo:
+    """Syntax or delimiter error captured without aborting analysis."""
+
+    line: int
+    col: int
+    end_line: int
+    end_col: int
+    message: str
+
+
+@dataclass(frozen=True)
+class ParamInfo:
+    """Extracted Python function parameter signature element."""
+
+    name: str
+    annotation: str | None = None
+    default: str | None = None
+    kind: Literal["positional", "vararg", "kwarg"] = "positional"
+
+
+@dataclass
+class FunctionSymbol:
+    """Extracted Python function or method symbol."""
+
+    name: str
+    qualname: str
+    file_path: str
+    line: int
+    col: int
+    end_line: int
+    end_col: int
+    params: list[ParamInfo] = field(default_factory=list)
+    return_annotation: str | None = None
+    docstring: str | None = None
+    decorators: list[str] = field(default_factory=list)
+    is_whitelisted: bool = False
+    allow_guest: bool = False
+    has_syntax_error: bool = False
+    calls_db_commit: list[int] = field(default_factory=list)
+
+
+@dataclass
+class ClassSymbol:
+    """Extracted Python class symbol."""
+
+    name: str
+    file_path: str
+    line: int
+    col: int
+    end_line: int
+    end_col: int
+    bases: list[str] = field(default_factory=list)
+    decorators: list[str] = field(default_factory=list)
+    methods: list[FunctionSymbol] = field(default_factory=list)
+    has_syntax_error: bool = False
+
+
+@dataclass(frozen=True)
+class FrappeCallSite:
+    """Captured Frappe framework API call site in Python or JS."""
+
+    callee: str
+    file_path: str
+    line: int
+    col: int
+    end_line: int
+    end_col: int
+    doctype_arg: str | None = None
+    doctype_is_dynamic: bool = False
+    field_args: tuple[str, ...] = ()
+    raw_kwargs: dict[str, str] = field(default_factory=dict)
+    sql_arg_is_unsafe: bool = False
+    sql_arg_raw: str | None = None
+    is_incomplete: bool = False
+
+
+@dataclass
+class PythonFileAnalysis:
+    """Result of single-pass error-tolerant parso analysis."""
+
+    file_path: str
+    syntax_errors: list[SyntaxErrorInfo] = field(default_factory=list)
+    imports: dict[str, str] = field(default_factory=dict)
+    classes: list[ClassSymbol] = field(default_factory=list)
+    functions: list[FunctionSymbol] = field(default_factory=list)
+    module_vars: dict[str, tuple[int, str, Any]] = field(default_factory=dict)
+    frappe_calls: list[FrappeCallSite] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class JSFormRegistration:
+    """Extracted frappe.ui.form.on('DocType', ...) registration."""
+
+    doctype: str
+    line: int
+    col: int
+    end_line: int
+    end_col: int
+
+
+@dataclass
+class JSFileAnalysis:
+    """Result of error-tolerant pure-Python JS client script scan."""
+
+    file_path: str
+    syntax_errors: list[SyntaxErrorInfo] = field(default_factory=list)
+    form_handlers: list[JSFormRegistration] = field(default_factory=list)
+    calls: list[FrappeCallSite] = field(default_factory=list)
+    cur_frm_usages: list[tuple[int, int]] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class OpaqueHookValue:
+    """Sentinel emitted when hooks.py uses dynamic expressions beyond static budgets."""
+
+    app_name: str
+    hook_name: str
+    file_path: str
+    line: int
+    raw_expr: str
+
+
+@dataclass(frozen=True)
+class HookEntry:
+    """Single resolved hook declaration with app provenance."""
+
+    app_name: str
+    target: str
+    file_path: str
+    line: int
+
+
+@dataclass
+class OverrideChain:
+    """Ordered override history across installed apps plus effective winner."""
+
+    key: str
+    entries: list[HookEntry] = field(default_factory=list)
+
+    @property
+    def effective_winner(self) -> HookEntry | None:
+        return self.entries[-1] if self.entries else None
+
+
+@dataclass
+class MergedHooks:
+    """Unified cross-app hooks registry ordered by sites/apps.txt."""
+
+    doc_events: dict[str, dict[str, list[HookEntry]]] = field(default_factory=dict)
+    override_doctype_class: dict[str, OverrideChain] = field(default_factory=dict)
+    override_whitelisted_methods: dict[str, OverrideChain] = field(default_factory=dict)
+    doctype_js: dict[str, list[HookEntry]] = field(default_factory=dict)
+    doctype_list_js: dict[str, list[HookEntry]] = field(default_factory=dict)
+    doctype_tree_js: dict[str, list[HookEntry]] = field(default_factory=dict)
+    doctype_calendar_js: dict[str, list[HookEntry]] = field(default_factory=dict)
+    fixtures: list[dict[str, Any]] = field(default_factory=list)
+    scheduler_events: dict[str, list[HookEntry]] = field(default_factory=dict)
+    permission_query_conditions: dict[str, list[HookEntry]] = field(default_factory=dict)
+    has_permission: dict[str, list[HookEntry]] = field(default_factory=dict)
+    opaque_hooks: list[OpaqueHookValue] = field(default_factory=list)
+    evaluated_files: list[str] = field(default_factory=list)
+
