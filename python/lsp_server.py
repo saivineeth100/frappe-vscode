@@ -51,7 +51,11 @@ TOOL_SERVER = ToolServer(
     ToolServerConfig(
         tool_module=TOOL_MODULE,
         tool_display=TOOL_DISPLAY,
-        default_settings={"benchPath": ""},
+        default_settings={
+            "benchPath": "",
+            "mcp.enabled": True,
+            "mcp.allowBenchExecution": False,
+        },
     )
 )
 LSP_SERVER = TOOL_SERVER.server
@@ -72,9 +76,24 @@ LSP_SERVER.protocol._converter.register_structure_hook(  # pylint: disable=prote
 )
 WORKSPACE_ROOTS: list[str] = []
 _DIAG_LOCK = threading.Lock()
-_DIAG_TIMERS: dict[str, threading.Timer] = {}
+_DIAG_TIMERS: dict[str, asyncio.TimerHandle] = {}
+SERVER_LOOP: asyncio.AbstractEventLoop | None = None
+_SERVER_LOOP_THREAD_ID: int | None = None
 MCP_HTTP_SERVER: EmbeddedMcpHttpServer | None = None
 _MCP_READY_SEQ = 0
+
+
+def _run_on_loop(fn: Any, *args: Any) -> None:
+    loop = SERVER_LOOP
+    if loop is None or loop.is_closed():
+        return
+    if _SERVER_LOOP_THREAD_ID == threading.get_ident():
+        fn(*args)
+        return
+    try:
+        loop.call_soon_threadsafe(fn, *args)
+    except RuntimeError:
+        pass
 
 
 def _uri_to_path_or_uri(uri: str) -> str:
@@ -135,24 +154,36 @@ def _publish_diagnostics_now(uri: str) -> None:
             lsp.PublishDiagnosticsParams(uri=uri, diagnostics=lsp_diags)
         )
     except Exception:  # pylint: disable=broad-except
-        pass
+        TOOL_SERVER.log_error(
+            f"Diagnostics failed for {uri}:\n{traceback.format_exc()}"
+        )
 
 
 def _schedule_diagnostics(uri: str, delay_s: float = 0.25) -> None:
     fs_path = _uri_to_path_or_uri(uri)
     if not _should_validate_uri(uri, fs_path):
         return
-    with _DIAG_LOCK:
-        prev = _DIAG_TIMERS.pop(uri, None)
-        if prev is not None:
-            prev.cancel()
-        if delay_s <= 0:
-            _publish_diagnostics_now(uri)
-            return
-        timer = threading.Timer(delay_s, _publish_diagnostics_now, args=(uri,))
-        timer.daemon = True
-        _DIAG_TIMERS[uri] = timer
-        timer.start()
+
+    def _arm() -> None:
+        with _DIAG_LOCK:
+            prev = _DIAG_TIMERS.pop(uri, None)
+            if prev is not None:
+                prev.cancel()
+            if delay_s <= 0 or SERVER_LOOP is None or SERVER_LOOP.is_closed():
+                _publish_diagnostics_now(uri)
+                return
+
+            def _fire() -> None:
+                with _DIAG_LOCK:
+                    _DIAG_TIMERS.pop(uri, None)
+                _publish_diagnostics_now(uri)
+
+            _DIAG_TIMERS[uri] = SERVER_LOOP.call_later(delay_s, _fire)
+
+    if SERVER_LOOP is not None and not SERVER_LOOP.is_closed():
+        _run_on_loop(_arm)
+    else:
+        _arm()
 
 
 def _sync_doc_buffer(uri: str) -> None:
@@ -190,7 +221,6 @@ def did_save(params: lsp.DidSaveTextDocumentParams) -> None:
 def did_close(params: lsp.DidCloseTextDocumentParams) -> None:
     """LSP handler for textDocument/didClose request."""
     uri = params.text_document.uri
-    LSP_SERVER.workspace.get_text_document(uri)
     with _DIAG_LOCK:
         prev = _DIAG_TIMERS.pop(uri, None)
         if prev is not None:
@@ -212,7 +242,10 @@ def did_change(params: lsp.DidChangeTextDocumentParams) -> None:
 _JS_FORM_ON_RE = re.compile(r'frappe\.ui\.form\.on\(\s*(["\'])([^"\']*)$')
 
 
-@LSP_SERVER.feature(lsp.TEXT_DOCUMENT_COMPLETION)
+@LSP_SERVER.feature(
+    lsp.TEXT_DOCUMENT_COMPLETION,
+    lsp.CompletionOptions(trigger_characters=['"', "'", "."]),
+)
 def suggest_completion(params: lsp.CompletionParams) -> Any:
     from frappe_vscode.doc_type_helpers import FrappeSuggestionHelper
 
@@ -346,18 +379,20 @@ async def on_files_changed(params: Any) -> None:
     deleted = [str(p) for p in (params.get("deleted") or []) if p]
     if not changed and not deleted:
         return
+    before_dto_rev = FRAPPE_PARSER.engine.get_snapshot().dto_revision
     snapshot = await asyncio.to_thread(
         FRAPPE_PARSER.engine.reconcile_paths, changed, deleted
     )
     FRAPPE_PARSER.sync_from_snapshot(snapshot)
-    LSP_SERVER.protocol.notify(
-        "frappe/parser_intiliazed",
-        {
-            "appCount": len(FRAPPE_PARSER.FrappeApps),
-            "docTypeCount": len(FRAPPE_PARSER.FrappeDocTypes),
-            "mode": snapshot.discovery.mode,
-        },
-    )
+    if snapshot.dto_revision != before_dto_rev:
+        LSP_SERVER.protocol.notify(
+            "frappe/parser_intiliazed",
+            {
+                "appCount": len(FRAPPE_PARSER.FrappeApps),
+                "docTypeCount": len(FRAPPE_PARSER.FrappeDocTypes),
+                "mode": snapshot.discovery.mode,
+            },
+        )
 
 
 @LSP_SERVER.feature("frappe/refresh")
@@ -444,26 +479,29 @@ PARSER_TASK: asyncio.Task | None = None
 
 
 def _is_mcp_enabled() -> bool:
-    if TOOL_SERVER.global_settings.get("mcp.enabled") is False:
-        return False
-    for ws_settings in TOOL_SERVER.workspace_settings.values():
-        if ws_settings.get("mcp.enabled") is False:
-            return False
-    return True
+    if TOOL_SERVER.workspace_settings:
+        return all(
+            ws_settings.get("mcp.enabled", True) is not False
+            for ws_settings in TOOL_SERVER.workspace_settings.values()
+        )
+    return TOOL_SERVER.global_settings.get("mcp.enabled") is not False
 
 
 def _is_bench_execution_allowed() -> bool:
-    if TOOL_SERVER.global_settings.get("mcp.allowBenchExecution") is True:
-        return True
-    for ws_settings in TOOL_SERVER.workspace_settings.values():
-        if ws_settings.get("mcp.allowBenchExecution") is True:
-            return True
-    return False
+    if TOOL_SERVER.workspace_settings:
+        return any(
+            ws_settings.get("mcp.allowBenchExecution") is True
+            for ws_settings in TOOL_SERVER.workspace_settings.values()
+        )
+    return TOOL_SERVER.global_settings.get("mcp.allowBenchExecution") is True
 
 
 def _emit_mcp_telemetry(event: dict[str, Any]) -> None:
     try:
-        LSP_SERVER.protocol.notify("frappe/mcpLog", event)
+        if SERVER_LOOP is not None and not SERVER_LOOP.is_closed():
+            _run_on_loop(LSP_SERVER.protocol.notify, "frappe/mcpLog", event)
+        else:
+            LSP_SERVER.protocol.notify("frappe/mcpLog", event)
     except Exception:  # pylint: disable=broad-except
         pass
 
@@ -553,7 +591,9 @@ def _collect_workspace_roots(params: lsp.InitializeParams) -> list[str]:
 @LSP_SERVER.feature(lsp.INITIALIZE)
 async def initialize(params: lsp.InitializeParams) -> None:
     """LSP handler for initialize request."""
-    global WORKSPACE_ROOTS
+    global WORKSPACE_ROOTS, SERVER_LOOP, _SERVER_LOOP_THREAD_ID
+    SERVER_LOOP = asyncio.get_running_loop()
+    _SERVER_LOOP_THREAD_ID = threading.get_ident()
     TOOL_SERVER.apply_settings(params)
     init_options = params.initialization_options or {}
     WORKSPACE_ROOTS = _collect_workspace_roots(params)
@@ -581,9 +621,19 @@ async def on_initialized(_params: lsp.InitializedParams) -> None:
         )
 
 
+def _cancel_pending_tasks() -> None:
+    with _DIAG_LOCK:
+        for handle in _DIAG_TIMERS.values():
+            handle.cancel()
+        _DIAG_TIMERS.clear()
+    if PARSER_TASK and not PARSER_TASK.done():
+        PARSER_TASK.cancel()
+
+
 @LSP_SERVER.feature(lsp.EXIT)
 def on_exit(_params: Optional[Any] = None) -> None:
     """Handle clean up on exit."""
+    _cancel_pending_tasks()
     if MCP_HTTP_SERVER is not None:
         MCP_HTTP_SERVER.stop()
     FRAPPE_PARSER.engine.close()
@@ -593,6 +643,7 @@ def on_exit(_params: Optional[Any] = None) -> None:
 @LSP_SERVER.feature(lsp.SHUTDOWN)
 def on_shutdown(_params: Optional[Any] = None) -> None:
     """Handle clean up on shutdown."""
+    _cancel_pending_tasks()
     if MCP_HTTP_SERVER is not None:
         MCP_HTTP_SERVER.stop()
     FRAPPE_PARSER.engine.close()

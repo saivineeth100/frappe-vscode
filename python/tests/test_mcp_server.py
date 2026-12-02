@@ -427,6 +427,152 @@ class TestMcpServerAndBenchBridge(unittest.TestCase):
             finally:
                 engine.close()
 
+    def test_origin_validation_session_eviction_and_protocol_version(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            bench, _ = self._build_fixture_bench(root)
+            engine = FrappeEngine(storage_dir=str(root / "storage"))
+            router = McpProtocolRouter(engine)
+            server = EmbeddedMcpHttpServer(router, max_sessions=2)
+            try:
+                engine.initialize([str(bench)])
+                url, token = server.start()
+                port = urllib.parse.urlparse(url).port
+                assert port is not None
+
+                # Spoofed origins must be rejected while valid localhost and vscode-webview origins pass
+                for bad_origin in (
+                    "http://localhost.evil.com",
+                    "http://127.0.0.1.attacker.tld",
+                    "http://user@localhost:8080",
+                ):
+                    status, _, _ = _http_req(
+                        port,
+                        "POST",
+                        body={"jsonrpc": "2.0", "id": 1, "method": "ping"},
+                        headers={"Authorization": f"Bearer {token}", "Origin": bad_origin},
+                    )
+                    self.assertEqual(status, 403, f"Expected 403 for origin {bad_origin}")
+
+                for ok_origin in ("http://localhost:3000", "vscode-webview://abc123def"):
+                    status, _, _ = _http_req(
+                        port,
+                        "POST",
+                        body={"jsonrpc": "2.0", "id": 1, "method": "ping"},
+                        headers={"Authorization": f"Bearer {token}", "Origin": ok_origin},
+                    )
+                    self.assertEqual(status, 200, f"Expected 200 for origin {ok_origin}")
+
+                # Unsupported MCP-Protocol-Version -> 400
+                status, _, _ = _http_req(
+                    port,
+                    "POST",
+                    body={"jsonrpc": "2.0", "id": 1, "method": "ping"},
+                    headers={"Authorization": f"Bearer {token}", "MCP-Protocol-Version": "1999-01-01"},
+                )
+                self.assertEqual(status, 400)
+
+                # LRU session cap eviction (max_sessions=2)
+                auth = {"Authorization": f"Bearer {token}"}
+                sids = []
+                for idx in range(3):
+                    status, hdrs, _ = _http_req(
+                        port,
+                        "POST",
+                        body={"jsonrpc": "2.0", "id": idx + 10, "method": "initialize"},
+                        headers=auth,
+                    )
+                    self.assertEqual(status, 200)
+                    sids.append(hdrs["mcp-session-id"])
+
+                # First session was evicted
+                status, _, _ = _http_req(
+                    port,
+                    "POST",
+                    body={"jsonrpc": "2.0", "id": 20, "method": "ping"},
+                    headers={**auth, "Mcp-Session-Id": sids[0]},
+                )
+                self.assertEqual(status, 404)
+                # Latest session remains valid
+                status, _, _ = _http_req(
+                    port,
+                    "POST",
+                    body={"jsonrpc": "2.0", "id": 21, "method": "ping"},
+                    headers={**auth, "Mcp-Session-Id": sids[2]},
+                )
+                self.assertEqual(status, 200)
+            finally:
+                server.stop()
+                engine.close()
+
+    def test_find_refs_custom_field_dynamic_link_and_utf8_cap(self) -> None:
+        from mcp_protocol import _cap_json_text
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            bench, api_py = self._build_fixture_bench(root)
+            _write(
+                bench / "apps" / "frappe" / "frappe" / "core" / "doctype" / "customer" / "customer.json",
+                json.dumps({"name": "Customer", "module": "Core", "fields": [{"fieldname": "customer_name", "fieldtype": "Data"}]}),
+            )
+            _write(
+                bench / "apps" / "frappe" / "frappe" / "core" / "doctype" / "journal_entry" / "journal_entry.json",
+                json.dumps(
+                    {
+                        "name": "Journal Entry",
+                        "module": "Core",
+                        "fields": [
+                            {"fieldname": "party_type", "fieldtype": "Link", "options": "DocType", "default": "Customer"},
+                            {"fieldname": "party", "fieldtype": "Dynamic Link", "options": "party_type"},
+                        ],
+                    }
+                ),
+            )
+            _write(
+                bench / "apps" / "my_app" / "my_app" / "fixtures" / "custom_field.json",
+                json.dumps(
+                    [
+                        {
+                            "doctype": "Custom Field",
+                            "dt": "Journal Entry",
+                            "fieldname": "custom_primary_customer",
+                            "fieldtype": "Link",
+                            "options": "Customer",
+                        }
+                    ]
+                ),
+            )
+            engine = FrappeEngine(storage_dir=str(root / "storage"))
+            router = McpProtocolRouter(engine)
+            try:
+                engine.initialize([str(bench)])
+                resp = router.call_tool("find_doctype_references", {"doctype": "Customer"})
+                data = json.loads(resp["content"][0]["text"])
+                kinds = {(r["kind"], r.get("fieldname")) for r in data["references"]}
+                self.assertIn(("doctype_field", "custom_primary_customer"), kinds)
+                self.assertIn(("dynamic_link_field", "party"), kinds)
+
+                # Multi-byte UTF-8 list payload must cap strictly within max_bytes and remain valid JSON
+                big_list = ["é" * 50 for _ in range(40)]
+                capped_text, was_capped = _cap_json_text(big_list, max_bytes=300)
+                self.assertTrue(was_capped)
+                self.assertLessEqual(len(capped_text.encode("utf-8")), 300)
+                parsed_cap = json.loads(capped_text)
+                self.assertTrue(parsed_cap["truncated"])
+
+                # Incremental index updates immediately when live .py buffer changes
+                engine.set_buffer(
+                    str(api_py),
+                    'import frappe\ndef ping():\n    return frappe.get_all("Customer", fields=["name"])\n',
+                    "python",
+                    version=3,
+                )
+                resp2 = router.call_tool("find_doctype_references", {"doctype": "Customer"})
+                data2 = json.loads(resp2["content"][0]["text"])
+                self.assertTrue(any(r["kind"] == "python_call" for r in data2["references"]))
+            finally:
+                engine.close()
+
 
 if __name__ == "__main__":
     unittest.main()

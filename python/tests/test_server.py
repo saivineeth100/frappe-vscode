@@ -108,10 +108,19 @@ class TestLspServerEndToEnd(unittest.TestCase):
                 proc.stdin.flush()
 
                 # Wait for initialize response
+                init_resp = None
                 while True:
                     msg = _read_lsp_msg(proc.stdout)
                     if msg.get("id") == 1:
+                        init_resp = msg
                         break
+                trigger_chars = (
+                    init_resp.get("result", {})
+                    .get("capabilities", {})
+                    .get("completionProvider", {})
+                    .get("triggerCharacters", [])
+                )
+                self.assertEqual(trigger_chars, ['"', "'", "."])
 
                 proc.stdin.write(_encode_lsp_msg({"jsonrpc": "2.0", "method": "initialized", "params": {}}))
                 proc.stdin.flush()
@@ -210,6 +219,22 @@ class TestLspServerEndToEnd(unittest.TestCase):
                 self.assertTrue(custom_responses[3]["result"]["running"])
                 self.assertIn("docEventCount", custom_responses[4]["result"])
 
+                # Rapid didChange notifications followed by immediate shutdown must not crash
+                for ver in range(3, 8):
+                    proc.stdin.write(
+                        _encode_lsp_msg(
+                            {
+                                "jsonrpc": "2.0",
+                                "method": "textDocument/didChange",
+                                "params": {
+                                    "textDocument": {"uri": sample_uri, "version": ver},
+                                    "contentChanges": [{"text": f'x = frappe.get_doc("User", "{ver}")'}],
+                                },
+                            }
+                        )
+                    )
+                proc.stdin.flush()
+
                 # Clean shutdown + exit
                 proc.stdin.write(_encode_lsp_msg({"jsonrpc": "2.0", "id": 99, "method": "shutdown"}))
                 proc.stdin.flush()
@@ -219,7 +244,8 @@ class TestLspServerEndToEnd(unittest.TestCase):
                         break
                 proc.stdin.write(_encode_lsp_msg({"jsonrpc": "2.0", "method": "exit"}))
                 proc.stdin.flush()
-                proc.wait(timeout=5)
+                rc = proc.wait(timeout=5)
+                self.assertEqual(rc, 0)
             finally:
                 for stream in (proc.stdin, proc.stdout, proc.stderr):
                     if stream and not stream.closed:

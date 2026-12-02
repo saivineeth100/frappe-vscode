@@ -560,12 +560,30 @@ export class FrappeAppsWebviewProvider implements vscode.WebviewViewProvider, vs
   const clearBtn = document.getElementById('clear-search');
   const summaryEl = document.getElementById('summary-text');
 
+  const savedUiState = vscode.getState() || {};
   let state = { status: 'loading', message: 'Loading Frappe apps...', apps: [] };
-  let activeFilter = 'all';
-  let selectedKey = '';
-  const expandedApps = new Set();
-  const expandedModules = new Set();
-  const expandedDocTypes = new Set();
+  let activeFilter = typeof savedUiState.activeFilter === 'string' ? savedUiState.activeFilter : 'all';
+  let selectedKey = typeof savedUiState.selectedKey === 'string' ? savedUiState.selectedKey : '';
+  const expandedApps = new Set(Array.isArray(savedUiState.expandedApps) ? savedUiState.expandedApps : []);
+  const expandedModules = new Set(Array.isArray(savedUiState.expandedModules) ? savedUiState.expandedModules : []);
+  const expandedDocTypes = new Set(Array.isArray(savedUiState.expandedDocTypes) ? savedUiState.expandedDocTypes : []);
+  if (typeof savedUiState.searchQuery === 'string') {
+    searchInput.value = savedUiState.searchQuery;
+  }
+  document.querySelectorAll('.tab-btn[data-filter]').forEach((b) => {
+    b.classList.toggle('active', (b.dataset.filter || 'all') === activeFilter);
+  });
+
+  function persistUiState() {
+    vscode.setState({
+      activeFilter,
+      selectedKey,
+      searchQuery: searchInput.value || '',
+      expandedApps: Array.from(expandedApps),
+      expandedModules: Array.from(expandedModules),
+      expandedDocTypes: Array.from(expandedDocTypes),
+    });
+  }
 
   const SVGS = {
     chevron: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6 4l4 4-4 4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
@@ -896,6 +914,7 @@ export class FrappeAppsWebviewProvider implements vscode.WebviewViewProvider, vs
   }
 
   function render() {
+    persistUiState();
     const query = searchInput.value || '';
     clearBtn.hidden = query.length === 0;
 

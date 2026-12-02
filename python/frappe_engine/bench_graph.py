@@ -14,6 +14,7 @@ import time
 import tomllib
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from typing import Any
 
 import parso
@@ -656,6 +657,11 @@ class FrappeEngine:
         self._workspace_roots: tuple[str, ...] = ()
         self._configured_bench_path: str | None = None
         self._last_refresh_ts: float = 0.0
+        self._dto_rev: int = 0
+        self._cust_rev: int = 0
+        self._hooks_rev: int = 0
+        self._buf_rev: int = 0
+        self._file_stats: dict[str, tuple[str, str, int, int]] = {}
         self._snapshot = BenchSnapshot(
             discovery=BenchDiscovery(
                 mode="none",
@@ -702,11 +708,20 @@ class FrappeEngine:
             self._configured_bench_path = configured_bench_path
             discovery = discover_bench(workspace_roots, configured_bench_path)
             if discovery.mode == "none":
+                if self._snapshot.discovery != discovery:
+                    self._dto_rev += 1
+                    self._cust_rev += 1
+                    self._hooks_rev += 1
+                self._file_stats = {}
                 self._snapshot = BenchSnapshot(
                     discovery=discovery,
                     apps=OrderedDict(),
                     doctypes={},
                     doctype_lookup=OrderedDict(),
+                    dto_revision=self._dto_rev,
+                    customization_revision=self._cust_rev,
+                    hooks_revision=self._hooks_rev,
+                    buffer_revision=self._buf_rev,
                 )
                 self._last_refresh_ts = time.monotonic()
                 return self._snapshot
@@ -760,8 +775,45 @@ class FrappeEngine:
             if upserts or deleted_paths or cached_rows:
                 cache.apply_delta(upserts, deleted_paths, active_apps=discovery.app_order)
 
-            self._snapshot = self._build_snapshot(discovery, module_lookups, payload_by_path)
-            self._apply_live_buffers_to_snapshot()
+            same_disk = (
+                self._snapshot.discovery == discovery
+                and not upserts
+                and not deleted_paths
+                and set(self._snapshot.file_index.keys()) == set(disk_entries.keys())
+            )
+            if same_disk and not self._buffers:
+                self._last_refresh_ts = time.monotonic()
+                return self._snapshot
+
+            if not same_disk:
+                changed_kinds = {item[2] for item in upserts}
+                if (
+                    self._snapshot.discovery != discovery
+                    or deleted_paths
+                    or "doctype_json" in changed_kinds
+                    or "report_json" in changed_kinds
+                ):
+                    self._dto_rev += 1
+                if (
+                    self._snapshot.discovery != discovery
+                    or deleted_paths
+                    or "fixture_json" in changed_kinds
+                    or "custom_json" in changed_kinds
+                ):
+                    self._cust_rev += 1
+                if (
+                    self._snapshot.discovery != discovery
+                    or deleted_paths
+                    or "hooks" in changed_kinds
+                ):
+                    self._hooks_rev += 1
+
+            self._file_stats = {
+                fpath: (app_name, fkind, mtime_ns, fsize)
+                for fpath, (app_name, fkind, mtime_ns, fsize, _mod) in disk_entries.items()
+            }
+            base_snap = self._build_snapshot(discovery, module_lookups, payload_by_path)
+            self._snapshot = self._apply_live_buffers_to_snapshot(base_snap, bump_dto=False)
             self._last_refresh_ts = time.monotonic()
             return self._snapshot
 
@@ -874,50 +926,190 @@ class FrappeEngine:
             doctype_lookup=doctype_lookup,
             file_index=file_index,
             file_payloads=file_payloads,
+            dto_revision=self._dto_rev,
+            customization_revision=self._cust_rev,
+            hooks_revision=self._hooks_rev,
+            buffer_revision=self._buf_rev,
         )
 
-    def _apply_live_buffers_to_snapshot(self) -> None:
-        for buf in self._buffers.values():
-            self._overlay_doctype_from_text(buf.path, buf.text)
-
-    def _overlay_doctype_from_text(self, norm_path: str, text: str) -> None:
-        meta = self._snapshot.file_index.get(norm_path)
-        app_name: str | None = None
-        fkind: str | None = None
+    def _classify_buffer_path(
+        self, norm_path: str, snapshot: BenchSnapshot
+    ) -> tuple[str | None, str | None]:
+        meta = snapshot.file_index.get(norm_path)
         if meta is not None:
-            app_name, fkind = meta
-        else:
-            for candidate_app, app_info in self._snapshot.apps.items():
-                app_pkg_dir = pathlib.Path(app_info.path) / candidate_app
-                classified = _classify_app_file(
-                    pathlib.Path(norm_path), candidate_app, app_pkg_dir
-                )
-                if classified is not None:
-                    app_name, fkind = candidate_app, classified
-                    break
+            return meta
+        path_obj = pathlib.Path(norm_path)
+        for candidate_app, app_info in snapshot.apps.items():
+            app_pkg_dir = pathlib.Path(app_info.path) / candidate_app
+            classified = _classify_app_file(path_obj, candidate_app, app_pkg_dir)
+            if classified is not None:
+                return candidate_app, classified
+        return None, None
+
+    def _apply_live_buffers_to_snapshot(
+        self, snapshot: BenchSnapshot | None = None, *, bump_dto: bool = False
+    ) -> BenchSnapshot:
+        cur = snapshot or self._snapshot
+        for buf in self._buffers.values():
+            cur, _ = self._with_doctype_overlay(cur, buf.path, buf.text, bump_dto=bump_dto)
+        return cur
+
+    def _with_doctype_overlay(
+        self,
+        snapshot: BenchSnapshot,
+        norm_path: str,
+        text: str,
+        *,
+        bump_dto: bool = True,
+    ) -> tuple[BenchSnapshot, bool]:
+        app_name, fkind = self._classify_buffer_path(norm_path, snapshot)
         if app_name is None or fkind != "doctype_json":
-            return
-        existing_payload = self._snapshot.file_payloads.get(norm_path) or {}
+            return snapshot, False
+
+        existing_payload = snapshot.file_payloads.get(norm_path) or {}
         module_name = str(existing_payload.get("module") or "Core")
         schema = _parse_doctype_json(
             text, app_name, module_name, os.path.dirname(norm_path), norm_path
         )
         if schema is None:
-            return
-        self._snapshot.file_index[norm_path] = (app_name, "doctype_json")
-        self._snapshot.doctypes[schema.name] = schema
-        self._snapshot.doctype_lookup[schema.name.lower().strip()] = schema.name
-        app_info = self._snapshot.apps.get(app_name)
+            return snapshot, False
+
+        file_index = dict(snapshot.file_index)
+        file_payloads = dict(snapshot.file_payloads)
+        doctypes = dict(snapshot.doctypes)
+        doctype_lookup = OrderedDict(snapshot.doctype_lookup)
+        apps = OrderedDict(snapshot.apps)
+
+        old_dt_name = existing_payload.get("name")
+        if isinstance(old_dt_name, str) and old_dt_name and old_dt_name != schema.name:
+            doctypes.pop(old_dt_name, None)
+            doctype_lookup.pop(old_dt_name.lower().strip(), None)
+
+        file_index[norm_path] = (app_name, "doctype_json")
+        file_payloads[norm_path] = schema.to_dict()
+        doctypes[schema.name] = schema
+        doctype_lookup[schema.name.lower().strip()] = schema.name
+
+        app_info = apps.get(app_name)
         if app_info is not None:
-            mod = app_info.modules.setdefault(
-                schema.module,
-                ModuleInfo(
+            new_modules = OrderedDict(app_info.modules)
+            if (
+                isinstance(old_dt_name, str)
+                and old_dt_name
+                and old_dt_name != schema.name
+            ):
+                old_mod_name = str(existing_payload.get("module") or schema.module)
+                if old_mod_name in new_modules:
+                    old_mod = new_modules[old_mod_name]
+                    trimmed_dts = OrderedDict(old_mod.doctypes)
+                    trimmed_dts.pop(old_dt_name, None)
+                    new_modules[old_mod_name] = ModuleInfo(
+                        name=old_mod.name,
+                        app_name=old_mod.app_name,
+                        path=old_mod.path,
+                        doctypes=trimmed_dts,
+                        reports=old_mod.reports,
+                    )
+
+            existing_mod = new_modules.get(schema.module)
+            if existing_mod is None:
+                new_mod = ModuleInfo(
                     name=schema.module,
                     app_name=app_name,
                     path=os.path.join(app_info.path, app_name, scrub(schema.module)),
-                ),
+                    doctypes=OrderedDict([(schema.name, schema)]),
+                )
+            else:
+                new_mod_dts = OrderedDict(existing_mod.doctypes)
+                new_mod_dts[schema.name] = schema
+                new_mod = ModuleInfo(
+                    name=existing_mod.name,
+                    app_name=existing_mod.app_name,
+                    path=existing_mod.path,
+                    doctypes=new_mod_dts,
+                    reports=existing_mod.reports,
+                )
+            new_modules[schema.module] = new_mod
+            apps[app_name] = AppInfo(
+                name=app_info.name,
+                version=app_info.version,
+                path=app_info.path,
+                modules=new_modules,
             )
-            mod.doctypes[schema.name] = schema
+
+        if bump_dto:
+            self._dto_rev += 1
+        return (
+            BenchSnapshot(
+                discovery=snapshot.discovery,
+                apps=apps,
+                doctypes=doctypes,
+                doctype_lookup=doctype_lookup,
+                file_index=file_index,
+                file_payloads=file_payloads,
+                dto_revision=self._dto_rev if bump_dto else snapshot.dto_revision,
+                customization_revision=snapshot.customization_revision,
+                hooks_revision=snapshot.hooks_revision,
+                buffer_revision=self._buf_rev,
+            ),
+            True,
+        )
+
+    def _without_doctype_overlay(
+        self, snapshot: BenchSnapshot, norm_path: str
+    ) -> BenchSnapshot:
+        existing_payload = snapshot.file_payloads.get(norm_path) or {}
+        old_dt_name = existing_payload.get("name")
+        meta = snapshot.file_index.get(norm_path)
+        if meta is None or meta[1] != "doctype_json":
+            return snapshot
+
+        app_name = meta[0]
+        file_index = dict(snapshot.file_index)
+        file_payloads = dict(snapshot.file_payloads)
+        doctypes = dict(snapshot.doctypes)
+        doctype_lookup = OrderedDict(snapshot.doctype_lookup)
+        apps = OrderedDict(snapshot.apps)
+
+        file_index.pop(norm_path, None)
+        file_payloads.pop(norm_path, None)
+        if isinstance(old_dt_name, str) and old_dt_name:
+            doctypes.pop(old_dt_name, None)
+            doctype_lookup.pop(old_dt_name.lower().strip(), None)
+            app_info = apps.get(app_name)
+            old_mod_name = str(existing_payload.get("module") or "Core")
+            if app_info is not None and old_mod_name in app_info.modules:
+                new_modules = OrderedDict(app_info.modules)
+                old_mod = new_modules[old_mod_name]
+                new_mod_dts = OrderedDict(old_mod.doctypes)
+                new_mod_dts.pop(old_dt_name, None)
+                new_modules[old_mod_name] = ModuleInfo(
+                    name=old_mod.name,
+                    app_name=old_mod.app_name,
+                    path=old_mod.path,
+                    doctypes=new_mod_dts,
+                    reports=old_mod.reports,
+                )
+                apps[app_name] = AppInfo(
+                    name=app_info.name,
+                    version=app_info.version,
+                    path=app_info.path,
+                    modules=new_modules,
+                )
+
+        self._dto_rev += 1
+        return BenchSnapshot(
+            discovery=snapshot.discovery,
+            apps=apps,
+            doctypes=doctypes,
+            doctype_lookup=doctype_lookup,
+            file_index=file_index,
+            file_payloads=file_payloads,
+            dto_revision=self._dto_rev,
+            customization_revision=snapshot.customization_revision,
+            hooks_revision=snapshot.hooks_revision,
+            buffer_revision=self._buf_rev,
+        )
 
     def reconcile_paths(
         self,
@@ -941,20 +1133,21 @@ class FrappeEngine:
                 return self._snapshot
 
             allowed_roots = self._allowed_roots(disc)
-            cached_rows = self._cache.load_all_files()
+            snap = self._snapshot
             upserts: list[tuple[str, str, str, int, int, str]] = []
             deleted: list[str] = []
+            parsed_updates: dict[str, tuple[str, str, dict[str, Any]]] = {}
 
             for p in norm_deleted:
-                if p in cached_rows:
+                if p in self._file_stats or p in snap.file_index:
                     deleted.append(p)
-                    cached_rows.pop(p, None)
+                    self._file_stats.pop(p, None)
 
             for p in norm_changed:
                 if is_sensitive_path(p, allowed_roots) or not os.path.isfile(p):
-                    if p in cached_rows:
+                    if p in self._file_stats or p in snap.file_index:
                         deleted.append(p)
-                        cached_rows.pop(p, None)
+                        self._file_stats.pop(p, None)
                     continue
 
                 matched_app: str | None = None
@@ -966,7 +1159,7 @@ class FrappeEngine:
                     fkind = _classify_app_file(pathlib.Path(p), app_name, app_pkg_dir)
                     if fkind is not None:
                         matched_app = app_name
-                        app_info = self._snapshot.apps.get(app_name)
+                        app_info = snap.apps.get(app_name)
                         mod_lookup = (
                             {scrub(m.name): m.name for m in app_info.modules.values()}
                             if app_info is not None
@@ -982,30 +1175,145 @@ class FrappeEngine:
                     st = os.stat(p)
                 except OSError:
                     continue
+                prev_stat = self._file_stats.get(p)
+                if prev_stat == (matched_app, fkind, st.st_mtime_ns, st.st_size):
+                    continue
+
                 payload = self._parse_file_payload(
                     p, matched_app, fkind, mod_name, allowed_roots
                 )
                 payload_json = json.dumps(payload, separators=(",", ":"))
                 upserts.append((p, matched_app, fkind, st.st_mtime_ns, st.st_size, payload_json))
-                cached_rows[p] = (matched_app, fkind, st.st_mtime_ns, st.st_size, payload_json)
+                self._file_stats[p] = (matched_app, fkind, st.st_mtime_ns, st.st_size)
+                parsed_updates[p] = (matched_app, fkind, payload)
 
-            if upserts or deleted:
-                self._cache.apply_delta(upserts, deleted, active_apps=disc.app_order)
-                payload_by_path: dict[str, tuple[str, str, dict[str, Any]]] = {}
-                for fpath, (app_name, fkind, _m, _s, pjson) in cached_rows.items():
-                    try:
-                        payload_by_path[fpath] = (app_name, fkind, json.loads(pjson))
-                    except ValueError:
-                        pass
-                module_lookups: dict[str, dict[str, str]] = {}
-                for app_name, app_info in self._snapshot.apps.items():
-                    module_lookups[app_name] = {
-                        scrub(m.name): m.name for m in app_info.modules.values()
-                    }
-                self._snapshot = self._build_snapshot(disc, module_lookups, payload_by_path)
-                self._apply_live_buffers_to_snapshot()
-                self._last_refresh_ts = time.monotonic()
+            if not upserts and not deleted:
+                return snap
 
+            self._cache.apply_delta(upserts, deleted, active_apps=disc.app_order)
+
+            file_index = dict(snap.file_index)
+            file_payloads = dict(snap.file_payloads)
+            doctypes = dict(snap.doctypes)
+            doctype_lookup = OrderedDict(snap.doctype_lookup)
+            apps = OrderedDict(snap.apps)
+
+            dto_changed = False
+            cust_changed = False
+            hooks_changed = False
+
+            def _ensure_mod_mutable(app_nm: str, mod_nm: str) -> tuple[AppInfo, ModuleInfo] | None:
+                app_obj = apps.get(app_nm)
+                if app_obj is None:
+                    return None
+                new_mods = OrderedDict(app_obj.modules)
+                mod_obj = new_mods.get(mod_nm)
+                if mod_obj is None:
+                    mod_obj = ModuleInfo(
+                        name=mod_nm,
+                        app_name=app_nm,
+                        path=os.path.join(app_obj.path, app_nm, scrub(mod_nm)),
+                    )
+                else:
+                    mod_obj = ModuleInfo(
+                        name=mod_obj.name,
+                        app_name=mod_obj.app_name,
+                        path=mod_obj.path,
+                        doctypes=OrderedDict(mod_obj.doctypes),
+                        reports=OrderedDict(mod_obj.reports),
+                    )
+                new_mods[mod_nm] = mod_obj
+                new_app = AppInfo(
+                    name=app_obj.name,
+                    version=app_obj.version,
+                    path=app_obj.path,
+                    modules=new_mods,
+                )
+                apps[app_nm] = new_app
+                return new_app, mod_obj
+
+            def _remove_old_entry(fpath: str) -> None:
+                nonlocal dto_changed, cust_changed, hooks_changed
+                old_meta = file_index.pop(fpath, None)
+                old_payload = file_payloads.pop(fpath, None) or {}
+                if old_meta is None:
+                    return
+                old_app, old_kind = old_meta
+                if old_kind == "doctype_json":
+                    dto_changed = True
+                    old_name = old_payload.get("name")
+                    if isinstance(old_name, str) and old_name:
+                        doctypes.pop(old_name, None)
+                        doctype_lookup.pop(old_name.lower().strip(), None)
+                        old_mod = str(old_payload.get("module") or "Core")
+                        pair = _ensure_mod_mutable(old_app, old_mod)
+                        if pair is not None:
+                            pair[1].doctypes.pop(old_name, None)
+                elif old_kind == "report_json":
+                    dto_changed = True
+                    old_name = old_payload.get("name")
+                    if isinstance(old_name, str) and old_name:
+                        old_mod = str(old_payload.get("module") or "Core")
+                        pair = _ensure_mod_mutable(old_app, old_mod)
+                        if pair is not None:
+                            pair[1].reports.pop(old_name, None)
+                elif old_kind in ("fixture_json", "custom_json"):
+                    cust_changed = True
+                elif old_kind == "hooks":
+                    hooks_changed = True
+
+            for p in deleted:
+                _remove_old_entry(p)
+
+            for p, (app_name, fkind, payload) in parsed_updates.items():
+                _remove_old_entry(p)
+                file_index[p] = (app_name, fkind)
+                file_payloads[p] = payload
+                if fkind == "doctype_json" and payload.get("name"):
+                    dto_changed = True
+                    schema = DocTypeSchema.from_dict(payload)
+                    doctypes[schema.name] = schema
+                    doctype_lookup[schema.name.lower().strip()] = schema.name
+                    pair = _ensure_mod_mutable(app_name, schema.module)
+                    if pair is not None:
+                        pair[1].doctypes[schema.name] = schema
+                elif fkind == "report_json" and payload.get("name"):
+                    dto_changed = True
+                    rep = ReportInfo.from_dict(payload)
+                    pair = _ensure_mod_mutable(app_name, rep.module)
+                    if pair is not None:
+                        pair[1].reports[rep.name] = rep
+                elif fkind in ("fixture_json", "custom_json"):
+                    cust_changed = True
+                elif fkind == "hooks":
+                    hooks_changed = True
+
+            if dto_changed:
+                self._dto_rev += 1
+                for app_obj in apps.values():
+                    for mod_obj in app_obj.modules.values():
+                        mod_obj.doctypes = OrderedDict(sorted(mod_obj.doctypes.items()))
+                        mod_obj.reports = OrderedDict(sorted(mod_obj.reports.items()))
+                doctype_lookup = OrderedDict(sorted(doctype_lookup.items()))
+            if cust_changed:
+                self._cust_rev += 1
+            if hooks_changed:
+                self._hooks_rev += 1
+
+            new_snap = BenchSnapshot(
+                discovery=disc,
+                apps=apps,
+                doctypes=doctypes,
+                doctype_lookup=doctype_lookup,
+                file_index=file_index,
+                file_payloads=file_payloads,
+                dto_revision=self._dto_rev,
+                customization_revision=self._cust_rev,
+                hooks_revision=self._hooks_rev,
+                buffer_revision=self._buf_rev,
+            )
+            self._snapshot = self._apply_live_buffers_to_snapshot(new_snap, bump_dto=False)
+            self._last_refresh_ts = time.monotonic()
             return self._snapshot
 
     def refresh_if_stale(self, ttl_seconds: float = 2.0) -> BenchSnapshot:
@@ -1032,19 +1340,81 @@ class FrappeEngine:
                 text=text,
                 version=version,
             )
-            self._overlay_doctype_from_text(norm, text)
+            self._buf_rev += 1
+            _, fkind = self._classify_buffer_path(norm, self._snapshot)
+            if fkind in ("fixture_json", "custom_json"):
+                self._cust_rev += 1
+            elif fkind == "hooks":
+                self._hooks_rev += 1
+
+            new_snap, dto_changed = self._with_doctype_overlay(
+                self._snapshot, norm, text, bump_dto=True
+            )
+            if not dto_changed:
+                new_snap = replace(
+                    self._snapshot,
+                    customization_revision=self._cust_rev,
+                    hooks_revision=self._hooks_rev,
+                    buffer_revision=self._buf_rev,
+                )
+            else:
+                new_snap = replace(
+                    new_snap,
+                    customization_revision=self._cust_rev,
+                    hooks_revision=self._hooks_rev,
+                    buffer_revision=self._buf_rev,
+                )
+            self._snapshot = new_snap
 
     def remove_buffer(self, path_or_uri: str) -> None:
         with self._lock:
             norm = normalize_path(path_or_uri)
-            self._buffers.pop(norm, None)
-            meta = self._snapshot.file_index.get(norm)
-            if meta is not None and meta[1] == "doctype_json" and os.path.isfile(norm):
-                try:
-                    text = safe_read_text(norm, self._allowed_roots())
-                    self._overlay_doctype_from_text(norm, text)
-                except (OSError, SensitivePathError, FileTooLargeError):
-                    pass
+            removed = self._buffers.pop(norm, None)
+            if removed is None:
+                return
+            self._buf_rev += 1
+            _, fkind = self._classify_buffer_path(norm, self._snapshot)
+            if fkind in ("fixture_json", "custom_json"):
+                self._cust_rev += 1
+            elif fkind == "hooks":
+                self._hooks_rev += 1
+
+            new_snap = self._snapshot
+            if fkind == "doctype_json":
+                if os.path.isfile(norm):
+                    try:
+                        text = safe_read_text(norm, self._allowed_roots())
+                        new_snap, _ = self._with_doctype_overlay(
+                            self._snapshot, norm, text, bump_dto=True
+                        )
+                    except (OSError, SensitivePathError, FileTooLargeError):
+                        pass
+                else:
+                    new_snap = self._without_doctype_overlay(self._snapshot, norm)
+
+            self._snapshot = replace(
+                new_snap,
+                customization_revision=self._cust_rev,
+                hooks_revision=self._hooks_rev,
+                buffer_revision=self._buf_rev,
+            )
+
+    def get_buffer_info(self, path: str) -> LiveBuffer | None:
+        """Return active LiveBuffer metadata/text for *path* under lock, if present."""
+        with self._lock:
+            norm = normalize_path(path)
+            if is_sensitive_path(norm, ()):
+                return None
+            return self._buffers.get(norm)
+
+    def get_buffer_text(self, path: str) -> str | None:
+        """Return live unsaved editor buffer text for *path*, or None if not open/modified."""
+        with self._lock:
+            norm = normalize_path(path)
+            if is_sensitive_path(norm, ()):
+                return None
+            buf = self._buffers.get(norm)
+            return buf.text if buf is not None else None
 
     def get_text(self, path: str) -> tuple[str, str]:
         with self._lock:

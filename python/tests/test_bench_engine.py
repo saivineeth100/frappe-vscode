@@ -257,6 +257,148 @@ class TestBenchEngine(unittest.TestCase):
                 with self.assertRaises(SensitivePathError):
                     safe_read_text(link_path, allowed)
 
+    def test_copy_on_write_snapshot_concurrency_and_split_revisions(self) -> None:
+        import threading
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            bench = root / "bench"
+            _write(bench / "Procfile", "web: bench serve\n")
+            _write(bench / "sites" / "apps.txt", "frappe\n")
+            _write(bench / "apps" / "frappe" / "frappe" / "modules.txt", "Core\n")
+            dt_path = _write(
+                bench / "apps" / "frappe" / "frappe" / "core" / "doctype" / "note" / "note.json",
+                _make_doctype_json("Note", "Core", [{"fieldname": "title", "fieldtype": "Data"}]),
+            )
+            py_path = _write(bench / "apps" / "frappe" / "frappe" / "api.py", "x = 1\n")
+            hooks_path = _write(bench / "apps" / "frappe" / "frappe" / "hooks.py", "doc_events = {}\n")
+
+            engine = FrappeEngine(storage_dir=str(root / "storage"))
+            try:
+                snap0 = engine.initialize([str(bench)])
+                base_dto_rev = snap0.dto_revision
+
+                # Editing a .py file must NOT bump dto_revision, only buffer_revision
+                engine.set_buffer(str(py_path), "x = 2\n", "python", version=2)
+                snap1 = engine.get_snapshot()
+                self.assertEqual(snap1.dto_revision, base_dto_rev)
+                self.assertGreater(snap1.buffer_revision, snap0.buffer_revision)
+
+                # Editing hooks.py bumps hooks_revision without bumping dto_revision
+                engine.set_buffer(str(hooks_path), 'doc_events = {"Note": {}}\n', "python", version=2)
+                snap2 = engine.get_snapshot()
+                self.assertEqual(snap2.dto_revision, base_dto_rev)
+                self.assertGreater(snap2.hooks_revision, snap1.hooks_revision)
+
+                # Phantom unsaved new DocType JSON is removed when buffer is closed
+                phantom_dt = bench / "apps" / "frappe" / "frappe" / "core" / "doctype" / "ghost" / "ghost.json"
+                engine.set_buffer(
+                    str(phantom_dt),
+                    _make_doctype_json("Ghost", "Core", [{"fieldname": "title", "fieldtype": "Data"}]),
+                    "json",
+                    version=1,
+                )
+                self.assertIn("Ghost", engine.get_snapshot().doctypes)
+                engine.remove_buffer(str(phantom_dt))
+                self.assertNotIn("Ghost", engine.get_snapshot().doctypes)
+
+                # Concurrent reader/writer threads must never raise dictionary mutation errors
+                errors: list[BaseException] = []
+                stop = threading.Event()
+
+                def _reader() -> None:
+                    try:
+                        while not stop.is_set():
+                            snap = engine.get_snapshot()
+                            for _k, _v in snap.doctypes.items():
+                                pass
+                            for _k, app in snap.apps.items():
+                                for mod in app.modules.values():
+                                    for _dt in mod.doctypes.values():
+                                        pass
+                            for _p in snap.file_index.items():
+                                pass
+                    except BaseException as exc:  # pylint: disable=broad-except
+                        errors.append(exc)
+
+                def _writer() -> None:
+                    try:
+                        for idx in range(30):
+                            engine.set_buffer(
+                                str(dt_path),
+                                _make_doctype_json(
+                                    "Note",
+                                    "Core",
+                                    [{"fieldname": f"f_{idx}", "fieldtype": "Data"}],
+                                ),
+                                "json",
+                                version=idx + 1,
+                            )
+                            engine.remove_buffer(str(dt_path))
+                    except BaseException as exc:  # pylint: disable=broad-except
+                        errors.append(exc)
+                    finally:
+                        stop.set()
+
+                rt = threading.Thread(target=_reader)
+                wt = threading.Thread(target=_writer)
+                rt.start()
+                wt.start()
+                wt.join(timeout=10)
+                rt.join(timeout=10)
+                self.assertEqual(errors, [])
+            finally:
+                engine.close()
+
+    def test_sync_from_snapshot_noop_and_incremental_reconcile(self) -> None:
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            bench = root / "bench"
+            _write(bench / "Procfile", "web: bench serve\n")
+            _write(bench / "sites" / "apps.txt", "frappe\n")
+            _write(bench / "apps" / "frappe" / "frappe" / "modules.txt", "Core\n")
+            _write(
+                bench / "apps" / "frappe" / "frappe" / "core" / "doctype" / "note" / "note.json",
+                _make_doctype_json("Note", "Core", [{"fieldname": "title", "fieldtype": "Data"}]),
+            )
+            py_file = _write(bench / "apps" / "frappe" / "frappe" / "helper.py", "x = 1\n")
+
+            engine = FrappeEngine(storage_dir=str(root / "storage"))
+            try:
+                engine.initialize([str(bench)])
+                parser = FrappeParser(engine=engine)
+                parser.sync_from_snapshot()
+                first_doctypes_obj = parser.FrappeDocTypes
+
+                # Editing .py buffer must keep sync_from_snapshot as a no-op
+                engine.set_buffer(str(py_file), "x = 2\n", "python", version=2)
+                parser.sync_from_snapshot()
+                self.assertIs(parser.FrappeDocTypes, first_doctypes_obj)
+
+                # Incremental reconcile_paths must NOT reload all SQLite rows
+                _write(py_file, "x = 3\n")
+                with mock.patch.object(
+                    engine._cache, "load_all_files", side_effect=AssertionError("must not reload all files")
+                ):
+                    snap_after_py = engine.reconcile_paths([str(py_file)], [])
+                    self.assertEqual(snap_after_py.dto_revision, engine.get_snapshot().dto_revision)
+                    # Duplicate reconcile for unchanged file stat is also a no-op
+                    snap_dup = engine.reconcile_paths([str(py_file)], [])
+                    self.assertIs(snap_dup, snap_after_py)
+
+                    # Adding a new DocType JSON incrementally updates snapshot & dto_revision
+                    new_dt = _write(
+                        bench / "apps" / "frappe" / "frappe" / "core" / "doctype" / "task" / "task.json",
+                        _make_doctype_json("Task", "Core", [{"fieldname": "subject", "fieldtype": "Data"}]),
+                    )
+                    snap_after_dt = engine.reconcile_paths([str(new_dt)], [])
+                    self.assertIn("Task", snap_after_dt.doctypes)
+                    self.assertGreater(snap_after_dt.dto_revision, snap_after_py.dto_revision)
+            finally:
+                engine.close()
+
 
 if __name__ == "__main__":
     unittest.main()

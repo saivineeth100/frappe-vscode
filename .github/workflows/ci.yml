@@ -39,6 +39,9 @@ jobs:
       - name: Typecheck TypeScript
         run: npm run typecheck
 
+      - name: Test TypeScript helpers
+        run: npm test
+
       - name: Build production bundle
         run: npm run package
 

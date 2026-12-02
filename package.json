@@ -68,6 +68,7 @@
         "package": "webpack --mode production --devtool source-map --config ./webpack.config.js",
         "typecheck": "tsc -p . --noEmit",
         "lint": "eslint typescript/src --config typescript/eslint.config.mjs",
+        "test": "node --test typescript/test/*.test.ts",
         "format-check": "prettier --check \"typescript/src/**/*.ts\" \".github/**/*.yml\"",
         "vsce-package": "vsce package -o frappe-vscode.vsix",
         "vsce-publish": "vsce publish"

@@ -53,6 +53,39 @@ _BOOL_DOCTYPE_PROPS = frozenset(
 )
 _INT_FIELD_PROPS = frozenset({"length", "permlevel"})
 
+ALLOWED_DOCTYPE_PROPERTIES = frozenset(
+    {
+        "description",
+        "issingle",
+        "istable",
+        "is_submittable",
+        "is_tree",
+        "autoname",
+        "track_changes",
+    }
+)
+ALLOWED_FIELD_PROPERTIES = frozenset(
+    {
+        "fieldtype",
+        "label",
+        "options",
+        "reqd",
+        "unique",
+        "read_only",
+        "hidden",
+        "default",
+        "fetch_from",
+        "depends_on",
+        "mandatory_depends_on",
+        "read_only_depends_on",
+        "in_list_view",
+        "in_standard_filter",
+        "length",
+        "precision",
+        "permlevel",
+    }
+)
+
 
 def _coerce_bool(val: Any) -> bool:
     if isinstance(val, bool):
@@ -106,20 +139,31 @@ class SchemaMerger:
     ) -> None:
         self.engine = engine
         self._hooks = hooks
+        self._hooks_provided = hooks is not None
+        self._hooks_rev: int | None = None
+        self._custom_cache_rev: int | None = None
+        self._custom_fields_by_dt: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+        self._prop_setters_by_dt: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+        self._eff_cache_revs: tuple[int, int, int, int] | None = None
+        self._eff_cache: dict[tuple[str, bool], EffectiveDocType | None] = {}
         self.dep_inspector = dep_inspector or DepInspector(engine)
 
     def _get_hooks(self) -> MergedHooks:
-        if self._hooks is None:
+        if self._hooks_provided and self._hooks is not None:
+            return self._hooks
+        snap = self.engine.get_snapshot()
+        if self._hooks is None or self._hooks_rev != snap.hooks_revision:
             self._hooks = evaluate_bench_hooks(self.engine)
+            self._hooks_rev = snap.hooks_revision
         return self._hooks
 
-    def _collect_app_customizations(
-        self, doctype_name: str
-    ) -> tuple[list[tuple[str, dict[str, Any]]], list[tuple[str, dict[str, Any]]]]:
-        """Collect (app_name, record) lists for Custom Fields and Property Setters in apps.txt order."""
+    def _ensure_customization_cache(self) -> None:
         snap = self.engine.get_snapshot()
-        custom_fields: list[tuple[str, dict[str, Any]]] = []
-        property_setters: list[tuple[str, dict[str, Any]]] = []
+        if self._custom_cache_rev == snap.customization_revision:
+            return
+
+        cf_by_dt: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+        ps_by_dt: dict[str, list[tuple[str, dict[str, Any]]]] = {}
         app_rank = {name: idx for idx, name in enumerate(snap.discovery.app_order)}
 
         candidate_files = [
@@ -141,23 +185,39 @@ class SchemaMerger:
                     if not isinstance(rec, dict):
                         continue
                     rec_dt = rec.get("doctype")
-                    if rec_dt == "Custom Field" and rec.get("dt") == doctype_name:
-                        custom_fields.append((app_name, rec))
-                    elif rec_dt == "Property Setter" and rec.get("doc_type") == doctype_name:
-                        property_setters.append((app_name, rec))
+                    if rec_dt == "Custom Field" and isinstance(rec.get("dt"), str):
+                        cf_by_dt.setdefault(rec["dt"], []).append((app_name, rec))
+                    elif rec_dt == "Property Setter" and isinstance(rec.get("doc_type"), str):
+                        ps_by_dt.setdefault(rec["doc_type"], []).append((app_name, rec))
 
             elif fkind == "custom_json" and isinstance(raw, dict):
-                file_dt = raw.get("doctype")
-                if file_dt and file_dt != doctype_name:
-                    continue
+                file_dt = raw.get("doctype") if isinstance(raw.get("doctype"), str) else None
                 for cf in raw.get("custom_fields") or []:
-                    if isinstance(cf, dict) and (cf.get("dt") in (None, doctype_name)):
-                        custom_fields.append((app_name, cf))
+                    if not isinstance(cf, dict):
+                        continue
+                    target_dt = cf.get("dt") if isinstance(cf.get("dt"), str) else file_dt
+                    if target_dt:
+                        cf_by_dt.setdefault(target_dt, []).append((app_name, cf))
                 for ps in raw.get("property_setters") or []:
-                    if isinstance(ps, dict) and (ps.get("doc_type") in (None, doctype_name)):
-                        property_setters.append((app_name, ps))
+                    if not isinstance(ps, dict):
+                        continue
+                    target_dt = ps.get("doc_type") if isinstance(ps.get("doc_type"), str) else file_dt
+                    if target_dt:
+                        ps_by_dt.setdefault(target_dt, []).append((app_name, ps))
 
-        return custom_fields, property_setters
+        self._custom_fields_by_dt = cf_by_dt
+        self._prop_setters_by_dt = ps_by_dt
+        self._custom_cache_rev = snap.customization_revision
+
+    def _collect_app_customizations(
+        self, doctype_name: str
+    ) -> tuple[list[tuple[str, dict[str, Any]]], list[tuple[str, dict[str, Any]]]]:
+        """Collect (app_name, record) lists for Custom Fields and Property Setters in apps.txt order."""
+        self._ensure_customization_cache()
+        return (
+            list(self._custom_fields_by_dt.get(doctype_name, ())),
+            list(self._prop_setters_by_dt.get(doctype_name, ())),
+        )
 
     def _extract_controller_methods(self, py_path: str) -> list[dict[str, Any]]:
         if not py_path or not os.path.isfile(py_path):
@@ -200,6 +260,21 @@ class SchemaMerger:
         base = self.engine.get_doctype(doctype_name)
         if base is None:
             return None
+
+        snap = self.engine.get_snapshot()
+        rev_key = (
+            snap.dto_revision,
+            snap.customization_revision,
+            snap.hooks_revision,
+            snap.buffer_revision,
+        )
+        if self._eff_cache_revs != rev_key:
+            self._eff_cache.clear()
+            self._eff_cache_revs = rev_key
+
+        cache_key = (base.name, include_child_tables)
+        if _visited is None and cache_key in self._eff_cache:
+            return self._eff_cache[cache_key]
 
         visited = set(_visited or ())
         visited.add(base.name)
@@ -262,7 +337,7 @@ class SchemaMerger:
             new_val = _coerce_prop_value(prop, ps.get("value"))
             target_field = ps.get("field_name")
             if ps.get("doctype_or_field") == "DocType" or not target_field:
-                if hasattr(effective, prop):
+                if prop in ALLOWED_DOCTYPE_PROPERTIES and hasattr(effective, prop):
                     old_val = getattr(effective, prop)
                     setattr(effective, prop, new_val)
                     effective.property_overrides.append(
@@ -270,7 +345,7 @@ class SchemaMerger:
                     )
             elif target_field in effective.fields:
                 fobj = effective.fields[target_field]
-                if hasattr(fobj, prop):
+                if prop in ALLOWED_FIELD_PROPERTIES and hasattr(fobj, prop):
                     old_val = getattr(fobj, prop)
                     setattr(fobj, prop, new_val)
                     if not fobj.source.startswith("property_setter:"):
@@ -332,4 +407,6 @@ class SchemaMerger:
                 {"app": entry.app_name, "path": entry.target, "kind": "list"}
             )
 
+        if _visited is None:
+            self._eff_cache[cache_key] = effective
         return effective

@@ -50,17 +50,20 @@ def GetDocTypeCompletion(
     return item
 
 
-def get_default_doc_fields():
-    return copy.deepcopy(BASE_DOC_FIELDS)
+def get_default_doc_fields(istable: bool = False) -> list[str]:
+    fields = copy.deepcopy(BASE_DOC_FIELDS)
+    if istable:
+        fields.extend(CHILD_DOC_FIELDS)
+    return fields
 
 
 BASE_DOC_FIELDS = [
-    "doctype",
     "name",
-    "flags",
     "owner",
     "creation",
     "modified",
     "modified_by",
+    "docstatus",
     "idx",
 ]
+CHILD_DOC_FIELDS = ["parent", "parentfield", "parenttype"]

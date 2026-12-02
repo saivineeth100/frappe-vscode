@@ -247,9 +247,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         context.subscriptions.push(mcpProvider);
     }
     const appsWebviewProvider = new FrappeAppsWebviewProvider(treeViewHelper, openFrappeDirFile);
-    const appsWebviewRegistration = vscode.window.registerWebviewViewProvider('frappe_apps', appsWebviewProvider);
+    const appsWebviewRegistration = vscode.window.registerWebviewViewProvider('frappe_apps', appsWebviewProvider, {
+        webviewOptions: { retainContextWhenHidden: true },
+    });
     const aiWebviewProvider = new FrappeAiWebviewProvider(treeViewHelper, () => mcpOutputChannel.show());
-    const aiWebviewRegistration = vscode.window.registerWebviewViewProvider('frappe_ai_mcp', aiWebviewProvider);
+    const aiWebviewRegistration = vscode.window.registerWebviewViewProvider('frappe_ai_mcp', aiWebviewProvider, {
+        webviewOptions: { retainContextWhenHidden: true },
+    });
     const statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
     treeViewHelper.setStatusBarItem(statusBarItem);
     context.subscriptions.push(

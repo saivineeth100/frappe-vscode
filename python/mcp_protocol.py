@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import pathlib
+import threading
 import time
 from collections.abc import Callable
 from typing import Any
@@ -82,7 +84,30 @@ def _cap_json_text(payload: Any, *, max_bytes: int = MAX_TEXT_PAYLOAD_BYTES) -> 
             },
             separators=(",", ":"),
         ), True
-    return text[:max_bytes], True
+    preview_budget = max(32, max_bytes - 160)
+    preview_bytes = text.encode("utf-8")[:preview_budget]
+    preview_str = preview_bytes.decode("utf-8", errors="ignore")
+    envelope = json.dumps(
+        {
+            "truncated": True,
+            "truncation_hint": f"Payload ({raw_bytes} bytes) exceeded {max_bytes} byte ceiling.",
+            "preview": preview_str,
+        },
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+    while len(envelope.encode("utf-8")) > max_bytes and preview_str:
+        preview_str = preview_str[: max(0, len(preview_str) // 2)]
+        envelope = json.dumps(
+            {
+                "truncated": True,
+                "truncation_hint": f"Payload ({raw_bytes} bytes) exceeded {max_bytes} byte ceiling.",
+                "preview": preview_str,
+            },
+            separators=(",", ":"),
+            ensure_ascii=False,
+        )
+    return envelope, True
 
 
 class McpProtocolRouter:
@@ -104,6 +129,11 @@ class McpProtocolRouter:
         self.bench_bridge = bench_bridge or BenchBridge(
             engine, allow_bench_execution=allow_bench_execution
         )
+        self._svc_lock = threading.RLock()
+        self._cached_revs: tuple[int, int, int, int] | None = None
+        self._cached_services: tuple[Any, DepInspector, SchemaMerger, FrappeValidator] | None = None
+        self._py_index_cache: dict[str, tuple[tuple[Any, ...], Any, str | None]] = {}
+        self._js_index_cache: dict[str, tuple[tuple[Any, ...], Any]] = {}
 
     def _maybe_refresh(self) -> None:
         if self.refresh_before_call:
@@ -111,13 +141,69 @@ class McpProtocolRouter:
             self.engine.refresh_if_stale(ttl_seconds=ttl)
 
     def _make_services(self):
-        hooks = evaluate_bench_hooks(self.engine)
-        dep = DepInspector(self.engine)
-        merger = SchemaMerger(self.engine, hooks=hooks, dep_inspector=dep)
-        validator = FrappeValidator(
-            self.engine, schema_merger=merger, hooks=hooks, dep_inspector=dep
+        snap = self.engine.get_snapshot()
+        rev_key = (
+            snap.dto_revision,
+            snap.customization_revision,
+            snap.hooks_revision,
+            snap.buffer_revision,
         )
-        return hooks, dep, merger, validator
+        with self._svc_lock:
+            if self._cached_services is not None and self._cached_revs == rev_key:
+                return self._cached_services
+            hooks = evaluate_bench_hooks(self.engine)
+            dep = DepInspector(self.engine)
+            merger = SchemaMerger(self.engine, hooks=hooks, dep_inspector=dep)
+            validator = FrappeValidator(
+                self.engine, schema_merger=merger, hooks=hooks, dep_inspector=dep
+            )
+            self._cached_services = (hooks, dep, merger, validator)
+            self._cached_revs = rev_key
+            return self._cached_services
+
+    def _file_signature(self, fpath: str) -> tuple[tuple[Any, ...], str] | None:
+        buf = self.engine.get_buffer_info(fpath)
+        if buf is not None:
+            digest = hashlib.blake2b(buf.text.encode("utf-8"), digest_size=12).digest()
+            return ("live", buf.version, len(buf.text), digest), buf.text
+        try:
+            st = os.stat(fpath)
+            text, _ = self.engine.get_text(fpath)
+        except (OSError, SensitivePathError, FileTooLargeError):
+            return None
+        return ("disk", st.st_mtime_ns, st.st_size), text
+
+    def _get_cached_python(
+        self, fpath: str, app_paths: dict[str, str], py_ver: tuple[int, int]
+    ) -> tuple[Any, str | None] | None:
+        sig_and_text = self._file_signature(fpath)
+        if sig_and_text is None:
+            return None
+        sig, text = sig_and_text
+        full_sig = (sig, py_ver)
+        with self._svc_lock:
+            cached = self._py_index_cache.get(fpath)
+            if cached is not None and cached[0] == full_sig:
+                return cached[1], cached[2]
+        analysis = analyze_python(text, file_path=fpath, py_version=py_ver)
+        mod_dotted = _infer_dotted_module(fpath, app_paths)
+        with self._svc_lock:
+            self._py_index_cache[fpath] = (full_sig, analysis, mod_dotted)
+        return analysis, mod_dotted
+
+    def _get_cached_js(self, fpath: str) -> Any | None:
+        sig_and_text = self._file_signature(fpath)
+        if sig_and_text is None:
+            return None
+        sig, text = sig_and_text
+        with self._svc_lock:
+            cached = self._js_index_cache.get(fpath)
+            if cached is not None and cached[0] == sig:
+                return cached[1]
+        analysis = analyze_js(text, file_path=fpath)
+        with self._svc_lock:
+            self._js_index_cache[fpath] = (sig, analysis)
+        return analysis
 
     def handle_request(self, message: dict[str, Any]) -> dict[str, Any] | None:
         """Process a single JSON-RPC 2.0 message; returns None for notifications."""
@@ -491,19 +577,19 @@ class McpProtocolRouter:
         py_ver = snap.discovery.python_version
         matches: list[dict[str, Any]] = []
 
+        with self._svc_lock:
+            for stale_path in [p for p in self._py_index_cache if p not in snap.file_index]:
+                self._py_index_cache.pop(stale_path, None)
+
         for fpath, (app_name, fkind) in sorted(snap.file_index.items()):
             if fkind != "python":
                 continue
             if app_filter and app_name != app_filter:
                 continue
-            try:
-                text, _ = self.engine.get_text(fpath)
-            except (OSError, SensitivePathError, FileTooLargeError):
+            cached = self._get_cached_python(fpath, snap.discovery.app_paths, py_ver)
+            if cached is None:
                 continue
-            if "whitelist" not in text:
-                continue
-            analysis = analyze_python(text, file_path=fpath, py_version=py_ver)
-            mod_dotted = _infer_dotted_module(fpath, snap.discovery.app_paths)
+            analysis, mod_dotted = cached
 
             all_funcs = list(analysis.functions) + [
                 m for c in analysis.classes for m in c.methods
@@ -547,10 +633,14 @@ class McpProtocolRouter:
 
         snap = self.engine.get_snapshot()
         refs: list[dict[str, Any]] = []
+        hooks, _, merger, _ = self._make_services()
 
-        # 1. Link / Table fields across indexed DocTypes
+        # 1. Link / Table / Custom Field / Dynamic Link references across effective DocTypes
         for dt_name, dt_schema in sorted(snap.doctypes.items()):
-            for fobj in dt_schema.fields.values():
+            eff = merger.get_effective_doctype(dt_name)
+            fields_iter = eff.fields.values() if eff is not None else dt_schema.fields.values()
+            eff_fields = eff.fields if eff is not None else dt_schema.fields
+            for fobj in fields_iter:
                 if fobj.fieldtype in ("Link", "Table", "Table MultiSelect") and fobj.options == doctype:
                     if fieldname and fobj.fieldname != fieldname:
                         continue
@@ -561,12 +651,41 @@ class McpProtocolRouter:
                             "app": dt_schema.app_name,
                             "fieldname": fobj.fieldname,
                             "fieldtype": fobj.fieldtype,
+                            "source": fobj.source,
+                            "file": dt_schema.json_path,
+                        }
+                    )
+                elif fobj.fieldtype == "Dynamic Link" and fobj.options:
+                    ctrl_field = eff_fields.get(fobj.options.strip())
+                    if ctrl_field is not None and ctrl_field.default == doctype:
+                        if fieldname and fobj.fieldname != fieldname:
+                            continue
+                        refs.append(
+                            {
+                                "kind": "dynamic_link_field",
+                                "source_doctype": dt_name,
+                                "app": dt_schema.app_name,
+                                "fieldname": fobj.fieldname,
+                                "options_field": fobj.options,
+                                "file": dt_schema.json_path,
+                            }
+                        )
+            for link_meta in dt_schema.links:
+                if isinstance(link_meta, dict) and link_meta.get("link_doctype") == doctype:
+                    link_fn = link_meta.get("link_fieldname")
+                    if fieldname and link_fn != fieldname:
+                        continue
+                    refs.append(
+                        {
+                            "kind": "doctype_link",
+                            "source_doctype": dt_name,
+                            "app": dt_schema.app_name,
+                            "fieldname": link_fn,
                             "file": dt_schema.json_path,
                         }
                     )
 
         # 2. hooks.py references
-        hooks, _, _, _ = self._make_services()
         for ev_name, entries in (hooks.doc_events.get(doctype) or {}).items():
             for e in entries:
                 refs.append(
@@ -591,19 +710,22 @@ class McpProtocolRouter:
                     }
                 )
 
-        # 3. Python and JS call sites
+        # 3. Python and JS call sites (via incremental index cache)
         py_ver = snap.discovery.python_version
+        with self._svc_lock:
+            for stale_path in [p for p in self._py_index_cache if p not in snap.file_index]:
+                self._py_index_cache.pop(stale_path, None)
+            for stale_path in [p for p in self._js_index_cache if p not in snap.file_index]:
+                self._js_index_cache.pop(stale_path, None)
+
         for fpath, (app_name, fkind) in sorted(snap.file_index.items()):
             if fkind not in ("python", "js"):
                 continue
-            try:
-                text, _ = self.engine.get_text(fpath)
-            except (OSError, SensitivePathError, FileTooLargeError):
-                continue
-            if doctype not in text:
-                continue
             if fkind == "python":
-                analysis = analyze_python(text, file_path=fpath, py_version=py_ver)
+                cached_py = self._get_cached_python(fpath, snap.discovery.app_paths, py_ver)
+                if cached_py is None:
+                    continue
+                analysis, _ = cached_py
                 for call in analysis.frappe_calls:
                     if call.doctype_arg == doctype:
                         if fieldname and fieldname not in call.field_args:
@@ -618,7 +740,9 @@ class McpProtocolRouter:
                             }
                         )
             else:
-                js_res = analyze_js(text, file_path=fpath)
+                js_res = self._get_cached_js(fpath)
+                if js_res is None:
+                    continue
                 for call in js_res.calls:
                     if call.doctype_arg == doctype:
                         refs.append(

@@ -2,22 +2,39 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
 import json
 import secrets
 import threading
+import time
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
-from mcp_protocol import McpProtocolRouter
+from mcp_protocol import SUPPORTED_PROTOCOL_VERSIONS, McpProtocolRouter
 
 MAX_BODY_BYTES = 2 * 1024 * 1024
-_ALLOWED_ORIGIN_PREFIXES = (
-    "http://127.0.0.1",
-    "http://localhost",
-    "https://127.0.0.1",
-    "https://localhost",
-    "vscode-webview://",
-)
+DEFAULT_SESSION_TTL_S = 3600.0
+MAX_ACTIVE_SESSIONS = 256
+
+
+def is_allowed_origin(origin: str) -> bool:
+    """Validate HTTP Origin header against strict localhost and vscode-webview rules."""
+    raw = origin.strip()
+    if not raw:
+        return True
+    try:
+        parsed = urllib.parse.urlparse(raw)
+    except ValueError:
+        return False
+    if parsed.username is not None or parsed.password is not None:
+        return False
+    scheme = (parsed.scheme or "").lower()
+    if scheme == "vscode-webview":
+        return bool(parsed.netloc)
+    if scheme in ("http", "https"):
+        return (parsed.hostname or "").lower() in ("localhost", "127.0.0.1", "::1")
+    return False
 
 
 class _QuietThreadingHTTPServer(ThreadingHTTPServer):
@@ -28,14 +45,51 @@ class _QuietThreadingHTTPServer(ThreadingHTTPServer):
 class EmbeddedMcpHttpServer:
     """Embedded localhost MCP Streamable HTTP server managed by the LSP lifecycle."""
 
-    def __init__(self, router: McpProtocolRouter) -> None:
+    def __init__(
+        self,
+        router: McpProtocolRouter,
+        *,
+        session_ttl_s: float = DEFAULT_SESSION_TTL_S,
+        max_sessions: int = MAX_ACTIVE_SESSIONS,
+    ) -> None:
         self.router = router
         self.token = secrets.token_urlsafe(32)
-        self._sessions: set[str] = set()
+        self._session_ttl_s = session_ttl_s
+        self._max_sessions = max(1, max_sessions)
+        self._sessions: OrderedDict[str, float] = OrderedDict()
         self._sessions_lock = threading.Lock()
         self._httpd: _QuietThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
         self.port: int | None = None
+
+    def _prune_sessions_locked(self, now: float) -> None:
+        expired = [
+            sid
+            for sid, last_seen in self._sessions.items()
+            if (now - last_seen) > self._session_ttl_s
+        ]
+        for sid in expired:
+            self._sessions.pop(sid, None)
+        while len(self._sessions) > self._max_sessions:
+            self._sessions.popitem(last=False)
+
+    def _register_session(self, sid: str) -> None:
+        now = time.monotonic()
+        with self._sessions_lock:
+            self._prune_sessions_locked(now)
+            self._sessions[sid] = now
+            self._sessions.move_to_end(sid)
+            self._prune_sessions_locked(now)
+
+    def _touch_session(self, sid: str) -> bool:
+        now = time.monotonic()
+        with self._sessions_lock:
+            self._prune_sessions_locked(now)
+            if sid not in self._sessions:
+                return False
+            self._sessions[sid] = now
+            self._sessions.move_to_end(sid)
+            return True
 
     @property
     def url(self) -> str | None:
@@ -91,8 +145,8 @@ class EmbeddedMcpHttpServer:
                     return False
 
                 # 2. Origin header validation
-                origin = (self.headers.get("Origin") or "").strip().lower()
-                if origin and not origin.startswith(_ALLOWED_ORIGIN_PREFIXES):
+                origin = self.headers.get("Origin") or ""
+                if origin.strip() and not is_allowed_origin(origin):
                     self._send_json(403, {"error": "Forbidden Origin"})
                     return False
 
@@ -125,7 +179,7 @@ class EmbeddedMcpHttpServer:
                 sid = self.headers.get("Mcp-Session-Id")
                 if sid:
                     with owner._sessions_lock:
-                        owner._sessions.discard(sid)
+                        owner._sessions.pop(sid, None)
                 self._send_empty(204)
 
             def do_POST(self) -> None:  # pylint: disable=invalid-name
@@ -170,21 +224,30 @@ class EmbeddedMcpHttpServer:
                 method = msg.get("method")
                 extra_headers: dict[str, str] = {}
                 proto_ver = self.headers.get("MCP-Protocol-Version")
-                if proto_ver:
-                    extra_headers["MCP-Protocol-Version"] = proto_ver
+                if proto_ver is not None:
+                    proto_ver = proto_ver.strip()
+                    if proto_ver and proto_ver not in SUPPORTED_PROTOCOL_VERSIONS:
+                        self._send_json(
+                            400,
+                            {
+                                "error": f"Unsupported MCP-Protocol-Version: {proto_ver}",
+                                "supported": list(SUPPORTED_PROTOCOL_VERSIONS),
+                            },
+                        )
+                        return
+                    if proto_ver:
+                        extra_headers["MCP-Protocol-Version"] = proto_ver
 
                 if method == "initialize":
                     sid = secrets.token_urlsafe(24)
-                    with owner._sessions_lock:
-                        owner._sessions.add(sid)
+                    owner._register_session(sid)
                     extra_headers["Mcp-Session-Id"] = sid
                 else:
                     sid = self.headers.get("Mcp-Session-Id")
                     if sid is not None:
-                        with owner._sessions_lock:
-                            if sid not in owner._sessions:
-                                self._send_json(404, {"error": "Unknown Mcp-Session-Id"})
-                                return
+                        if not owner._touch_session(sid):
+                            self._send_json(404, {"error": "Unknown Mcp-Session-Id"})
+                            return
                         extra_headers["Mcp-Session-Id"] = sid
 
                 response = owner.router.handle_request(msg)

@@ -64,6 +64,39 @@ class TestPythonCommonLayout(unittest.TestCase):
             else:
                 sys.modules.pop("frappe", None)
 
+    def test_base_doc_fields_and_mcp_setting_precedence(self) -> None:
+        from frappe_vscode.utils import get_default_doc_fields
+        import lsp_server
+
+        std_fields = get_default_doc_fields(istable=False)
+        self.assertNotIn("flags", std_fields)
+        self.assertNotIn("doctype", std_fields)
+        self.assertIn("docstatus", std_fields)
+        self.assertNotIn("parent", std_fields)
+
+        child_fields = get_default_doc_fields(istable=True)
+        for col in ("parent", "parentfield", "parenttype"):
+            self.assertIn(col, child_fields)
+
+        orig_global = dict(lsp_server.TOOL_SERVER.global_settings)
+        orig_ws = dict(lsp_server.TOOL_SERVER.workspace_settings)
+        try:
+            lsp_server.TOOL_SERVER.global_settings.update(
+                {"mcp.enabled": False, "mcp.allowBenchExecution": True}
+            )
+            lsp_server.TOOL_SERVER.workspace_settings.clear()
+            lsp_server.TOOL_SERVER.workspace_settings["/ws"] = {
+                "mcp.enabled": True,
+                "mcp.allowBenchExecution": False,
+            }
+            self.assertTrue(lsp_server._is_mcp_enabled())
+            self.assertFalse(lsp_server._is_bench_execution_allowed())
+        finally:
+            lsp_server.TOOL_SERVER.global_settings.clear()
+            lsp_server.TOOL_SERVER.global_settings.update(orig_global)
+            lsp_server.TOOL_SERVER.workspace_settings.clear()
+            lsp_server.TOOL_SERVER.workspace_settings.update(orig_ws)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -344,6 +344,7 @@ def analyze_python(
 
         doctype_arg: str | None = None
         doctype_is_dynamic = False
+        callable_arg: str | None = None
         field_args: list[str] = []
         sql_unsafe = False
         sql_raw: str | None = None
@@ -352,6 +353,17 @@ def analyze_python(
             if pos_args:
                 sql_raw = pos_args[0].get_code().strip()
                 sql_unsafe = _is_unsafe_sql_node(pos_args[0])
+        elif canonical in ("frappe.call", "frappe.enqueue"):
+            target_node = kwargs.get("method") or (pos_args[0] if pos_args else None)
+            if target_node is not None:
+                lit_callable = _safe_string_literal(target_node)
+                if lit_callable is not None:
+                    callable_arg = lit_callable
+                elif target_node.type == "name":
+                    callable_arg = next(
+                        (scope[target_node.value] for scope in reversed(local_const_scopes) if target_node.value in scope),
+                        None,
+                    )
         elif canonical != "frappe.db.commit":
             dt_node = kwargs.get("doctype") or (pos_args[0] if pos_args else None)
             if dt_node is not None:
@@ -397,6 +409,7 @@ def analyze_python(
                 sql_arg_is_unsafe=sql_unsafe,
                 sql_arg_raw=sql_raw,
                 is_incomplete=is_incomplete,
+                callable_arg=callable_arg,
             )
         )
 

@@ -58,6 +58,7 @@ export class TreeViewHelper {
     loadingMessage?: string;
     private _resolveProgress?: () => void;
     private _cachedApps?: FrappeApp[];
+    private _pendingAppsPromise?: Promise<FrappeApp[]>;
     private _lastAppCount = 0;
     private _lastDocTypeCount = 0;
 
@@ -75,6 +76,7 @@ export class TreeViewHelper {
     setLoading(message: string) {
         this.serverIntialized = false;
         this._cachedApps = undefined;
+        this._pendingAppsPromise = undefined;
         this.mcpReadyUrl = undefined;
         this.lastErrorMessage = undefined;
         this.loadingMessage = message;
@@ -112,6 +114,7 @@ export class TreeViewHelper {
     setError(message: string) {
         this.serverIntialized = false;
         this._cachedApps = undefined;
+        this._pendingAppsPromise = undefined;
         this.mcpReadyUrl = undefined;
         this.lastErrorMessage = message;
         this._endProgress();
@@ -129,6 +132,7 @@ export class TreeViewHelper {
     ) {
         this.client = client;
         this._cachedApps = undefined;
+        this._pendingAppsPromise = undefined;
         if (!client) {
             this.serverIntialized = false;
             this.benchInfo = undefined;
@@ -174,6 +178,7 @@ export class TreeViewHelper {
     handleIntializer(params?: IParserStatusPayload) {
         traceLog(`Received frappe/parser_intiliazed notification: ${JSON.stringify(params ?? {})}`);
         this._cachedApps = undefined;
+        this._pendingAppsPromise = undefined;
         this._endProgress();
         if (params?.error) {
             this.serverIntialized = false;
@@ -223,12 +228,32 @@ export class TreeViewHelper {
         if (this._cachedApps) {
             return this._cachedApps;
         }
+        if (this._pendingAppsPromise) {
+            return this._pendingAppsPromise;
+        }
         traceLog('Requesting Frappe apps from language server (frappe/get_data)...');
-        const data = await this.client.sendRequest<FrappeApp[]>('frappe/get_data', { dataType: 'app' });
-        const apps = data ?? [];
-        this._cachedApps = apps;
-        traceLog(`Loaded ${apps.length} Frappe app(s) for view.`);
-        return apps;
+        const activeClient = this.client;
+        let reqPromise: Promise<FrappeApp[]> | undefined;
+        reqPromise = (async () => {
+            try {
+                const data = await activeClient.sendRequest<FrappeApp[]>('frappe/get_data', { dataType: 'app' });
+                const apps = data ?? [];
+                if (this.client === activeClient) {
+                    this._cachedApps = apps;
+                }
+                traceLog(`Loaded ${apps.length} Frappe app(s) for view.`);
+                return apps;
+            } catch (ex) {
+                traceLog(`Failed to load Frappe apps: ${ex}`);
+                return [];
+            } finally {
+                if (this._pendingAppsPromise === reqPromise) {
+                    this._pendingAppsPromise = undefined;
+                }
+            }
+        })();
+        this._pendingAppsPromise = reqPromise;
+        return reqPromise;
     }
 
     async getMcpStatus(): Promise<IMcpStatusSummary | undefined> {

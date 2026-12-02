@@ -59,9 +59,15 @@ class FrappeParser:
         self.FrappeDocTypeNames = OrderedDict()
         self.FrappeDocTypes = {}
         self.BenchLocation = None
+        self._last_dto_revision: int = -1
 
     def sync_from_snapshot(self, snapshot: BenchSnapshot | None = None) -> None:
         snap = snapshot or self.engine.get_snapshot()
+        if (
+            snap.dto_revision == self._last_dto_revision
+            and self.BenchLocation == snap.discovery.bench_root
+        ):
+            return
         self.BenchLocation = snap.discovery.bench_root
 
         apps: dict[str, FrappeApp] = OrderedDict()
@@ -111,6 +117,7 @@ class FrappeParser:
         self.FrappeApps = apps
         self.FrappeDocTypes = all_doctypes
         self.FrappeDocTypeNames = get_ordered_dict(doctype_names)
+        self._last_dto_revision = snap.dto_revision
 
     async def Intialize(
         self,
@@ -125,9 +132,18 @@ class FrappeParser:
         if not roots and benchLocation:
             roots = [benchLocation]
 
+        loop = asyncio.get_running_loop()
+
         def _progress(msg: str) -> None:
-            if LSP_SERVER is not None:
-                LSP_SERVER.protocol.notify("frappe/parser_progress", {"message": msg})
+            if LSP_SERVER is not None and not loop.is_closed():
+                try:
+                    loop.call_soon_threadsafe(
+                        LSP_SERVER.protocol.notify,
+                        "frappe/parser_progress",
+                        {"message": msg},
+                    )
+                except RuntimeError:
+                    pass
 
         snapshot = await asyncio.to_thread(
             self.engine.initialize,

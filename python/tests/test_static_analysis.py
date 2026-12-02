@@ -189,6 +189,20 @@ override_doctype_class = {"Sales Invoice": get_dynamic_override()}
                 self.assertEqual(resolved["docstring"], "Return account balance.")
                 self.assertEqual(resolved["app_version"], "2.5.0")
                 self.assertEqual(resolved["reexported_as"], "trap_pkg.get_balance")
+
+                # Unsaved buffer must take precedence over SQLite cache and never poison cache
+                api_py = bench / "apps" / "trap_pkg" / "trap_pkg" / "sub" / "api.py"
+                engine.set_buffer(
+                    str(api_py),
+                    'def get_balance(account: str) -> float:\n    return 0.0\n\ndef unsaved_helper():\n    return 42\n',
+                    "python",
+                    version=2,
+                )
+                live_res = inspector.resolve_symbol("trap_pkg.sub.api.unsaved_helper")
+                self.assertTrue(live_res["found"])
+                engine.remove_buffer(str(api_py))
+                reverted_res = inspector.resolve_symbol("trap_pkg.sub.api.unsaved_helper")
+                self.assertFalse(reverted_res["found"])
             finally:
                 engine.close()
 

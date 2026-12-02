@@ -1,128 +1,29 @@
-import * as crypto from 'crypto';
 import * as fs from 'fs-extra';
 import * as path from 'path';
 import * as vscode from 'vscode';
+import {
+    ParsedSkillDoc,
+    SkillAppVersion,
+    SkillSyncTarget,
+    classifyExistingManagedFile,
+    computeManagedChecksum,
+    formatBenchBanner,
+    formatForTarget,
+    getTargetExcludeDir,
+    parseFrontmatter,
+} from './skillSyncCore';
 
-export type SkillSyncTarget = 'agents' | 'github' | 'cursor';
-
-export interface SkillAppVersion {
-    name: string;
-    version?: string | null;
-}
-
-export interface ParsedSkillDoc {
-    name: string;
-    description: string;
-    applyTo?: string;
-    body: string;
-}
-
-const MANAGED_HEADER_RE = /^<!--\s*frappe-vscode-managed:\s*([^>]+?)\s*-->\r?\n?/;
-const SHA_RE = /\bsha256=([a-f0-9]{64})\b/;
-
-export function parseFrontmatter(raw: string, fallbackName: string): ParsedSkillDoc {
-    const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
-    if (!match) {
-        return { name: fallbackName, description: '', body: raw.trim() };
-    }
-    const yamlBlock = match[1];
-    const body = match[2].trim();
-    const fields: Record<string, string> = {};
-    for (const line of yamlBlock.split(/\r?\n/)) {
-        const sep = line.indexOf(':');
-        if (sep <= 0) {
-            continue;
-        }
-        const key = line.slice(0, sep).trim();
-        let val = line.slice(sep + 1).trim();
-        if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
-            val = val.slice(1, -1);
-        }
-        fields[key] = val;
-    }
-    return {
-        name: fields.name || fallbackName,
-        description: fields.description || '',
-        applyTo: fields.applyTo,
-        body,
-    };
-}
-
-export function computeManagedChecksum(contentWithoutMarker: string): string {
-    return crypto.createHash('sha256').update(contentWithoutMarker.replace(/\r\n/g, '\n'), 'utf8').digest('hex');
-}
-
-export function formatBenchBanner(apps: readonly SkillAppVersion[]): string {
-    if (!apps.length) {
-        return 'unknown';
-    }
-    return apps
-        .slice(0, 5)
-        .map((a) => `${a.name}:${a.version || 'dev'}`)
-        .join(',');
-}
-
-export function formatForTarget(
-    target: SkillSyncTarget,
-    doc: ParsedSkillDoc,
-    isWorkspaceInstruction: boolean,
-    extVersion: string,
-    apps: readonly SkillAppVersion[],
-): { relPath: string; content: string } {
-    const benchSummary = formatBenchBanner(apps);
-    const versionNote = `> Target Bench: \`${benchSummary}\` (synced by \`frappe-vscode\` v${extVersion})`;
-    const bodyWithNote = `${versionNote}\n\n${doc.body}\n`;
-
-    let coreContent: string;
-    let relPath: string;
-
-    if (target === 'agents') {
-        if (isWorkspaceInstruction) {
-            relPath = path.join('.agents', 'skills', 'frappe-workspace', 'SKILL.md');
-            coreContent =
-                `---\nname: frappe-workspace\ndescription: ${doc.description}\n---\n\n` + bodyWithNote;
-        } else {
-            relPath = path.join('.agents', 'skills', doc.name, 'SKILL.md');
-            coreContent =
-                `---\nname: ${doc.name}\ndescription: ${doc.description}\n---\n\n` + bodyWithNote;
-        }
-    } else if (target === 'github') {
-        const slug = isWorkspaceInstruction ? 'frappe-workspace' : doc.name;
-        const applyTo = doc.applyTo || '**/*.{py,js,json}';
-        relPath = path.join('.github', 'instructions', `${slug}.instructions.md`);
-        coreContent =
-            `---\nname: ${doc.name}\ndescription: ${doc.description}\napplyTo: "${applyTo}"\n---\n\n` + bodyWithNote;
-    } else {
-        const slug = isWorkspaceInstruction ? 'frappe-workspace' : doc.name;
-        const alwaysApply = isWorkspaceInstruction ? 'true' : 'false';
-        const globs = doc.applyTo || '**/*.{py,js,json}';
-        relPath = path.join('.cursor', 'rules', `${slug}.mdc`);
-        coreContent =
-            `---\ndescription: ${doc.description}\nglobs: "${globs}"\nalwaysApply: ${alwaysApply}\n---\n\n` +
-            bodyWithNote;
-    }
-
-    const sha = computeManagedChecksum(coreContent);
-    const marker = `<!-- frappe-vscode-managed: ext=${extVersion} bench=${benchSummary} sha256=${sha} -->`;
-    return {
-        relPath,
-        content: `${marker}\n${coreContent}`,
-    };
-}
-
-export function classifyExistingManagedFile(existingContent: string): 'unmodified_managed' | 'user_modified' {
-    const match = existingContent.match(MANAGED_HEADER_RE);
-    if (!match) {
-        return 'user_modified';
-    }
-    const shaMatch = match[1].match(SHA_RE);
-    if (!shaMatch) {
-        return 'user_modified';
-    }
-    const bodyWithoutHeader = existingContent.slice(match[0].length);
-    const actualSha = computeManagedChecksum(bodyWithoutHeader);
-    return actualSha === shaMatch[1] ? 'unmodified_managed' : 'user_modified';
-}
+export {
+    ParsedSkillDoc,
+    SkillAppVersion,
+    SkillSyncTarget,
+    classifyExistingManagedFile,
+    computeManagedChecksum,
+    formatBenchBanner,
+    formatForTarget,
+    getTargetExcludeDir,
+    parseFrontmatter,
+};
 
 async function readBundledSkills(extensionRootDir: string): Promise<Array<{ doc: ParsedSkillDoc; isRoot: boolean }>> {
     const skillsDir = path.join(extensionRootDir, 'skills');
@@ -218,13 +119,13 @@ export async function syncSkillsToWorkspace(options: {
     let policy: 'ask' | 'overwrite_all' | 'skip_all' = 'ask';
     let written = 0;
     let skipped = 0;
-    const syncedTopDirs = new Set<string>();
+    const syncedTargetDirs = new Set<string>();
 
     for (const targetPick of pickedTargets) {
         for (const item of bundled) {
             const formatted = formatForTarget(targetPick.target, item.doc, item.isRoot, extVersion, options.apps);
             const destPath = path.join(workspaceRoot, formatted.relPath);
-            syncedTopDirs.add(formatted.relPath.split(path.sep)[0]);
+            syncedTargetDirs.add(getTargetExcludeDir(targetPick.target));
 
             if (await fs.pathExists(destPath)) {
                 const existing = await fs.readFile(destPath, 'utf8');
@@ -268,6 +169,6 @@ export async function syncSkillsToWorkspace(options: {
         `Frappe AI skills sync complete: ${written} file(s) written, ${skipped} skipped.`,
     );
     if (written > 0) {
-        await maybeUpdateGitExclude(workspaceRoot, Array.from(syncedTopDirs));
+        await maybeUpdateGitExclude(workspaceRoot, Array.from(syncedTargetDirs));
     }
 }

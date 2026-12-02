@@ -343,6 +343,26 @@ class FrappeValidator:
                     )
                 )
 
+            if call.callable_arg and _DOTTED_PATH_RE.match(call.callable_arg):
+                root_app = call.callable_arg.split(".", 1)[0]
+                if root_app in snap.apps:
+                    resolved = self.dep_inspector.resolve_symbol(call.callable_arg)
+                    if not resolved.get("found"):
+                        diagnostics.append(
+                            DiagnosticItem(
+                                rule_id="FRAPPE_UNKNOWN_CALLABLE",
+                                severity="warning",
+                                file=file_path,
+                                line=call.line,
+                                col=call.col,
+                                end_line=call.end_line,
+                                end_col=call.end_col,
+                                message=f"Callable target `{call.callable_arg}` was not found in indexed app `{root_app}`.",
+                                suggested_fix="Verify module path and function name.",
+                            )
+                        )
+                continue
+
             target_dt = call.doctype_arg or doctype_context
             if call.doctype_arg and not call.doctype_is_dynamic and has_doctypes:
                 if self.engine.get_doctype(call.doctype_arg) is None:

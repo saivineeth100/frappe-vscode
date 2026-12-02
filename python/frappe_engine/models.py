@@ -174,6 +174,10 @@ class BenchSnapshot:
     doctype_lookup: dict[str, str]
     file_index: dict[str, tuple[str, str]] = field(default_factory=dict)
     file_payloads: dict[str, dict[str, Any]] = field(default_factory=dict)
+    dto_revision: int = 0
+    customization_revision: int = 0
+    hooks_revision: int = 0
+    buffer_revision: int = 0
 
 
 # ---------------------------------------------------------------------------
@@ -256,6 +260,7 @@ class FrappeCallSite:
     sql_arg_is_unsafe: bool = False
     sql_arg_raw: str | None = None
     is_incomplete: bool = False
+    callable_arg: str | None = None
 
 
 @dataclass

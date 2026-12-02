@@ -324,6 +324,103 @@ def safe_fn(dt_var):
             finally:
                 engine.close()
 
+    def test_property_setter_allowlist_and_call_enqueue_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bench = pathlib.Path(tmp) / "bench"
+            _write(bench / "Procfile", "web: bench serve\n")
+            _write(bench / "sites" / "apps.txt", "frappe\nmy_app\n")
+            _write(bench / "apps" / "frappe" / "frappe" / "modules.txt", "Core\n")
+            _write(
+                bench / "apps" / "frappe" / "frappe" / "core" / "doctype" / "user" / "user.json",
+                json.dumps({"name": "User", "module": "Core", "fields": [{"fieldname": "email", "fieldtype": "Data"}]}),
+            )
+            _write(
+                bench / "apps" / "my_app" / "my_app" / "api.py",
+                "def ok_fn():\n    return 1\n",
+            )
+            _write(
+                bench / "apps" / "my_app" / "my_app" / "fixtures" / "property_setter.json",
+                json.dumps(
+                    [
+                        {"doctype": "Property Setter", "doc_type": "User", "doctype_or_field": "DocType", "property": "fields", "value": "{}"},
+                        {"doctype": "Property Setter", "doc_type": "User", "doctype_or_field": "DocType", "property": "name", "value": "Evil"},
+                        {"doctype": "Property Setter", "doc_type": "User", "field_name": "email", "property": "source", "value": "hijacked"},
+                        {"doctype": "Property Setter", "doc_type": "User", "field_name": "email", "property": "read_only", "value": "1"},
+                    ]
+                ),
+            )
+            engine = FrappeEngine(storage_dir=str(pathlib.Path(tmp) / "storage"))
+            try:
+                engine.initialize([str(bench)])
+                eff = SchemaMerger(engine).get_effective_doctype("User")
+                self.assertIsNotNone(eff)
+                self.assertEqual(eff.name, "User")
+                self.assertIn("email", eff.fields)
+                self.assertTrue(eff.fields["email"].read_only)
+                self.assertNotEqual(eff.fields["email"].source, "hijacked")
+                self.assertEqual(len(eff.property_overrides), 1)
+
+                validator = FrappeValidator(engine)
+                code = (
+                    'def run():\n'
+                    '    frappe.call("my_app.api.ok_fn")\n'
+                    '    frappe.enqueue("my_app.api.ok_fn", doctype="NotADocType")\n'
+                    '    frappe.call("external_app.api.unknown")\n'
+                    '    frappe.enqueue("my_app.api.missing_fn")\n'
+                )
+                diags = validator.validate_snippet(
+                    code, "python", file_path=str(bench / "apps" / "my_app" / "my_app" / "caller.py")
+                )
+                self.assertNotIn("FRAPPE_UNKNOWN_DOCTYPE", {d.rule_id for d in diags})
+                callable_diags = [d for d in diags if d.rule_id == "FRAPPE_UNKNOWN_CALLABLE"]
+                self.assertEqual(len(callable_diags), 1)
+                self.assertIn("my_app.api.missing_fn", callable_diags[0].message)
+            finally:
+                engine.close()
+
+    def test_schema_merger_cache_invalidates_on_live_fixture_and_hooks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bench = pathlib.Path(tmp) / "bench"
+            _write(bench / "Procfile", "web: bench serve\n")
+            _write(bench / "sites" / "apps.txt", "frappe\nmy_app\n")
+            _write(bench / "apps" / "frappe" / "frappe" / "modules.txt", "Core\n")
+            _write(
+                bench / "apps" / "frappe" / "frappe" / "core" / "doctype" / "user" / "user.json",
+                json.dumps({"name": "User", "module": "Core", "fields": [{"fieldname": "email", "fieldtype": "Data"}]}),
+            )
+            fix_path = _write(bench / "apps" / "my_app" / "my_app" / "fixtures" / "custom_field.json", "[]")
+            hooks_path = _write(bench / "apps" / "my_app" / "my_app" / "hooks.py", "doc_events = {}\n")
+
+            engine = FrappeEngine(storage_dir=str(pathlib.Path(tmp) / "storage"))
+            try:
+                engine.initialize([str(bench)])
+                merger = SchemaMerger(engine)
+                eff1 = merger.get_effective_doctype("User")
+                self.assertNotIn("custom_badge", eff1.fields)
+                self.assertEqual(eff1.doc_events, {})
+
+                # Live fixture edit must invalidate customization cache immediately
+                engine.set_buffer(
+                    str(fix_path),
+                    json.dumps([{"doctype": "Custom Field", "dt": "User", "fieldname": "custom_badge", "fieldtype": "Data"}]),
+                    "json",
+                    version=2,
+                )
+                eff2 = merger.get_effective_doctype("User")
+                self.assertIn("custom_badge", eff2.fields)
+
+                # Live hooks.py edit must invalidate hooks cache immediately
+                engine.set_buffer(
+                    str(hooks_path),
+                    'doc_events = {"User": {"validate": "my_app.user.val"}}\n',
+                    "python",
+                    version=2,
+                )
+                eff3 = merger.get_effective_doctype("User")
+                self.assertIn("validate", eff3.doc_events)
+            finally:
+                engine.close()
+
 
 if __name__ == "__main__":
     unittest.main()

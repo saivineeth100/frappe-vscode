@@ -115,6 +115,11 @@ class DepInspector:
             return None
 
     def _analyze_module(self, mod_name: str, file_path: str):
+        py_ver = self.engine.get_snapshot().discovery.python_version
+        live_text = self.engine.get_buffer_text(file_path)
+        if live_text is not None:
+            return analyze_python(live_text, file_path=file_path, py_version=py_ver)
+
         st: os.stat_result | None = None
         try:
             st = os.stat(file_path)
@@ -133,7 +138,6 @@ class DepInspector:
         text = self._read_module_text(file_path)
         if text is None:
             return None
-        py_ver = self.engine.get_snapshot().discovery.python_version
         analysis = analyze_python(text, file_path=file_path, py_version=py_ver)
         if cache is not None and st is not None:
             cache.put_dep_module(
