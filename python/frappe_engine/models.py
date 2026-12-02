@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field, fields
 from typing import Any, Literal
 
-CACHE_SCHEMA_VERSION = 1
+CACHE_SCHEMA_VERSION = 2
 
 
 def scrub(txt: str) -> str:
@@ -52,6 +52,17 @@ class DocTypeField:
     precision: str | None = None
     permlevel: int = 0
     source: str = "base"
+
+    @property
+    def is_custom(self) -> bool:
+        return self.source.startswith("custom_field:")
+
+    @property
+    def source_app(self) -> str | None:
+        head = self.source.split("+", 1)[0]
+        if ":" in head:
+            return head.split(":", 1)[1] or None
+        return None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "DocTypeField":
@@ -266,6 +277,10 @@ class FrappeCallSite:
     is_incomplete: bool = False
     callable_arg: str | None = None
     filter_field_targets: tuple[tuple[str | None, str], ...] = ()
+    in_loop: bool = False
+    is_dict_doc: bool = False
+    passed_kwarg_names: tuple[str, ...] = ()
+    positional_count: int = 0
 
 
 @dataclass
@@ -290,6 +305,23 @@ class JSFormRegistration:
     col: int
     end_line: int
     end_col: int
+    body_start_line: int = 0
+    body_start_col: int = 0
+    body_end_line: int = 0
+    body_end_col: int = 0
+
+
+@dataclass(frozen=True)
+class WhitelistedApiInfo:
+    """Indexed @frappe.whitelist() endpoint metadata."""
+
+    dotted_path: str
+    app_name: str
+    file_path: str
+    line: int
+    params: tuple[dict[str, Any], ...] = ()
+    allow_guest: bool = False
+    docstring: str | None = None
 
 
 @dataclass

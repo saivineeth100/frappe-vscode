@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 
 from .models import (
     FrappeCallSite,
@@ -10,6 +11,27 @@ from .models import (
     JSFormRegistration,
     SyntaxErrorInfo,
 )
+
+_FRM_FIELD_CALLEES = frozenset(
+    {
+        "frm.set_value",
+        "frm.set_df_property",
+        "frm.toggle_display",
+        "frm.toggle_reqd",
+        "frm.set_query",
+    }
+)
+
+
+@dataclass(frozen=True)
+class JSCursorContext:
+    """Cursor context inside a Frappe JS client script."""
+
+    kind: str  # "form_doctype" | "handler_key" | "frm_field" | "frm_doc_attr" | "call_method" | "db_doctype" | "db_field"
+    doctype: str | None
+    prefix: str
+    within_string: bool
+    is_child_row: bool = False
 
 _KEYWORDS_ALLOWING_REGEX = frozenset(
     {"return", "typeof", "throw", "case", "delete", "void", "yield", "await", "in", "of", "else", "do"}
@@ -276,6 +298,11 @@ def analyze_js(code: str, file_path: str = "<memory>") -> JSFileAnalysis:
                     "frm.call",
                     "frappe.db.get_value",
                     "frappe.db.set_value",
+                    "frm.set_value",
+                    "frm.set_df_property",
+                    "frm.toggle_display",
+                    "frm.toggle_reqd",
+                    "frm.set_query",
                 )
             ):
                 open_idx = cur + 1
@@ -301,7 +328,78 @@ def analyze_js(code: str, file_path: str = "<memory>") -> JSFileAnalysis:
                                 break
                     scan += 1
 
+                callable_arg: str | None = None
+                passed_kwargs: list[str] = []
+                field_args: list[str] = []
+
+                if dotted in ("frappe.call", "frm.call"):
+                    if first_str:
+                        callable_arg = first_str
+                    else:
+                        # Look for { method: "...", args: { k: v } }
+                        inner_s = open_idx + 1
+                        while inner_s < scan:
+                            tk = tokens[inner_s]
+                            if (
+                                tk.kind in ("ident", "string")
+                                and tk.value == "method"
+                                and inner_s + 2 < scan
+                                and tokens[inner_s + 1].kind == "punct"
+                                and tokens[inner_s + 1].value == ":"
+                                and tokens[inner_s + 2].kind == "string"
+                            ):
+                                callable_arg = tokens[inner_s + 2].value
+                            elif (
+                                tk.kind in ("ident", "string")
+                                and tk.value == "args"
+                                and inner_s + 2 < scan
+                                and tokens[inner_s + 1].kind == "punct"
+                                and tokens[inner_s + 1].value == ":"
+                                and tokens[inner_s + 2].kind == "punct"
+                                and tokens[inner_s + 2].value == "{"
+                            ):
+                                b_depth = 0
+                                k_scan = inner_s + 2
+                                while k_scan < scan:
+                                    kt = tokens[k_scan]
+                                    if kt.kind == "punct" and kt.value == "{":
+                                        b_depth += 1
+                                    elif kt.kind == "punct" and kt.value == "}":
+                                        b_depth -= 1
+                                        if b_depth == 0:
+                                            break
+                                    elif (
+                                        b_depth == 1
+                                        and kt.kind in ("ident", "string")
+                                        and k_scan + 1 < scan
+                                        and tokens[k_scan + 1].kind == "punct"
+                                        and tokens[k_scan + 1].value == ":"
+                                    ):
+                                        passed_kwargs.append(kt.value)
+                                    k_scan += 1
+                            inner_s += 1
+
+                if dotted in _FRM_FIELD_CALLEES and first_str:
+                    field_args.append(first_str)
+
                 if dotted == "frappe.ui.form.on" and first_str:
+                    body_start_line, body_start_col = 0, 0
+                    body_end_line, body_end_col = end_tok.end_line, end_tok.end_col
+                    b_scan = open_idx + 1
+                    b_depth = 0
+                    while b_scan <= scan and b_scan < total:
+                        bt = tokens[b_scan]
+                        if bt.kind == "punct" and bt.value == "{":
+                            if b_depth == 0:
+                                body_start_line, body_start_col = bt.line, bt.col
+                            b_depth += 1
+                        elif bt.kind == "punct" and bt.value == "}":
+                            if b_depth > 0:
+                                b_depth -= 1
+                                if b_depth == 0:
+                                    body_end_line, body_end_col = bt.end_line, bt.end_col
+                                    break
+                        b_scan += 1
                     analysis.form_handlers.append(
                         JSFormRegistration(
                             doctype=first_str,
@@ -309,6 +407,10 @@ def analyze_js(code: str, file_path: str = "<memory>") -> JSFileAnalysis:
                             col=tok.col,
                             end_line=end_tok.end_line,
                             end_col=end_tok.end_col,
+                            body_start_line=body_start_line,
+                            body_start_col=body_start_col,
+                            body_end_line=body_end_line,
+                            body_end_col=body_end_col,
                         )
                     )
 
@@ -327,10 +429,131 @@ def analyze_js(code: str, file_path: str = "<memory>") -> JSFileAnalysis:
                             dotted in ("frappe.ui.form.on", "frappe.db.get_value", "frappe.db.set_value")
                             and first_str is None
                         ),
+                        field_args=tuple(dict.fromkeys(field_args)),
                         is_incomplete=is_incomplete,
+                        callable_arg=callable_arg,
+                        passed_kwarg_names=tuple(dict.fromkeys(passed_kwargs)),
                     )
                 )
 
         idx += 1
 
     return analysis
+
+
+_JS_FORM_ON_CTX_RE = re.compile(r'frappe\.ui\.form\.on\(\s*(["\'])([^"\'\n]*)$')
+_JS_CALL_METHOD_PROP_RE = re.compile(
+    r'(?:frappe|frm)\.call\(\s*\{[^})]*?method\s*:\s*(["\'])([^"\'\n]*)$'
+)
+_JS_FRM_CALL_STR_RE = re.compile(r'frm\.call\(\s*(["\'])([^"\'\n]*)$')
+_JS_FRM_FIELD_CALL_RE = re.compile(
+    r'frm\.(?:set_value|set_df_property|toggle_display|toggle_reqd|set_query)\(\s*(["\'])([^"\']*)$'
+)
+_JS_FRM_DOC_ATTR_RE = re.compile(r'frm\.(?:doc|fields_dict)\.([A-Za-z0-9_$]*)$')
+_JS_DB_DT_RE = re.compile(r'frappe\.db\.(?:get_value|set_value)\(\s*(["\'])([^"\']*)$')
+_JS_DB_FIELD_RE = re.compile(
+    r'frappe\.db\.(?:get_value|set_value)\(\s*(["\'])([^"\']+)\1\s*,\s*[^,]+,\s*(["\'])([^"\']*)$'
+)
+
+
+def _find_enclosing_form_doctype(
+    analysis: JSFileAnalysis, line_1based: int, col_0based: int
+) -> str | None:
+    cursor = (line_1based, col_0based)
+    best: JSFormRegistration | None = None
+    for reg in analysis.form_handlers:
+        start = (reg.line, reg.col)
+        end = (reg.end_line, reg.end_col)
+        if start <= cursor <= end:
+            best = reg
+    if best is not None:
+        return best.doctype
+    # If line is inside an unclosed form handler near end of file, return the last handler containing start
+    for reg in reversed(analysis.form_handlers):
+        if (reg.line, reg.col) <= cursor and (reg.end_line, reg.end_col) >= (line_1based - 1, 0):
+            return reg.doctype
+    return analysis.form_handlers[-1].doctype if len(analysis.form_handlers) == 1 else None
+
+
+def extract_js_cursor_context(
+    code: str, line_1based: int, col_0based: int
+) -> JSCursorContext | None:
+    """Determine Frappe client-script completion context at *(line_1based, col_0based)*."""
+    lines = code.splitlines(keepends=True)
+    if not (1 <= line_1based <= max(1, len(lines))):
+        return None
+    upto_lines = lines[: line_1based - 1]
+    cur_line = lines[line_1based - 1] if line_1based - 1 < len(lines) else ""
+    upto_lines.append(cur_line[:col_0based])
+    upto = "".join(upto_lines)
+    cur_before = cur_line[:col_0based]
+
+    # 1. frappe.ui.form.on("...
+    m = _JS_FORM_ON_CTX_RE.search(cur_before)
+    if m:
+        return JSCursorContext("form_doctype", None, m.group(2), True)
+
+    # 2. frappe.call / frm.call method completion
+    m = _JS_CALL_METHOD_PROP_RE.search(upto[-600:])
+    if m:
+        analysis = analyze_js(code)
+        dt = _find_enclosing_form_doctype(analysis, line_1based, col_0based)
+        return JSCursorContext("call_method", dt, m.group(2), True)
+    m = _JS_FRM_CALL_STR_RE.search(cur_before)
+    if m:
+        analysis = analyze_js(code)
+        dt = _find_enclosing_form_doctype(analysis, line_1based, col_0based)
+        return JSCursorContext("call_method", dt, m.group(2), True)
+
+    # 3. frappe.db.get_value / set_value
+    m = _JS_DB_DT_RE.search(cur_before)
+    if m:
+        return JSCursorContext("db_doctype", None, m.group(2), True)
+    m = _JS_DB_FIELD_RE.search(cur_before)
+    if m:
+        return JSCursorContext("db_field", m.group(2), m.group(4), True)
+
+    analysis = analyze_js(code)
+    enclosing_dt = _find_enclosing_form_doctype(analysis, line_1based, col_0based)
+    if enclosing_dt is None:
+        return None
+
+    # 4. frm.set_value("...", frm.set_df_property("...", etc.
+    m = _JS_FRM_FIELD_CALL_RE.search(cur_before)
+    if m:
+        return JSCursorContext("frm_field", enclosing_dt, m.group(2), True)
+
+    # 5. frm.doc.<field> / frm.fields_dict.<field>
+    m = _JS_FRM_DOC_ATTR_RE.search(cur_before)
+    if m:
+        return JSCursorContext("frm_doc_attr", enclosing_dt, m.group(1), False)
+
+    # 6. Top-level handler object property inside frappe.ui.form.on("DT", { <here> })
+    for reg in analysis.form_handlers:
+        if reg.doctype != enclosing_dt or reg.body_start_line <= 0:
+            continue
+        b_start = (reg.body_start_line, reg.body_start_col)
+        b_end = (reg.body_end_line, reg.body_end_col)
+        if b_start <= (line_1based, col_0based) <= b_end:
+            tokens, _ = _tokenize_js(upto)
+            depth = 0
+            in_body = False
+            for t in tokens:
+                if (t.line, t.col) == b_start:
+                    in_body = True
+                    depth = 1
+                    continue
+                if not in_body:
+                    continue
+                if t.kind == "punct":
+                    if t.value == "{":
+                        depth += 1
+                    elif t.value == "}":
+                        depth = max(0, depth - 1)
+            if in_body and depth == 1:
+                key_m = re.search(r'(?:^|[,{]\s*)([A-Za-z_][A-Za-z0-9_]*|)$', cur_before.strip())
+                prefix = key_m.group(1) if key_m else ""
+                if not cur_before.strip().endswith(("(", ";", ")")):
+                    return JSCursorContext("handler_key", enclosing_dt, prefix, False)
+
+    return None

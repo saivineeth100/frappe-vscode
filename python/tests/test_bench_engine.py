@@ -418,6 +418,83 @@ class TestBenchEngine(unittest.TestCase):
         )
         self.assertEqual(rep_obj.name, "Ledger")
 
+    def test_sqlite_v2_python_index_sites_patches_and_doctype_graph(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            bench = root / "bench"
+            storage = root / "storage"
+            _write(bench / "Procfile", "web: bench serve\n")
+            _write(bench / "sites" / "apps.txt", "frappe\nmy_app\n")
+            _write(bench / "sites" / "currentsite.txt", "site1.local\n")
+            _write(bench / "sites" / "site1.local" / "site_config.json", '{"db_name": "s1"}')
+            _write(bench / "sites" / "site2.local" / "site_config.json", '{"db_name": "s2"}')
+            _write(bench / "apps" / "frappe" / "frappe" / "modules.txt", "Core\n")
+            _write(
+                bench / "apps" / "frappe" / "frappe" / "core" / "doctype" / "customer" / "customer.json",
+                _make_doctype_json("Customer", "Core", [{"fieldname": "customer_name", "fieldtype": "Data"}]),
+            )
+            _write(
+                bench / "apps" / "frappe" / "frappe" / "core" / "doctype" / "sales_invoice" / "sales_invoice.json",
+                _make_doctype_json(
+                    "Sales Invoice",
+                    "Core",
+                    [{"fieldname": "customer", "fieldtype": "Link", "options": "Customer"}],
+                ),
+            )
+            api_py = _write(
+                bench / "apps" / "my_app" / "my_app" / "api.py",
+                'import frappe\n\n@frappe.whitelist(allow_guest=True)\ndef ping(msg: str):\n    return msg\n',
+            )
+            _write(
+                bench / "apps" / "my_app" / "my_app" / "patches.txt",
+                "[pre_model_sync]\n\n[post_model_sync]\nmy_app.patches.v1_0.init_data # note\n",
+            )
+            _write(
+                bench / "apps" / "my_app" / "my_app" / "fixtures" / "cf.json",
+                json.dumps(
+                    [
+                        {
+                            "doctype": "Custom Field",
+                            "dt": "Customer",
+                            "fieldname": "custom_parent_group",
+                            "fieldtype": "Link",
+                            "options": "Customer",
+                        }
+                    ]
+                ),
+            )
+
+            engine = FrappeEngine(storage_dir=str(storage))
+            try:
+                self.assertEqual(CACHE_SCHEMA_VERSION, 2)
+                engine.initialize([str(bench)])
+                self.assertEqual(engine.get_available_sites(), ["site1.local", "site2.local"])
+                self.assertIn("my_app.patches.v1_0.init_data", engine.parse_patches_txt("my_app"))
+
+                # Stage-2 Python index persists in SQLite and merges live buffers
+                indexed = engine.build_python_index()
+                self.assertGreaterEqual(indexed, 1)
+                eps = engine.get_whitelisted_apis(query="ping")
+                self.assertEqual(len(eps), 1)
+                self.assertTrue(eps[0].allow_guest)
+
+                engine.set_buffer(
+                    str(api_py),
+                    'import frappe\n\n@frappe.whitelist()\ndef live_only():\n    return 1\n',
+                    "python",
+                    version=2,
+                )
+                self.assertEqual([e.dotted_path for e in engine.get_whitelisted_apis()], ["my_app.api.live_only"])
+                engine.remove_buffer(str(api_py))
+
+                graph = engine.get_doctype_graph("Customer")
+                self.assertIsNotNone(graph)
+                self.assertEqual(graph["center"]["doctype"], "Customer")
+                self.assertTrue(any(i["source_doctype"] == "Sales Invoice" for i in graph["incoming"]))
+                self.assertTrue(any(o["fieldname"] == "custom_parent_group" and o["is_custom"] for o in graph["outgoing"]))
+            finally:
+                engine.close()
+
 
 if __name__ == "__main__":
     unittest.main()

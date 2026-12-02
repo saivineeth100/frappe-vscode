@@ -65,9 +65,25 @@ class TestLspServerEndToEnd(unittest.TestCase):
                     }
                 ),
             )
+            user_py = _write(
+                bench / "apps" / "frappe" / "frappe" / "core" / "doctype" / "user" / "user.py",
+                "class User:\n    pass\n",
+            )
+            _write(
+                bench / "apps" / "frappe" / "frappe" / "fixtures" / "cf.json",
+                json.dumps(
+                    [{"doctype": "Custom Field", "dt": "User", "fieldname": "custom_badge", "fieldtype": "Data"}]
+                ),
+            )
+            hooks_py = _write(
+                bench / "apps" / "frappe" / "frappe" / "hooks.py",
+                'doc_events = {"User": {"validate": "frappe.sample.ping"}}\n'
+                'doctype_js = {"User": "public/js/user.js"}\n',
+            )
+            user_js = _write(bench / "apps" / "frappe" / "frappe" / "public" / "js" / "user.js", "frappe.ui.form.on('User', {});\n")
             sample_py = _write(
                 bench / "apps" / "frappe" / "frappe" / "sample.py",
-                'def bad():\n    frappe.get_doc("MissingDocType", "1")\n',
+                'import frappe\n@frappe.whitelist(allow_guest=True)\ndef ping():\n    frappe.get_doc("MissingDocType", "1")\n',
             )
 
             env = dict(os.environ)
@@ -206,18 +222,151 @@ class TestLspServerEndToEnd(unittest.TestCase):
                 # Custom requests without `params` (as sent by vscode-languageclient) must succeed
                 proc.stdin.write(_encode_lsp_msg({"jsonrpc": "2.0", "id": 3, "method": "frappe/get_mcp_status"}))
                 proc.stdin.write(_encode_lsp_msg({"jsonrpc": "2.0", "id": 4, "method": "frappe/get_hooks_summary"}))
+                proc.stdin.write(_encode_lsp_msg({"jsonrpc": "2.0", "id": 5, "method": "frappe/doctypeGraph", "params": {"doctype": "User"}}))
+                proc.stdin.write(_encode_lsp_msg({"jsonrpc": "2.0", "id": 6, "method": "frappe/availableSites"}))
                 proc.stdin.flush()
 
                 custom_responses: dict[int, dict] = {}
-                for _ in range(20):
+                for _ in range(30):
                     msg = _read_lsp_msg(proc.stdout)
-                    if msg.get("id") in (3, 4):
+                    if msg.get("id") in (3, 4, 5, 6):
                         custom_responses[msg["id"]] = msg
-                        if len(custom_responses) == 2:
+                        if len(custom_responses) == 4:
                             break
-                self.assertEqual(len(custom_responses), 2)
+                self.assertEqual(len(custom_responses), 4)
                 self.assertTrue(custom_responses[3]["result"]["running"])
                 self.assertIn("docEventCount", custom_responses[4]["result"])
+                self.assertEqual(custom_responses[5]["result"]["center"]["doctype"], "User")
+                self.assertIn("sites", custom_responses[6]["result"])
+
+                # CodeLens on User controller, Hover on effective DocType, Definition on hooks.py doctype_js, and CodeAction
+                user_uri = user_py.as_uri()
+                hooks_uri = hooks_py.as_uri()
+                proc.stdin.write(
+                    _encode_lsp_msg(
+                        {
+                            "jsonrpc": "2.0",
+                            "method": "textDocument/didChange",
+                            "params": {
+                                "textDocument": {"uri": sample_uri, "version": 3},
+                                "contentChanges": [{"text": 'x = frappe.get_doc("User", "1")\n'}],
+                            },
+                        }
+                    )
+                )
+                proc.stdin.write(
+                    _encode_lsp_msg(
+                        {
+                            "jsonrpc": "2.0",
+                            "method": "textDocument/didOpen",
+                            "params": {
+                                "textDocument": {
+                                    "uri": user_uri,
+                                    "languageId": "python",
+                                    "version": 1,
+                                    "text": user_py.read_text(encoding="utf-8"),
+                                }
+                            },
+                        }
+                    )
+                )
+                proc.stdin.write(
+                    _encode_lsp_msg(
+                        {
+                            "jsonrpc": "2.0",
+                            "method": "textDocument/didOpen",
+                            "params": {
+                                "textDocument": {
+                                    "uri": hooks_uri,
+                                    "languageId": "python",
+                                    "version": 1,
+                                    "text": hooks_py.read_text(encoding="utf-8"),
+                                }
+                            },
+                        }
+                    )
+                )
+                proc.stdin.write(
+                    _encode_lsp_msg(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 7,
+                            "method": "textDocument/codeLens",
+                            "params": {"textDocument": {"uri": user_uri}},
+                        }
+                    )
+                )
+                proc.stdin.write(
+                    _encode_lsp_msg(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 8,
+                            "method": "textDocument/hover",
+                            "params": {
+                                "textDocument": {"uri": sample_uri},
+                                "position": {"line": 0, "character": len('x = frappe.get_doc("Us')},
+                            },
+                        }
+                    )
+                )
+                proc.stdin.write(
+                    _encode_lsp_msg(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 9,
+                            "method": "textDocument/definition",
+                            "params": {
+                                "textDocument": {"uri": hooks_uri},
+                                "position": {"line": 1, "character": len('doctype_js = {"User": "public/js/')},
+                            },
+                        }
+                    )
+                )
+                proc.stdin.write(
+                    _encode_lsp_msg(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 10,
+                            "method": "textDocument/codeAction",
+                            "params": {
+                                "textDocument": {"uri": sample_uri},
+                                "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 10}},
+                                "context": {
+                                    "diagnostics": [
+                                        {
+                                            "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 10}},
+                                            "severity": 2,
+                                            "code": "FRAPPE_N_PLUS_ONE",
+                                            "source": "frappe-vscode",
+                                            "message": "N+1 warning",
+                                        }
+                                    ]
+                                },
+                            },
+                        }
+                    )
+                )
+                proc.stdin.flush()
+
+                extra_resps: dict[int, dict] = {}
+                for _ in range(40):
+                    msg = _read_lsp_msg(proc.stdout)
+                    if msg.get("id") in (7, 8, 9, 10):
+                        extra_resps[msg["id"]] = msg
+                        if len(extra_resps) == 4:
+                            break
+                self.assertEqual(len(extra_resps), 4)
+                lenses = extra_resps[7]["result"]
+                self.assertTrue(any("Frappe Hooks (User)" in ln["command"]["title"] for ln in lenses))
+                hover_md = extra_resps[8]["result"]["contents"]["value"]
+                self.assertIn("Custom", hover_md)
+                self.assertEqual(
+                    os.path.normcase(os.path.realpath(extra_resps[9]["result"]["uri"].replace("file:///", "")) if os.name == "nt" else extra_resps[9]["result"]["uri"]),
+                    os.path.normcase(os.path.realpath(str(user_js))) if os.name == "nt" else user_js.as_uri(),
+                )
+                self.assertTrue(
+                    any("frappe-ignore: FRAPPE_N_PLUS_ONE" in a["title"] for a in extra_resps[10]["result"])
+                )
 
                 # Rapid didChange notifications followed by immediate shutdown must not crash
                 for ver in range(3, 8):

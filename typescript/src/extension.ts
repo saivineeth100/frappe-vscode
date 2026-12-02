@@ -26,12 +26,21 @@ import {
     updateStatus,
 } from './common';
 import { discoverBenchLocation } from './commands/bench_commands';
+import { dispatchTerminalCommand, formatBenchCommand } from './commands/bench_terminal_core';
+import {
+    generateFixturesSnippetCommand,
+    newPatchCommand,
+    newWhitelistedApiCommand,
+} from './commands/scaffold_commands';
 import { EXTENSION_ROOT_DIR, TOOL_CONFIG } from './common/constants';
 import { exportMcpConfigCommand, FrappeMcpProvider, McpReadyPayload, ensureMcpStdioLauncher } from './mcp/mcpProvider';
 import { SkillAppVersion, syncSkillsToWorkspace } from './skills/skillSync';
+import { FrappeTestController, resolveBenchExecutable } from './testing/frappeTestController';
 import { FrappeLanguageClient, TreeViewHelper } from './tree_view_helper';
 import { FrappeAiWebviewProvider } from './views/ai_mcp_webview';
 import { FrappeAppsWebviewProvider } from './views/apps_webview';
+import { DocTypeGraphPanel } from './views/doctype_graph_webview';
+import { FrappeLogStreamer } from './views/log_streamer';
 
 async function openFrappeDirFile(dirPath: string | undefined, extensions: string[]): Promise<void> {
     if (!dirPath) {
@@ -50,6 +59,56 @@ async function openFrappeDirFile(dirPath: string | undefined, extensions: string
 }
 
 type DirectoryTarget = string | { dirPath?: string };
+
+function runBenchTerminalCommand(
+    name: string,
+    cwd: string,
+    executable: string,
+    args: readonly string[],
+): vscode.Terminal {
+    const command = formatBenchCommand(executable, args, vscode.env.shell, process.platform);
+    // hideFromUser prevents ms-python terminal auto-activation from injecting
+    // `source .../activate` into stdin and colliding with interactive commands
+    // such as `bench console`; show() surfaces the terminal right away.
+    const term = vscode.window.createTerminal({
+        name,
+        cwd,
+        hideFromUser: true,
+        isTransient: true,
+    });
+    term.show();
+
+    let shellIntegration = term.shellIntegration;
+    dispatchTerminalCommand(
+        {
+            hasShellIntegration: () => Boolean(shellIntegration ?? term.shellIntegration),
+            executeCommand: (cmd) => {
+                const integration = shellIntegration ?? term.shellIntegration;
+                if (integration) {
+                    integration.executeCommand(cmd);
+                } else {
+                    term.sendText(cmd, true);
+                }
+            },
+            sendText: (cmd) => term.sendText(cmd, true),
+            onShellIntegrationReady: (listener) =>
+                vscode.window.onDidChangeTerminalShellIntegration((event) => {
+                    if (event.terminal === term) {
+                        shellIntegration = event.shellIntegration;
+                        listener();
+                    }
+                }),
+            onClosed: (listener) =>
+                vscode.window.onDidCloseTerminal((closed) => {
+                    if (closed === term) {
+                        listener();
+                    }
+                }),
+        },
+        command,
+    );
+    return term;
+}
 
 function getTargetDirectory(target?: DirectoryTarget): string | undefined {
     if (typeof target === 'string') {
@@ -172,6 +231,8 @@ let mcpProvider: FrappeMcpProvider | undefined;
 let activeBenchRoot: string | undefined;
 let activeInterpreterPath: string | undefined;
 let activeBenchApps: SkillAppVersion[] = [];
+let defaultBenchSite: string | undefined;
+let availableBenchSites: string[] = [];
 let isRestarting = false;
 let restartTimer: NodeJS.Timeout | undefined;
 let disposed = false;
@@ -189,6 +250,8 @@ async function stopCurrentClient(): Promise<void> {
     mcpProvider?.clearAll();
     activeBenchRoot = undefined;
     activeBenchApps = [];
+    defaultBenchSite = undefined;
+    availableBenchSites = [];
     for (const disposable of serverDisposables) {
         try {
             disposable.dispose();
@@ -263,6 +326,30 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     });
     const statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
     treeViewHelper.setStatusBarItem(statusBarItem);
+
+    const activeSiteStateKey = 'frappe-vscode.activeSite';
+    const siteStatusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 49);
+    siteStatusBarItem.command = `${serverId}.switchSite`;
+    const getActiveSite = (): string | undefined =>
+        context.workspaceState.get<string>(activeSiteStateKey) ?? defaultBenchSite;
+
+    const testController = new FrappeTestController(treeViewHelper, getActiveSite);
+    const graphPanel = new DocTypeGraphPanel(treeViewHelper, openFrappeDirFile);
+    const logStreamer = new FrappeLogStreamer(treeViewHelper);
+
+    const updateActiveSiteUI = () => {
+        const site = getActiveSite();
+        testController.setBenchContext(activeBenchRoot, site);
+        logStreamer.setBenchRoot(activeBenchRoot);
+        if (!activeBenchRoot || availableBenchSites.length === 0) {
+            siteStatusBarItem.hide();
+            return;
+        }
+        siteStatusBarItem.text = `$(server-environment) Site: ${site ?? 'Select'}`;
+        siteStatusBarItem.tooltip = `Active Frappe Site (${availableBenchSites.length} available) — Click to switch`;
+        siteStatusBarItem.show();
+    };
+
     context.subscriptions.push(
         appsWebviewProvider,
         appsWebviewRegistration,
@@ -270,6 +357,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         aiWebviewRegistration,
         treeViewHelper,
         statusBarItem,
+        siteStatusBarItem,
+        testController,
+        graphPanel,
+        logStreamer,
     );
 
     let serverRunStarted = false;
@@ -422,11 +513,27 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                                         isBenchWorkspace?: boolean;
                                         mode?: string;
                                         benchRoot?: string;
+                                        defaultSite?: string | null;
+                                        availableSites?: string[];
                                         pythonVersion?: string;
                                         apps?: SkillAppVersion[];
                                     }) => {
                                         activeBenchApps = Array.isArray(payload?.apps) ? payload.apps : [];
+                                        defaultBenchSite = payload?.defaultSite ?? undefined;
+                                        availableBenchSites = Array.isArray(payload?.availableSites)
+                                            ? payload.availableSites
+                                            : [];
+                                        const storedSite = context.workspaceState.get<string>(activeSiteStateKey);
+                                        if (
+                                            (!storedSite ||
+                                                (availableBenchSites.length > 0 &&
+                                                    !availableBenchSites.includes(storedSite))) &&
+                                            defaultBenchSite
+                                        ) {
+                                            void context.workspaceState.update(activeSiteStateKey, defaultBenchSite);
+                                        }
                                         treeViewHelper?.handleBenchDetected(payload);
+                                        updateActiveSiteUI();
                                         void setBenchContextKey(Boolean(payload?.isBenchWorkspace));
                                     },
                                 ),
@@ -574,6 +681,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
             const picked = await vscode.window.showQuickPick(
                 [
                     { label: '$(search) Find DocType', command: `${serverId}.findDocType` },
+                    { label: '$(type-hierarchy) Show DocType Relationship Graph', command: `${serverId}.showDocTypeGraph` },
+                    { label: '$(server-environment) Switch Active Frappe Site', command: `${serverId}.switchSite` },
+                    { label: '$(add) Scaffold: New Patch', command: `${serverId}.newPatch` },
+                    { label: '$(symbol-method) Scaffold: New Whitelisted API / Job', command: `${serverId}.newWhitelistedApi` },
+                    { label: '$(filter) Scaffold: Generate Fixture Filter Snippet', command: `${serverId}.generateFixturesSnippet` },
+                    { label: '$(terminal) Stream Bench Logs', command: `${serverId}.streamBenchLogs` },
+                    { label: '$(play) Bench: Migrate Active Site', command: `${serverId}.benchMigrate` },
                     { label: '$(plug) View MCP Server Status & Port', command: '__mcpStatus' },
                     { label: '$(export) Copy / Export .mcp.json for External Agents', command: `${serverId}.copyMcpConfig` },
                     { label: '$(sparkle) Sync AI Agent Skills to Workspace', command: `${serverId}.syncSkills` },
@@ -602,6 +716,166 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
             }
             await vscode.commands.executeCommand(picked.command);
         }),
+        registerCommand(
+            `${serverId}.peekHookLocations`,
+            async (uriStr?: string, line?: number, rawLocations?: Array<{ uri: string; line: number }>) => {
+                if (!uriStr || !Array.isArray(rawLocations) || rawLocations.length === 0) {
+                    return;
+                }
+                const docUri = vscode.Uri.parse(uriStr);
+                const pos = new vscode.Position(Math.max(0, line ?? 0), 0);
+                const locs = rawLocations.map((loc) => {
+                    const targetPos = new vscode.Position(Math.max(0, loc.line ?? 0), 0);
+                    return new vscode.Location(vscode.Uri.parse(loc.uri), targetPos);
+                });
+                await vscode.commands.executeCommand('editor.action.peekLocations', docUri, pos, locs, 'peek');
+            },
+        ),
+        registerCommand(`${serverId}.showDocTypeGraph`, async (doctypeArg?: string) => {
+            if (typeof doctypeArg === 'string' && doctypeArg.trim()) {
+                await graphPanel.show(doctypeArg.trim());
+                return;
+            }
+            const apps = await treeViewHelper?.getDataFromServer();
+            if (!apps || apps.length === 0) {
+                vscode.window.showInformationMessage('Frappe apps are not loaded yet.');
+                return;
+            }
+            const activeFile = vscode.window.activeTextEditor?.document.fileName;
+            if (activeFile) {
+                const activeDir = path.dirname(activeFile);
+                for (const app of apps) {
+                    for (const modName in app.Modules) {
+                        const mod = app.Modules[modName];
+                        for (const dtName in mod.DocTypes) {
+                            if (path.resolve(mod.DocTypes[dtName].Path) === path.resolve(activeDir)) {
+                                await graphPanel.show(dtName);
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+            const dtNames: Array<{ label: string; description: string }> = [];
+            for (const app of apps) {
+                for (const modName in app.Modules) {
+                    const mod = app.Modules[modName];
+                    for (const dtName in mod.DocTypes) {
+                        dtNames.push({ label: dtName, description: `${app.Name} · ${mod.Name}` });
+                    }
+                }
+            }
+            dtNames.sort((a, b) => a.label.localeCompare(b.label));
+            const picked = await vscode.window.showQuickPick(dtNames, {
+                placeHolder: 'Select DocType to inspect relationship graph',
+            });
+            if (picked) {
+                await graphPanel.show(picked.label);
+            }
+        }),
+        registerCommand(`${serverId}.switchSite`, async () => {
+            const siteInfo = await treeViewHelper?.getAvailableSites();
+            if (siteInfo?.sites) {
+                availableBenchSites = siteInfo.sites;
+                if (siteInfo.defaultSite !== undefined) {
+                    defaultBenchSite = siteInfo.defaultSite ?? undefined;
+                }
+            }
+            if (!activeBenchRoot || availableBenchSites.length === 0) {
+                vscode.window.showInformationMessage('No Frappe sites found under sites/.');
+                return;
+            }
+            const current = getActiveSite();
+            const items: Array<vscode.QuickPickItem & { site?: string; setDefault?: boolean }> =
+                availableBenchSites.map((site) => ({
+                    label: site === current ? `$(check) ${site}` : site,
+                    description: site === defaultBenchSite ? 'currentsite.txt' : undefined,
+                    site,
+                }));
+            if (current) {
+                items.push({ label: '', kind: vscode.QuickPickItemKind.Separator });
+                items.push({
+                    label: `$(save) Set "${current}" as Bench Default (bench use)`,
+                    description: 'Updates sites/currentsite.txt via bench CLI',
+                    setDefault: true,
+                    site: current,
+                });
+            }
+            const picked = await vscode.window.showQuickPick(items, {
+                placeHolder: 'Select active Frappe site for this workspace',
+            });
+            if (!picked?.site) {
+                return;
+            }
+            if (picked.setDefault) {
+                const benchExe = (await resolveBenchExecutable(activeBenchRoot)) ?? 'bench';
+                runBenchTerminalCommand('Frappe Bench', activeBenchRoot, benchExe, ['use', picked.site]);
+                defaultBenchSite = picked.site;
+                updateActiveSiteUI();
+                return;
+            }
+            await context.workspaceState.update(activeSiteStateKey, picked.site);
+            updateActiveSiteUI();
+            vscode.window.setStatusBarMessage(`Active Frappe site switched to "${picked.site}"`, 3000);
+        }),
+        registerCommand(`${serverId}.benchMigrate`, async () => {
+            const site = getActiveSite();
+            if (!activeBenchRoot || !site) {
+                vscode.window.showWarningMessage('Select an active Frappe site first.');
+                return;
+            }
+            const benchExe = (await resolveBenchExecutable(activeBenchRoot)) ?? 'bench';
+            runBenchTerminalCommand(`Frappe: ${site}`, activeBenchRoot, benchExe, ['--site', site, 'migrate']);
+        }),
+        registerCommand(`${serverId}.benchBuild`, async () => {
+            if (!activeBenchRoot) {
+                vscode.window.showWarningMessage('Open a Frappe bench workspace first.');
+                return;
+            }
+            const appNames = activeBenchApps.map((a) => a.name);
+            const pickedApp =
+                appNames.length > 0
+                    ? await vscode.window.showQuickPick(['All Apps', ...appNames], {
+                          placeHolder: 'Select app to build assets for',
+                      })
+                    : 'All Apps';
+            if (!pickedApp) {
+                return;
+            }
+            const benchExe = (await resolveBenchExecutable(activeBenchRoot)) ?? 'bench';
+            const args = pickedApp === 'All Apps' ? ['build'] : ['build', '--app', pickedApp];
+            runBenchTerminalCommand('Frappe Build', activeBenchRoot, benchExe, args);
+        }),
+        registerCommand(`${serverId}.benchClearCache`, async () => {
+            const site = getActiveSite();
+            if (!activeBenchRoot || !site) {
+                vscode.window.showWarningMessage('Select an active Frappe site first.');
+                return;
+            }
+            const benchExe = (await resolveBenchExecutable(activeBenchRoot)) ?? 'bench';
+            runBenchTerminalCommand(`Frappe: ${site}`, activeBenchRoot, benchExe, [
+                '--site',
+                site,
+                'clear-cache',
+            ]);
+        }),
+        registerCommand(`${serverId}.benchConsole`, async () => {
+            const site = getActiveSite();
+            if (!activeBenchRoot || !site) {
+                vscode.window.showWarningMessage('Select an active Frappe site first.');
+                return;
+            }
+            const benchExe = (await resolveBenchExecutable(activeBenchRoot)) ?? 'bench';
+            runBenchTerminalCommand(`Frappe Console: ${site}`, activeBenchRoot, benchExe, [
+                '--site',
+                site,
+                'console',
+            ]);
+        }),
+        registerCommand(`${serverId}.newPatch`, () => newPatchCommand(treeViewHelper!)),
+        registerCommand(`${serverId}.newWhitelistedApi`, () => newWhitelistedApiCommand(treeViewHelper!)),
+        registerCommand(`${serverId}.generateFixturesSnippet`, () => generateFixturesSnippetCommand(treeViewHelper!)),
+        registerCommand(`${serverId}.streamBenchLogs`, () => logStreamer.streamLogCommand()),
         registerCommand(`${serverId}.findDocType`, async () => {
             const apps = await treeViewHelper?.getDataFromServer();
             if (!apps || apps.length === 0) {

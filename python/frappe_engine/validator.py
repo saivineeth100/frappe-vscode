@@ -40,6 +40,23 @@ TREE_DOC_FIELDS = frozenset({"lft", "rgt", "old_parent"})
 _SQL_EXPR_HINT_RE = re.compile(r"[()*]|(\s+as\s+)", re.IGNORECASE)
 _TAB_PREFIX_RE = re.compile(r"^`?tab[^`]+`?\.")
 _DOTTED_PATH_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+$")
+_FRAPPE_IGNORE_RE = re.compile(r"(?:#|//)\s*frappe-ignore:\s*([A-Za-z0-9_,\s-]+)")
+_ENQUEUE_FRAMEWORK_KWARGS = frozenset(
+    {
+        "method",
+        "queue",
+        "timeout",
+        "is_async",
+        "now",
+        "job_name",
+        "job_id",
+        "at_front",
+        "enqueue_after_commit",
+        "deduplicate",
+        "on_success",
+        "on_failure",
+    }
+)
 
 
 def _major_version(version_str: str | None) -> int | None:
@@ -150,15 +167,49 @@ class FrappeValidator:
 
         if language == "json":
             self._validate_json(code, file_path, diagnostics)
-            return diagnostics
+            return self._filter_ignored(code, diagnostics)
         if language == "javascript":
             self._validate_js(code, file_path, doctype_context, diagnostics)
-            return diagnostics
+            return self._filter_ignored(code, diagnostics)
 
         self._validate_python(code, file_path, doctype_context, diagnostics)
         if os.path.basename(file_path).lower() == "hooks.py":
             self._validate_hooks_py(code, file_path, diagnostics)
-        return diagnostics
+        return self._filter_ignored(code, diagnostics)
+
+    @staticmethod
+    def _filter_ignored(
+        code: str, diagnostics: list[DiagnosticItem]
+    ) -> list[DiagnosticItem]:
+        if not diagnostics:
+            return diagnostics
+        ignored_by_line: dict[int, set[str]] = {}
+        for idx, line in enumerate(code.splitlines(), start=1):
+            m = _FRAPPE_IGNORE_RE.search(line)
+            if not m:
+                continue
+            codes = {
+                tok.strip().upper()
+                for tok in m.group(1).split(",")
+                if tok.strip()
+            }
+            if codes:
+                ignored_by_line.setdefault(idx, set()).update(codes)
+                # Also allow comment directly above a statement line
+                if line.lstrip().startswith(("#", "//")):
+                    ignored_by_line.setdefault(idx + 1, set()).update(codes)
+        if not ignored_by_line:
+            return diagnostics
+        filtered: list[DiagnosticItem] = []
+        for d in diagnostics:
+            if d.rule_id in ("FRAPPE_SECURITY_DENIED", "FRAPPE_SYNTAX"):
+                filtered.append(d)
+                continue
+            line_codes = ignored_by_line.get(d.line)
+            if line_codes and d.rule_id.upper() in line_codes:
+                continue
+            filtered.append(d)
+        return filtered
 
     def _check_core_modification(
         self, file_path: str, diagnostics: list[DiagnosticItem]
@@ -269,6 +320,96 @@ class FrappeValidator:
                     )
                 )
 
+        for call in analysis.calls:
+            if call.callee in ("frappe.call", "frm.call") and call.callable_arg:
+                self._validate_callable_call(
+                    call, file_path, diagnostics, require_whitelist=True
+                )
+
+    def _validate_callable_call(
+        self,
+        call: Any,
+        file_path: str,
+        diagnostics: list[DiagnosticItem],
+        *,
+        require_whitelist: bool,
+    ) -> None:
+        if not call.callable_arg or not _DOTTED_PATH_RE.match(call.callable_arg):
+            return
+        snap = self.engine.get_snapshot()
+        root_app = call.callable_arg.split(".", 1)[0]
+        resolved = self.dep_inspector.resolve_symbol(call.callable_arg)
+        if not resolved.get("found"):
+            if root_app in snap.apps:
+                diagnostics.append(
+                    DiagnosticItem(
+                        rule_id="FRAPPE_UNKNOWN_CALLABLE",
+                        severity="warning",
+                        file=file_path,
+                        line=call.line,
+                        col=call.col,
+                        end_line=call.end_line,
+                        end_col=call.end_col,
+                        message=f"Callable target `{call.callable_arg}` was not found in indexed app `{root_app}`.",
+                        suggested_fix="Verify module path and function name.",
+                    )
+                )
+            return
+
+        if resolved.get("kind") not in ("function", "method"):
+            return
+
+        if require_whitelist and not resolved.get("is_whitelisted"):
+            diagnostics.append(
+                DiagnosticItem(
+                    rule_id="FRAPPE_NOT_WHITELISTED",
+                    severity="warning",
+                    file=file_path,
+                    line=call.line,
+                    col=call.col,
+                    end_line=call.end_line,
+                    end_col=call.end_col,
+                    message=f"Endpoint `{call.callable_arg}` is not decorated with `@frappe.whitelist()`.",
+                    suggested_fix="Add `@frappe.whitelist()` to the target function.",
+                )
+            )
+
+        if call.is_incomplete or call.positional_count > 1:
+            return
+        params = resolved.get("params") or []
+        if any(p.get("kind") in ("vararg", "kwarg") for p in params):
+            return
+        required = [
+            p["name"]
+            for p in params
+            if p.get("default") is None
+            and p.get("kind") == "positional"
+            and p.get("name") not in ("self", "cls")
+        ]
+        if not required:
+            return
+        passed = set(call.passed_kwarg_names) - (
+            _ENQUEUE_FRAMEWORK_KWARGS if call.callee == "frappe.enqueue" else set()
+        )
+        missing = [name for name in required if name not in passed]
+        if missing:
+            diagnostics.append(
+                DiagnosticItem(
+                    rule_id="FRAPPE_MISSING_REQUIRED_ARG",
+                    severity="warning",
+                    file=file_path,
+                    line=call.line,
+                    col=call.col,
+                    end_line=call.end_line,
+                    end_col=call.end_col,
+                    message=(
+                        f"Call to `{call.callable_arg}` is missing required parameter(s): "
+                        + ", ".join(f"`{m}`" for m in missing)
+                    ),
+                    suggested_fix=f"Pass {', '.join(missing)} in arguments.",
+                )
+            )
+
     def _is_field_valid_for_doctype(self, dt_name: str, field_expr: str) -> bool:
         raw = field_expr.strip()
         if not raw or _SQL_EXPR_HINT_RE.search(raw):
@@ -343,24 +484,28 @@ class FrappeValidator:
                 )
 
             if call.callable_arg and _DOTTED_PATH_RE.match(call.callable_arg):
-                root_app = call.callable_arg.split(".", 1)[0]
-                if root_app in snap.apps:
-                    resolved = self.dep_inspector.resolve_symbol(call.callable_arg)
-                    if not resolved.get("found"):
-                        diagnostics.append(
-                            DiagnosticItem(
-                                rule_id="FRAPPE_UNKNOWN_CALLABLE",
-                                severity="warning",
-                                file=file_path,
-                                line=call.line,
-                                col=call.col,
-                                end_line=call.end_line,
-                                end_col=call.end_col,
-                                message=f"Callable target `{call.callable_arg}` was not found in indexed app `{root_app}`.",
-                                suggested_fix="Verify module path and function name.",
-                            )
-                        )
+                self._validate_callable_call(
+                    call,
+                    file_path,
+                    diagnostics,
+                    require_whitelist=(call.callee == "frappe.call"),
+                )
                 continue
+
+            if call.callee == "frappe.get_doc" and call.in_loop and not call.is_dict_doc:
+                diagnostics.append(
+                    DiagnosticItem(
+                        rule_id="FRAPPE_N_PLUS_ONE",
+                        severity="warning",
+                        file=file_path,
+                        line=call.line,
+                        col=call.col,
+                        end_line=call.end_line,
+                        end_col=call.end_col,
+                        message="Avoid calling `frappe.get_doc()` inside a loop (N+1 query risk).",
+                        suggested_fix="Batch-fetch records before the loop with `frappe.get_all()` or `frappe.qb`.",
+                    )
+                )
 
             target_dt = call.doctype_arg or doctype_context
             if call.doctype_arg and not call.doctype_is_dynamic and has_doctypes:
@@ -469,6 +614,48 @@ class FrappeValidator:
                             suggested_fix="Remove `frappe.db.commit()` from the doc_event handler.",
                         )
                     )
+
+        self._check_unregistered_patch(file_path, analysis, diagnostics)
+
+    def _check_unregistered_patch(
+        self, file_path: str, analysis: Any, diagnostics: list[DiagnosticItem]
+    ) -> None:
+        if file_path.startswith("<"):
+            return
+        if os.path.basename(file_path) == "__init__.py":
+            return
+        exec_fn = next((fn for fn in analysis.functions if fn.name == "execute"), None)
+        if exec_fn is None:
+            return
+        norm = pathlib.Path(normalize_path(file_path))
+        snap = self.engine.get_snapshot()
+        for app_name, app_path in snap.discovery.app_paths.items():
+            if app_name in ("frappe", "erpnext", "hrms"):
+                continue
+            app_pkg = pathlib.Path(normalize_path(app_path)) / app_name
+            try:
+                rel = norm.relative_to(app_pkg)
+            except ValueError:
+                continue
+            if not rel.parts or rel.parts[0] != "patches":
+                continue
+            dotted = ".".join([app_name, *rel.parts[:-1], pathlib.Path(rel.parts[-1]).stem])
+            registered = self.engine.parse_patches_txt(app_name)
+            if dotted not in registered and f"execute:{dotted}" not in registered:
+                diagnostics.append(
+                    DiagnosticItem(
+                        rule_id="FRAPPE_UNREGISTERED_PATCH",
+                        severity="warning",
+                        file=file_path,
+                        line=exec_fn.line,
+                        col=exec_fn.col,
+                        end_line=exec_fn.line,
+                        end_col=exec_fn.col + len("def execute"),
+                        message=f"Patch `{dotted}` is not registered in `{app_name}/patches.txt`.",
+                        suggested_fix=f"Add `{dotted}` under `[post_model_sync]` in `{app_name}/patches.txt`.",
+                    )
+                )
+            return
 
     def _infer_dotted_module(self, file_path: str) -> str | None:
         if file_path.startswith("<"):

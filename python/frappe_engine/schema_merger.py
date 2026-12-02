@@ -18,7 +18,7 @@ from .models import (
     scrub,
 )
 from .parso_analyzer import analyze_python
-from .security import FileTooLargeError, SensitivePathError
+from .security import FileTooLargeError, SensitivePathError, normalize_path
 
 if TYPE_CHECKING:
     from .bench_graph import FrappeEngine
@@ -410,3 +410,28 @@ class SchemaMerger:
         if _visited is None:
             self._eff_cache[cache_key] = effective
         return effective
+
+    @staticmethod
+    def get_field_provenance(field: DocTypeField) -> tuple[bool, str | None]:
+        """Return (is_custom, source_app) for a merged DocTypeField."""
+        return field.is_custom, field.source_app
+
+    def get_controller_doctype_map(self) -> dict[str, list[str]]:
+        """Map normalized controller/override .py paths to canonical DocType names."""
+        snap = self.engine.get_snapshot()
+        mapping: dict[str, list[str]] = {}
+        for dt in snap.doctypes.values():
+            ctrl_path = normalize_path(os.path.join(dt.dir_path, f"{scrub(dt.name)}.py"))
+            mapping.setdefault(ctrl_path, []).append(dt.name)
+
+        hooks = self._get_hooks()
+        for dt_name, chain in hooks.override_doctype_class.items():
+            for entry in chain.entries:
+                resolved = self.dep_inspector.resolve_symbol(entry.target)
+                fpath = resolved.get("file_path")
+                if resolved.get("found") and fpath:
+                    norm_fp = normalize_path(fpath)
+                    bucket = mapping.setdefault(norm_fp, [])
+                    if dt_name not in bucket:
+                        bucket.append(dt_name)
+        return mapping

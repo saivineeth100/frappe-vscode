@@ -61,6 +61,16 @@ class CursorCallContext:
     existing_fields: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True)
+class AttributeCursorContext:
+    """Attribute access context (<var>.<prefix>) with statically inferred DocType."""
+
+    var_name: str
+    doctype: str
+    prefix: str
+    is_child_row: bool = False
+
+
 def get_parso_grammar(py_version: tuple[int, int] = (3, 12)):
     """Load matching parso grammar with graceful fallback."""
     try:
@@ -429,6 +439,7 @@ def analyze_python(
         kwargs: dict[str, Any],
         is_incomplete: bool,
         active_func: FunctionSymbol | None,
+        in_loop: bool = False,
     ) -> None:
         if canonical == "frappe.db.commit" and active_func is not None:
             active_func.calls_db_commit.append(start_pos[0])
@@ -442,6 +453,8 @@ def analyze_python(
         filter_field_targets: list[tuple[str | None, str]] = []
         sql_unsafe = False
         sql_raw: str | None = None
+        is_dict_doc = False
+        passed_kwarg_names: list[str] = list(kwargs.keys())
 
         if canonical == "frappe.db.sql":
             sql_node = kwargs.get("query") or (pos_args[0] if pos_args else None)
@@ -459,9 +472,22 @@ def analyze_python(
                         (scope[target_node.value] for scope in reversed(local_const_scopes) if target_node.value in scope),
                         None,
                     )
+            args_node = kwargs.get("args")
+            if args_node is not None and args_node.type == "atom":
+                ch_a = getattr(args_node, "children", [])
+                if ch_a and getattr(ch_a[0], "value", None) == "{" and len(ch_a) >= 3:
+                    for key_item in _collect_string_items(ch_a[1]):
+                        if key_item not in passed_kwarg_names:
+                            passed_kwarg_names.append(key_item)
         elif canonical != "frappe.db.commit":
             dt_node = kwargs.get("doctype") or (pos_args[0] if pos_args else None)
             if dt_node is not None:
+                if (
+                    dt_node.type == "atom"
+                    and getattr(dt_node, "children", None)
+                    and getattr(dt_node.children[0], "value", None) == "{"
+                ):
+                    is_dict_doc = True
                 lit_dt = _safe_string_literal(dt_node)
                 if lit_dt is not None:
                     doctype_arg = lit_dt
@@ -476,6 +502,8 @@ def analyze_python(
                         doctype_is_dynamic = True
                 else:
                     doctype_is_dynamic = True
+            elif canonical == "frappe.get_doc" and not pos_args:
+                is_dict_doc = True
 
             if "fields" in kwargs:
                 field_args.extend(_collect_string_items(kwargs["fields"]))
@@ -512,10 +540,16 @@ def analyze_python(
                 is_incomplete=is_incomplete,
                 callable_arg=callable_arg,
                 filter_field_targets=tuple(dict.fromkeys(filter_field_targets)),
+                in_loop=in_loop,
+                is_dict_doc=is_dict_doc,
+                passed_kwarg_names=tuple(dict.fromkeys(passed_kwarg_names)),
+                positional_count=len(pos_args),
             )
         )
 
-    def _try_extract_call(atom_expr: Any, active_func: FunctionSymbol | None) -> None:
+    def _try_extract_call(
+        atom_expr: Any, active_func: FunctionSymbol | None, in_loop: bool
+    ) -> None:
         children = getattr(atom_expr, "children", [])
         if len(children) < 2 or children[0].type != "name":
             return
@@ -544,9 +578,12 @@ def analyze_python(
             kwargs,
             is_incomplete,
             active_func,
+            in_loop=in_loop,
         )
 
-    def _try_extract_error_node_calls(error_node: Any, active_func: FunctionSymbol | None) -> None:
+    def _try_extract_error_node_calls(
+        error_node: Any, active_func: FunctionSymbol | None, in_loop: bool
+    ) -> None:
         children = getattr(error_node, "children", [])
         idx = 0
         while idx < len(children):
@@ -590,6 +627,7 @@ def analyze_python(
                         kwargs,
                         True,
                         active_func,
+                        in_loop=in_loop,
                     )
                     idx = scan + 1
                     continue
@@ -600,9 +638,11 @@ def analyze_python(
         *,
         active_class: ClassSymbol | None = None,
         active_func: FunctionSymbol | None = None,
+        loop_depth: int = 0,
         depth: int = 0,
     ) -> None:
         ntype = node.type
+        in_loop = loop_depth > 0
         if ntype == "import_name":
             _handle_import_name(node)
             return
@@ -612,9 +652,20 @@ def analyze_python(
         if ntype == "expr_stmt":
             _record_const_assign(node, is_module=(active_class is None and active_func is None))
         if ntype == "atom_expr":
-            _try_extract_call(node, active_func)
+            _try_extract_call(node, active_func, in_loop)
         elif ntype == "error_node":
-            _try_extract_error_node_calls(node, active_func)
+            _try_extract_error_node_calls(node, active_func, in_loop)
+
+        if ntype in ("for_stmt", "while_stmt"):
+            for ch in getattr(node, "children", []):
+                _visit(
+                    ch,
+                    active_class=active_class,
+                    active_func=active_func,
+                    loop_depth=loop_depth + 1,
+                    depth=depth + 1,
+                )
+            return
 
         if ntype == "classdef":
             cname = node.name.value if getattr(node, "name", None) else "<anonymous>"
@@ -646,7 +697,7 @@ def analyze_python(
             )
             analysis.classes.append(cls_sym)
             for ch in getattr(node, "children", []):
-                _visit(ch, active_class=cls_sym, active_func=None, depth=depth + 1)
+                _visit(ch, active_class=cls_sym, active_func=None, loop_depth=0, depth=depth + 1)
             return
 
         if ntype == "funcdef":
@@ -678,14 +729,26 @@ def analyze_python(
             local_const_scopes.append({})
             try:
                 for ch in getattr(node, "children", []):
-                    _visit(ch, active_class=active_class, active_func=fn_sym, depth=depth + 1)
+                    _visit(
+                        ch,
+                        active_class=active_class,
+                        active_func=fn_sym,
+                        loop_depth=0,
+                        depth=depth + 1,
+                    )
             finally:
                 local_const_scopes.pop()
             return
 
         # Always descend into children, including ErrorNode / error_node containers
         for ch in getattr(node, "children", []):
-            _visit(ch, active_class=active_class, active_func=active_func, depth=depth + 1)
+            _visit(
+                ch,
+                active_class=active_class,
+                active_func=active_func,
+                loop_depth=loop_depth,
+                depth=depth + 1,
+            )
 
     _visit(tree)
     return analysis
@@ -897,4 +960,154 @@ def extract_call_at_position(
         within_string=in_quotes is not None,
         in_fields_list=in_fields_list,
         existing_fields=existing_fields,
+    )
+
+
+_ATTR_CURSOR_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z0-9_]*)$")
+
+
+def _extract_dotted_call_doctype(rhs_node: Any, imports: dict[str, str]) -> str | None:
+    if rhs_node is None or rhs_node.type != "atom_expr":
+        return None
+    children = getattr(rhs_node, "children", [])
+    if len(children) < 2 or children[0].type != "name":
+        return None
+    name_parts = [children[0].value]
+    call_trailer = None
+    for ch in children[1:]:
+        if ch.type == "trailer" and getattr(ch, "children", None):
+            tok0 = getattr(ch.children[0], "value", None)
+            if tok0 == "." and len(ch.children) >= 2 and ch.children[1].type == "name":
+                name_parts.append(ch.children[1].value)
+                continue
+            if tok0 == "(":
+                call_trailer = ch
+                break
+        break
+    if call_trailer is None:
+        return None
+    canonical = _resolve_dotted_name(name_parts, imports)
+    if canonical not in (
+        "frappe.get_doc",
+        "frappe.new_doc",
+        "frappe.get_cached_doc",
+        "frappe.get_last_doc",
+    ):
+        return None
+    pos_args, kwargs, _ = _extract_trailer_args(call_trailer)
+    dt_node = kwargs.get("doctype") or (pos_args[0] if pos_args else None)
+    return _safe_string_literal(dt_node)
+
+
+def extract_python_attribute_context(
+    source: str,
+    line_1based: int,
+    col_0based: int,
+    *,
+    controller_doctype: str | None = None,
+    doc_event_doctypes: dict[str, str] | None = None,
+    schema_merger: Any = None,
+    py_version: tuple[int, int] = (3, 12),
+) -> AttributeCursorContext | None:
+    """Infer DocType for `<var>.<prefix>` at cursor via controller, doc_events, assignments, and loops."""
+    lines = source.splitlines()
+    if not (1 <= line_1based <= len(lines)):
+        return None
+    before_cursor = lines[line_1based - 1][:col_0based]
+    m = _ATTR_CURSOR_RE.search(before_cursor)
+    if not m:
+        return None
+    var_name, prefix = m.group(1), m.group(2)
+
+    grammar = get_parso_grammar(py_version)
+    tree = grammar.parse(source, error_recovery=True)
+    imports: dict[str, str] = {}
+
+    def _gather_imports(n: parso.tree.NodeOrLeaf) -> None:
+        if n.type in ("import_name", "import_from"):
+            _record_import_node(n, imports)
+            return
+        for ch in getattr(n, "children", []):
+            _gather_imports(ch)
+
+    _gather_imports(tree)
+
+    cursor = (line_1based, col_0based)
+    # Track variable -> (doctype, is_child_row)
+    var_types: dict[str, tuple[str, bool]] = {}
+    if controller_doctype:
+        var_types["self"] = (controller_doctype, False)
+
+    def _walk_scope(node: parso.tree.NodeOrLeaf, enclosing_class: str | None = None) -> None:
+        ntype = getattr(node, "type", None)
+        if node.start_pos > cursor:
+            return
+
+        if ntype == "classdef":
+            cname = node.name.value if getattr(node, "name", None) else None
+            if node.start_pos <= cursor <= node.end_pos or node.end_pos[0] >= line_1based - 1:
+                if controller_doctype:
+                    var_types["self"] = (controller_doctype, False)
+                for ch in getattr(node, "children", []):
+                    _walk_scope(ch, enclosing_class=cname)
+            return
+
+        if ntype == "funcdef":
+            if node.start_pos <= cursor <= node.end_pos or node.end_pos[0] >= line_1based - 1:
+                fname = node.name.value if getattr(node, "name", None) else ""
+                qual = f"{enclosing_class}.{fname}" if enclosing_class else fname
+                if doc_event_doctypes:
+                    mapped_dt = doc_event_doctypes.get(qual) or doc_event_doctypes.get(fname)
+                    if mapped_dt:
+                        params = _extract_params(node)
+                        if params:
+                            var_types[params[0].name] = (mapped_dt, False)
+                for ch in getattr(node, "children", []):
+                    _walk_scope(ch, enclosing_class=enclosing_class)
+            return
+
+        if ntype == "expr_stmt" and node.start_pos[0] <= line_1based:
+            ch = getattr(node, "children", [])
+            if len(ch) >= 3 and ch[0].type == "name" and getattr(ch[1], "value", None) == "=":
+                dt = _extract_dotted_call_doctype(ch[2], imports)
+                if dt:
+                    var_types[ch[0].value] = (dt, False)
+
+        if ntype == "for_stmt" and node.start_pos <= cursor:
+            # Handle `for row in doc.items:`
+            ch = getattr(node, "children", [])
+            # for <target> in <iter> : <suite>
+            if len(ch) >= 4 and ch[1].type == "name":
+                loop_var = ch[1].value
+                iter_node = ch[3]
+                if iter_node.type == "atom_expr":
+                    it_ch = getattr(iter_node, "children", [])
+                    if (
+                        len(it_ch) == 2
+                        and it_ch[0].type == "name"
+                        and it_ch[1].type == "trailer"
+                        and len(getattr(it_ch[1], "children", [])) >= 2
+                        and getattr(it_ch[1].children[0], "value", None) == "."
+                        and it_ch[1].children[1].type == "name"
+                    ):
+                        parent_var = it_ch[0].value
+                        table_field = it_ch[1].children[1].value
+                        parent_info = var_types.get(parent_var)
+                        if parent_info and schema_merger is not None:
+                            eff = schema_merger.get_effective_doctype(parent_info[0])
+                            if eff is not None and table_field in eff.child_tables:
+                                var_types[loop_var] = (eff.child_tables[table_field].name, True)
+
+        for ch in getattr(node, "children", []):
+            _walk_scope(ch, enclosing_class=enclosing_class)
+
+    _walk_scope(tree)
+    resolved = var_types.get(var_name)
+    if resolved is None:
+        return None
+    return AttributeCursorContext(
+        var_name=var_name,
+        doctype=resolved[0],
+        prefix=prefix,
+        is_child_row=resolved[1],
     )

@@ -66,9 +66,13 @@ class FrappeDocTypeField:
     Type: str
     Label: str
     Required: bool
+    Source: str
+    Options: str | None
 
-    def __init__(self, name, type, label, required):
+    def __init__(self, name, type, label, required, source="base", options=None):
         self.Name = name
         self.Type = type
         self.Label = label
         self.Required = required
+        self.Source = source
+        self.Options = options

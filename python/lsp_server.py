@@ -38,9 +38,25 @@ from pygls.protocol.json_rpc import JsonRPCNotification, JsonRPCRequestMessage
 
 resolve_bundle_path(__file__)
 
-from frappe_engine import FrappeValidator, SchemaMerger, evaluate_bench_hooks
+from frappe_engine import (
+    FrappeValidator,
+    SchemaMerger,
+    analyze_js,
+    analyze_python,
+    evaluate_bench_hooks,
+    extract_call_at_position,
+    extract_js_cursor_context,
+    extract_python_attribute_context,
+    get_doctype_hooks,
+)
+from frappe_engine.security import (
+    FileTooLargeError,
+    SensitivePathError,
+    assert_path_allowed,
+    normalize_path,
+)
 from frappe_vscode import DEP_INSPECTOR, FRAPPE_PARSER
-from frappe_vscode.utils import get_doc_type_suggestions
+from frappe_vscode.utils import get_default_doc_fields, get_doc_type_suggestions
 from mcp_protocol import McpProtocolRouter
 from mcp_server import EmbeddedMcpHttpServer
 
@@ -240,6 +256,108 @@ def did_change(params: lsp.DidChangeTextDocumentParams) -> None:
 
 
 _JS_FORM_ON_RE = re.compile(r'frappe\.ui\.form\.on\(\s*(["\'])([^"\']*)$')
+_LAYOUT_FIELD_TYPES = frozenset({"Section Break", "Tab Break", "Column Break", "Fold"})
+_JS_LIFECYCLE_HOOKS = (
+    ("setup", "Runs once when the form is first initialized"),
+    ("onload", "Runs when the form loads a document"),
+    ("onload_post_render", "Runs after the form fields finish rendering"),
+    ("refresh", "Runs whenever the form refreshes or changes state"),
+    ("validate", "Runs before saving; throw/frappe.validated=false cancels save"),
+    ("before_save", "Runs right before the save request is sent"),
+    ("after_save", "Runs immediately after document is saved"),
+    ("before_submit", "Runs before submitting a submittable document"),
+    ("on_submit", "Runs after document is submitted"),
+    ("before_cancel", "Runs before cancelling a submitted document"),
+    ("after_cancel", "Runs after document is cancelled"),
+)
+
+
+def _field_completion_items(
+    eff: Any, prefix: str, *, within_string: bool
+) -> lsp.CompletionList:
+    q = (prefix or "").lower()
+    items: list[lsp.CompletionItem] = []
+    schema_fields = {
+        fname: fobj
+        for fname, fobj in eff.fields.items()
+        if fobj.fieldtype not in _LAYOUT_FIELD_TYPES
+    }
+    all_names = list(schema_fields.keys()) + get_default_doc_fields(istable=eff.istable)
+    for fname in all_names:
+        fobj = schema_fields.get(fname)
+        label = fobj.label if fobj and fobj.label else ""
+        if q and not (
+            fname.lower().startswith(q) or q in fname.lower() or q in label.lower()
+        ):
+            continue
+        if fobj is None:
+            items.append(
+                lsp.CompletionItem(
+                    label=fname,
+                    kind=lsp.CompletionItemKind.Field,
+                    detail=f"Standard field · {eff.name}",
+                    insert_text=fname if within_string else fname,
+                    sort_text="1",
+                )
+            )
+        else:
+            detail = f"{fobj.fieldtype}" + (f" · {fobj.label}" if fobj.label else "")
+            if fobj.is_custom and fobj.source_app:
+                detail += f" [Custom · {fobj.source_app}]"
+            items.append(
+                lsp.CompletionItem(
+                    label=fobj.fieldname,
+                    kind=lsp.CompletionItemKind.Field,
+                    detail=detail,
+                    insert_text=fobj.fieldname,
+                    sort_text="0" if fobj.is_custom else "0",
+                )
+            )
+        if len(items) >= 30:
+            return lsp.CompletionList(is_incomplete=True, items=items)
+    return lsp.CompletionList(is_incomplete=False, items=items)
+
+
+def _whitelisted_api_completion_items(query: str) -> lsp.CompletionList:
+    endpoints = FRAPPE_PARSER.engine.get_whitelisted_apis(query=query)
+    items: list[lsp.CompletionItem] = []
+    for ep in endpoints[:30]:
+        access = "allow_guest=True" if ep.allow_guest else "Authenticated"
+        sig_args = ", ".join(p.get("n", "") for p in ep.params if p.get("n") not in ("self", "cls"))
+        items.append(
+            lsp.CompletionItem(
+                label=ep.dotted_path,
+                kind=lsp.CompletionItemKind.Function,
+                detail=f"@frappe.whitelist ({access}) · {ep.app_name}",
+                documentation=lsp.MarkupContent(
+                    kind=lsp.MarkupKind.Markdown,
+                    value=f"`/api/method/{ep.dotted_path}({sig_args})`\n\n{ep.docstring or ''}".strip(),
+                ),
+                insert_text=ep.dotted_path,
+                sort_text="0",
+            )
+        )
+    return lsp.CompletionList(is_incomplete=len(endpoints) > 30, items=items)
+
+
+def _doc_event_doctypes_for_file(fs_path: str) -> dict[str, str]:
+    snap = FRAPPE_PARSER.engine.get_snapshot()
+    app_paths = snap.discovery.app_paths
+    mod_dotted = FRAPPE_PARSER.engine._infer_dotted_module(fs_path, app_paths)  # pylint: disable=protected-access
+    if not mod_dotted:
+        return {}
+    hooks = evaluate_bench_hooks(FRAPPE_PARSER.engine)
+    mapping: dict[str, str] = {}
+    prefix = f"{mod_dotted}."
+    for dt_name, ev_map in hooks.doc_events.items():
+        if dt_name == "*":
+            continue
+        for entries in ev_map.values():
+            for entry in entries:
+                if entry.target.startswith(prefix):
+                    fn_qual = entry.target[len(prefix) :]
+                    mapping.setdefault(fn_qual, dt_name)
+    return mapping
 
 
 @LSP_SERVER.feature(
@@ -252,14 +370,107 @@ def suggest_completion(params: lsp.CompletionParams) -> Any:
     text_doc = LSP_SERVER.workspace.get_text_document(params.text_document.uri)
     lang = (text_doc.language_id or "").lower()
     if lang in ("python", ""):
-        return FrappeSuggestionHelper(params.position, text_doc, FRAPPE_PARSER)
-    if lang == "javascript":
-        lines = text_doc.source.splitlines()
-        if 0 <= params.position.line < len(lines):
-            before = lines[params.position.line][: params.position.character]
-            m = _JS_FORM_ON_RE.search(before)
-            if m:
-                return get_doc_type_suggestions(FRAPPE_PARSER, m.group(2), True)
+        res = FrappeSuggestionHelper(params.position, text_doc, FRAPPE_PARSER)
+        if res is not None:
+            return res
+
+        snap = FRAPPE_PARSER.engine.get_snapshot()
+        py_ver = snap.discovery.python_version
+        ctx = extract_call_at_position(
+            text_doc.source,
+            params.position.line + 1,
+            params.position.character,
+            py_version=py_ver,
+        )
+        if ctx is not None and ctx.callee in ("frappe.call", "frappe.enqueue") and (
+            ctx.arg_index == 1 or ctx.active_kwarg == "method"
+        ):
+            return _whitelisted_api_completion_items(ctx.prefix)
+
+        fs_path = _uri_to_path_or_uri(params.text_document.uri)
+        merger = SchemaMerger(FRAPPE_PARSER.engine, dep_inspector=DEP_INSPECTOR)
+        ctrl_map = merger.get_controller_doctype_map()
+        norm_fs = normalize_path(fs_path) if params.text_document.uri.startswith("file://") else ""
+        ctrl_dts = ctrl_map.get(norm_fs) or []
+        doc_ev_map = _doc_event_doctypes_for_file(fs_path) if norm_fs else {}
+        attr_ctx = extract_python_attribute_context(
+            text_doc.source,
+            params.position.line + 1,
+            params.position.character,
+            controller_doctype=ctrl_dts[0] if ctrl_dts else None,
+            doc_event_doctypes=doc_ev_map,
+            schema_merger=merger,
+            py_version=py_ver,
+        )
+        if attr_ctx is not None:
+            eff = merger.get_effective_doctype(attr_ctx.doctype)
+            if eff is not None:
+                return _field_completion_items(eff, attr_ctx.prefix, within_string=False)
+        return None
+
+    if lang in ("javascript", "javascriptreact"):
+        js_ctx = extract_js_cursor_context(
+            text_doc.source,
+            params.position.line + 1,
+            params.position.character,
+        )
+        if js_ctx is None:
+            lines = text_doc.source.splitlines()
+            if 0 <= params.position.line < len(lines):
+                before = lines[params.position.line][: params.position.character]
+                m = _JS_FORM_ON_RE.search(before)
+                if m:
+                    return get_doc_type_suggestions(FRAPPE_PARSER, m.group(2), True)
+            return None
+
+        if js_ctx.kind in ("form_doctype", "db_doctype"):
+            return get_doc_type_suggestions(FRAPPE_PARSER, js_ctx.prefix, js_ctx.within_string)
+        if js_ctx.kind == "call_method":
+            return _whitelisted_api_completion_items(js_ctx.prefix)
+
+        if js_ctx.doctype:
+            merger = SchemaMerger(FRAPPE_PARSER.engine, dep_inspector=DEP_INSPECTOR)
+            eff = merger.get_effective_doctype(js_ctx.doctype)
+            if eff is not None:
+                if js_ctx.kind in ("frm_field", "frm_doc_attr", "db_field"):
+                    return _field_completion_items(
+                        eff, js_ctx.prefix, within_string=js_ctx.within_string
+                    )
+                if js_ctx.kind == "handler_key":
+                    q = js_ctx.prefix.lower()
+                    items: list[lsp.CompletionItem] = []
+                    for hook_name, doc_str in _JS_LIFECYCLE_HOOKS:
+                        if q and not hook_name.startswith(q):
+                            continue
+                        items.append(
+                            lsp.CompletionItem(
+                                label=hook_name,
+                                kind=lsp.CompletionItemKind.Method,
+                                detail=f"Form lifecycle hook · {eff.name}",
+                                documentation=doc_str,
+                                insert_text=f"{hook_name}(frm) {{\n\t$0\n}}",
+                                insert_text_format=lsp.InsertTextFormat.Snippet,
+                                sort_text="0",
+                            )
+                        )
+                    for fname, fobj in eff.fields.items():
+                        if fobj.fieldtype in _LAYOUT_FIELD_TYPES:
+                            continue
+                        if q and not fname.lower().startswith(q) and q not in fname.lower():
+                            continue
+                        items.append(
+                            lsp.CompletionItem(
+                                label=fname,
+                                kind=lsp.CompletionItemKind.Event,
+                                detail=f"Field change handler ({fobj.fieldtype})",
+                                insert_text=f"{fname}(frm) {{\n\t$0\n}}",
+                                insert_text_format=lsp.InsertTextFormat.Snippet,
+                                sort_text="1",
+                            )
+                        )
+                        if len(items) >= 40:
+                            break
+                    return lsp.CompletionList(is_incomplete=False, items=items)
     return None
 
 
@@ -267,6 +478,69 @@ def _extract_quoted_token_at(line_text: str, character: int) -> str | None:
     for m in re.finditer(r'(["\'])([^"\']+)\1', line_text):
         if m.start(2) <= character <= m.end(2):
             return m.group(2)
+    return None
+
+
+def _resolve_hooks_asset_path(hooks_fs_path: str, asset_rel: str) -> str | None:
+    snap = FRAPPE_PARSER.engine.get_snapshot()
+    norm_hooks = normalize_path(hooks_fs_path)
+    allowed = tuple(
+        dict.fromkeys(
+            [
+                *snap.discovery.workspace_roots,
+                *( [snap.discovery.bench_root] if snap.discovery.bench_root else [] ),
+                *snap.discovery.app_paths.values(),
+            ]
+        )
+    )
+    for app_name, app_path in snap.discovery.app_paths.items():
+        app_pkg = os.path.join(app_path, app_name)
+        if normalize_path(os.path.join(app_pkg, "hooks.py")) == norm_hooks:
+            cand = os.path.join(app_pkg, asset_rel.lstrip("/\\"))
+            try:
+                resolved = assert_path_allowed(cand, allowed)
+                if os.path.isfile(resolved):
+                    return resolved
+            except SensitivePathError:
+                return None
+    return None
+
+
+def _resolve_controller_method_for_js(
+    text_doc: Any, line_idx_0: int, token: str
+) -> dict[str, Any] | None:
+    if (text_doc.language_id or "").lower() not in ("javascript", "javascriptreact"):
+        return None
+    js_ctx = extract_js_cursor_context(text_doc.source, line_idx_0 + 1, 0)
+    doctype = js_ctx.doctype if js_ctx else None
+    if not doctype:
+        analysis = analyze_js(text_doc.source)
+        if analysis.form_handlers:
+            doctype = analysis.form_handlers[0].doctype
+    if not doctype:
+        return None
+    merger = SchemaMerger(FRAPPE_PARSER.engine, dep_inspector=DEP_INSPECTOR)
+    eff = merger.get_effective_doctype(doctype, include_child_tables=False)
+    if eff is None:
+        return None
+    base_dt = FRAPPE_PARSER.engine.get_doctype(eff.name)
+    ctrl_file = (
+        os.path.join(base_dt.dir_path, f"{base_dt.name.replace(' ', '_').replace('-', '_').lower()}.py")
+        if base_dt
+        else None
+    )
+    for m in eff.controller_methods:
+        if m.get("name") == token:
+            return {
+                "found": True,
+                "dotted_path": f"{eff.name}.{token}",
+                "kind": "method",
+                "file_path": ctrl_file,
+                "line": m.get("line", 1),
+                "is_whitelisted": m.get("whitelisted", False),
+                "allow_guest": m.get("allow_guest", False),
+                "signature": f"def {token}({', '.join(m.get('params') or [])})",
+            }
     return None
 
 
@@ -280,36 +554,72 @@ def provide_hover(params: lsp.HoverParams) -> lsp.Hover | None:
     if not token:
         return None
 
-    dt = FRAPPE_PARSER.engine.get_doctype(token)
-    if dt is not None:
-        field_count = len([f for f in dt.fields.values() if f.fieldtype not in ("Section Break", "Column Break", "Tab Break")])
-        flags = [flag for flag, enabled in (("Submittable", dt.is_submittable), ("Child Table", dt.istable), ("Single", dt.issingle), ("Tree", dt.is_tree)) if enabled]
+    merger = SchemaMerger(FRAPPE_PARSER.engine, dep_inspector=DEP_INSPECTOR)
+    eff = merger.get_effective_doctype(token)
+    if eff is not None:
+        non_layout = [f for f in eff.fields.values() if f.fieldtype not in _LAYOUT_FIELD_TYPES]
+        custom_fields = [f for f in non_layout if f.is_custom]
+        flags = [
+            flag
+            for flag, enabled in (
+                ("Submittable", eff.is_submittable),
+                ("Child Table", eff.istable),
+                ("Single", eff.issingle),
+                ("Tree", eff.is_tree),
+            )
+            if enabled
+        ]
         md = [
-            f"### DocType: `{dt.name}`",
-            f"- **App:** `{dt.app_name}` · **Module:** `{dt.module}`",
-            f"- **Fields:** {field_count}",
+            f"### DocType: `{eff.name}`",
+            f"- **App:** `{eff.app_name}` · **Module:** `{eff.module}`",
+            f"- **Fields:** {len(non_layout)}"
+            + (f" ({len(custom_fields)} custom)" if custom_fields else ""),
         ]
         if flags:
             md.append(f"- **Flags:** {', '.join(flags)}")
-        if dt.description:
-            md.append(f"\n{dt.description}")
+        if custom_fields:
+            preview = ", ".join(
+                f"`{f.fieldname}` [Custom · {f.source_app}]"
+                for f in custom_fields[:6]
+            )
+            if len(custom_fields) > 6:
+                preview += f" (+{len(custom_fields) - 6} more)"
+            md.append(f"- **Custom Fields:** {preview}")
+        if eff.property_overrides:
+            md.append(f"- **Property Overrides:** {len(eff.property_overrides)}")
+        if eff.child_tables:
+            md.append(
+                "- **Child Tables:** "
+                + ", ".join(f"`{k}` → `{v.name}`" for k, v in eff.child_tables.items())
+            )
+        if eff.description:
+            md.append(f"\n{eff.description}")
         return lsp.Hover(
             contents=lsp.MarkupContent(kind=lsp.MarkupKind.Markdown, value="\n".join(md))
         )
 
+    resolved: dict[str, Any] | None = None
     if "." in token:
         resolved = DEP_INSPECTOR.resolve_symbol(token)
-        if resolved.get("found"):
-            parts = [f"### `{resolved['dotted_path']}` ({resolved.get('kind', 'symbol')})"]
-            if resolved.get("signature"):
-                parts.append(f"```python\n{resolved['signature']}\n```")
-            if resolved.get("file_path"):
-                parts.append(f"Defined at `{resolved['file_path']}:{resolved.get('line', 1)}`")
-            if resolved.get("docstring"):
-                parts.append(f"\n{resolved['docstring']}")
-            return lsp.Hover(
-                contents=lsp.MarkupContent(kind=lsp.MarkupKind.Markdown, value="\n".join(parts))
+    else:
+        resolved = _resolve_controller_method_for_js(text_doc, params.position.line, token)
+
+    if resolved and resolved.get("found"):
+        parts = [f"### `{resolved['dotted_path']}` ({resolved.get('kind', 'symbol')})"]
+        if resolved.get("is_whitelisted"):
+            guest_badge = "`allow_guest=True`" if resolved.get("allow_guest") else "`Authenticated`"
+            parts.append(
+                f"- **Endpoint:** `/api/method/{resolved['dotted_path']}` · **Access:** {guest_badge}"
             )
+        if resolved.get("signature"):
+            parts.append(f"```python\n{resolved['signature']}\n```")
+        if resolved.get("file_path"):
+            parts.append(f"Defined at `{resolved['file_path']}:{resolved.get('line', 1)}`")
+        if resolved.get("docstring"):
+            parts.append(f"\n{resolved['docstring']}")
+        return lsp.Hover(
+            contents=lsp.MarkupContent(kind=lsp.MarkupKind.Markdown, value="\n".join(parts))
+        )
     return None
 
 
@@ -337,6 +647,22 @@ def provide_definition(params: lsp.DefinitionParams) -> lsp.Location | None:
                 ),
             )
 
+    fs_path = _uri_to_path_or_uri(params.text_document.uri)
+    if os.path.basename(fs_path).lower() == "hooks.py" and (
+        "/" in token or token.lower().endswith(".js")
+    ):
+        asset_path = _resolve_hooks_asset_path(fs_path, token)
+        if asset_path:
+            target_uri = uris.from_fs_path(asset_path)
+            if target_uri:
+                return lsp.Location(
+                    uri=target_uri,
+                    range=lsp.Range(
+                        start=lsp.Position(line=0, character=0),
+                        end=lsp.Position(line=0, character=0),
+                    ),
+                )
+
     if "." in token:
         resolved = DEP_INSPECTOR.resolve_symbol(token)
         if resolved.get("found") and resolved.get("file_path"):
@@ -350,7 +676,208 @@ def provide_definition(params: lsp.DefinitionParams) -> lsp.Location | None:
                         end=lsp.Position(line=line_idx, character=0),
                     ),
                 )
+    else:
+        ctrl_res = _resolve_controller_method_for_js(text_doc, params.position.line, token)
+        if ctrl_res and ctrl_res.get("file_path") and os.path.isfile(ctrl_res["file_path"]):
+            target_uri = uris.from_fs_path(ctrl_res["file_path"])
+            if target_uri:
+                line_idx = max(0, int(ctrl_res.get("line", 1)) - 1)
+                return lsp.Location(
+                    uri=target_uri,
+                    range=lsp.Range(
+                        start=lsp.Position(line=line_idx, character=0),
+                        end=lsp.Position(line=line_idx, character=0),
+                    ),
+                )
     return None
+
+
+@LSP_SERVER.feature(lsp.TEXT_DOCUMENT_CODE_LENS)
+def provide_code_lens(params: lsp.CodeLensParams) -> list[lsp.CodeLens]:
+    uri = params.text_document.uri
+    if not uri.startswith("file://"):
+        return []
+    fs_path = _uri_to_path_or_uri(uri)
+    if not fs_path.lower().endswith(".py"):
+        return []
+
+    merger = SchemaMerger(FRAPPE_PARSER.engine, dep_inspector=DEP_INSPECTOR)
+    ctrl_map = merger.get_controller_doctype_map()
+    dt_names = ctrl_map.get(normalize_path(fs_path))
+    if not dt_names:
+        return []
+
+    text_doc = LSP_SERVER.workspace.get_text_document(uri)
+    py_ver = FRAPPE_PARSER.engine.get_snapshot().discovery.python_version
+    analysis = analyze_python(text_doc.source, file_path=fs_path, py_version=py_ver)
+    class_line = max(0, (analysis.classes[0].line - 1)) if analysis.classes else 0
+
+    hooks = evaluate_bench_hooks(FRAPPE_PARSER.engine)
+    lenses: list[lsp.CodeLens] = []
+    for dt_name in dt_names:
+        dt_hooks = get_doctype_hooks(hooks, dt_name)
+        if dt_hooks["total_count"] == 0:
+            continue
+        parts: list[str] = []
+        if dt_hooks["doc_events"]:
+            parts.append(f"{len(dt_hooks['doc_events'])} doc_events")
+        if dt_hooks["override_doctype_class"]:
+            parts.append(f"{len(dt_hooks['override_doctype_class'])} override")
+        js_count = (
+            len(dt_hooks["doctype_js"])
+            + len(dt_hooks["doctype_list_js"])
+            + len(dt_hooks["doctype_tree_js"])
+            + len(dt_hooks["doctype_calendar_js"])
+        )
+        if js_count:
+            parts.append(f"{js_count} doctype_js")
+        perm_count = len(dt_hooks["permission_query_conditions"]) + len(dt_hooks["has_permission"])
+        if perm_count:
+            parts.append(f"{perm_count} perm_hooks")
+
+        locations: list[dict[str, Any]] = []
+        for bucket_key in (
+            "doc_events",
+            "override_doctype_class",
+            "doctype_js",
+            "doctype_list_js",
+            "doctype_tree_js",
+            "doctype_calendar_js",
+            "permission_query_conditions",
+            "has_permission",
+        ):
+            for entry in dt_hooks[bucket_key]:
+                target_uri = uris.from_fs_path(entry["file"])
+                if target_uri:
+                    locations.append(
+                        {"uri": target_uri, "line": max(0, int(entry.get("line", 1)) - 1)}
+                    )
+
+        title = f"Frappe Hooks ({dt_name}): " + " · ".join(parts)
+        lens_range = lsp.Range(
+            start=lsp.Position(line=class_line, character=0),
+            end=lsp.Position(line=class_line, character=0),
+        )
+        lenses.append(
+            lsp.CodeLens(
+                range=lens_range,
+                command=lsp.Command(
+                    title=title,
+                    command="frappe-vscode.peekHookLocations",
+                    arguments=[uri, class_line, locations],
+                ),
+            )
+        )
+    return lenses
+
+
+@LSP_SERVER.feature(lsp.TEXT_DOCUMENT_CODE_ACTION)
+def provide_code_actions(params: lsp.CodeActionParams) -> list[lsp.CodeAction]:
+    uri = params.text_document.uri
+    text_doc = LSP_SERVER.workspace.get_text_document(uri)
+    lines = text_doc.source.splitlines()
+    lang = (text_doc.language_id or "").lower()
+    comment_prefix = "//" if lang in ("javascript", "javascriptreact") else "#"
+    fs_path = _uri_to_path_or_uri(uri)
+
+    actions: list[lsp.CodeAction] = []
+    for diag in params.context.diagnostics:
+        if diag.source != "frappe-vscode" or not diag.code:
+            continue
+        code_str = str(diag.code)
+
+        if code_str == "FRAPPE_UNREGISTERED_PATCH" and uri.startswith("file://"):
+            snap = FRAPPE_PARSER.engine.get_snapshot()
+            norm = pathlib.Path(normalize_path(fs_path))
+            for app_name, app_path in snap.discovery.app_paths.items():
+                app_pkg = pathlib.Path(normalize_path(app_path)) / app_name
+                try:
+                    rel = norm.relative_to(app_pkg)
+                except ValueError:
+                    continue
+                if rel.parts and rel.parts[0] == "patches":
+                    dotted = ".".join([app_name, *rel.parts[:-1], pathlib.Path(rel.parts[-1]).stem])
+                    patches_txt = os.path.join(app_path, app_name, "patches.txt")
+                    patches_uri = uris.from_fs_path(patches_txt)
+                    if patches_uri:
+                        exists = os.path.isfile(patches_txt)
+                        existing_text = ""
+                        if exists:
+                            try:
+                                existing_text, _ = FRAPPE_PARSER.engine.get_text(patches_txt)
+                            except (OSError, SensitivePathError, FileTooLargeError):
+                                existing_text = ""
+                        pt_lines = existing_text.splitlines()
+                        insert_line = len(pt_lines)
+                        if "[post_model_sync]" in existing_text:
+                            prefix = "" if (not existing_text or existing_text.endswith("\n")) else "\n"
+                            new_text = f"{prefix}{dotted}\n"
+                        else:
+                            prefix = "" if (not existing_text or existing_text.endswith("\n")) else "\n"
+                            sep = "\n" if existing_text.strip() else ""
+                            new_text = f"{prefix}{sep}[post_model_sync]\n{dotted}\n"
+
+                        doc_changes: list[Any] = []
+                        if not exists:
+                            doc_changes.append(
+                                lsp.CreateFile(
+                                    uri=patches_uri,
+                                    options=lsp.CreateFileOptions(ignore_if_exists=True),
+                                )
+                            )
+                        doc_changes.append(
+                            lsp.TextDocumentEdit(
+                                text_document=lsp.OptionalVersionedTextDocumentIdentifier(
+                                    uri=patches_uri, version=None
+                                ),
+                                edits=[
+                                    lsp.TextEdit(
+                                        range=lsp.Range(
+                                            start=lsp.Position(line=insert_line, character=0),
+                                            end=lsp.Position(line=insert_line, character=0),
+                                        ),
+                                        new_text=new_text,
+                                    )
+                                ],
+                            )
+                        )
+                        actions.append(
+                            lsp.CodeAction(
+                                title=f"Register `{dotted}` in patches.txt",
+                                kind=lsp.CodeActionKind.QuickFix,
+                                diagnostics=[diag],
+                                is_preferred=True,
+                                edit=lsp.WorkspaceEdit(document_changes=doc_changes),
+                            )
+                        )
+                    break
+
+        if code_str not in ("FRAPPE_SECURITY_DENIED", "FRAPPE_SYNTAX"):
+            line_idx = diag.range.start.line
+            if 0 <= line_idx < len(lines):
+                line_len = len(lines[line_idx])
+                actions.append(
+                    lsp.CodeAction(
+                        title=f"Suppress with {comment_prefix} frappe-ignore: {code_str}",
+                        kind=lsp.CodeActionKind.QuickFix,
+                        diagnostics=[diag],
+                        edit=lsp.WorkspaceEdit(
+                            changes={
+                                uri: [
+                                    lsp.TextEdit(
+                                        range=lsp.Range(
+                                            start=lsp.Position(line=line_idx, character=line_len),
+                                            end=lsp.Position(line=line_idx, character=line_len),
+                                        ),
+                                        new_text=f"  {comment_prefix} frappe-ignore: {code_str}",
+                                    )
+                                ]
+                            }
+                        ),
+                    )
+                )
+
+    return actions
 
 
 @LSP_SERVER.feature("frappe/get_data")
@@ -472,10 +999,32 @@ async def reindex_bench(_params: Any = None) -> None:
     await refresh_frappe_data()
 
 
+@LSP_SERVER.feature("frappe/doctypeGraph")
+def get_doctype_graph_handler(params: Any) -> dict[str, Any] | None:
+    doctype = (
+        params.get("doctype")
+        if isinstance(params, dict)
+        else getattr(params, "doctype", None)
+    )
+    if not doctype:
+        return None
+    return FRAPPE_PARSER.engine.get_doctype_graph(str(doctype))
+
+
+@LSP_SERVER.feature("frappe/availableSites")
+def get_available_sites_handler(_params: Any = None) -> dict[str, Any]:
+    disc = FRAPPE_PARSER.engine.get_snapshot().discovery
+    return {
+        "defaultSite": disc.default_site,
+        "sites": FRAPPE_PARSER.engine.get_available_sites(),
+    }
+
+
 # **********************************************************
 # Required Language Server Initialization and Exit handlers.
 # **********************************************************
 PARSER_TASK: asyncio.Task | None = None
+PY_INDEX_TASK: asyncio.Task | None = None
 
 
 def _is_mcp_enabled() -> bool:
@@ -544,13 +1093,30 @@ def _ensure_mcp_server_started(snapshot: Any) -> None:
     )
 
 
+async def _run_py_index_bg() -> None:
+    try:
+        count = await asyncio.to_thread(FRAPPE_PARSER.engine.build_python_index)
+        TOOL_SERVER.log_to_output(f"Background Python index ready ({count} file(s)).")
+    except asyncio.CancelledError:
+        raise
+    except Exception:  # pylint: disable=broad-except
+        TOOL_SERVER.log_error(
+            f"Background Python index failed:\n{traceback.format_exc()}"
+        )
+
+
 async def _run_parser_init(bench_location: str | None) -> None:
+    global PY_INDEX_TASK
     TOOL_SERVER.log_always(
         f"Starting Frappe engine for bench={bench_location or 'auto'}, roots={WORKSPACE_ROOTS}"
     )
     try:
         snapshot = await FRAPPE_PARSER.initialize(bench_location, LSP_SERVER, WORKSPACE_ROOTS)
         _ensure_mcp_server_started(snapshot)
+        if snapshot.discovery.mode != "none":
+            if PY_INDEX_TASK and not PY_INDEX_TASK.done():
+                PY_INDEX_TASK.cancel()
+            PY_INDEX_TASK = asyncio.create_task(_run_py_index_bg())
     except Exception:  # pylint: disable=broad-except
         TOOL_SERVER.log_error(
             f"Failed to initialize Frappe parser:\n{traceback.format_exc()}"
@@ -628,6 +1194,8 @@ def _cancel_pending_tasks() -> None:
         _DIAG_TIMERS.clear()
     if PARSER_TASK and not PARSER_TASK.done():
         PARSER_TASK.cancel()
+    if PY_INDEX_TASK and not PY_INDEX_TASK.done():
+        PY_INDEX_TASK.cancel()
 
 
 @LSP_SERVER.feature(lsp.EXIT)

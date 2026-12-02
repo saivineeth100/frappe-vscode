@@ -147,6 +147,12 @@
                     "scope": "resource",
                     "type": "string"
                 },
+                "frappe-vscode.benchExecutable": {
+                    "default": "",
+                    "description": "Optional path to the `bench` CLI executable used by Test Explorer and bench task commands.",
+                    "scope": "resource",
+                    "type": "string"
+                },
                 "frappe-vscode.showNotifications": {
                     "default": "off",
                     "description": "Controls when notifications are shown by this extension.",
@@ -276,9 +282,77 @@
                 "title": "Show Quick Menu",
                 "category": "Frappe",
                 "command": "frappe-vscode.showQuickMenu"
+            },
+            {
+                "title": "Show DocType Relationship Graph",
+                "category": "Frappe",
+                "command": "frappe-vscode.showDocTypeGraph",
+                "icon": "$(type-hierarchy)"
+            },
+            {
+                "title": "Switch Active Site",
+                "category": "Frappe",
+                "command": "frappe-vscode.switchSite",
+                "icon": "$(server-environment)"
+            },
+            {
+                "title": "Bench: Migrate Active Site",
+                "category": "Frappe",
+                "command": "frappe-vscode.benchMigrate"
+            },
+            {
+                "title": "Bench: Build Assets",
+                "category": "Frappe",
+                "command": "frappe-vscode.benchBuild"
+            },
+            {
+                "title": "Bench: Clear Cache",
+                "category": "Frappe",
+                "command": "frappe-vscode.benchClearCache"
+            },
+            {
+                "title": "Bench: Open Console",
+                "category": "Frappe",
+                "command": "frappe-vscode.benchConsole"
+            },
+            {
+                "title": "New Patch",
+                "category": "Frappe",
+                "command": "frappe-vscode.newPatch",
+                "icon": "$(add)"
+            },
+            {
+                "title": "New Whitelisted API / Background Job",
+                "category": "Frappe",
+                "command": "frappe-vscode.newWhitelistedApi"
+            },
+            {
+                "title": "Generate Fixture Filter Snippet",
+                "category": "Frappe",
+                "command": "frappe-vscode.generateFixturesSnippet"
+            },
+            {
+                "title": "Stream Bench Logs",
+                "category": "Frappe",
+                "command": "frappe-vscode.streamBenchLogs",
+                "icon": "$(terminal)"
             }
         ],
         "menus": {
+            "commandPalette": [
+                {
+                    "command": "frappe-vscode.openDocTypeController",
+                    "when": "false"
+                },
+                {
+                    "command": "frappe-vscode.openDocTypeSchema",
+                    "when": "false"
+                },
+                {
+                    "command": "frappe-vscode.copyName",
+                    "when": "false"
+                }
+            ],
             "view/title": [
                 {
                     "command": "frappe-vscode.findDocType",
@@ -289,6 +363,13 @@
                     "command": "frappe-vscode.refreshApps",
                     "when": "view == frappe_apps",
                     "group": "navigation@2"
+                }
+            ],
+            "editor/context": [
+                {
+                    "command": "frappe-vscode.showDocTypeGraph",
+                    "when": "frappe-vscode.isBenchWorkspace && (resourceExtname == .py || resourceExtname == .js || resourceExtname == .json)",
+                    "group": "navigation@10"
                 }
             ]
         }

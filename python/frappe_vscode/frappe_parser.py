@@ -10,7 +10,7 @@ from collections.abc import Sequence
 
 import lsprotocol.types as lsp
 
-from frappe_engine import BenchSnapshot, FrappeEngine
+from frappe_engine import BenchSnapshot, FrappeEngine, SchemaMerger
 from frappe_vscode.models.frappe_app import (
     FrappeApp,
     FrappeDocType,
@@ -60,15 +60,20 @@ class FrappeParser:
         self.FrappeDocTypes = {}
         self.BenchLocation = None
         self._last_dto_revision: int = -1
+        self._last_cust_revision: int = -1
+        self._merger = SchemaMerger(self.engine)
 
     def sync_from_snapshot(self, snapshot: BenchSnapshot | None = None) -> None:
         snap = snapshot or self.engine.get_snapshot()
         if (
             snap.dto_revision == self._last_dto_revision
+            and snap.customization_revision == self._last_cust_revision
             and self.BenchLocation == snap.discovery.bench_root
         ):
             return
         self.BenchLocation = snap.discovery.bench_root
+        if self._merger.engine is not self.engine:
+            self._merger = SchemaMerger(self.engine)
 
         apps: dict[str, FrappeApp] = OrderedDict()
         all_doctypes: dict[str, FrappeDocType] = {}
@@ -83,7 +88,11 @@ class FrappeParser:
                         dt_name, dt_schema.module, app_name, dt_schema.dir_path
                     )
                     dto_dt.description = dt_schema.description
-                    for fname, fmeta in dt_schema.fields.items():
+                    eff = self._merger.get_effective_doctype(
+                        dt_name, include_child_tables=False
+                    )
+                    fields_source = eff.fields if eff is not None else dt_schema.fields
+                    for fname, fmeta in fields_source.items():
                         if fmeta.fieldtype in _LAYOUT_FIELD_TYPES:
                             continue
                         dto_dt.Fields[fname] = FrappeDocTypeField(
@@ -91,6 +100,8 @@ class FrappeParser:
                             fmeta.fieldtype,
                             fmeta.label,
                             fmeta.reqd,
+                            fmeta.source,
+                            fmeta.options,
                         )
                     dto_dt.Fields = get_ordered_dict(dto_dt.Fields)
                     dto_mod.DocTypes[dt_name] = dto_dt
@@ -118,6 +129,7 @@ class FrappeParser:
         self.FrappeDocTypes = all_doctypes
         self.FrappeDocTypeNames = get_ordered_dict(doctype_names)
         self._last_dto_revision = snap.dto_revision
+        self._last_cust_revision = snap.customization_revision
 
     async def initialize(
         self,
@@ -168,6 +180,7 @@ class FrappeParser:
                     "mode": disc.mode,
                     "benchRoot": disc.bench_root,
                     "defaultSite": disc.default_site,
+                    "availableSites": self.engine.get_available_sites(),
                     "pythonVersion": f"{disc.python_version[0]}.{disc.python_version[1]}",
                     "apps": [
                         {

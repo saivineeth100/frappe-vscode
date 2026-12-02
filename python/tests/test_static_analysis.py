@@ -367,6 +367,136 @@ override_doctype_class = {"Sales Invoice": get_dynamic_override()}
             finally:
                 FRAPPE_PARSER.engine.close()
 
+    def test_python_attribute_inference_child_tables_js_context_and_hooks_reverse(self) -> None:
+        from frappe_engine import (
+            SchemaMerger,
+            extract_js_cursor_context,
+            extract_python_attribute_context,
+            get_doctype_hooks,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bench = pathlib.Path(tmp) / "bench"
+            _write(bench / "Procfile", "web: bench serve\n")
+            _write(bench / "sites" / "apps.txt", "erpnext\nmy_app\n")
+            _write(bench / "apps" / "erpnext" / "erpnext" / "modules.txt", "Accounts\n")
+            _write(
+                bench / "apps" / "erpnext" / "erpnext" / "accounts" / "doctype" / "sales_invoice" / "sales_invoice.json",
+                json.dumps(
+                    {
+                        "name": "Sales Invoice",
+                        "module": "Accounts",
+                        "fields": [
+                            {"fieldname": "customer", "fieldtype": "Link", "options": "Customer"},
+                            {"fieldname": "items", "fieldtype": "Table", "options": "Sales Invoice Item"},
+                        ],
+                    }
+                ),
+            )
+            _write(
+                bench / "apps" / "erpnext" / "erpnext" / "accounts" / "doctype" / "sales_invoice_item" / "sales_invoice_item.json",
+                json.dumps(
+                    {
+                        "name": "Sales Invoice Item",
+                        "module": "Accounts",
+                        "istable": 1,
+                        "fields": [
+                            {"fieldname": "item_code", "fieldtype": "Link", "options": "Item"},
+                            {"fieldname": "qty", "fieldtype": "Float"},
+                        ],
+                    }
+                ),
+            )
+            _write(
+                bench / "apps" / "my_app" / "my_app" / "hooks.py",
+                'doc_events = {"Sales Invoice": {"validate": "my_app.ev.val"}}\n'
+                'doctype_js = {"Sales Invoice": "public/js/si.js"}\n',
+            )
+            _write(
+                bench / "apps" / "my_app" / "my_app" / "fixtures" / "cf.json",
+                json.dumps(
+                    [
+                        {
+                            "doctype": "Custom Field",
+                            "dt": "Sales Invoice Item",
+                            "fieldname": "custom_batch",
+                            "fieldtype": "Data",
+                        }
+                    ]
+                ),
+            )
+
+            FRAPPE_PARSER.engine = FrappeEngine(storage_dir=str(pathlib.Path(tmp) / "storage"))
+            try:
+                FRAPPE_PARSER.engine.initialize([str(bench)])
+                FRAPPE_PARSER.sync_from_snapshot()
+                merger = SchemaMerger(FRAPPE_PARSER.engine)
+
+                # Controller self + local get_doc + child table loop variable
+                py_src = (
+                    'import frappe\n'
+                    'class SalesInvoice:\n'
+                    '    def validate(self):\n'
+                    '        inv = frappe.get_doc("Sales Invoice", "SINV-1")\n'
+                    '        for row in inv.items:\n'
+                    '            x = row.it\n'
+                )
+                attr_ctx = extract_python_attribute_context(
+                    py_src,
+                    6,
+                    len('            x = row.it'),
+                    controller_doctype="Sales Invoice",
+                    schema_merger=merger,
+                )
+                self.assertIsNotNone(attr_ctx)
+                self.assertEqual(attr_ctx.doctype, "Sales Invoice Item")
+                self.assertTrue(attr_ctx.is_child_row)
+                self.assertEqual(attr_ctx.prefix, "it")
+
+                # Dotted child table field completion in frappe.get_all
+                code_child = 'frappe.get_all("Sales Invoice", fields=["items.cu'
+                doc_child = TextDocument(uri="file:///c.py", source=code_child, language_id="python")
+                comp_child = FrappeSuggestionHelper(
+                    lsp.Position(line=0, character=len(code_child)), doc_child, FRAPPE_PARSER
+                )
+                labels = [i.label for i in comp_child.items]
+                self.assertIn("items.custom_batch", labels)
+
+                # JS client script context extraction
+                js_src_incomplete = (
+                    'frappe.ui.form.on("Sales Invoice", {\n'
+                    '    refresh(frm) {\n'
+                    '        frm.set_value("cu\n'
+                    '        frm.doc.cust\n'
+                    '        frappe.call({ method: "my_app.a\n'
+                )
+                c_field = extract_js_cursor_context(js_src_incomplete, 3, len('        frm.set_value("cu'))
+                self.assertEqual((c_field.kind, c_field.doctype, c_field.prefix), ("frm_field", "Sales Invoice", "cu"))
+                c_doc = extract_js_cursor_context(js_src_incomplete, 4, len('        frm.doc.cust'))
+                self.assertEqual((c_doc.kind, c_doc.doctype, c_doc.prefix), ("frm_doc_attr", "Sales Invoice", "cust"))
+                c_call = extract_js_cursor_context(js_src_incomplete, 5, len('        frappe.call({ method: "my_app.a'))
+                self.assertEqual((c_call.kind, c_call.prefix), ("call_method", "my_app.a"))
+
+                js_src_key = (
+                    'frappe.ui.form.on("Sales Invoice", {\n'
+                    '    refresh(frm) {\n'
+                    '        frappe.call({ method: "my_app.api.ping" });\n'
+                    '    },\n'
+                    '    val\n'
+                    '});\n'
+                )
+                c_key = extract_js_cursor_context(js_src_key, 5, len('    val'))
+                self.assertIsNotNone(c_key)
+                self.assertEqual((c_key.kind, c_key.doctype, c_key.prefix), ("handler_key", "Sales Invoice", "val"))
+
+                # Reverse hooks index
+                dt_hooks = get_doctype_hooks(FRAPPE_PARSER.engine, "Sales Invoice")
+                self.assertEqual(len(dt_hooks["doc_events"]), 1)
+                self.assertEqual(len(dt_hooks["doctype_js"]), 1)
+                self.assertEqual(dt_hooks["total_count"], 2)
+            finally:
+                FRAPPE_PARSER.engine.close()
+
 
 if __name__ == "__main__":
     unittest.main()

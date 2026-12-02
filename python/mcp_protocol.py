@@ -21,6 +21,7 @@ from frappe_engine import (
     analyze_python,
     compress_doctype_schema,
     evaluate_bench_hooks,
+    get_doctype_hooks,
 )
 from frappe_engine.security import FileTooLargeError, SensitivePathError
 
@@ -67,7 +68,7 @@ def _cap_json_text(payload: Any, *, max_bytes: int = MAX_TEXT_PAYLOAD_BYTES) -> 
         trimmed["truncation_hint"] = (
             f"Payload ({raw_bytes} bytes) exceeded {max_bytes} byte ceiling; refine filters or pagination."
         )
-        for list_key in ("items", "references", "results", "fields", "diagnostics", "opaque_hooks"):
+        for list_key in ("items", "references", "usages", "results", "fields", "diagnostics", "opaque_hooks"):
             if isinstance(trimmed.get(list_key), list) and len(trimmed[list_key]) > 5:
                 items = trimmed[list_key]
                 while len(items) > 1:
@@ -363,6 +364,37 @@ class McpProtocolRouter:
                 },
             },
             {
+                "name": "find_field_usages",
+                "description": (
+                    "Find all usages of a specific DocType field across base/Custom Field definitions, "
+                    "fetch_from/depends_on expressions, Property Setters, Python, JS, and Reports."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "doctype": {"type": "string"},
+                        "fieldname": {"type": "string"},
+                        "limit": {"type": "integer", "default": 50, "minimum": 1, "maximum": 100},
+                        "offset": {"type": "integer", "default": 0, "minimum": 0},
+                    },
+                    "required": ["doctype", "fieldname"],
+                },
+            },
+            {
+                "name": "explain_permission_chain",
+                "description": (
+                    "Aggregate DocType permissions, permlevel field mappings, Custom DocPerms, "
+                    "permission_query_conditions, has_permission hooks, and User Permission Link fields."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "doctype": {"type": "string"},
+                    },
+                    "required": ["doctype"],
+                },
+            },
+            {
                 "name": "validate_frappe_file",
                 "description": (
                     "Run the deterministic Frappe validator on a workspace file (reading live unsaved "
@@ -433,6 +465,10 @@ class McpProtocolRouter:
                 payload = self._tool_search_whitelisted_apis(args)
             elif name == "find_doctype_references":
                 payload = self._tool_find_doctype_references(args)
+            elif name == "find_field_usages":
+                payload, is_error = self._tool_find_field_usages(args)
+            elif name == "explain_permission_chain":
+                payload, is_error = self._tool_explain_permission_chain(args)
             elif name == "validate_frappe_file":
                 payload, is_error = self._tool_validate_file(args)
             elif name == "run_frappe_tests":
@@ -539,6 +575,7 @@ class McpProtocolRouter:
             else None
         )
 
+        dt_hooks = get_doctype_hooks(hooks, doctype)
         return {
             "doctype": doctype,
             "doc_events": doc_events_out,
@@ -551,10 +588,24 @@ class McpProtocolRouter:
                 {"app": e.app_name, "path": e.target, "line": e.line}
                 for e in hooks.doctype_list_js.get(doctype, [])
             ],
+            "doctype_tree_js": dt_hooks["doctype_tree_js"],
+            "doctype_calendar_js": dt_hooks["doctype_calendar_js"],
+            "permission_query_conditions": dt_hooks["permission_query_conditions"],
+            "has_permission": dt_hooks["has_permission"],
             "opaque_hooks": [
                 {"app": o.app_name, "hook": o.hook_name, "line": o.line, "raw": o.raw_expr}
                 for o in hooks.opaque_hooks
-                if o.hook_name in ("doc_events", "override_doctype_class", "doctype_js", "doctype_list_js")
+                if o.hook_name
+                in (
+                    "doc_events",
+                    "override_doctype_class",
+                    "doctype_js",
+                    "doctype_list_js",
+                    "doctype_tree_js",
+                    "doctype_calendar_js",
+                    "permission_query_conditions",
+                    "has_permission",
+                )
             ],
         }
 
@@ -573,47 +624,21 @@ class McpProtocolRouter:
         limit = min(50, max(1, int(args.get("limit") or 20)))
         offset = max(0, int(args.get("offset") or 0))
 
-        snap = self.engine.get_snapshot()
-        py_ver = snap.discovery.python_version
-        matches: list[dict[str, Any]] = []
-
-        with self._svc_lock:
-            for stale_path in [p for p in self._py_index_cache if p not in snap.file_index]:
-                self._py_index_cache.pop(stale_path, None)
-
-        for fpath, (app_name, fkind) in sorted(snap.file_index.items()):
-            if fkind != "python":
-                continue
-            if app_filter and app_name != app_filter:
-                continue
-            cached = self._get_cached_python(fpath, snap.discovery.app_paths, py_ver)
-            if cached is None:
-                continue
-            analysis, mod_dotted = cached
-
-            all_funcs = list(analysis.functions) + [
-                m for c in analysis.classes for m in c.methods
-            ]
-            for fn in all_funcs:
-                if not fn.is_whitelisted:
-                    continue
-                if allow_guest_only and not fn.allow_guest:
-                    continue
-                dotted = f"{mod_dotted}.{fn.qualname}" if mod_dotted else fn.qualname
-                if query and query not in dotted.lower() and query not in (fn.docstring or "").lower():
-                    continue
-                matches.append(
-                    {
-                        "dotted_path": dotted,
-                        "app": app_name,
-                        "allow_guest": fn.allow_guest,
-                        "params": [p.name for p in fn.params],
-                        "docstring": fn.docstring,
-                        "file": fpath,
-                        "line": fn.line,
-                    }
-                )
-
+        endpoints = self.engine.get_whitelisted_apis(
+            query=query, app=app_filter, allow_guest_only=allow_guest_only
+        )
+        matches = [
+            {
+                "dotted_path": ep.dotted_path,
+                "app": ep.app_name,
+                "allow_guest": ep.allow_guest,
+                "params": [p.get("n") for p in ep.params],
+                "docstring": ep.docstring,
+                "file": ep.file_path,
+                "line": ep.line,
+            }
+            for ep in endpoints
+        ]
         total = len(matches)
         page = matches[offset : offset + limit]
         return {
@@ -624,6 +649,39 @@ class McpProtocolRouter:
             "truncated": offset + len(page) < total,
             "results": page,
         }
+
+    def _tool_find_field_usages(self, args: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+        doctype = str(args.get("doctype") or "").strip()
+        fieldname = str(args.get("fieldname") or "").strip()
+        if not doctype or not fieldname:
+            return {"error": "Both 'doctype' and 'fieldname' are required."}, True
+        limit = min(100, max(1, int(args.get("limit") or 50)))
+        offset = max(0, int(args.get("offset") or 0))
+        hooks, _, merger, _ = self._make_services()
+        res = self.engine.find_field_usages(
+            doctype,
+            fieldname,
+            schema_merger=merger,
+            hooks=hooks,
+            limit=limit,
+            offset=offset,
+        )
+        return res, False
+
+    def _tool_explain_permission_chain(self, args: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+        doctype = str(args.get("doctype") or "").strip()
+        if not doctype:
+            return {"error": "Missing required argument: doctype"}, True
+        hooks, _, merger, _ = self._make_services()
+        res = self.engine.explain_permission_chain(
+            doctype, schema_merger=merger, hooks=hooks
+        )
+        if res is None:
+            return {
+                "error": f"DocType '{doctype}' not found in indexed bench.",
+                "suggestions": self.engine.search_doctypes(doctype, max_count=5),
+            }, True
+        return res, False
 
     def _tool_find_doctype_references(self, args: dict[str, Any]) -> dict[str, Any]:
         doctype = str(args.get("doctype") or "").strip()

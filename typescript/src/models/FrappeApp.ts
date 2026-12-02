@@ -63,12 +63,23 @@ export class FrappeDocTypeField {
     Type: string;
     Label: string;
     Required: boolean;
+    Source?: string;
+    Options?: string | null;
 
-    constructor(name: string, type: string, label: string, required: boolean) {
+    constructor(
+        name: string,
+        type: string,
+        label: string,
+        required: boolean,
+        source?: string,
+        options?: string | null,
+    ) {
         this.Name = name;
         this.Type = type;
         this.Label = label;
         this.Required = required;
+        this.Source = source;
+        this.Options = options;
     }
 }
 

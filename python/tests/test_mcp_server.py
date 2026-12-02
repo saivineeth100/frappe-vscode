@@ -177,7 +177,7 @@ class TestMcpServerAndBenchBridge(unittest.TestCase):
                     port, "POST", body={"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, headers=sess_headers
                 )
                 tools = json.loads(raw_tools)["result"]["tools"]
-                self.assertEqual(len(tools), 6)
+                self.assertEqual(len(tools), 8)
 
                 _, _, raw_res = _http_req(
                     port, "POST", body={"jsonrpc": "2.0", "id": 3, "method": "resources/list"}, headers=sess_headers
@@ -630,6 +630,90 @@ class TestMcpServerAndBenchBridge(unittest.TestCase):
                     if stream and not stream.closed:
                         stream.close()
                 proc.wait(timeout=5)
+
+    def test_find_field_usages_explain_permission_chain_and_enriched_hooks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            bench, _ = self._build_fixture_bench(root)
+            _write(
+                bench / "apps" / "frappe" / "frappe" / "core" / "doctype" / "sales_invoice" / "sales_invoice.json",
+                json.dumps(
+                    {
+                        "name": "Sales Invoice",
+                        "module": "Core",
+                        "is_submittable": 1,
+                        "fields": [
+                            {"fieldname": "customer", "fieldtype": "Link", "options": "Customer", "permlevel": 0},
+                            {"fieldname": "secret_margin", "fieldtype": "Currency", "permlevel": 1},
+                        ],
+                        "permissions": [
+                            {"role": "Accounts User", "permlevel": 0, "read": 1, "write": 1, "submit": 1},
+                            {"role": "Accounts Manager", "permlevel": 1, "read": 1, "write": 1},
+                        ],
+                    }
+                ),
+            )
+            _write(
+                bench / "apps" / "my_app" / "my_app" / "hooks.py",
+                'doc_events = {"Sales Invoice": {"validate": "my_app.api.check_invoice"}}\n'
+                'permission_query_conditions = {"Sales Invoice": "my_app.perms.si_query"}\n'
+                'has_permission = {"Sales Invoice": "my_app.perms.has_si_perm"}\n'
+                'doctype_tree_js = {"Sales Invoice": "public/js/si_tree.js"}\n',
+            )
+            _write(
+                bench / "apps" / "my_app" / "my_app" / "public" / "js" / "si.js",
+                'frappe.ui.form.on("Sales Invoice", {\n  refresh(frm) { frm.set_df_property("customer", "read_only", 1); }\n});\n',
+            )
+            _write(
+                bench / "apps" / "my_app" / "my_app" / "core" / "report" / "si_report" / "si_report.json",
+                json.dumps(
+                    {
+                        "report_name": "SI Report",
+                        "report_type": "Query Report",
+                        "ref_doctype": "Sales Invoice",
+                        "module": "Core",
+                        "query": "SELECT name, customer FROM `tabSales Invoice`",
+                    }
+                ),
+            )
+            _write(
+                bench / "apps" / "my_app" / "my_app" / "fixtures" / "custom_docperm.json",
+                json.dumps(
+                    [{"doctype": "Custom DocPerm", "parent": "Sales Invoice", "role": "Auditor", "read": 1}]
+                ),
+            )
+
+            engine = FrappeEngine(storage_dir=str(root / "storage"))
+            router = McpProtocolRouter(engine)
+            try:
+                engine.initialize([str(bench)])
+
+                hooks_resp = router.call_tool("trace_doctype_hooks", {"doctype": "Sales Invoice"})
+                hooks_data = json.loads(hooks_resp["content"][0]["text"])
+                self.assertEqual(len(hooks_data["permission_query_conditions"]), 1)
+                self.assertEqual(len(hooks_data["has_permission"]), 1)
+                self.assertEqual(len(hooks_data["doctype_tree_js"]), 1)
+
+                usages_resp = router.call_tool(
+                    "find_field_usages", {"doctype": "Sales Invoice", "fieldname": "customer"}
+                )
+                usages_data = json.loads(usages_resp["content"][0]["text"])
+                kinds = {u["kind"] for u in usages_data["usages"]}
+                self.assertIn("field_definition", kinds)
+                self.assertIn("python_call", kinds)
+                self.assertIn("js_usage", kinds)
+                self.assertIn("report_query", kinds)
+
+                perm_resp = router.call_tool("explain_permission_chain", {"doctype": "Sales Invoice"})
+                perm_data = json.loads(perm_resp["content"][0]["text"])
+                self.assertEqual(perm_data["doctype"], "Sales Invoice")
+                self.assertEqual(perm_data["permlevel_fields"]["1"], ["secret_margin"])
+                self.assertEqual(len(perm_data["custom_docperms"]), 1)
+                self.assertEqual(len(perm_data["permission_query_conditions"]), 1)
+                self.assertEqual(len(perm_data["has_permission"]), 1)
+                self.assertEqual(perm_data["user_permission_link_fields"][0]["target_doctype"], "Customer")
+            finally:
+                engine.close()
 
 
 if __name__ == "__main__":

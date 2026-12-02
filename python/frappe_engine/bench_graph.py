@@ -7,6 +7,7 @@ import importlib.machinery
 import json
 import os
 import pathlib
+import re
 import sqlite3
 import sys
 import threading
@@ -29,6 +30,7 @@ from .models import (
     LiveBuffer,
     ModuleInfo,
     ReportInfo,
+    WhitelistedApiInfo,
     scrub,
 )
 from .security import (
@@ -361,6 +363,7 @@ class CacheStore:
         if row is None or row[0] != str(CACHE_SCHEMA_VERSION):
             self._conn.execute("DROP TABLE IF EXISTS files;")
             self._conn.execute("DROP TABLE IF EXISTS dep_symbols;")
+            self._conn.execute("DROP TABLE IF EXISTS py_index;")
         self._conn.execute(
             """
             CREATE TABLE IF NOT EXISTS files (
@@ -374,6 +377,18 @@ class CacheStore:
             """
         )
         self._conn.execute("CREATE INDEX IF NOT EXISTS idx_files_app ON files(app_name);")
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS py_index (
+                file_path TEXT PRIMARY KEY,
+                app_name TEXT NOT NULL,
+                mtime_ns INTEGER NOT NULL,
+                file_size INTEGER NOT NULL,
+                payload_json TEXT NOT NULL
+            );
+            """
+        )
+        self._conn.execute("CREATE INDEX IF NOT EXISTS idx_py_index_app ON py_index(app_name);")
         self._conn.execute(
             """
             CREATE TABLE IF NOT EXISTS dep_symbols (
@@ -440,7 +455,53 @@ class CacheStore:
         with self._lock:
             self._conn.execute("DELETE FROM files;")
             self._conn.execute("DELETE FROM dep_symbols;")
+            self._conn.execute("DELETE FROM py_index;")
             self._conn.commit()
+
+    def load_all_py_index(self) -> dict[str, tuple[str, int, int, str]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT file_path, app_name, mtime_ns, file_size, payload_json FROM py_index;"
+            ).fetchall()
+        return {r[0]: (r[1], r[2], r[3], r[4]) for r in rows}
+
+    def apply_py_delta(
+        self,
+        upserts: Sequence[tuple[str, str, int, int, str]],
+        deleted_paths: Sequence[str],
+        active_apps: Sequence[str] | None = None,
+    ) -> None:
+        with self._lock:
+            cur = self._conn.cursor()
+            cur.execute("BEGIN IMMEDIATE;")
+            try:
+                if deleted_paths:
+                    cur.executemany(
+                        "DELETE FROM py_index WHERE file_path = ?;",
+                        [(p,) for p in deleted_paths],
+                    )
+                if active_apps is not None:
+                    if active_apps:
+                        placeholders = ",".join("?" for _ in active_apps)
+                        cur.execute(
+                            f"DELETE FROM py_index WHERE app_name NOT IN ({placeholders});",
+                            tuple(active_apps),
+                        )
+                    else:
+                        cur.execute("DELETE FROM py_index;")
+                if upserts:
+                    cur.executemany(
+                        """
+                        INSERT OR REPLACE INTO py_index(
+                            file_path, app_name, mtime_ns, file_size, payload_json
+                        ) VALUES (?, ?, ?, ?, ?);
+                        """,
+                        upserts,
+                    )
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
 
     def get_dep_module(self, module_path: str, file_path: str, mtime_ns: int, file_size: int) -> str | None:
         with self._lock:
@@ -580,12 +641,16 @@ def _classify_app_file(
     name_lower = file_path.name.lower()
     if parts == ("hooks.py",):
         return "hooks"
+    if parts == ("patches.txt",):
+        return "patches_txt"
     if parts[0] == "fixtures" and name_lower.endswith(".json"):
         return "fixture_json"
     if len(parts) >= 4 and parts[-3] == "doctype" and name_lower == f"{parts[-2].lower()}.json":
         return "doctype_json"
     if len(parts) >= 4 and parts[-3] == "report" and name_lower == f"{parts[-2].lower()}.json":
         return "report_json"
+    if len(parts) >= 4 and parts[-3] == "report" and name_lower.endswith(".sql"):
+        return "report_sql"
     if len(parts) >= 3 and parts[-2] == "custom" and name_lower.endswith(".json"):
         return "custom_json"
     if name_lower.endswith(".py"):
@@ -662,6 +727,9 @@ class FrappeEngine:
         self._hooks_rev: int = 0
         self._buf_rev: int = 0
         self._file_stats: dict[str, tuple[str, str, int, int]] = {}
+        self._py_index_mem: dict[str, tuple[str, int, int, dict[str, Any]]] = {}
+        self._py_index_ready: bool = False
+        self._py_index_lock = threading.RLock()
         self._snapshot = BenchSnapshot(
             discovery=BenchDiscovery(
                 mode="none",
@@ -713,6 +781,9 @@ class FrappeEngine:
                     self._cust_rev += 1
                     self._hooks_rev += 1
                 self._file_stats = {}
+                with self._py_index_lock:
+                    self._py_index_mem = {}
+                    self._py_index_ready = False
                 self._snapshot = BenchSnapshot(
                     discovery=discovery,
                     apps=OrderedDict(),
@@ -814,6 +885,9 @@ class FrappeEngine:
             }
             base_snap = self._build_snapshot(discovery, module_lookups, payload_by_path)
             self._snapshot = self._apply_live_buffers_to_snapshot(base_snap, bump_dto=False)
+            if not same_disk:
+                with self._py_index_lock:
+                    self._py_index_ready = False
             self._last_refresh_ts = time.monotonic()
             return self._snapshot
 
@@ -1313,6 +1387,12 @@ class FrappeEngine:
                 buffer_revision=self._buf_rev,
             )
             self._snapshot = self._apply_live_buffers_to_snapshot(new_snap, bump_dto=False)
+            self._reconcile_py_index_incremental(
+                disc=disc,
+                allowed_roots=allowed_roots,
+                deleted=deleted,
+                parsed_updates=parsed_updates,
+            )
             self._last_refresh_ts = time.monotonic()
             return self._snapshot
 
@@ -1454,3 +1534,723 @@ class FrappeEngine:
             if self._cache is not None:
                 self._cache.close()
                 self._cache = None
+
+    @staticmethod
+    def _infer_dotted_module(file_path: str, app_paths: dict[str, str]) -> str | None:
+        norm = pathlib.Path(normalize_path(file_path))
+        for app_path in app_paths.values():
+            app_root = pathlib.Path(normalize_path(app_path))
+            try:
+                rel = norm.relative_to(app_root)
+            except ValueError:
+                continue
+            parts = list(rel.parts)
+            if not parts:
+                return None
+            if parts[-1] == "__init__.py":
+                parts = parts[:-1]
+            else:
+                parts[-1] = pathlib.Path(parts[-1]).stem
+            return ".".join(parts)
+        return None
+
+    @classmethod
+    def _summarize_python_text(
+        cls,
+        code: str,
+        fpath: str,
+        app_name: str,
+        app_paths: dict[str, str],
+        py_ver: tuple[int, int],
+    ) -> dict[str, Any]:
+        from .parso_analyzer import analyze_python
+
+        analysis = analyze_python(code, file_path=fpath, py_version=py_ver)
+        mod_dotted = cls._infer_dotted_module(fpath, app_paths)
+        wl: list[dict[str, Any]] = []
+        all_funcs = list(analysis.functions) + [
+            m for c in analysis.classes for m in c.methods
+        ]
+        for fn in all_funcs:
+            if not fn.is_whitelisted:
+                continue
+            dotted = f"{mod_dotted}.{fn.qualname}" if mod_dotted else fn.qualname
+            wl.append(
+                {
+                    "d": dotted,
+                    "q": fn.qualname,
+                    "l": fn.line,
+                    "g": bool(fn.allow_guest),
+                    "p": [
+                        {
+                            "n": p.name,
+                            "a": p.annotation,
+                            "df": p.default,
+                            "k": p.kind,
+                        }
+                        for p in fn.params
+                    ],
+                    "doc": fn.docstring,
+                }
+            )
+        dt_calls = [
+            {
+                "c": call.callee,
+                "dt": call.doctype_arg,
+                "f": list(call.field_args),
+                "ff": [[dt_o, fn_o] for dt_o, fn_o in call.filter_field_targets],
+                "l": call.line,
+            }
+            for call in analysis.frappe_calls
+            if call.doctype_arg or call.filter_field_targets
+        ]
+        has_exec = any(fn.name == "execute" for fn in analysis.functions)
+        return {
+            "app": app_name,
+            "mod": mod_dotted,
+            "wl": wl,
+            "calls": dt_calls,
+            "has_exec": has_exec,
+        }
+
+    def _reconcile_py_index_incremental(
+        self,
+        *,
+        disc: BenchDiscovery,
+        allowed_roots: tuple[str, ...],
+        deleted: Sequence[str],
+        parsed_updates: dict[str, tuple[str, str, dict[str, Any]]],
+    ) -> None:
+        with self._py_index_lock:
+            if not self._py_index_ready or self._cache is None:
+                return
+            py_upserts: list[tuple[str, str, int, int, str]] = []
+            py_deleted: list[str] = []
+            for p in deleted:
+                if p in self._py_index_mem:
+                    self._py_index_mem.pop(p, None)
+                    py_deleted.append(p)
+            for p, (app_name, fkind, _payload) in parsed_updates.items():
+                if fkind != "python":
+                    if p in self._py_index_mem:
+                        self._py_index_mem.pop(p, None)
+                        py_deleted.append(p)
+                    continue
+                stat_tuple = self._file_stats.get(p)
+                if stat_tuple is None:
+                    continue
+                _, _, mtime_ns, fsize = stat_tuple
+                try:
+                    text = safe_read_text(p, allowed_roots)
+                except (OSError, SensitivePathError, FileTooLargeError):
+                    continue
+                summary = self._summarize_python_text(
+                    text, p, app_name, disc.app_paths, disc.python_version
+                )
+                summary_json = json.dumps(summary, separators=(",", ":"))
+                self._py_index_mem[p] = (app_name, mtime_ns, fsize, summary)
+                py_upserts.append((p, app_name, mtime_ns, fsize, summary_json))
+            if py_upserts or py_deleted:
+                self._cache.apply_py_delta(py_upserts, py_deleted, active_apps=disc.app_order)
+
+    def build_python_index(self) -> int:
+        """Stage-2 Python AST index persisted in SQLite py_index table."""
+        with self._py_index_lock:
+            with self._lock:
+                snap = self._snapshot
+                disc = snap.discovery
+                cache = self._cache
+                file_stats = dict(self._file_stats)
+                allowed_roots = self._allowed_roots(disc)
+            if cache is None or disc.mode == "none":
+                self._py_index_mem = {}
+                self._py_index_ready = True
+                return 0
+
+            cached_rows = cache.load_all_py_index()
+            py_files = {
+                fpath: meta
+                for fpath, meta in snap.file_index.items()
+                if meta[1] == "python"
+            }
+            deleted_paths = [p for p in cached_rows.keys() if p not in py_files]
+            upserts: list[tuple[str, str, int, int, str]] = []
+            mem: dict[str, tuple[str, int, int, dict[str, Any]]] = {}
+
+            for fpath, (app_name, _fkind) in sorted(py_files.items()):
+                stat_entry = file_stats.get(fpath)
+                if stat_entry is None:
+                    try:
+                        st = os.stat(fpath)
+                        mtime_ns, fsize = st.st_mtime_ns, st.st_size
+                    except OSError:
+                        continue
+                else:
+                    _, _, mtime_ns, fsize = stat_entry
+
+                cached = cached_rows.get(fpath)
+                if (
+                    cached is not None
+                    and cached[0] == app_name
+                    and cached[1] == mtime_ns
+                    and cached[2] == fsize
+                ):
+                    try:
+                        summary = json.loads(cached[3])
+                        mem[fpath] = (app_name, mtime_ns, fsize, summary)
+                        continue
+                    except ValueError:
+                        pass
+
+                try:
+                    text = safe_read_text(fpath, allowed_roots)
+                except (OSError, SensitivePathError, FileTooLargeError):
+                    continue
+                summary = self._summarize_python_text(
+                    text, fpath, app_name, disc.app_paths, disc.python_version
+                )
+                summary_json = json.dumps(summary, separators=(",", ":"))
+                upserts.append((fpath, app_name, mtime_ns, fsize, summary_json))
+                mem[fpath] = (app_name, mtime_ns, fsize, summary)
+
+            if upserts or deleted_paths or cached_rows:
+                cache.apply_py_delta(upserts, deleted_paths, active_apps=disc.app_order)
+            self._py_index_mem = mem
+            self._py_index_ready = True
+            return len(mem)
+
+    def get_whitelisted_apis(
+        self,
+        *,
+        query: str = "",
+        app: str | None = None,
+        allow_guest_only: bool = False,
+    ) -> list[WhitelistedApiInfo]:
+        """Return indexed @frappe.whitelist() endpoints merged with live editor buffers."""
+        if not self._py_index_ready:
+            self.build_python_index()
+
+        with self._lock:
+            snap = self._snapshot
+            buffers = dict(self._buffers)
+
+        with self._py_index_lock:
+            entries = dict(self._py_index_mem)
+
+        # Overlay unsaved live .py buffers without mutating SQLite
+        for norm_path, buf in buffers.items():
+            app_name, fkind = self._classify_buffer_path(norm_path, snap)
+            if app_name is None or fkind != "python":
+                continue
+            summary = self._summarize_python_text(
+                buf.text,
+                norm_path,
+                app_name,
+                snap.discovery.app_paths,
+                snap.discovery.python_version,
+            )
+            entries[norm_path] = (app_name, 0, len(buf.text), summary)
+
+        q = query.lower().strip()
+        results: list[WhitelistedApiInfo] = []
+        for fpath in sorted(entries.keys()):
+            app_name, _mtime, _size, summary = entries[fpath]
+            if app and app_name != app:
+                continue
+            for item in summary.get("wl") or []:
+                allow_guest = bool(item.get("g"))
+                if allow_guest_only and not allow_guest:
+                    continue
+                dotted = str(item.get("d") or "")
+                docstring = item.get("doc")
+                if q and q not in dotted.lower() and q not in (docstring or "").lower():
+                    continue
+                results.append(
+                    WhitelistedApiInfo(
+                        dotted_path=dotted,
+                        app_name=app_name,
+                        file_path=fpath,
+                        line=int(item.get("l") or 1),
+                        params=tuple(item.get("p") or ()),
+                        allow_guest=allow_guest,
+                        docstring=docstring,
+                    )
+                )
+        return results
+
+    def get_available_sites(self) -> list[str]:
+        """Return site directory names containing site_config.json without reading secrets."""
+        disc = self.get_snapshot().discovery
+        if disc.mode != "bench" or not disc.sites_dir or not os.path.isdir(disc.sites_dir):
+            return []
+        sites: list[str] = []
+        try:
+            for entry in os.scandir(disc.sites_dir):
+                if not entry.is_dir() or entry.name.startswith("."):
+                    continue
+                if entry.name in ("assets", "__pycache__"):
+                    continue
+                if os.path.isfile(os.path.join(entry.path, "site_config.json")):
+                    sites.append(entry.name)
+        except OSError:
+            return []
+        sites.sort()
+        return sites
+
+    def parse_patches_txt(self, app_name: str) -> set[str]:
+        """Parse <app_pkg>/patches.txt (including live buffer) into registered patch identifiers."""
+        snap = self.get_snapshot()
+        app_info = snap.apps.get(app_name)
+        if app_info is None:
+            return set()
+        patches_path = os.path.join(app_info.path, app_name, "patches.txt")
+        try:
+            text, _ = self.get_text(patches_path)
+        except (OSError, SensitivePathError, FileTooLargeError):
+            return set()
+        registered: set[str] = set()
+        for raw_line in text.splitlines():
+            clean = raw_line.split("#", 1)[0].strip()
+            if not clean:
+                continue
+            if clean.startswith("[") and clean.endswith("]"):
+                continue
+            registered.add(clean)
+        return registered
+
+    def get_doctype_graph(
+        self,
+        doctype: str,
+        schema_merger: Any = None,
+        hooks: Any = None,
+    ) -> dict[str, Any] | None:
+        """Return outgoing links, incoming links, and customization/hook metadata for *doctype*."""
+        from .hooks_evaluator import evaluate_bench_hooks, get_doctype_hooks
+        from .schema_merger import SchemaMerger
+
+        hooks_obj = hooks or evaluate_bench_hooks(self)
+        merger = schema_merger or SchemaMerger(self, hooks=hooks_obj)
+        eff = merger.get_effective_doctype(doctype)
+        if eff is None:
+            return None
+
+        snap = self.get_snapshot()
+        base = self.get_doctype(eff.name)
+        outgoing: list[dict[str, Any]] = []
+        for fobj in eff.fields.values():
+            if fobj.fieldtype in ("Link", "Table", "Table MultiSelect") and fobj.options:
+                outgoing.append(
+                    {
+                        "fieldname": fobj.fieldname,
+                        "label": fobj.label,
+                        "fieldtype": fobj.fieldtype,
+                        "target_doctype": fobj.options.strip(),
+                        "source": fobj.source,
+                        "is_custom": fobj.is_custom,
+                    }
+                )
+            elif fobj.fieldtype == "Dynamic Link" and fobj.options:
+                ctrl_field = eff.fields.get(fobj.options.strip())
+                outgoing.append(
+                    {
+                        "fieldname": fobj.fieldname,
+                        "label": fobj.label,
+                        "fieldtype": fobj.fieldtype,
+                        "target_doctype": (
+                            ctrl_field.default.strip()
+                            if ctrl_field and isinstance(ctrl_field.default, str) and ctrl_field.default.strip()
+                            else f"Dynamic ({fobj.options})"
+                        ),
+                        "options_field": fobj.options,
+                        "source": fobj.source,
+                        "is_custom": fobj.is_custom,
+                    }
+                )
+
+        incoming: list[dict[str, Any]] = []
+        for dt_name, dt_schema in sorted(snap.doctypes.items()):
+            dt_eff = merger.get_effective_doctype(dt_name, include_child_tables=False)
+            fields_iter = dt_eff.fields.values() if dt_eff is not None else dt_schema.fields.values()
+            eff_fields = dt_eff.fields if dt_eff is not None else dt_schema.fields
+            for fobj in fields_iter:
+                if fobj.fieldtype in ("Link", "Table", "Table MultiSelect") and fobj.options == eff.name:
+                    incoming.append(
+                        {
+                            "source_doctype": dt_name,
+                            "app": dt_schema.app_name,
+                            "fieldname": fobj.fieldname,
+                            "fieldtype": fobj.fieldtype,
+                            "source": fobj.source,
+                            "is_custom": fobj.is_custom,
+                        }
+                    )
+                elif fobj.fieldtype == "Dynamic Link" and fobj.options:
+                    ctrl_field = eff_fields.get(fobj.options.strip())
+                    if ctrl_field is not None and ctrl_field.default == eff.name:
+                        incoming.append(
+                            {
+                                "source_doctype": dt_name,
+                                "app": dt_schema.app_name,
+                                "fieldname": fobj.fieldname,
+                                "fieldtype": fobj.fieldtype,
+                                "source": fobj.source,
+                                "is_custom": fobj.is_custom,
+                            }
+                        )
+            for link_meta in dt_schema.links:
+                if isinstance(link_meta, dict) and link_meta.get("link_doctype") == eff.name:
+                    incoming.append(
+                        {
+                            "source_doctype": dt_name,
+                            "app": dt_schema.app_name,
+                            "fieldname": link_meta.get("link_fieldname") or "",
+                            "fieldtype": "DocType Link",
+                            "source": "base",
+                            "is_custom": False,
+                        }
+                    )
+
+        custom_by_app: dict[str, int] = {}
+        for fobj in eff.fields.values():
+            if fobj.is_custom and fobj.source_app:
+                custom_by_app[fobj.source_app] = custom_by_app.get(fobj.source_app, 0) + 1
+
+        hook_summary = get_doctype_hooks(hooks_obj, eff.name)
+        return {
+            "center": {
+                "doctype": eff.name,
+                "app": eff.app_name,
+                "module": eff.module,
+                "dir_path": base.dir_path if base else "",
+                "json_path": base.json_path if base else "",
+                "istable": eff.istable,
+                "issingle": eff.issingle,
+                "is_submittable": eff.is_submittable,
+                "is_tree": eff.is_tree,
+                "field_count": len(
+                    [f for f in eff.fields.values() if f.fieldtype not in ("Section Break", "Column Break", "Tab Break", "Fold")]
+                ),
+            },
+            "outgoing": outgoing,
+            "incoming": incoming,
+            "customizations": {
+                "custom_fields_by_app": custom_by_app,
+                "property_setter_count": len(eff.property_overrides),
+                "doc_events_count": len(hook_summary["doc_events"]),
+                "override_count": len(hook_summary["override_doctype_class"]),
+                "client_script_count": len(hook_summary["doctype_js"]) + len(hook_summary["doctype_list_js"]),
+            },
+            "hooks": hook_summary,
+        }
+
+    def find_field_usages(
+        self,
+        doctype: str,
+        fieldname: str,
+        schema_merger: Any = None,
+        hooks: Any = None,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        """Search schema expressions, Custom Fields, Property Setters, Python, JS, and Reports for *doctype.fieldname*."""
+        from .hooks_evaluator import evaluate_bench_hooks, get_doctype_hooks
+        from .js_analyzer import analyze_js
+        from .schema_merger import SchemaMerger
+
+        hooks_obj = hooks or evaluate_bench_hooks(self)
+        merger = schema_merger or SchemaMerger(self, hooks=hooks_obj)
+        snap = self.get_snapshot()
+        usages: list[dict[str, Any]] = []
+
+        eff_target = merger.get_effective_doctype(doctype)
+        canon_dt = eff_target.name if eff_target else doctype
+
+        # 1. Schema definitions, Custom Fields, Property Setters, fetch_from, depends_on
+        if eff_target is not None:
+            fobj = eff_target.fields.get(fieldname)
+            if fobj is not None:
+                usages.append(
+                    {
+                        "kind": "field_definition",
+                        "doctype": canon_dt,
+                        "fieldname": fieldname,
+                        "fieldtype": fobj.fieldtype,
+                        "source": fobj.source,
+                    }
+                )
+            for po in eff_target.property_overrides:
+                if po.field_name == fieldname:
+                    usages.append(
+                        {
+                            "kind": "property_setter",
+                            "app": po.app_name,
+                            "doctype": canon_dt,
+                            "fieldname": fieldname,
+                            "property": po.property_name,
+                            "value": po.new_value,
+                        }
+                    )
+
+        for dt_name, dt_schema in sorted(snap.doctypes.items()):
+            dt_eff = merger.get_effective_doctype(dt_name, include_child_tables=False)
+            fields_iter = dt_eff.fields.values() if dt_eff is not None else dt_schema.fields.values()
+            for f in fields_iter:
+                if dt_name == canon_dt:
+                    for attr in ("depends_on", "mandatory_depends_on", "read_only_depends_on"):
+                        expr = getattr(f, attr, None)
+                        if isinstance(expr, str) and re.search(rf"\b{re.escape(fieldname)}\b", expr):
+                            usages.append(
+                                {
+                                    "kind": f"schema_{attr}",
+                                    "doctype": dt_name,
+                                    "fieldname": f.fieldname,
+                                    "expression": expr,
+                                    "file": dt_schema.json_path,
+                                }
+                            )
+                if f.fetch_from and "." in f.fetch_from:
+                    link_fname, fetched_col = f.fetch_from.split(".", 1)
+                    if fetched_col.strip() == fieldname:
+                        link_field = (dt_eff.fields if dt_eff else dt_schema.fields).get(link_fname.strip())
+                        if link_field is not None and link_field.options == canon_dt:
+                            usages.append(
+                                {
+                                    "kind": "fetch_from",
+                                    "doctype": dt_name,
+                                    "fieldname": f.fieldname,
+                                    "fetch_from": f.fetch_from,
+                                    "file": dt_schema.json_path,
+                                }
+                            )
+
+        # 2. Controller, override, and doc_event files for canon_dt
+        dt_hooks = get_doctype_hooks(hooks_obj, canon_dt)
+        dt_related_files: set[str] = set()
+        base_dt = self.get_doctype(canon_dt)
+        if base_dt is not None:
+            ctrl_py = normalize_path(os.path.join(base_dt.dir_path, f"{scrub(canon_dt)}.py"))
+            dt_related_files.add(ctrl_py)
+            ctrl_js = normalize_path(os.path.join(base_dt.dir_path, f"{scrub(canon_dt)}.js"))
+            dt_related_files.add(ctrl_js)
+        for ov in dt_hooks["override_doctype_class"]:
+            res = merger.dep_inspector.resolve_symbol(ov["target"])
+            if res.get("found") and res.get("file_path"):
+                dt_related_files.add(normalize_path(res["file_path"]))
+        for de in dt_hooks["doc_events"]:
+            res = merger.dep_inspector.resolve_symbol(de["target"])
+            if res.get("found") and res.get("file_path"):
+                dt_related_files.add(normalize_path(res["file_path"]))
+        for js_hook in dt_hooks["doctype_js"]:
+            app_obj = snap.apps.get(js_hook["app"])
+            if app_obj is not None:
+                dt_related_files.add(
+                    normalize_path(os.path.join(app_obj.path, js_hook["app"], js_hook["target"]))
+                )
+
+        # Ensure python index ready
+        if not self._py_index_ready:
+            self.build_python_index()
+
+        field_attr_re = re.compile(rf"(?:\.{re.escape(fieldname)}\b|[\"']{re.escape(fieldname)}[\"'])")
+        tab_dt_needle = f"tab{canon_dt}"
+
+        with self._py_index_lock:
+            py_entries = dict(self._py_index_mem)
+
+        # 3. Scan Python files (indexed calls + controller/report attribute checks)
+        for fpath, (app_name, fkind) in sorted(snap.file_index.items()):
+            if fkind == "python":
+                entry = py_entries.get(fpath)
+                matched_lines: set[int] = set()
+                if entry is not None:
+                    for call in entry[3].get("calls") or []:
+                        if call.get("dt") == canon_dt and fieldname in (call.get("f") or ()):
+                            ln = int(call.get("l") or 1)
+                            matched_lines.add(ln)
+                            usages.append(
+                                {
+                                    "kind": "python_call",
+                                    "app": app_name,
+                                    "callee": call.get("c"),
+                                    "file": fpath,
+                                    "line": ln,
+                                }
+                            )
+                        for dt_o, fn_o in call.get("ff") or []:
+                            if dt_o == canon_dt and fn_o == fieldname:
+                                ln = int(call.get("l") or 1)
+                                if ln not in matched_lines:
+                                    matched_lines.add(ln)
+                                    usages.append(
+                                        {
+                                            "kind": "python_filter",
+                                            "app": app_name,
+                                            "callee": call.get("c"),
+                                            "file": fpath,
+                                            "line": ln,
+                                        }
+                                    )
+                is_report_py = "/report/" in fpath.replace("\\", "/").lower()
+                if fpath in dt_related_files or is_report_py:
+                    try:
+                        text, _ = self.get_text(fpath)
+                    except (OSError, SensitivePathError, FileTooLargeError):
+                        continue
+                    if is_report_py and canon_dt not in text and tab_dt_needle not in text:
+                        continue
+                    for idx, ln_text in enumerate(text.splitlines(), start=1):
+                        if idx in matched_lines:
+                            continue
+                        if field_attr_re.search(ln_text):
+                            usages.append(
+                                {
+                                    "kind": "report_python" if is_report_py else "python_attribute",
+                                    "app": app_name,
+                                    "file": fpath,
+                                    "line": idx,
+                                    "snippet": ln_text.strip()[:120],
+                                }
+                            )
+            elif fkind == "js":
+                try:
+                    text, _ = self.get_text(fpath)
+                except (OSError, SensitivePathError, FileTooLargeError):
+                    continue
+                if fieldname not in text:
+                    continue
+                js_res = analyze_js(text, file_path=fpath)
+                has_dt = any(h.doctype == canon_dt for h in js_res.form_handlers) or any(
+                    c.doctype_arg == canon_dt for c in js_res.calls
+                )
+                if has_dt or fpath in dt_related_files:
+                    for idx, ln_text in enumerate(text.splitlines(), start=1):
+                        if field_attr_re.search(ln_text):
+                            usages.append(
+                                {
+                                    "kind": "js_usage",
+                                    "app": app_name,
+                                    "file": fpath,
+                                    "line": idx,
+                                    "snippet": ln_text.strip()[:120],
+                                }
+                            )
+            elif fkind == "report_json":
+                try:
+                    text, _ = self.get_text(fpath)
+                    raw_rep = json.loads(text)
+                except (OSError, ValueError, SensitivePathError, FileTooLargeError):
+                    continue
+                if not isinstance(raw_rep, dict):
+                    continue
+                query_sql = str(raw_rep.get("query") or "")
+                ref_dt = raw_rep.get("ref_doctype")
+                if (ref_dt == canon_dt or tab_dt_needle in query_sql) and re.search(
+                    rf"\b{re.escape(fieldname)}\b", query_sql
+                ):
+                    usages.append(
+                        {
+                            "kind": "report_query",
+                            "app": app_name,
+                            "report": raw_rep.get("report_name") or os.path.basename(fpath),
+                            "file": fpath,
+                            "line": 1,
+                            "snippet": query_sql.strip()[:120],
+                        }
+                    )
+            elif fkind == "report_sql":
+                try:
+                    text, _ = self.get_text(fpath)
+                except (OSError, SensitivePathError, FileTooLargeError):
+                    continue
+                if tab_dt_needle in text and re.search(rf"\b{re.escape(fieldname)}\b", text):
+                    for idx, ln_text in enumerate(text.splitlines(), start=1):
+                        if re.search(rf"\b{re.escape(fieldname)}\b", ln_text):
+                            usages.append(
+                                {
+                                    "kind": "report_sql",
+                                    "app": app_name,
+                                    "file": fpath,
+                                    "line": idx,
+                                    "snippet": ln_text.strip()[:120],
+                                }
+                            )
+
+        total = len(usages)
+        page = usages[offset : offset + limit]
+        return {
+            "doctype": canon_dt,
+            "fieldname": fieldname,
+            "total_count": total,
+            "offset": offset,
+            "limit": limit,
+            "truncated": offset + len(page) < total,
+            "usages": page,
+        }
+
+    def explain_permission_chain(
+        self,
+        doctype: str,
+        schema_merger: Any = None,
+        hooks: Any = None,
+    ) -> dict[str, Any] | None:
+        """Aggregate DocType permissions, permlevels, Custom DocPerms, hooks, and User Permission links."""
+        from .hooks_evaluator import evaluate_bench_hooks, get_doctype_hooks
+        from .schema_merger import SchemaMerger
+
+        hooks_obj = hooks or evaluate_bench_hooks(self)
+        merger = schema_merger or SchemaMerger(self, hooks=hooks_obj)
+        eff = merger.get_effective_doctype(doctype, include_child_tables=False)
+        if eff is None:
+            return None
+
+        snap = self.get_snapshot()
+        permlevels: dict[int, list[str]] = {}
+        user_perm_links: list[dict[str, Any]] = []
+        for fobj in eff.fields.values():
+            if fobj.fieldtype in ("Section Break", "Column Break", "Tab Break", "Fold"):
+                continue
+            if fobj.permlevel:
+                permlevels.setdefault(fobj.permlevel, []).append(fobj.fieldname)
+            if fobj.fieldtype == "Link" and fobj.options:
+                user_perm_links.append(
+                    {
+                        "fieldname": fobj.fieldname,
+                        "target_doctype": fobj.options,
+                        "ignore_user_permissions": bool(
+                            getattr(fobj, "ignore_user_permissions", False)
+                        ),
+                    }
+                )
+
+        # Check Custom DocPerm entries exported in fixtures
+        custom_docperms: list[dict[str, Any]] = []
+        for fpath, (app_name, fkind) in sorted(snap.file_index.items()):
+            if fkind != "fixture_json":
+                continue
+            try:
+                raw = json.loads(self.get_text(fpath)[0])
+            except (OSError, ValueError, SensitivePathError, FileTooLargeError):
+                continue
+            records = raw if isinstance(raw, list) else ([raw] if isinstance(raw, dict) else [])
+            for rec in records:
+                if (
+                    isinstance(rec, dict)
+                    and rec.get("doctype") == "Custom DocPerm"
+                    and rec.get("parent") == eff.name
+                ):
+                    custom_docperms.append({"app": app_name, "file": fpath, **rec})
+
+        dt_hooks = get_doctype_hooks(hooks_obj, eff.name)
+        return {
+            "doctype": eff.name,
+            "app": eff.app_name,
+            "istable": eff.istable,
+            "is_submittable": eff.is_submittable,
+            "base_permissions": eff.permissions,
+            "custom_docperms": custom_docperms,
+            "permlevel_fields": {str(k): v for k, v in sorted(permlevels.items())},
+            "permission_query_conditions": dt_hooks["permission_query_conditions"],
+            "has_permission": dt_hooks["has_permission"],
+            "user_permission_link_fields": user_perm_links,
+        }

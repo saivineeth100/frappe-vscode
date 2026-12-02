@@ -40,9 +40,51 @@ export interface IBenchInfoPayload {
     isBenchWorkspace?: boolean;
     mode?: string;
     benchRoot?: string;
+    defaultSite?: string | null;
+    availableSites?: string[];
     pythonVersion?: string;
     apps?: Array<{ name: string; version?: string | null }>;
 }
+
+/* eslint-disable @typescript-eslint/naming-convention */
+export interface IDocTypeGraphData {
+    center: {
+        doctype: string;
+        app: string;
+        module: string;
+        dir_path: string;
+        json_path: string;
+        istable: boolean;
+        issingle: boolean;
+        is_submittable: boolean;
+        is_tree: boolean;
+        field_count: number;
+    };
+    outgoing: Array<{
+        fieldname: string;
+        label: string;
+        fieldtype: string;
+        target_doctype: string;
+        source: string;
+        is_custom: boolean;
+    }>;
+    incoming: Array<{
+        source_doctype: string;
+        app: string;
+        fieldname: string;
+        fieldtype: string;
+        source: string;
+        is_custom: boolean;
+    }>;
+    customizations: {
+        custom_fields_by_app: Record<string, number>;
+        property_setter_count: number;
+        doc_events_count: number;
+        override_count: number;
+        client_script_count: number;
+    };
+}
+/* eslint-enable @typescript-eslint/naming-convention */
 
 export class TreeViewHelper {
     serverInitialized: boolean = false;
@@ -284,6 +326,31 @@ export class TreeViewHelper {
         }
         try {
             return await this.client.sendRequest<IHooksSummary>('frappe/get_hooks_summary', {});
+        } catch {
+            return undefined;
+        }
+    }
+
+    async getDocTypeGraph(doctype: string): Promise<IDocTypeGraphData | undefined> {
+        if (!this.client || !this.client.isRunning()) {
+            return undefined;
+        }
+        try {
+            return await this.client.sendRequest<IDocTypeGraphData>('frappe/doctypeGraph', { doctype });
+        } catch {
+            return undefined;
+        }
+    }
+
+    async getAvailableSites(): Promise<{ defaultSite?: string | null; sites: string[] } | undefined> {
+        if (!this.client || !this.client.isRunning()) {
+            return undefined;
+        }
+        try {
+            return await this.client.sendRequest<{ defaultSite?: string | null; sites: string[] }>(
+                'frappe/availableSites',
+                {},
+            );
         } catch {
             return undefined;
         }

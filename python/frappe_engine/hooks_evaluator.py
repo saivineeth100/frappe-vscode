@@ -441,14 +441,33 @@ def _normalize_targets(val: Any) -> list[str]:
     return []
 
 
-def _find_hook_line(code: str, needle: str) -> int:
-    for idx, line in enumerate(code.splitlines(), start=1):
+def _find_hook_line(code: str, needle: str, context_key: str | None = None) -> int:
+    lines = code.splitlines()
+    start_idx = 0
+    if context_key:
+        for idx, line in enumerate(lines):
+            stripped = line.lstrip()
+            if stripped.startswith("#"):
+                continue
+            if f'"{context_key}"' in line or f"'{context_key}'" in line:
+                start_idx = idx
+                break
+    for idx in range(start_idx, len(lines)):
+        line = lines[idx]
         stripped = line.lstrip()
         if stripped.startswith("#"):
             continue
         code_part = line.split("#", 1)[0] if "#" in line else line
         if needle in line and (needle in code_part or f'"{needle}"' in line or f"'{needle}'" in line):
-            return idx
+            return idx + 1
+    if start_idx > 0:
+        for idx, line in enumerate(lines, start=1):
+            stripped = line.lstrip()
+            if stripped.startswith("#"):
+                continue
+            code_part = line.split("#", 1)[0] if "#" in line else line
+            if needle in line and (needle in code_part or f'"{needle}"' in line or f"'{needle}'" in line):
+                return idx
     return 1
 
 
@@ -495,7 +514,7 @@ def evaluate_bench_hooks(engine: "FrappeEngine") -> MergedHooks:
                                 app_name=app_name,
                                 target=target,
                                 file_path=hooks_path,
-                                line=_find_hook_line(code, target),
+                                line=_find_hook_line(code, target, context_key=dt_key),
                             )
                         )
 
@@ -515,7 +534,7 @@ def evaluate_bench_hooks(engine: "FrappeEngine") -> MergedHooks:
                             app_name=app_name,
                             target=target,
                             file_path=hooks_path,
-                            line=_find_hook_line(code, target),
+                            line=_find_hook_line(code, target, context_key=key),
                         )
                     )
 
@@ -538,7 +557,7 @@ def evaluate_bench_hooks(engine: "FrappeEngine") -> MergedHooks:
                                 app_name=app_name,
                                 target=target,
                                 file_path=hooks_path,
-                                line=_find_hook_line(code, target),
+                                line=_find_hook_line(code, target, context_key=dt_name),
                             )
                         )
 
@@ -584,7 +603,100 @@ def evaluate_bench_hooks(engine: "FrappeEngine") -> MergedHooks:
                 for dt_name, target in mapping.items():
                     if isinstance(dt_name, str) and isinstance(target, str):
                         dest.setdefault(dt_name, []).append(
-                            HookEntry(app_name, target, hooks_path, _find_hook_line(code, target))
+                            HookEntry(
+                                app_name,
+                                target,
+                                hooks_path,
+                                _find_hook_line(code, target, context_key=dt_name),
+                            )
                         )
 
     return merged
+
+
+def get_doctype_hooks(
+    hooks_or_engine: "MergedHooks | FrappeEngine",
+    doctype: str,
+) -> dict[str, Any]:
+    """Return reverse-indexed cross-app hook subscribers for *doctype* with exact locations."""
+    merged = (
+        hooks_or_engine
+        if isinstance(hooks_or_engine, MergedHooks)
+        else evaluate_bench_hooks(hooks_or_engine)
+    )
+
+    doc_events: list[dict[str, Any]] = []
+    for dt_key in (doctype, "*"):
+        for event_name, entries in (merged.doc_events.get(dt_key) or {}).items():
+            for entry in entries:
+                doc_events.append(
+                    {
+                        "event": event_name,
+                        "app": entry.app_name,
+                        "target": entry.target,
+                        "file": entry.file_path,
+                        "line": entry.line,
+                        "wildcard": dt_key == "*",
+                    }
+                )
+
+    override_chain = merged.override_doctype_class.get(doctype)
+    overrides = (
+        [
+            {
+                "app": entry.app_name,
+                "target": entry.target,
+                "file": entry.file_path,
+                "line": entry.line,
+                "is_winner": (
+                    override_chain.effective_winner is not None
+                    and entry == override_chain.effective_winner
+                ),
+            }
+            for entry in override_chain.entries
+        ]
+        if override_chain is not None
+        else []
+    )
+
+    def _entry_list(entries: list[HookEntry]) -> list[dict[str, Any]]:
+        return [
+            {
+                "app": e.app_name,
+                "target": e.target,
+                "file": e.file_path,
+                "line": e.line,
+            }
+            for e in entries
+        ]
+
+    doctype_js = _entry_list(merged.doctype_js.get(doctype, []))
+    doctype_list_js = _entry_list(merged.doctype_list_js.get(doctype, []))
+    doctype_tree_js = _entry_list(merged.doctype_tree_js.get(doctype, []))
+    doctype_calendar_js = _entry_list(merged.doctype_calendar_js.get(doctype, []))
+    perm_query = _entry_list(merged.permission_query_conditions.get(doctype, []))
+    has_perm = _entry_list(merged.has_permission.get(doctype, []))
+
+    total_count = (
+        len(doc_events)
+        + len(overrides)
+        + len(doctype_js)
+        + len(doctype_list_js)
+        + len(doctype_tree_js)
+        + len(doctype_calendar_js)
+        + len(perm_query)
+        + len(has_perm)
+    )
+
+    return {
+        "doctype": doctype,
+        "doc_events": doc_events,
+        "override_doctype_class": overrides,
+        "doctype_js": doctype_js,
+        "doctype_list_js": doctype_list_js,
+        "doctype_tree_js": doctype_tree_js,
+        "doctype_calendar_js": doctype_calendar_js,
+        "permission_query_conditions": perm_query,
+        "has_permission": has_perm,
+        "total_count": total_count,
+    }

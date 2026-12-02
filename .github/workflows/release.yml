@@ -1,0 +1,120 @@
+name: Release & Publish
+
+on:
+  push:
+    tags:
+      - 'tag-*'
+
+permissions:
+  contents: write
+
+jobs:
+  publish-marketplace:
+    name: Verify, Package & Publish to Marketplace
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Validate release tag format
+        id: tag_meta
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [[ ! "${TAG}" =~ ^tag-v?([0-9]+\.[0-9]+\.[0-9]+)(-(prerelease|beta))?$ ]]; then
+            echo "::error::Tag '${TAG}' does not match tag-{v} or tag-{v}-{prerelease|beta} (for example: tag-0.0.3, tag-v0.0.3, tag-0.0.3-beta, tag-0.0.3-prerelease)."
+            exit 1
+          fi
+          VERSION="${BASH_REMATCH[1]}"
+          CHANNEL="${BASH_REMATCH[3]}"
+          if [[ -n "${CHANNEL}" ]]; then
+            echo "pre_release=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "pre_release=false" >> "${GITHUB_OUTPUT}"
+          fi
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'npm'
+
+      - name: Verify package.json version matches tag
+        run: |
+          PKG_VERSION="$(node -p "require('./package.json').version")"
+          if [[ "${PKG_VERSION}" != "${{ steps.tag_meta.outputs.version }}" ]]; then
+            echo "::error::package.json version (${PKG_VERSION}) does not match release tag version (${{ steps.tag_meta.outputs.version }})."
+            exit 1
+          fi
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Lint TypeScript
+        run: npm run lint
+
+      - name: Typecheck TypeScript
+        run: npm run typecheck
+
+      - name: Test TypeScript helpers
+        run: npm test
+
+      - name: Build production bundle
+        run: npm run package
+
+      - name: Install bundled Python dependencies
+        run: |
+          python -m pip install --disable-pip-version-check \
+            -t ./bundled/libs \
+            --no-cache-dir \
+            --implementation py \
+            --no-deps \
+            --upgrade \
+            -r ./python/requirements.txt
+
+      - name: Verify Python sources, bundled imports, and unit tests
+        run: |
+          python -m compileall -q python
+          python -c "import sys, importlib.metadata; sys.path.insert(0, 'python'); sys.path.insert(0, 'bundled/libs'); import pygls, lsprotocol, cattrs, attrs, packaging, parso, lsp_common, frappe_engine; from lsp_common import ToolServer, ToolServerConfig; from pygls.lsp.server import LanguageServer; print('OK pygls', importlib.metadata.version('pygls'), 'parso', parso.__version__)"
+          python -m unittest discover -s python/tests -p "test_*.py" -v
+
+      - name: Package VSIX
+        run: |
+          npm run vsce-package
+          npx vsce ls | grep -E "^(dist/extension\.js|skills/|python/mcp_server\.py|bundled/libs/parso/)"
+
+      - name: Upload VSIX artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: frappe-vscode-vsix
+          path: frappe-vscode.vsix
+
+      - name: Publish to VS Code Marketplace
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: |
+          if [[ -z "${VSCE_PAT}" ]]; then
+            echo "::error::VSCE_PAT secret is not configured. Add VSCE_PAT in repository secrets to publish to the VS Code Marketplace."
+            exit 1
+          fi
+          ARGS=(publish --packagePath frappe-vscode.vsix)
+          if [[ "${{ steps.tag_meta.outputs.pre_release }}" == "true" ]]; then
+            ARGS+=(--pre-release)
+          fi
+          npx vsce "${ARGS[@]}"
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          RELEASE_ARGS=("${GITHUB_REF_NAME}" frappe-vscode.vsix --verify-tag --generate-notes)
+          if [[ "${{ steps.tag_meta.outputs.pre_release }}" == "true" ]]; then
+            RELEASE_ARGS+=(--prerelease)
+          fi
+          gh release create "${RELEASE_ARGS[@]}"

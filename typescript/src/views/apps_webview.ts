@@ -8,6 +8,9 @@ interface SerializedField {
     type: string;
     label: string;
     required: boolean;
+    source?: string;
+    isCustom?: boolean;
+    sourceApp?: string;
 }
 
 interface SerializedDocType {
@@ -70,6 +73,7 @@ export class FrappeAppsWebviewProvider implements vscode.WebviewViewProvider, vs
                 dirPath?: string;
                 extensions?: string[];
                 text?: string;
+                doctype?: string;
             }) => {
                 if (!message || typeof message.type !== 'string') {
                     return;
@@ -80,6 +84,10 @@ export class FrappeAppsWebviewProvider implements vscode.WebviewViewProvider, vs
                 }
                 if (message.type === 'refresh') {
                     await vscode.commands.executeCommand('frappe-vscode.refreshApps');
+                    return;
+                }
+                if (message.type === 'openGraph' && typeof message.doctype === 'string' && message.doctype) {
+                    await vscode.commands.executeCommand('frappe-vscode.showDocTypeGraph', message.doctype);
                     return;
                 }
                 if (message.type === 'openPath' && typeof message.dirPath === 'string') {
@@ -173,11 +181,17 @@ export class FrappeAppsWebviewProvider implements vscode.WebviewViewProvider, vs
                 const fields: SerializedField[] = [];
                 for (const fname in dt.Fields) {
                     const f = dt.Fields[fname];
+                    const src = f.Source ?? 'base';
+                    const isCustom = src.startsWith('custom_field:');
+                    const sourceApp = src.includes(':') ? src.split(':', 2)[1].split('+', 1)[0] : undefined;
                     fields.push({
                         name: f.Name,
                         type: f.Type,
                         label: f.Label,
                         required: Boolean(f.Required),
+                        source: src,
+                        isCustom,
+                        sourceApp,
                     });
                 }
                 docTypes.push({
@@ -476,6 +490,16 @@ export class FrappeAppsWebviewProvider implements vscode.WebviewViewProvider, vs
     line-height: 1;
     flex-shrink: 0;
   }
+  .custom-badge {
+    font-size: 10px;
+    line-height: 14px;
+    padding: 0 4px;
+    border-radius: 3px;
+    background: var(--vscode-badge-background, rgba(128, 128, 128, 0.2));
+    color: var(--vscode-badge-foreground, var(--vscode-foreground));
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
   .row-right {
     display: inline-flex;
     align-items: center;
@@ -597,8 +621,13 @@ export class FrappeAppsWebviewProvider implements vscode.WebviewViewProvider, vs
     json: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><path d="M5.5 3C4.2 3 4 3.8 4 4.8v1.6c0 .8-.5 1.3-1.2 1.6.7.3 1.2.8 1.2 1.6v1.6c0 1 .2 1.8 1.5 1.8M10.5 3c1.3 0 1.5.8 1.5 1.8v1.6c0 .8.5 1.3 1.2 1.6-.7.3-1.2.8-1.2 1.6v1.6c0 1-.2 1.8-1.5 1.8" stroke-linecap="round"/></svg>',
     js: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M5 4.5L2 8l3 3.5M11 4.5L14 8l-3 3.5M9 3.5l-2 9" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     copy: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="5" y="5" width="8" height="8" rx="1.2"/><path d="M3 10.5V3.5A1.2 1.2 0 014.2 2.3H11" stroke-linecap="round"/></svg>',
+    graph: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="3.2" cy="8" r="1.7"/><circle cx="12.8" cy="3.8" r="1.7"/><circle cx="12.8" cy="12.2" r="1.7"/><path d="M4.8 7.3l6.4-2.8M4.8 8.7l6.4 2.8" stroke-linecap="round"/></svg>',
     check: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3.5 8.5l3 3 6-6.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   };
+
+  function postGraph(doctype) {
+    vscode.postMessage({ type: 'openGraph', doctype });
+  }
 
   function postOpen(dirPath, extensions) {
     vscode.postMessage({ type: 'openPath', dirPath, extensions });
@@ -702,7 +731,8 @@ export class FrappeAppsWebviewProvider implements vscode.WebviewViewProvider, vs
     const key = parentKey + '::f::' + field.name;
     const row = document.createElement('div');
     row.className = 'row field-row';
-    row.title = (field.label || field.name) + ' · ' + field.type + (field.required ? ' (Required)' : '') + ' — Click to copy';
+    const customInfo = field.isCustom ? ' [Custom · ' + (field.sourceApp || 'app') + ']' : '';
+    row.title = (field.label || field.name) + ' · ' + field.type + customInfo + (field.required ? ' (Required)' : '') + ' — Click to copy';
 
     const left = document.createElement('span');
     left.className = 'row-left';
@@ -719,6 +749,13 @@ export class FrappeAppsWebviewProvider implements vscode.WebviewViewProvider, vs
       req.textContent = '*';
       req.title = 'Required field';
       left.appendChild(req);
+    }
+    if (field.isCustom) {
+      const badge = document.createElement('span');
+      badge.className = 'custom-badge';
+      badge.textContent = field.sourceApp ? 'Custom · ' + field.sourceApp : 'Custom';
+      badge.title = field.source || 'Custom Field';
+      left.appendChild(badge);
     }
 
     const right = document.createElement('span');
@@ -790,6 +827,7 @@ export class FrappeAppsWebviewProvider implements vscode.WebviewViewProvider, vs
     const actions = document.createElement('span');
     actions.className = 'hover-actions';
     actions.append(
+      iconBtn(SVGS.graph, 'Show Relationship Graph', () => postGraph(dt.name)),
       iconBtn(SVGS.js, 'Open Client Script (.js)', () => postOpen(dt.path, ['.js', '.py'])),
       iconBtn(SVGS.json, 'Open JSON Schema (.json)', () => postOpen(dt.path, ['.json'])),
       iconBtn(SVGS.copy, 'Copy DocType name', (b) => postCopy(dt.name, b)),

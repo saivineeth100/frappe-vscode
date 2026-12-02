@@ -474,6 +474,82 @@ def safe_fn(dt_var):
             finally:
                 engine.close()
 
+    def test_n_plus_one_unregistered_patch_suppression_and_js_call_checks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bench = pathlib.Path(tmp) / "bench"
+            _write(bench / "Procfile", "web: bench serve\n")
+            _write(bench / "sites" / "apps.txt", "frappe\nmy_app\n")
+            _write(bench / "apps" / "frappe" / "frappe" / "modules.txt", "Core\n")
+            _write(
+                bench / "apps" / "frappe" / "frappe" / "core" / "doctype" / "user" / "user.json",
+                json.dumps({"name": "User", "module": "Core", "fields": [{"fieldname": "email", "fieldtype": "Data"}]}),
+            )
+            _write(
+                bench / "apps" / "my_app" / "my_app" / "api.py",
+                "import frappe\n"
+                "def private_helper(user_id: str):\n"
+                "    return user_id\n"
+                "@frappe.whitelist()\n"
+                "def public_api(user_id: str):\n"
+                "    return user_id\n",
+            )
+            _write(
+                bench / "apps" / "my_app" / "my_app" / "patches.txt",
+                "[post_model_sync]\nmy_app.patches.v1_0.registered_patch\n",
+            )
+            unreg_patch = _write(
+                bench / "apps" / "my_app" / "my_app" / "patches" / "v1_0" / "missing_patch.py",
+                "def execute():\n    pass\n",
+            )
+            helper_patch = _write(
+                bench / "apps" / "my_app" / "my_app" / "patches" / "v1_0" / "helpers.py",
+                "def util():\n    return 1\n",
+            )
+
+            engine = FrappeEngine(storage_dir=str(pathlib.Path(tmp) / "storage"))
+            try:
+                engine.initialize([str(bench)])
+                validator = FrappeValidator(engine)
+
+                loop_py = (
+                    "def process(names):\n"
+                    "    for n in names:\n"
+                    '        doc = frappe.get_doc("User", n)\n'
+                    '        sup = frappe.get_doc("User", n)  # frappe-ignore: FRAPPE_N_PLUS_ONE\n'
+                    '        new_d = frappe.get_doc({"doctype": "User", "email": n})\n'
+                )
+                loop_diags = validator.validate_snippet(
+                    loop_py, "python", file_path=str(bench / "apps" / "my_app" / "my_app" / "svc.py")
+                )
+                n_plus_one = [d for d in loop_diags if d.rule_id == "FRAPPE_N_PLUS_ONE"]
+                self.assertEqual(len(n_plus_one), 1)
+                self.assertEqual(n_plus_one[0].line, 3)
+
+                # Unregistered patch flagged; helper without execute() ignored
+                patch_diags = validator.validate_file(str(unreg_patch))
+                self.assertIn("FRAPPE_UNREGISTERED_PATCH", {d.rule_id for d in patch_diags})
+                self.assertEqual(validator.validate_file(str(helper_patch)), [])
+
+                # JS frappe.call checks: non-whitelisted, missing required arg, unknown callable
+                js_code = (
+                    'frappe.ui.form.on("User", {\n'
+                    '  refresh(frm) {\n'
+                    '    frappe.call({ method: "my_app.api.private_helper", args: { user_id: "a" } });\n'
+                    '    frappe.call({ method: "my_app.api.public_api", args: {} });\n'
+                    '    frappe.call({ method: "my_app.api.public_api", args: { user_id: "a" } });\n'
+                    '    frappe.call({ method: "my_app.api.missing_fn" });\n'
+                    '  }\n'
+                    '});\n'
+                )
+                js_diags = validator.validate_snippet(js_code, "javascript")
+                js_rules = [d.rule_id for d in js_diags]
+                self.assertIn("FRAPPE_NOT_WHITELISTED", js_rules)
+                self.assertIn("FRAPPE_MISSING_REQUIRED_ARG", js_rules)
+                self.assertIn("FRAPPE_UNKNOWN_CALLABLE", js_rules)
+                self.assertEqual(len(js_rules), 3)
+            finally:
+                engine.close()
+
 
 if __name__ == "__main__":
     unittest.main()

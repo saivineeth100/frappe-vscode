@@ -7,8 +7,8 @@ from .bench_bridge import (
 )
 from .bench_graph import CacheStore, FrappeEngine, discover_bench
 from .dep_inspector import DepInspector
-from .hooks_evaluator import evaluate_bench_hooks, evaluate_hooks_text
-from .js_analyzer import analyze_js
+from .hooks_evaluator import evaluate_bench_hooks, evaluate_hooks_text, get_doctype_hooks
+from .js_analyzer import JSCursorContext, analyze_js, extract_js_cursor_context
 from .models import (
     CACHE_SCHEMA_VERSION,
     AppInfo,
@@ -34,9 +34,16 @@ from .models import (
     PythonFileAnalysis,
     ReportInfo,
     SyntaxErrorInfo,
+    WhitelistedApiInfo,
     scrub,
 )
-from .parso_analyzer import CursorCallContext, analyze_python, extract_call_at_position
+from .parso_analyzer import (
+    AttributeCursorContext,
+    CursorCallContext,
+    analyze_python,
+    extract_call_at_position,
+    extract_python_attribute_context,
+)
 from .schema_compressor import compress_doctype_schema
 from .schema_merger import SchemaMerger
 from .security import (
@@ -52,6 +59,7 @@ from .validator import FrappeValidator
 __all__ = [
     "CACHE_SCHEMA_VERSION",
     "AppInfo",
+    "AttributeCursorContext",
     "BenchBridge",
     "BenchBridgeDisabledError",
     "BenchBridgeValidationError",
@@ -71,6 +79,7 @@ __all__ = [
     "FrappeValidator",
     "FunctionSymbol",
     "HookEntry",
+    "JSCursorContext",
     "JSFileAnalysis",
     "JSFormRegistration",
     "LiveBuffer",
@@ -85,6 +94,7 @@ __all__ = [
     "SchemaMerger",
     "SensitivePathError",
     "SyntaxErrorInfo",
+    "WhitelistedApiInfo",
     "analyze_js",
     "analyze_python",
     "assert_path_allowed",
@@ -93,6 +103,9 @@ __all__ = [
     "evaluate_bench_hooks",
     "evaluate_hooks_text",
     "extract_call_at_position",
+    "extract_js_cursor_context",
+    "extract_python_attribute_context",
+    "get_doctype_hooks",
     "is_sensitive_path",
     "normalize_path",
     "safe_read_text",

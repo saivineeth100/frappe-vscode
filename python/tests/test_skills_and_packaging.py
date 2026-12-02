@@ -71,6 +71,36 @@ class TestSkillsAndPackaging(unittest.TestCase):
         self.assertTrue((ROOT_DIR / ".github" / "dependabot.yml").is_file())
         self.assertFalse((ROOT_DIR / ".github" / "dependabot_.yml").exists())
 
+    def test_ci_never_publishes_and_release_only_on_tags(self) -> None:
+        ci_text = (ROOT_DIR / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertNotIn("vsce publish", ci_text)
+        self.assertNotIn("vsce-publish", ci_text)
+        self.assertNotIn("VSCE_PAT", ci_text)
+
+        release_text = (ROOT_DIR / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+        self.assertNotIn("pull_request:", release_text)
+        self.assertNotIn("branches:", release_text)
+        self.assertIn("- 'tag-*'", release_text)
+        self.assertIn("publish --packagePath frappe-vscode.vsix", release_text)
+        self.assertIn("--pre-release", release_text)
+        self.assertIn("VSCE_PAT", release_text)
+
+        match = re.search(r"\[\[ ! \"\$\{TAG\}\" =~ (\^[^ ]+\$) \]\]", release_text)
+        self.assertIsNotNone(match, "release.yml must strictly validate release tag format")
+        tag_regex = re.compile(match.group(1))
+        for valid, expected_ver, expected_channel in [
+            ("tag-0.0.2", "0.0.2", None),
+            ("tag-v0.0.2", "0.0.2", None),
+            ("tag-1.2.3-prerelease", "1.2.3", "prerelease"),
+            ("tag-v1.2.3-beta", "1.2.3", "beta"),
+        ]:
+            m = tag_regex.match(valid)
+            self.assertIsNotNone(m, f"Expected tag {valid!r} to match")
+            self.assertEqual(m.group(1), expected_ver)
+            self.assertEqual(m.group(3), expected_channel)
+        for invalid in ["v0.0.2", "0.0.2", "tag-foo", "tag-0.0.2-alpha", "tag-0.0.2-rc1"]:
+            self.assertIsNone(tag_regex.match(invalid), f"Expected tag {invalid!r} to be rejected")
+
 
 if __name__ == "__main__":
     unittest.main()

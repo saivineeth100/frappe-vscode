@@ -132,11 +132,57 @@ class GetListSuggestionHandler(FunctionSuggestionsHandler):
             for fname, fobj in eff.fields.items()
             if fobj.fieldtype not in _LAYOUT_FIELD_TYPES
         }
+        existing_set = set(existing_fields)
+        completion_items: list[lsptypes.CompletionItem] = []
+
+        if "." in (search_query or ""):
+            table_field, child_q_raw = search_query.split(".", 1)
+            child_eff = eff.child_tables.get(table_field.strip())
+            if child_eff is not None:
+                child_q = child_q_raw.lower()
+                child_schema_fields = {
+                    fname: fobj
+                    for fname, fobj in child_eff.fields.items()
+                    if fobj.fieldtype not in _LAYOUT_FIELD_TYPES
+                }
+                child_names = list(child_schema_fields.keys()) + get_default_doc_fields(
+                    istable=True
+                )
+                for cname in child_names:
+                    dotted_val = f"{table_field.strip()}.{cname}"
+                    if dotted_val in existing_set:
+                        continue
+                    cf = child_schema_fields.get(cname)
+                    clabel = cf.label if cf and cf.label else ""
+                    if child_q and not (
+                        cname.lower().startswith(child_q)
+                        or child_q in cname.lower()
+                        or child_q in clabel.lower()
+                    ):
+                        continue
+                    detail = (
+                        f"{child_eff.name}.{cname}"
+                        if cf is None
+                        else f"{cf.fieldtype}"
+                        + (f" · {cf.label}" if cf.label else "")
+                        + (f" [Custom · {cf.source_app}]" if cf.is_custom and cf.source_app else "")
+                    )
+                    completion_items.append(
+                        lsptypes.CompletionItem(
+                            dotted_val,
+                            kind=lsptypes.CompletionItemKind.Field,
+                            detail=detail,
+                            insert_text=dotted_val if within_string else f'"{dotted_val}"',
+                            sort_text="0",
+                        )
+                    )
+                    if len(completion_items) >= 20:
+                        return lsptypes.CompletionList(True, completion_items)
+                return lsptypes.CompletionList(False, completion_items)
+
         all_field_names = list(schema_fields.keys()) + get_default_doc_fields(
             istable=eff.istable
         )
-        existing_set = set(existing_fields)
-        completion_items: list[lsptypes.CompletionItem] = []
         q = (search_query or "").lower()
 
         for field_name in all_field_names:
@@ -162,7 +208,9 @@ class GetListSuggestionHandler(FunctionSuggestionsHandler):
                 )
             else:
                 detail = f"{field.fieldtype}" + (f" · {field.label}" if field.label else "")
-                if field.source != "base":
+                if field.is_custom and field.source_app:
+                    detail += f" [Custom · {field.source_app}]"
+                elif field.source != "base":
                     detail += f" ({field.source})"
                 completion_items.append(
                     lsptypes.CompletionItem(
