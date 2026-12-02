@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  build-and-package:
+    name: Build, Lint & Package (${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.11', '3.14']
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'npm'
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Lint TypeScript
+        run: npm run lint
+
+      - name: Typecheck TypeScript
+        run: npm run typecheck
+
+      - name: Build production bundle
+        run: npm run package
+
+      - name: Install bundled Python dependencies
+        run: |
+          python -m pip install --disable-pip-version-check \
+            -t ./bundled/libs \
+            --no-cache-dir \
+            --implementation py \
+            --no-deps \
+            --upgrade \
+            -r ./python/requirements.txt
+
+      - name: Verify Python sources, bundled imports, and unit tests
+        run: |
+          python -m compileall -q python
+          python -c "import sys, importlib.metadata; sys.path.insert(0, 'python'); sys.path.insert(0, 'bundled/libs'); import pygls, lsprotocol, cattrs, attrs, packaging, parso, lsp_common, frappe_engine; from lsp_common import ToolServer, ToolServerConfig; from pygls.lsp.server import LanguageServer; print('OK pygls', importlib.metadata.version('pygls'), 'parso', parso.__version__)"
+          python -m unittest discover -s python/tests -p "test_*.py" -v
+
+      - name: Package VSIX
+        if: matrix.python-version == '3.14'
+        run: |
+          npm run vsce-package
+          npx vsce ls | grep -E "^(dist/extension\.js|skills/|python/mcp_server\.py|bundled/libs/parso/)"
+
+      - name: Upload VSIX artifact
+        if: matrix.python-version == '3.14'
+        uses: actions/upload-artifact@v4
+        with:
+          name: frappe-vscode-vsix
+          path: frappe-vscode.vsix
