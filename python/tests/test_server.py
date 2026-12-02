@@ -194,6 +194,22 @@ class TestLspServerEndToEnd(unittest.TestCase):
                 self.assertIsNotNone(comp_result)
                 self.assertIn("User", [item["label"] for item in comp_result["items"]])
 
+                # Custom requests without `params` (as sent by vscode-languageclient) must succeed
+                proc.stdin.write(_encode_lsp_msg({"jsonrpc": "2.0", "id": 3, "method": "frappe/get_mcp_status"}))
+                proc.stdin.write(_encode_lsp_msg({"jsonrpc": "2.0", "id": 4, "method": "frappe/get_hooks_summary"}))
+                proc.stdin.flush()
+
+                custom_responses: dict[int, dict] = {}
+                for _ in range(20):
+                    msg = _read_lsp_msg(proc.stdout)
+                    if msg.get("id") in (3, 4):
+                        custom_responses[msg["id"]] = msg
+                        if len(custom_responses) == 2:
+                            break
+                self.assertEqual(len(custom_responses), 2)
+                self.assertTrue(custom_responses[3]["result"]["running"])
+                self.assertIn("docEventCount", custom_responses[4]["result"])
+
                 # Clean shutdown + exit
                 proc.stdin.write(_encode_lsp_msg({"jsonrpc": "2.0", "id": 99, "method": "shutdown"}))
                 proc.stdin.flush()

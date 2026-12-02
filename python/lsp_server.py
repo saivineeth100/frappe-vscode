@@ -33,6 +33,8 @@ _bootstrap_libs()
 import lsprotocol.types as lsp
 from lsp_common import ToolServer, ToolServerConfig, resolve_bundle_path
 from pygls import uris
+from pygls.protocol import _params_field_structure_hook
+from pygls.protocol.json_rpc import JsonRPCNotification, JsonRPCRequestMessage
 
 resolve_bundle_path(__file__)
 
@@ -53,6 +55,21 @@ TOOL_SERVER = ToolServer(
     )
 )
 LSP_SERVER = TOOL_SERVER.server
+
+
+def _structure_optional_params(obj: Any, cls: type[Any]) -> Any:
+    """Default omitted JSON-RPC `params` to `None` before pygls structuring."""
+    if isinstance(obj, dict) and "params" not in obj:
+        obj = {**obj, "params": None}
+    return _params_field_structure_hook(obj, cls)
+
+
+LSP_SERVER.protocol._converter.register_structure_hook(  # pylint: disable=protected-access
+    JsonRPCRequestMessage, _structure_optional_params
+)
+LSP_SERVER.protocol._converter.register_structure_hook(  # pylint: disable=protected-access
+    JsonRPCNotification, _structure_optional_params
+)
 WORKSPACE_ROOTS: list[str] = []
 _DIAG_LOCK = threading.Lock()
 _DIAG_TIMERS: dict[str, threading.Timer] = {}

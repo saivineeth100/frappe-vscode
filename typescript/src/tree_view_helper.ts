@@ -1,7 +1,6 @@
 import * as vscode from 'vscode';
 import { ClientSetupContext, traceLog } from './common';
 import { FrappeApp } from './models/FrappeApp';
-import type { CustomTreeItem } from './views/apps_provider';
 
 export type FrappeLanguageClient = ClientSetupContext['client'];
 
@@ -48,11 +47,15 @@ export interface IBenchInfoPayload {
 export class TreeViewHelper {
     serverIntialized: boolean = false;
     client?: FrappeLanguageClient;
-    treeView?: vscode.TreeView<CustomTreeItem>;
     statusBarItem?: vscode.StatusBarItem;
-    onDidChangeAppTreeData?: vscode.EventEmitter<void | CustomTreeItem | CustomTreeItem[] | null | undefined>;
+    private readonly _onDidChangeAppsState = new vscode.EventEmitter<void>();
+    readonly onDidChangeAppsState: vscode.Event<void> = this._onDidChangeAppsState.event;
+    private readonly _onDidChangeAiState = new vscode.EventEmitter<void>();
+    readonly onDidChangeAiState: vscode.Event<void> = this._onDidChangeAiState.event;
     benchInfo?: IBenchInfoPayload;
     mcpReadyUrl?: string;
+    lastErrorMessage?: string;
+    loadingMessage?: string;
     private _resolveProgress?: () => void;
     private _cachedApps?: FrappeApp[];
     private _lastAppCount = 0;
@@ -64,10 +67,6 @@ export class TreeViewHelper {
         }
     }
 
-    setTreeView(treeView: vscode.TreeView<CustomTreeItem>) {
-        this.treeView = treeView;
-    }
-
     setStatusBarItem(statusBarItem: vscode.StatusBarItem) {
         this.statusBarItem = statusBarItem;
         this.statusBarItem.show();
@@ -77,49 +76,51 @@ export class TreeViewHelper {
         this.serverIntialized = false;
         this._cachedApps = undefined;
         this.mcpReadyUrl = undefined;
-        if (this.treeView) {
-            this.treeView.message = message;
-        }
+        this.lastErrorMessage = undefined;
+        this.loadingMessage = message;
         if (this.statusBarItem) {
             this.statusBarItem.text = '$(sync~spin) Frappe: Loading...';
             this.statusBarItem.tooltip = message;
             this.statusBarItem.command = 'frappe_apps.focus';
         }
         this._ensureProgress();
-        this.onDidChangeAppTreeData?.fire(undefined);
+        this._fireTreeDataChanged();
+    }
+
+    private _fireTreeDataChanged(aiOnly = false): void {
+        if (!aiOnly) {
+            this._onDidChangeAppsState.fire();
+        }
+        this._onDidChangeAiState.fire();
     }
 
     setIndexingPending() {
         if (this.serverIntialized) {
             return;
         }
-        if (
-            this.treeView &&
-            (!this.treeView.message || this.treeView.message === 'Starting Frappe language server...')
-        ) {
-            this.treeView.message = 'Loading Frappe apps...';
+        if (!this.loadingMessage || this.loadingMessage === 'Starting Frappe language server...') {
+            this.loadingMessage = 'Loading Frappe apps...';
         }
         if (this.statusBarItem) {
             this.statusBarItem.text = '$(sync~spin) Frappe: Indexing apps...';
             this.statusBarItem.tooltip = 'Indexing Frappe DocTypes and Reports';
         }
         this._ensureProgress();
+        this._fireTreeDataChanged();
     }
 
     setError(message: string) {
         this.serverIntialized = false;
         this._cachedApps = undefined;
         this.mcpReadyUrl = undefined;
+        this.lastErrorMessage = message;
         this._endProgress();
-        if (this.treeView) {
-            this.treeView.message = message;
-        }
         if (this.statusBarItem) {
             this.statusBarItem.text = '$(warning) Frappe: Setup needed';
             this.statusBarItem.tooltip = message;
             this.statusBarItem.command = 'frappe_apps.focus';
         }
-        this.onDidChangeAppTreeData?.fire(undefined);
+        this._fireTreeDataChanged();
     }
 
     attachClient(
@@ -132,8 +133,9 @@ export class TreeViewHelper {
             this.serverIntialized = false;
             this.benchInfo = undefined;
             this.mcpReadyUrl = undefined;
+            this.lastErrorMessage = undefined;
             this._endProgress();
-            this.onDidChangeAppTreeData?.fire(undefined);
+            this._fireTreeDataChanged();
             return;
         }
         const progressDisposable = client.onNotification('frappe/parser_progress', (params: IParserStatusPayload) =>
@@ -142,32 +144,31 @@ export class TreeViewHelper {
         const initDisposable = client.onNotification('frappe/parser_intiliazed', (params: IParserStatusPayload) =>
             this.handleIntializer(params),
         );
-        const benchDisposable = client.onNotification('frappe/benchDetected', (params: IBenchInfoPayload) => {
-            this.benchInfo = params;
-            this._updateReadyStatusBar();
-            this.onDidChangeAppTreeData?.fire(undefined);
-        });
-        const mcpDisposable = client.onNotification('frappe/mcpReady', (params: { url?: string }) => {
-            this.mcpReadyUrl = params?.url;
-            this._updateReadyStatusBar();
-            this.onDidChangeAppTreeData?.fire(undefined);
-        });
         registerDisposable?.(progressDisposable);
         registerDisposable?.(initDisposable);
-        registerDisposable?.(benchDisposable);
-        registerDisposable?.(mcpDisposable);
+    }
+
+    handleBenchDetected(params?: IBenchInfoPayload) {
+        this.benchInfo = params;
+        this._updateReadyStatusBar();
+        this._fireTreeDataChanged(true);
+    }
+
+    handleMcpReady(params?: { url?: string }) {
+        this.mcpReadyUrl = params?.url;
+        this._updateReadyStatusBar();
+        this._fireTreeDataChanged(true);
     }
 
     handleProgress(params?: IParserStatusPayload) {
         const message = params?.message || 'Loading Frappe apps...';
-        if (this.treeView) {
-            this.treeView.message = message;
-        }
+        this.loadingMessage = message;
         if (this.statusBarItem) {
             this.statusBarItem.text = '$(sync~spin) Frappe: Indexing...';
             this.statusBarItem.tooltip = message;
         }
         this._ensureProgress();
+        this._fireTreeDataChanged();
     }
 
     handleIntializer(params?: IParserStatusPayload) {
@@ -176,9 +177,7 @@ export class TreeViewHelper {
         this._endProgress();
         if (params?.error) {
             this.serverIntialized = false;
-            if (this.treeView) {
-                this.treeView.message = 'Failed to load Frappe apps. Check Output for details.';
-            }
+            this.lastErrorMessage = 'Failed to load Frappe apps. Check Output for details.';
             if (this.statusBarItem) {
                 this.statusBarItem.text = '$(error) Frappe: Error';
                 this.statusBarItem.tooltip = 'Failed to load Frappe apps. Open Output panel for details.';
@@ -186,14 +185,13 @@ export class TreeViewHelper {
             }
         } else {
             this.serverIntialized = true;
+            this.lastErrorMessage = undefined;
+            this.loadingMessage = undefined;
             this._lastAppCount = params?.appCount ?? 0;
             this._lastDocTypeCount = params?.docTypeCount ?? 0;
-            if (this.treeView) {
-                this.treeView.message = this._lastAppCount === 0 ? 'No Frappe apps found in bench.' : undefined;
-            }
             this._updateReadyStatusBar();
         }
-        this.onDidChangeAppTreeData?.fire(undefined);
+        this._fireTreeDataChanged();
     }
 
     private _updateReadyStatusBar() {
@@ -214,7 +212,7 @@ export class TreeViewHelper {
             return false;
         }
         this.setLoading('Refreshing Frappe apps...');
-        await this.client.sendNotification('frappe/refresh');
+        await this.client.sendNotification('frappe/refresh', {});
         return true;
     }
 
@@ -229,10 +227,7 @@ export class TreeViewHelper {
         const data = await this.client.sendRequest<FrappeApp[]>('frappe/get_data', { dataType: 'app' });
         const apps = data ?? [];
         this._cachedApps = apps;
-        traceLog(`Loaded ${apps.length} Frappe app(s) for tree view.`);
-        if (this.treeView && apps.length === 0) {
-            this.treeView.message = 'No Frappe apps found in bench.';
-        }
+        traceLog(`Loaded ${apps.length} Frappe app(s) for view.`);
         return apps;
     }
 
@@ -241,10 +236,21 @@ export class TreeViewHelper {
             return undefined;
         }
         try {
-            return await this.client.sendRequest<IMcpStatusSummary>('frappe/get_mcp_status');
+            const status = await this.client.sendRequest<IMcpStatusSummary>('frappe/get_mcp_status', {});
+            if (status?.running && status.url && !this.mcpReadyUrl) {
+                this.mcpReadyUrl = status.url;
+                this._updateReadyStatusBar();
+            }
+            return status;
         } catch {
             return undefined;
         }
+    }
+
+    dispose(): void {
+        this._endProgress();
+        this._onDidChangeAppsState.dispose();
+        this._onDidChangeAiState.dispose();
     }
 
     async getHooksSummary(): Promise<IHooksSummary | undefined> {
@@ -252,7 +258,7 @@ export class TreeViewHelper {
             return undefined;
         }
         try {
-            return await this.client.sendRequest<IHooksSummary>('frappe/get_hooks_summary');
+            return await this.client.sendRequest<IHooksSummary>('frappe/get_hooks_summary', {});
         } catch {
             return undefined;
         }

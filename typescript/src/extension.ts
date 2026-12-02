@@ -30,7 +30,8 @@ import { EXTENSION_ROOT_DIR, TOOL_CONFIG } from './common/constants';
 import { exportMcpConfigCommand, FrappeMcpProvider, McpReadyPayload } from './mcp/mcpProvider';
 import { SkillAppVersion, syncSkillsToWorkspace } from './skills/skillSync';
 import { FrappeLanguageClient, TreeViewHelper } from './tree_view_helper';
-import { CustomTreeItem, FrappeDocTypeTree, FrappeReportTree, FrappeTreeViewProvider } from './views/apps_provider';
+import { FrappeAiWebviewProvider } from './views/ai_mcp_webview';
+import { FrappeAppsWebviewProvider } from './views/apps_webview';
 
 async function openFrappeDirFile(dirPath: string | undefined, extensions: string[]): Promise<void> {
     if (!dirPath) {
@@ -48,14 +49,13 @@ async function openFrappeDirFile(dirPath: string | undefined, extensions: string
     vscode.window.showInformationMessage(`No matching file found in ${dirPath}.`);
 }
 
-function getItemDirectory(item?: CustomTreeItem): string | undefined {
-    if (item instanceof FrappeDocTypeTree) {
-        return item.docType.Path;
+type DirectoryTarget = string | { dirPath?: string };
+
+function getTargetDirectory(target?: DirectoryTarget): string | undefined {
+    if (typeof target === 'string') {
+        return target;
     }
-    if (item instanceof FrappeReportTree) {
-        return item.frappeReport.Path;
-    }
-    return undefined;
+    return target?.dirPath;
 }
 
 function isInterpreterInBench(interpreterPath: string, benchLocation: string): boolean {
@@ -246,15 +246,20 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     } else {
         context.subscriptions.push(mcpProvider);
     }
-    const appTreeViewProvider = new FrappeTreeViewProvider(treeViewHelper);
-    const appTreeView = vscode.window.createTreeView('frappe_apps', {
-        treeDataProvider: appTreeViewProvider,
-        showCollapseAll: true,
-    });
+    const appsWebviewProvider = new FrappeAppsWebviewProvider(treeViewHelper, openFrappeDirFile);
+    const appsWebviewRegistration = vscode.window.registerWebviewViewProvider('frappe_apps', appsWebviewProvider);
+    const aiWebviewProvider = new FrappeAiWebviewProvider(treeViewHelper, () => mcpOutputChannel.show());
+    const aiWebviewRegistration = vscode.window.registerWebviewViewProvider('frappe_ai_mcp', aiWebviewProvider);
     const statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
-    treeViewHelper.setTreeView(appTreeView);
     treeViewHelper.setStatusBarItem(statusBarItem);
-    context.subscriptions.push(appTreeView, statusBarItem);
+    context.subscriptions.push(
+        appsWebviewProvider,
+        appsWebviewRegistration,
+        aiWebviewProvider,
+        aiWebviewRegistration,
+        treeViewHelper,
+        statusBarItem,
+    );
 
     let serverRunStarted = false;
     const runServer = async (): Promise<void> => {
@@ -401,14 +406,22 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                             registerDisposable(
                                 client.onNotification(
                                     'frappe/benchDetected',
-                                    (payload: { isBenchWorkspace?: boolean; apps?: SkillAppVersion[] }) => {
+                                    (payload: {
+                                        isBenchWorkspace?: boolean;
+                                        mode?: string;
+                                        benchRoot?: string;
+                                        pythonVersion?: string;
+                                        apps?: SkillAppVersion[];
+                                    }) => {
                                         activeBenchApps = Array.isArray(payload?.apps) ? payload.apps : [];
+                                        treeViewHelper?.handleBenchDetected(payload);
                                         void setBenchContextKey(Boolean(payload?.isBenchWorkspace));
                                     },
                                 ),
                             );
                             registerDisposable(
                                 client.onNotification('frappe/mcpReady', (payload: McpReadyPayload) => {
+                                    treeViewHelper?.handleMcpReady(payload);
                                     if (payload?.url && payload?.token) {
                                         mcpProvider?.updateEndpoint(mcpKey, payload);
                                         mcpOutputChannel.info(
@@ -497,16 +510,16 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                 await runServer();
             }
         }),
-        registerCommand(`${serverId}.openDocTypeController`, async (item?: CustomTreeItem) => {
-            const dirPath = getItemDirectory(item);
+        registerCommand(`${serverId}.openDocTypeController`, async (target?: DirectoryTarget) => {
+            const dirPath = getTargetDirectory(target);
             await openFrappeDirFile(dirPath, ['.py', '.js', '.json']);
         }),
-        registerCommand(`${serverId}.openDocTypeSchema`, async (item?: CustomTreeItem) => {
-            const dirPath = getItemDirectory(item);
+        registerCommand(`${serverId}.openDocTypeSchema`, async (target?: DirectoryTarget) => {
+            const dirPath = getTargetDirectory(target);
             await openFrappeDirFile(dirPath, ['.json']);
         }),
-        registerCommand(`${serverId}.copyName`, async (item?: CustomTreeItem) => {
-            const name = item?.getCopyName();
+        registerCommand(`${serverId}.copyName`, async (target?: string | { label?: string; name?: string }) => {
+            const name = typeof target === 'string' ? target : target?.label ?? target?.name;
             if (name) {
                 await vscode.env.clipboard.writeText(name);
                 vscode.window.setStatusBarMessage(`Copied "${name}"`, 2500);
@@ -523,7 +536,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         }),
         registerCommand(`${serverId}.reindexBench`, async () => {
             if (lsClient && lsClient.isRunning()) {
-                await lsClient.sendNotification('frappe/reindex');
+                await lsClient.sendNotification('frappe/reindex', {});
             } else {
                 await runServer();
             }
@@ -583,30 +596,125 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                 vscode.window.showInformationMessage('Frappe apps are not loaded yet.');
                 return;
             }
-            const items: (vscode.QuickPickItem & { dirPath: string })[] = [];
-            for (const app of apps) {
-                for (const modName in app.Modules) {
-                    const mod = app.Modules[modName];
-                    for (const dtName in mod.DocTypes) {
-                        const dt = mod.DocTypes[dtName];
-                        const fieldCount = Object.keys(dt.Fields ?? {}).length;
-                        items.push({
-                            label: `$(symbol-struct) ${dt.Name}`,
-                            description: `${app.Name} › ${mod.Name}`,
-                            detail: dt.description || `${fieldCount} field${fieldCount === 1 ? '' : 's'}`,
-                            dirPath: dt.Path,
+
+            interface FrappeQuickPickItem extends vscode.QuickPickItem {
+                itemName?: string;
+                dirPath?: string;
+                kindType?: 'doctype' | 'report';
+            }
+
+            const btnJs: vscode.QuickInputButton = {
+                iconPath: new vscode.ThemeIcon('code'),
+                tooltip: 'Open Client Script (.js)',
+            };
+            const btnJson: vscode.QuickInputButton = {
+                iconPath: new vscode.ThemeIcon('json'),
+                tooltip: 'Open JSON Schema (.json)',
+            };
+            const btnCopy: vscode.QuickInputButton = {
+                iconPath: new vscode.ThemeIcon('copy'),
+                tooltip: 'Copy Name',
+            };
+
+            const buildItems = (mode: 'all' | 'doctype' | 'report'): FrappeQuickPickItem[] => {
+                const list: FrappeQuickPickItem[] = [];
+                for (const app of apps) {
+                    const appItems: FrappeQuickPickItem[] = [];
+                    for (const modName in app.Modules) {
+                        const mod = app.Modules[modName];
+                        if (mode !== 'report') {
+                            for (const dtName in mod.DocTypes) {
+                                const dt = mod.DocTypes[dtName];
+                                const fieldCount = Object.keys(dt.Fields ?? {}).length;
+                                const summary = dt.description ? ` — ${dt.description}` : '';
+                                appItems.push({
+                                    label: `$(symbol-struct) ${dt.Name}`,
+                                    description: `${mod.Name} · ${fieldCount}f${summary}`,
+                                    itemName: dt.Name,
+                                    dirPath: dt.Path,
+                                    kindType: 'doctype',
+                                    buttons: [btnJs, btnJson, btnCopy],
+                                });
+                            }
+                        }
+                        if (mode !== 'doctype') {
+                            for (const repName in mod.Reports) {
+                                const rep = mod.Reports[repName];
+                                appItems.push({
+                                    label: `$(graph-line) ${rep.Name}`,
+                                    description: `${mod.Name} · ${rep.ReportType ?? 'Report'}`,
+                                    itemName: rep.Name,
+                                    dirPath: rep.Path,
+                                    kindType: 'report',
+                                    buttons: [btnJson, btnCopy],
+                                });
+                            }
+                        }
+                    }
+                    if (appItems.length > 0) {
+                        appItems.sort((a, b) => (a.itemName ?? '').localeCompare(b.itemName ?? ''));
+                        list.push({
+                            label: app.Version ? `${app.Name}  v${app.Version}` : app.Name,
+                            kind: vscode.QuickPickItemKind.Separator,
                         });
+                        list.push(...appItems);
                     }
                 }
-            }
-            const picked = await vscode.window.showQuickPick(items, {
-                placeHolder: 'Select a Frappe DocType to open its controller',
-                matchOnDescription: true,
-                matchOnDetail: true,
+                return list;
+            };
+
+            let filterMode: 'all' | 'doctype' | 'report' = 'all';
+            const qp = vscode.window.createQuickPick<FrappeQuickPickItem>();
+            const syncQuickPick = () => {
+                const modeLabel = filterMode === 'all' ? 'All' : filterMode === 'doctype' ? 'DocTypes' : 'Reports';
+                const nextLabel = filterMode === 'all' ? 'DocTypes' : filterMode === 'doctype' ? 'Reports' : 'All';
+                qp.title = `Frappe: Go to DocType or Report (${modeLabel})`;
+                qp.placeholder = 'Search by DocType, Report, or Module  ·  Enter opens .py  ·  Buttons: .js / .json / Copy';
+                qp.matchOnDescription = true;
+                qp.buttons = [
+                    {
+                        iconPath: new vscode.ThemeIcon('filter'),
+                        tooltip: `Filter: ${modeLabel} (click for ${nextLabel})`,
+                    },
+                ];
+                qp.items = buildItems(filterMode);
+            };
+            syncQuickPick();
+
+            qp.onDidTriggerButton(() => {
+                filterMode = filterMode === 'all' ? 'doctype' : filterMode === 'doctype' ? 'report' : 'all';
+                syncQuickPick();
             });
-            if (picked) {
+
+            qp.onDidTriggerItemButton(async (ev) => {
+                const target = ev.item;
+                if (!target.dirPath) {
+                    return;
+                }
+                if (ev.button === btnCopy && target.itemName) {
+                    await vscode.env.clipboard.writeText(target.itemName);
+                    vscode.window.setStatusBarMessage(`Copied "${target.itemName}"`, 2500);
+                    return;
+                }
+                qp.hide();
+                if (ev.button === btnJson) {
+                    await openFrappeDirFile(target.dirPath, ['.json']);
+                } else if (ev.button === btnJs) {
+                    await openFrappeDirFile(target.dirPath, ['.js', '.py', '.json']);
+                }
+            });
+
+            qp.onDidAccept(async () => {
+                const picked = qp.selectedItems[0];
+                if (!picked?.dirPath) {
+                    return;
+                }
+                qp.hide();
                 await openFrappeDirFile(picked.dirPath, ['.py', '.js', '.json']);
-            }
+            });
+
+            qp.onDidHide(() => qp.dispose());
+            qp.show();
         }),
     );
 
