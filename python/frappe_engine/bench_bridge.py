@@ -17,12 +17,13 @@ if TYPE_CHECKING:
 _SAFE_SITE_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$")
 _SAFE_APP_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]{0,63}$")
 _SAFE_MODULE_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*(\.[a-zA-Z_][a-zA-Z0-9_]*)*$")
-_SAFE_DOCTYPE_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9 _-]{0,139}$")
+_SAFE_DOCTYPE_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9 _&/().+,:-]{0,139}$")
 
 _MAX_OUTPUT_CHARS = 8192
 _SUBPROCESS_TIMEOUT_S = 120
+_JSON_SENTINEL = "__FRAPPE_JSON__:"
 
-_HARDCODED_READONLY_CUSTOMIZATIONS_SCRIPT = """
+_HARDCODED_READONLY_CUSTOMIZATIONS_SCRIPT = f"""
 import json, sys
 site_name, doctype_name = sys.argv[1], sys.argv[2]
 import frappe
@@ -31,16 +32,16 @@ frappe.connect()
 try:
     cfs = frappe.get_all(
         "Custom Field",
-        filters={"dt": doctype_name},
+        filters={{"dt": doctype_name}},
         fields=["fieldname", "fieldtype", "label", "options", "reqd", "read_only", "hidden", "default", "fetch_from", "depends_on", "insert_after", "module"],
         order_by="idx asc",
     )
     pss = frappe.get_all(
         "Property Setter",
-        filters={"doc_type": doctype_name},
+        filters={{"doc_type": doctype_name}},
         fields=["doctype_or_field", "field_name", "property", "value", "property_type"],
     )
-    print(json.dumps({"custom_fields": cfs, "property_setters": pss}))
+    print({_JSON_SENTINEL!r} + json.dumps({{"custom_fields": cfs, "property_setters": pss}}))
 finally:
     frappe.destroy()
 """.strip()
@@ -147,14 +148,25 @@ class BenchBridge:
             "truncated": len(combined) > _MAX_OUTPUT_CHARS,
         }
 
+    def _resolve_bench_python(self, bench_root: str) -> str:
+        bench_dir = pathlib.Path(bench_root)
+        for cand in (
+            bench_dir / "env" / "Scripts" / "python.exe",
+            bench_dir / "env" / "bin" / "python",
+        ):
+            if cand.is_file():
+                return os.fspath(cand)
+        return sys.executable
+
     def inspect_live_customizations(self, site: str, doctype: str) -> dict[str, Any]:
         """Read-only query of Custom Field and Property Setter records from the active dev site."""
         self._require_enabled()
-        _, sites_dir = self._validate_site(site)
+        bench_root, sites_dir = self._validate_site(site)
         self._validate_doctype(doctype)
 
+        py_exe = self._resolve_bench_python(bench_root)
         cmd = [
-            sys.executable,
+            py_exe,
             "-c",
             _HARDCODED_READONLY_CUSTOMIZATIONS_SCRIPT,
             site,
@@ -175,7 +187,25 @@ class BenchBridge:
         stdout_lines = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip()]
         if not stdout_lines:
             return {"doctype": doctype, "site": site, "custom_fields": [], "property_setters": []}
-        parsed = json.loads(stdout_lines[-1])
+
+        parsed: dict[str, Any] | None = None
+        for ln in reversed(stdout_lines):
+            if ln.startswith(_JSON_SENTINEL):
+                parsed = json.loads(ln[len(_JSON_SENTINEL) :])
+                break
+        if parsed is None:
+            for ln in reversed(stdout_lines):
+                if ln.startswith("{"):
+                    try:
+                        cand = json.loads(ln)
+                        if isinstance(cand, dict):
+                            parsed = cand
+                            break
+                    except ValueError:
+                        continue
+        if parsed is None:
+            raise ValueError("Live customization query produced no JSON output.")
+
         return {
             "doctype": doctype,
             "site": site,

@@ -119,7 +119,7 @@ class FrappeParser:
         self.FrappeDocTypeNames = get_ordered_dict(doctype_names)
         self._last_dto_revision = snap.dto_revision
 
-    async def Intialize(
+    async def initialize(
         self,
         benchLocation: str | None,
         LSP_SERVER,
@@ -179,7 +179,7 @@ class FrappeParser:
                 },
             )
             LSP_SERVER.protocol.notify(
-                "frappe/parser_intiliazed",
+                "frappe/parser_initialized",
                 {
                     "appCount": len(self.FrappeApps),
                     "docTypeCount": len(self.FrappeDocTypes),

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 from dataclasses import dataclass
+import re
 from typing import Any
 
 import parso
@@ -191,16 +192,70 @@ def _collect_string_items(node: parso.tree.NodeOrLeaf | None) -> list[str]:
     return out
 
 
+def _extract_list_elements(node: parso.tree.NodeOrLeaf | None) -> list[parso.tree.NodeOrLeaf]:
+    if node is None or node.type != "atom":
+        return []
+    ch = getattr(node, "children", [])
+    if len(ch) < 3 or getattr(ch[0], "value", None) not in ("[", "("):
+        return []
+    inner = ch[1]
+    if inner.type == "testlist_comp":
+        return [c for c in inner.children if not (c.type == "operator" and c.value == ",")]
+    return [inner]
+
+
+def _collect_filter_fields(node: parso.tree.NodeOrLeaf | None) -> list[tuple[str | None, str]]:
+    """Extract (doctype_override_or_None, fieldname) pairs from Frappe filters= structures."""
+    if node is None or node.type != "atom":
+        return []
+    ch = getattr(node, "children", [])
+    if len(ch) < 3:
+        return []
+    opener = getattr(ch[0], "value", None)
+    if opener == "{":
+        return [(None, key) for key in _collect_string_items(ch[1])]
+    if opener not in ("[", "("):
+        return []
+
+    elems = _extract_list_elements(node)
+    if not elems:
+        return []
+
+    # Nested filter lists: [["status", "=", "Draft"], ...] or [["Child DT", "field", "=", "x"]]
+    if any(
+        e.type == "atom" and getattr(getattr(e, "children", [None])[0], "value", None) in ("[", "(")
+        for e in elems
+    ):
+        out: list[tuple[str | None, str]] = []
+        for elem in elems:
+            out.extend(_collect_filter_fields(elem))
+        return out
+
+    # Single flat filter tuple: [field, op, val] or [doctype, field, op, val]
+    str_elems = [_safe_string_literal(e) for e in elems]
+    if len(elems) == 4 and str_elems[0] and str_elems[1]:
+        return [(str_elems[0], str_elems[1])]
+    if len(elems) >= 2 and str_elems[0]:
+        return [(None, str_elems[0])]
+    return []
+
+
 def _is_unsafe_sql_node(node: parso.tree.NodeOrLeaf | None) -> bool:
     if node is None:
         return False
     if node.type == "fstring":
         return any(getattr(c, "type", None) == "fstring_expr" for c in node.children)
-    if node.type in ("arith_expr", "term"):
-        # Look for string + var or "..." % var
+    if node.type == "arith_expr":
+        children = getattr(node, "children", [])
+        ops = [getattr(c, "value", None) for c in children if c.type == "operator"]
+        if all(op == "+" for op in ops):
+            operands = [c for c in children if not (c.type == "operator" and c.value == "+")]
+            if operands and all(_safe_string_literal(op_node) is not None for op_node in operands):
+                return False
+        return any(op in ("+", "%") for op in ops)
+    if node.type == "term":
         ops = [getattr(c, "value", None) for c in getattr(node, "children", []) if c.type == "operator"]
-        if any(op in ("+", "%") for op in ops):
-            return True
+        return any(op in ("+", "%") for op in ops)
     if node.type == "atom_expr":
         code = node.get_code()
         if ".format(" in code:
@@ -208,7 +263,9 @@ def _is_unsafe_sql_node(node: parso.tree.NodeOrLeaf | None) -> bool:
     return False
 
 
-def _extract_decorators(node: parso.tree.NodeOrLeaf) -> tuple[list[str], bool, bool]:
+def _extract_decorators(
+    node: parso.tree.NodeOrLeaf, imports: dict[str, str] | None = None
+) -> tuple[list[str], bool, bool]:
     """Extract decorator texts and (@frappe.whitelist, allow_guest) flags."""
     parent = getattr(node, "parent", None)
     if parent is None or parent.type != "decorated":
@@ -216,15 +273,79 @@ def _extract_decorators(node: parso.tree.NodeOrLeaf) -> tuple[list[str], bool, b
     decs: list[str] = []
     is_whitelisted = False
     allow_guest = False
+    imp_map = imports or {}
     for ch in parent.children:
         if ch.type == "decorator":
             code = ch.get_code().strip()
             decs.append(code)
-            if "whitelist" in code:
-                is_whitelisted = True
-                if "allow_guest=True" in code.replace(" ", ""):
-                    allow_guest = True
+            name_parts: list[str] = []
+            for dch in getattr(ch, "children", []):
+                if dch.type == "name":
+                    name_parts.append(dch.value)
+                    break
+                if dch.type == "dotted_name":
+                    name_parts.extend(
+                        p.value for p in dch.children if getattr(p, "type", None) == "name"
+                    )
+                    break
+                if dch.type == "atom_expr":
+                    expr_ch = getattr(dch, "children", [])
+                    if expr_ch and expr_ch[0].type == "name":
+                        name_parts.append(expr_ch[0].value)
+                        for tr in expr_ch[1:]:
+                            if (
+                                tr.type == "trailer"
+                                and getattr(tr, "children", None)
+                                and getattr(tr.children[0], "value", None) == "."
+                                and len(tr.children) >= 2
+                                and tr.children[1].type == "name"
+                            ):
+                                name_parts.append(tr.children[1].value)
+                            else:
+                                break
+                    break
+            if name_parts:
+                resolved = _resolve_dotted_name(name_parts, imp_map)
+                if resolved == "frappe.whitelist":
+                    is_whitelisted = True
+                    if "allow_guest=True" in code.replace(" ", ""):
+                        allow_guest = True
     return decs, is_whitelisted, allow_guest
+
+
+def _record_import_node(node: Any, imports: dict[str, str]) -> None:
+    """Populate *imports* alias map from an import_name or import_from parso node."""
+    if node.type == "import_name":
+        for path_parts in node.get_paths():
+            names = [p.value for p in path_parts if getattr(p, "type", None) == "name"]
+            if not names:
+                continue
+            parent = path_parts[-1].parent
+            if parent is not None and parent.type == "dotted_as_name" and len(parent.children) >= 3:
+                alias = parent.children[-1]
+                if alias.type == "name":
+                    imports[alias.value] = ".".join(names)
+                    continue
+            imports[names[0]] = names[0]
+    elif node.type == "import_from":
+        level = getattr(node, "level", 0) or 0
+        mod_parts = [p.value for p in node.get_from_names()]
+        mod_prefix = f"{'.' * level}{'.'.join(mod_parts)}"
+        for path_parts in node.get_paths():
+            if not path_parts:
+                continue
+            target_leaf = path_parts[-1]
+            parent = target_leaf.parent
+            alias_name = target_leaf.value
+            if parent is not None and parent.type == "import_as_name" and len(parent.children) >= 3:
+                alias_leaf = parent.children[-1]
+                if alias_leaf.type == "name":
+                    alias_name = alias_leaf.value
+            if mod_prefix and not mod_prefix.endswith("."):
+                full = f"{mod_prefix}.{target_leaf.value}"
+            else:
+                full = f"{mod_prefix}{target_leaf.value}"
+            imports[alias_name] = full
 
 
 def _extract_params(funcdef: Any) -> list[ParamInfo]:
@@ -280,38 +401,10 @@ def analyze_python(
     local_const_scopes: list[dict[str, str]] = [{}]
 
     def _handle_import_name(node: Any) -> None:
-        for path_parts in node.get_paths():
-            names = [p.value for p in path_parts if getattr(p, "type", None) == "name"]
-            if not names:
-                continue
-            # Check alias directly on parent dotted_as_name
-            parent = path_parts[-1].parent
-            if parent is not None and parent.type == "dotted_as_name" and len(parent.children) >= 3:
-                alias = parent.children[-1]
-                if alias.type == "name":
-                    analysis.imports[alias.value] = ".".join(names)
-                    continue
-            analysis.imports[names[0]] = names[0]
+        _record_import_node(node, analysis.imports)
 
     def _handle_import_from(node: Any) -> None:
-        level = getattr(node, "level", 0) or 0
-        mod_parts = [p.value for p in node.get_from_names()]
-        mod_prefix = f"{'.' * level}{'.'.join(mod_parts)}"
-        for path_parts in node.get_paths():
-            if not path_parts:
-                continue
-            target_leaf = path_parts[-1]
-            parent = target_leaf.parent
-            alias_name = target_leaf.value
-            if parent is not None and parent.type == "import_as_name" and len(parent.children) >= 3:
-                alias_leaf = parent.children[-1]
-                if alias_leaf.type == "name":
-                    alias_name = alias_leaf.value
-            if mod_prefix and not mod_prefix.endswith("."):
-                full = f"{mod_prefix}.{target_leaf.value}"
-            else:
-                full = f"{mod_prefix}{target_leaf.value}"
-            analysis.imports[alias_name] = full
+        _record_import_node(node, analysis.imports)
 
     def _record_const_assign(stmt: Any, is_module: bool) -> None:
         children = getattr(stmt, "children", [])
@@ -346,13 +439,15 @@ def analyze_python(
         doctype_is_dynamic = False
         callable_arg: str | None = None
         field_args: list[str] = []
+        filter_field_targets: list[tuple[str | None, str]] = []
         sql_unsafe = False
         sql_raw: str | None = None
 
         if canonical == "frappe.db.sql":
-            if pos_args:
-                sql_raw = pos_args[0].get_code().strip()
-                sql_unsafe = _is_unsafe_sql_node(pos_args[0])
+            sql_node = kwargs.get("query") or (pos_args[0] if pos_args else None)
+            if sql_node is not None:
+                sql_raw = sql_node.get_code().strip()
+                sql_unsafe = _is_unsafe_sql_node(sql_node)
         elif canonical in ("frappe.call", "frappe.enqueue"):
             target_node = kwargs.get("method") or (pos_args[0] if pos_args else None)
             if target_node is not None:
@@ -385,14 +480,20 @@ def analyze_python(
             if "fields" in kwargs:
                 field_args.extend(_collect_string_items(kwargs["fields"]))
             if "filters" in kwargs and kwargs["filters"].type == "atom":
-                field_args.extend(_collect_string_items(kwargs["filters"]))
+                for dt_override, fname in _collect_filter_fields(kwargs["filters"]):
+                    filter_field_targets.append((dt_override, fname))
+                    if dt_override is None:
+                        field_args.append(fname)
             if canonical in ("frappe.db.get_value", "frappe.db.set_value", "frappe.get_cached_value"):
                 if "fieldname" in kwargs:
                     field_args.extend(_collect_string_items(kwargs["fieldname"]))
                 elif len(pos_args) >= 3:
                     field_args.extend(_collect_string_items(pos_args[2]))
                 if len(pos_args) >= 2 and pos_args[1].type == "atom":
-                    field_args.extend(_collect_string_items(pos_args[1]))
+                    for dt_override, fname in _collect_filter_fields(pos_args[1]):
+                        filter_field_targets.append((dt_override, fname))
+                        if dt_override is None:
+                            field_args.append(fname)
 
         analysis.frappe_calls.append(
             FrappeCallSite(
@@ -410,6 +511,7 @@ def analyze_python(
                 sql_arg_raw=sql_raw,
                 is_incomplete=is_incomplete,
                 callable_arg=callable_arg,
+                filter_field_targets=tuple(dict.fromkeys(filter_field_targets)),
             )
         )
 
@@ -516,7 +618,7 @@ def analyze_python(
 
         if ntype == "classdef":
             cname = node.name.value if getattr(node, "name", None) else "<anonymous>"
-            decs, _, _ = _extract_decorators(node)
+            decs, _, _ = _extract_decorators(node, analysis.imports)
             bases: list[str] = []
             try:
                 super_arg = node.get_super_arglist()
@@ -550,7 +652,7 @@ def analyze_python(
         if ntype == "funcdef":
             fname = node.name.value if getattr(node, "name", None) else "<anonymous>"
             qual = f"{active_class.name}.{fname}" if active_class is not None else fname
-            decs, is_wl, allow_guest = _extract_decorators(node)
+            decs, is_wl, allow_guest = _extract_decorators(node, analysis.imports)
             fn_sym = FunctionSymbol(
                 name=fname,
                 qualname=qual,
@@ -601,17 +703,9 @@ def extract_call_at_position(
     imports: dict[str, str] = {}
 
     def _gather_imports(n: parso.tree.NodeOrLeaf) -> None:
-        if n.type == "import_name":
-            for path_parts in n.get_paths():
-                names = [p.value for p in path_parts if getattr(p, "type", None) == "name"]
-                if names:
-                    imports[names[0]] = names[0]
-        elif n.type == "import_from":
-            mod = ".".join(p.value for p in n.get_from_names())
-            for path_parts in n.get_paths():
-                if path_parts:
-                    leaf = path_parts[-1]
-                    imports[leaf.value] = f"{mod}.{leaf.value}" if mod else leaf.value
+        if n.type in ("import_name", "import_from"):
+            _record_import_node(n, imports)
+            return
         for ch in getattr(n, "children", []):
             _gather_imports(ch)
 
@@ -722,28 +816,50 @@ def extract_call_at_position(
 
     arg_index = 1
     in_quotes: str | None = None
+    escaped = False
     paren_depth = 0
     bracket_depth = 0
+    brace_depth = 0
     active_kwarg: str | None = None
     in_fields_list = False
     token_buf: list[str] = []
     for ch in upto_cursor[1:]:  # skip opening '('
         if in_quotes is not None:
-            if ch == in_quotes:
+            if escaped:
+                token_buf.append(ch)
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+                token_buf.append(ch)
+            elif ch == in_quotes:
                 in_quotes = None
             else:
                 token_buf.append(ch)
             continue
         if ch in ('"', "'"):
             in_quotes = ch
+            escaped = False
             token_buf.clear()
         elif ch == "(":
             paren_depth += 1
         elif ch == ")":
             paren_depth = max(0, paren_depth - 1)
+        elif ch == "{":
+            brace_depth += 1
+            token_buf.clear()
+        elif ch == "}":
+            brace_depth = max(0, brace_depth - 1)
+            token_buf.clear()
         elif ch == "[":
             bracket_depth += 1
-            if "".join(token_buf).strip().endswith("fields="):
+            buf_str = "".join(token_buf).strip()
+            if re.search(r"(?:fields|fieldname)\s*=\s*$", buf_str) or (
+                callee in ("frappe.db.get_value", "frappe.db.set_value", "frappe.get_cached_value")
+                and arg_index == 3
+                and active_kwarg is None
+                and brace_depth == 0
+                and paren_depth == 0
+            ):
                 in_fields_list = True
             token_buf.clear()
         elif ch == "]":
@@ -751,11 +867,11 @@ def extract_call_at_position(
             if bracket_depth == 0:
                 in_fields_list = False
             token_buf.clear()
-        elif ch == "," and paren_depth == 0 and bracket_depth == 0:
+        elif ch == "," and paren_depth == 0 and bracket_depth == 0 and brace_depth == 0:
             arg_index += 1
             active_kwarg = None
             token_buf.clear()
-        elif ch == "=" and paren_depth == 0 and bracket_depth == 0:
+        elif ch == "=" and paren_depth == 0 and bracket_depth == 0 and brace_depth == 0:
             active_kwarg = "".join(token_buf).strip() or None
             token_buf.append(ch)
         else:
@@ -763,9 +879,14 @@ def extract_call_at_position(
 
     prefix = "".join(token_buf).strip()
     existing_fields: tuple[str, ...] = ()
-    if in_fields_list and "fields" in kwargs:
-        existing_fields = tuple(_collect_string_items(kwargs["fields"]))
-        active_kwarg = "fields"
+    if in_fields_list:
+        field_node = kwargs.get("fields") or kwargs.get("fieldname") or (
+            pos_args[2] if len(pos_args) >= 3 else None
+        )
+        if field_node is not None:
+            existing_fields = tuple(_collect_string_items(field_node))
+        if active_kwarg is None and "fields" in kwargs:
+            active_kwarg = "fields"
 
     return CursorCallContext(
         callee=callee,

@@ -27,7 +27,7 @@ import {
 } from './common';
 import { discoverBenchLocation } from './commands/bench_commands';
 import { EXTENSION_ROOT_DIR, TOOL_CONFIG } from './common/constants';
-import { exportMcpConfigCommand, FrappeMcpProvider, McpReadyPayload } from './mcp/mcpProvider';
+import { exportMcpConfigCommand, FrappeMcpProvider, McpReadyPayload, ensureMcpStdioLauncher } from './mcp/mcpProvider';
 import { SkillAppVersion, syncSkillsToWorkspace } from './skills/skillSync';
 import { FrappeLanguageClient, TreeViewHelper } from './tree_view_helper';
 import { FrappeAiWebviewProvider } from './views/ai_mcp_webview';
@@ -59,21 +59,28 @@ function getTargetDirectory(target?: DirectoryTarget): string | undefined {
 }
 
 function isInterpreterInBench(interpreterPath: string, benchLocation: string): boolean {
-    const normalizedInterpreter = path.normalize(interpreterPath);
-    const normalizedBench = path.normalize(benchLocation);
+    let resolvedInterpreter = path.resolve(interpreterPath);
+    let resolvedBench = path.resolve(benchLocation);
     if (process.platform === 'win32') {
-        return normalizedInterpreter.toLowerCase().includes(normalizedBench.toLowerCase());
+        resolvedInterpreter = resolvedInterpreter.toLowerCase();
+        resolvedBench = resolvedBench.toLowerCase();
     }
-    return normalizedInterpreter.includes(normalizedBench);
+    const rel = path.relative(resolvedBench, resolvedInterpreter);
+    return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
 }
 
-function isIgnoredWatchPath(fsPath: string): boolean {
+function isIgnoredWatchPath(fsPath: string, watchRoot?: string): boolean {
     const normalized = fsPath.replace(/\\/g, '/').toLowerCase();
+    if (watchRoot) {
+        const rootNorm = path.resolve(watchRoot).replace(/\\/g, '/').toLowerCase().replace(/\/+$/, '');
+        if (normalized.startsWith(`${rootNorm}/env/`)) {
+            return true;
+        }
+    }
     return (
         normalized.includes('/.git/') ||
         normalized.includes('/node_modules/') ||
         normalized.includes('/__pycache__/') ||
-        normalized.includes('/env/') ||
         normalized.includes('/.venv/') ||
         normalized.includes('/venv/') ||
         /\/sites\/[^/]+\/(private|public|logs|locks)\//.test(normalized)
@@ -121,7 +128,7 @@ function registerBenchFileWatcher(
     };
 
     const onChangeOrCreate = (uri: vscode.Uri) => {
-        if (uri.scheme !== 'file' || isIgnoredWatchPath(uri.fsPath)) {
+        if (uri.scheme !== 'file' || isIgnoredWatchPath(uri.fsPath, watchRoot)) {
             return;
         }
         pendingDeleted.delete(uri.fsPath);
@@ -130,7 +137,7 @@ function registerBenchFileWatcher(
     };
 
     const onDelete = (uri: vscode.Uri) => {
-        if (uri.scheme !== 'file' || isIgnoredWatchPath(uri.fsPath)) {
+        if (uri.scheme !== 'file' || isIgnoredWatchPath(uri.fsPath, watchRoot)) {
             return;
         }
         pendingChanged.delete(uri.fsPath);
@@ -373,6 +380,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
             const storageDir = context.globalStorageUri.fsPath;
             await fs.ensureDir(storageDir);
+            await ensureMcpStdioLauncher(EXTENSION_ROOT_DIR, storageDir);
 
             treeViewHelper?.setLoading('Starting Frappe language server...');
             for (const disposable of serverDisposables) {

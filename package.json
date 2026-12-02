@@ -50,13 +50,12 @@
         }
     },
     "activationEvents": [
-        "onLanguage:python",
-        "onLanguage:javascript",
-        "workspaceContains:*.py",
         "workspaceContains:sites/apps.txt",
         "workspaceContains:sites/apps.json",
         "workspaceContains:hooks.py",
-        "workspaceContains:*/hooks.py",
+        "workspaceContains:**/hooks.py",
+        "workspaceContains:**/modules.txt",
+        "workspaceContains:Procfile",
         "onView:frappe_apps",
         "onView:frappe_ai_mcp"
     ],
@@ -161,7 +160,7 @@
                         "All notifications are turned off, any errors or warning are still available in the logs.",
                         "Notifications are shown only in the case of an error.",
                         "Notifications are shown for errors and warnings.",
-                        "Notifications are show for anything that the server chooses to show."
+                        "Notifications are shown for anything that the server chooses to show."
                     ],
                     "scope": "machine",
                     "type": "string"

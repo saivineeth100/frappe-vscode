@@ -108,6 +108,7 @@ def setup(session: nox.Session) -> None:
 @nox.session(python=["3.11", "3.12", "3.13", "3.14"])
 def tests(session: nox.Session) -> None:
     """Runs all the tests for the extension."""
+    session.install("-r", "./python/requirements.txt")
     session.install("-r", "python/tests/requirements.txt")
     session.run("pytest", "python/tests")
 
@@ -119,7 +120,14 @@ def lint(session: nox.Session) -> None:
     session.install("-r", "python/tests/requirements.txt")
 
     session.install("pylint")
-    session.run("pylint", "-d", "W0511", "--ignore=./python/tests/test_data", "./python")
+    session.run(
+        "pylint",
+        "-d",
+        "W0511",
+        "--ignore-paths=./python/tests/test_data",
+        "./python",
+        env={"PYTHONPATH": "python"},
+    )
     session.run("pylint", "-d", "W0511", "noxfile.py")
 
     session.install("black")

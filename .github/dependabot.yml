@@ -8,14 +8,14 @@ updates:
       - 'no-changelog'
 
   - package-ecosystem: 'pip'
-    directory: /src/test/python_tests
+    directory: /python/tests
     schedule:
       interval: daily
     labels:
       - 'no-changelog'
 
   - package-ecosystem: 'pip'
-    directory: /
+    directory: /python
     schedule:
       interval: daily
     labels:

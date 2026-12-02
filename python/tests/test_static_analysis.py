@@ -267,6 +267,106 @@ override_doctype_class = {"Sales Invoice": get_dynamic_override()}
             cut_hk = rng.randint(0, len(hooks_sample))
             evaluate_hooks_text(hooks_sample[:cut_hk], app_name="my_app", file_path="hooks.py")
 
+    def test_parso_filters_decorators_js_lexing_and_autocomplete(self) -> None:
+        from frappe_vscode import ROUTER
+        from frappe_vscode.utils import GetDocTypeCompletion
+
+        # M4: regex anchoring and missing-DocType guard
+        self.assertIsNone(ROUTER.get_handler("frappe.get_doc_extra"))
+        self.assertIsNone(ROUTER.get_handler("frappe.db.count_rows"))
+        self.assertIsNone(GetDocTypeCompletion("DoesNotExist", FRAPPE_PARSER))
+
+        # M10: nested filters, @ip_whitelist false positive, import aliases, SQL literal + vs query=
+        py_code = (
+            'import frappe as f\n'
+            'def ip_whitelist(fn): return fn\n'
+            '@ip_whitelist\n'
+            'def not_api(): pass\n'
+            '@f.whitelist(allow_guest=True)\n'
+            'def real_api():\n'
+            '    f.get_all("Sales Invoice", filters=[["status", "=", "Draft"], ["Sales Invoice Item", "item_code", "=", "X"]])\n'
+            '    f.db.sql("SELECT name " + "FROM `tabUser`")\n'
+            '    f.db.sql(query=f"SELECT {1}")\n'
+        )
+        res = analyze_python(py_code, file_path="m10.py")
+        fn_map = {fn.name: fn for fn in res.functions}
+        self.assertFalse(fn_map["not_api"].is_whitelisted)
+        self.assertTrue(fn_map["real_api"].is_whitelisted)
+        self.assertTrue(fn_map["real_api"].allow_guest)
+        all_call = next(c for c in res.frappe_calls if c.callee == "frappe.get_all")
+        self.assertEqual(all_call.field_args, ("status",))
+        self.assertIn(("Sales Invoice Item", "item_code"), all_call.filter_field_targets)
+        sql_calls = [c for c in res.frappe_calls if c.callee == "frappe.db.sql"]
+        self.assertFalse(sql_calls[0].sql_arg_is_unsafe)
+        self.assertTrue(sql_calls[1].sql_arg_is_unsafe)
+
+        # M10: extract_call_at_position with import alias, dict filters, escaped quote, spaces around =
+        cursor_src = (
+            'import frappe as f\n'
+            'f.get_list("Sales \\"Invoice\\"", filters={"a": 1, "b": 2}, fields = ["cus'
+        )
+        ctx = extract_call_at_position(cursor_src, 2, len('f.get_list("Sales \\"Invoice\\"", filters={"a": 1, "b": 2}, fields = ["cus'))
+        self.assertIsNotNone(ctx)
+        self.assertEqual(ctx.callee, "frappe.get_list")
+        self.assertTrue(ctx.in_fields_list)
+        self.assertEqual(ctx.prefix, "cus")
+
+        # M11: hooks evaluator comment filtering and literal_eval guard
+        hooks_src = (
+            '# doc_events = {"Ignored": {}}\n'
+            'def helper():\n'
+            '    # doc_events mentioned in comment only\n'
+            '    x = 1\n'
+            'doc_events = {"Sales Invoice": {"validate": "app.fn"}}\n'
+        )
+        hdict, hopaques = evaluate_hooks_text(hooks_src, app_name="app", file_path="hooks.py")
+        self.assertEqual(hopaques, [])
+        self.assertIn("Sales Invoice", hdict["doc_events"])
+        # Unclosed string literal inside hooks.py never raises uncaught SyntaxError
+        evaluate_hooks_text('doc_events = {"a": "unterminated\\x', app_name="app", file_path="hooks.py")
+
+        # L6: JS template literal expression & control-flow regex vs division
+        js_src = (
+            'const msg = `hello ${cur_frm.doc.name}`;\n'
+            'if (ok) /abc/.test(msg);\n'
+            'const ratio = (a + b) / 2;\n'
+        )
+        js_res = analyze_js(js_src, file_path="test.js")
+        self.assertEqual(len(js_res.cur_frm_usages), 1)
+        self.assertEqual(js_res.syntax_errors, [])
+
+        # M3: merged custom fields + per-callee kwargs in completion
+        with tempfile.TemporaryDirectory() as tmp:
+            bench = pathlib.Path(tmp) / "bench"
+            _write(bench / "Procfile", "web: bench serve\n")
+            _write(bench / "sites" / "apps.txt", "frappe\n")
+            _write(bench / "apps" / "frappe" / "frappe" / "modules.txt", "Core\n")
+            _write(
+                bench / "apps" / "frappe" / "frappe" / "core" / "doctype" / "note" / "note.json",
+                json.dumps({"name": "Note", "module": "Core", "fields": [{"fieldname": "title", "fieldtype": "Data"}]}),
+            )
+            _write(
+                bench / "apps" / "frappe" / "frappe" / "fixtures" / "cf.json",
+                json.dumps([{"doctype": "Custom Field", "dt": "Note", "fieldname": "custom_priority", "fieldtype": "Data"}]),
+            )
+            FRAPPE_PARSER.engine = FrappeEngine(storage_dir=str(pathlib.Path(tmp) / "storage"))
+            try:
+                FRAPPE_PARSER.engine.initialize([str(bench)])
+                FRAPPE_PARSER.sync_from_snapshot()
+                code_f = 'frappe.get_list("Note", fields=["cust'
+                doc_f = TextDocument(uri="file:///c.py", source=code_f, language_id="python")
+                comp_f = FrappeSuggestionHelper(lsp.Position(line=0, character=len(code_f)), doc_f, FRAPPE_PARSER)
+                self.assertIn("custom_priority", [i.label for i in comp_f.items])
+
+                code_kw = 'frappe.db.set_value("Note", "N-1", "title", "hi", '
+                doc_kw = TextDocument(uri="file:///k.py", source=code_kw, language_id="python")
+                comp_kw = FrappeSuggestionHelper(lsp.Position(line=0, character=len(code_kw)), doc_kw, FRAPPE_PARSER)
+                kw_labels = {i.label for i in comp_kw.items}
+                self.assertIn("update_modified", kw_labels)
+                self.assertNotIn("or_filters", kw_labels)
+            finally:
+                FRAPPE_PARSER.engine.close()
+
 
 if __name__ == "__main__":
     unittest.main()

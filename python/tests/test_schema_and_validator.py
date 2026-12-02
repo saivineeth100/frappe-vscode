@@ -421,6 +421,59 @@ def safe_fn(dt_var):
             finally:
                 engine.close()
 
+    def test_validator_nested_filters_doctype_column_and_hooks_keys(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bench = pathlib.Path(tmp) / "bench"
+            _write(bench / "Procfile", "web: bench serve\n")
+            _write(bench / "sites" / "apps.txt", "frappe\nmy_app\n")
+            _write(bench / "apps" / "frappe" / "frappe" / "modules.txt", "Core\n")
+            _write(
+                bench / "apps" / "frappe" / "frappe" / "core" / "doctype" / "sales_order" / "sales_order.json",
+                json.dumps(
+                    {
+                        "name": "Sales Order",
+                        "module": "Core",
+                        "fields": [
+                            {"fieldname": "status", "fieldtype": "Data"},
+                            {"fieldname": "items", "fieldtype": "Table", "options": "Sales Order Item"},
+                        ],
+                    }
+                ),
+            )
+            _write(
+                bench / "apps" / "frappe" / "frappe" / "core" / "doctype" / "sales_order_item" / "sales_order_item.json",
+                json.dumps({"name": "Sales Order Item", "module": "Core", "istable": 1, "fields": [{"fieldname": "item_code", "fieldtype": "Data"}]}),
+            )
+            hooks_file = _write(
+                bench / "apps" / "my_app" / "my_app" / "hooks.py",
+                'doc_events = {"*": {"on_update": "my_app.ev.ok"}, "MissingDT": {"validate": "my_app.ev.ok"}}\n'
+                'permission_query_conditions = {"Sales Order": "my_app.ev.missing_perm"}\n'
+                'doctype_js = {"UnknownJsDT": "public/js/x.js"}\n',
+            )
+            _write(bench / "apps" / "my_app" / "my_app" / "ev.py", "def ok(*a, **kw): pass\n")
+
+            engine = FrappeEngine(storage_dir=str(pathlib.Path(tmp) / "storage"))
+            try:
+                engine.initialize([str(bench)])
+                validator = FrappeValidator(engine)
+
+                ok_py = (
+                    'frappe.get_all("Sales Order", filters=[["status", "=", "Draft"], ["Sales Order Item", "item_code", "=", "X"]])\n'
+                    'frappe.db.sql("SELECT name " + "FROM `tabSales Order`")\n'
+                )
+                self.assertEqual(validator.validate_snippet(ok_py, "python"), [])
+
+                bad_py = 'frappe.get_all("Sales Order", fields=["doctype"])\n'
+                self.assertIn("FRAPPE_UNKNOWN_FIELD", {d.rule_id for d in validator.validate_snippet(bad_py, "python")})
+
+                hook_diags = validator.validate_file(str(hooks_file))
+                unknown_dts = {d.message for d in hook_diags if d.rule_id == "FRAPPE_UNKNOWN_DOCTYPE"}
+                self.assertEqual(len(unknown_dts), 2)  # MissingDT and UnknownJsDT; "*" ignored
+                self.assertTrue(all(d.severity == "error" for d in hook_diags if d.rule_id == "FRAPPE_UNKNOWN_DOCTYPE"))
+                self.assertIn("FRAPPE_BROKEN_HOOK", {d.rule_id for d in hook_diags})
+            finally:
+                engine.close()
+
 
 if __name__ == "__main__":
     unittest.main()

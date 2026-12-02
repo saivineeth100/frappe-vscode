@@ -10,7 +10,7 @@ from lsprotocol.types import Position
 from pygls.workspace.text_document import TextDocument
 
 from frappe_engine import CursorCallContext, extract_call_at_position
-from frappe_vscode.frapee_parser import FrappeParser
+from frappe_vscode.frappe_parser import FrappeParser
 from frappe_vscode.handlers.base_function_suggestion_handler import (
     FunctionSuggestionsHandler,
 )

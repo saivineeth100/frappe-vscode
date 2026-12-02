@@ -45,7 +45,7 @@ export interface IBenchInfoPayload {
 }
 
 export class TreeViewHelper {
-    serverIntialized: boolean = false;
+    serverInitialized: boolean = false;
     client?: FrappeLanguageClient;
     statusBarItem?: vscode.StatusBarItem;
     private readonly _onDidChangeAppsState = new vscode.EventEmitter<void>();
@@ -74,7 +74,7 @@ export class TreeViewHelper {
     }
 
     setLoading(message: string) {
-        this.serverIntialized = false;
+        this.serverInitialized = false;
         this._cachedApps = undefined;
         this._pendingAppsPromise = undefined;
         this.mcpReadyUrl = undefined;
@@ -97,7 +97,7 @@ export class TreeViewHelper {
     }
 
     setIndexingPending() {
-        if (this.serverIntialized) {
+        if (this.serverInitialized) {
             return;
         }
         if (!this.loadingMessage || this.loadingMessage === 'Starting Frappe language server...') {
@@ -112,7 +112,7 @@ export class TreeViewHelper {
     }
 
     setError(message: string) {
-        this.serverIntialized = false;
+        this.serverInitialized = false;
         this._cachedApps = undefined;
         this._pendingAppsPromise = undefined;
         this.mcpReadyUrl = undefined;
@@ -134,7 +134,7 @@ export class TreeViewHelper {
         this._cachedApps = undefined;
         this._pendingAppsPromise = undefined;
         if (!client) {
-            this.serverIntialized = false;
+            this.serverInitialized = false;
             this.benchInfo = undefined;
             this.mcpReadyUrl = undefined;
             this.lastErrorMessage = undefined;
@@ -145,8 +145,8 @@ export class TreeViewHelper {
         const progressDisposable = client.onNotification('frappe/parser_progress', (params: IParserStatusPayload) =>
             this.handleProgress(params),
         );
-        const initDisposable = client.onNotification('frappe/parser_intiliazed', (params: IParserStatusPayload) =>
-            this.handleIntializer(params),
+        const initDisposable = client.onNotification('frappe/parser_initialized', (params: IParserStatusPayload) =>
+            this.handleInitializer(params),
         );
         registerDisposable?.(progressDisposable);
         registerDisposable?.(initDisposable);
@@ -175,13 +175,13 @@ export class TreeViewHelper {
         this._fireTreeDataChanged();
     }
 
-    handleIntializer(params?: IParserStatusPayload) {
-        traceLog(`Received frappe/parser_intiliazed notification: ${JSON.stringify(params ?? {})}`);
+    handleInitializer(params?: IParserStatusPayload) {
+        traceLog(`Received frappe/parser_initialized notification: ${JSON.stringify(params ?? {})}`);
         this._cachedApps = undefined;
         this._pendingAppsPromise = undefined;
         this._endProgress();
         if (params?.error) {
-            this.serverIntialized = false;
+            this.serverInitialized = false;
             this.lastErrorMessage = 'Failed to load Frappe apps. Check Output for details.';
             if (this.statusBarItem) {
                 this.statusBarItem.text = '$(error) Frappe: Error';
@@ -189,7 +189,7 @@ export class TreeViewHelper {
                 this.statusBarItem.command = 'frappe_apps.focus';
             }
         } else {
-            this.serverIntialized = true;
+            this.serverInitialized = true;
             this.lastErrorMessage = undefined;
             this.loadingMessage = undefined;
             this._lastAppCount = params?.appCount ?? 0;
@@ -200,7 +200,7 @@ export class TreeViewHelper {
     }
 
     private _updateReadyStatusBar() {
-        if (!this.statusBarItem || !this.serverIntialized) {
+        if (!this.statusBarItem || !this.serverInitialized) {
             return;
         }
         const frappeApp = this.benchInfo?.apps?.find((a) => a.name === 'frappe');
@@ -222,7 +222,7 @@ export class TreeViewHelper {
     }
 
     async getDataFromServer(): Promise<FrappeApp[]> {
-        if (!this.client || !this.serverIntialized) {
+        if (!this.client || !this.serverInitialized) {
             return [];
         }
         if (this._cachedApps) {

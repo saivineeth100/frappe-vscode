@@ -12,8 +12,9 @@ from .models import (
 )
 
 _KEYWORDS_ALLOWING_REGEX = frozenset(
-    {"return", "typeof", "throw", "case", "delete", "void", "yield", "await", "in", "of"}
+    {"return", "typeof", "throw", "case", "delete", "void", "yield", "await", "in", "of", "else", "do"}
 )
+_CTRL_PAREN_KEYWORDS = frozenset({"if", "while", "for", "with"})
 
 
 @dataclass(frozen=True)
@@ -35,6 +36,9 @@ def _tokenize_js(code: str) -> tuple[list[_Tok], list[SyntaxErrorInfo]]:
     line = 1
     col = 0
     delim_stack: list[tuple[str, int, int]] = []
+    paren_is_ctrl: list[bool] = []
+    ctrl_close_indices: set[int] = set()
+    template_brace_depths: list[int] = []
     matching = {"(": ")", "[": "]", "{": "}"}
     closing = {")": "(", "]": "[", "}": "{"}
 
@@ -46,6 +50,38 @@ def _tokenize_js(code: str) -> tuple[list[_Tok], list[SyntaxErrorInfo]]:
             col = 0
         else:
             col += 1
+
+    def _scan_template_body(s_line: int, s_col: int) -> None:
+        buf: list[str] = []
+        closed = False
+        while i < n:
+            cur = code[i]
+            if cur == "\\":
+                _advance(cur)
+                if i < n:
+                    buf.append(code[i])
+                    _advance(code[i])
+                continue
+            if cur == "`":
+                _advance(cur)
+                closed = True
+                break
+            if cur == "$" and i + 1 < n and code[i + 1] == "{":
+                tokens.append(_Tok("string", "".join(buf), s_line, s_col, line, col))
+                buf.clear()
+                _advance("$")
+                o_line, o_col = line, col
+                _advance("{")
+                delim_stack.append(("{", o_line, o_col))
+                template_brace_depths.append(len(delim_stack))
+                return
+            buf.append(cur)
+            _advance(cur)
+        if not closed:
+            errors.append(
+                SyntaxErrorInfo(s_line, s_col, line, col, "Unterminated string literal (`)")
+            )
+        tokens.append(_Tok("string", "".join(buf), s_line, s_col, line, col))
 
     while i < n:
         ch = code[i]
@@ -78,12 +114,12 @@ def _tokenize_js(code: str) -> tuple[list[_Tok], list[SyntaxErrorInfo]]:
                 )
             continue
 
-        # Strings & template literals
-        if ch in ("'", '"', "`"):
+        # Quoted strings
+        if ch in ("'", '"'):
             quote = ch
             s_line, s_col = line, col
             _advance(ch)
-            buf: list[str] = []
+            buf = []
             closed = False
             while i < n:
                 cur = code[i]
@@ -97,7 +133,7 @@ def _tokenize_js(code: str) -> tuple[list[_Tok], list[SyntaxErrorInfo]]:
                     _advance(cur)
                     closed = True
                     break
-                if cur == "\n" and quote != "`":
+                if cur == "\n":
                     break
                 buf.append(cur)
                 _advance(cur)
@@ -108,12 +144,20 @@ def _tokenize_js(code: str) -> tuple[list[_Tok], list[SyntaxErrorInfo]]:
             tokens.append(_Tok("string", "".join(buf), s_line, s_col, line, col))
             continue
 
+        # Template literals (with ${...} expression tokenization)
+        if ch == "`":
+            s_line, s_col = line, col
+            _advance(ch)
+            _scan_template_body(s_line, s_col)
+            continue
+
         # Regex literal heuristic
         if ch == "/":
             prev = tokens[-1] if tokens else None
             can_be_regex = (
                 prev is None
                 or (prev.kind == "punct" and prev.value in ("(", "[", "{", ",", ";", ":", "=", "!", "&", "|", "?", "+", "-", "*", "%"))
+                or (prev.kind == "punct" and prev.value == ")" and (len(tokens) - 1) in ctrl_close_indices)
                 or (prev.kind == "ident" and prev.value in _KEYWORDS_ALLOWING_REGEX)
             )
             if can_be_regex:
@@ -160,11 +204,25 @@ def _tokenize_js(code: str) -> tuple[list[_Tok], list[SyntaxErrorInfo]]:
 
         # Punctuation + delimiter balance tracking
         s_line, s_col = line, col
+        if ch == "(":
+            prev_tok = tokens[-1] if tokens else None
+            paren_is_ctrl.append(
+                prev_tok is not None and prev_tok.kind == "ident" and prev_tok.value in _CTRL_PAREN_KEYWORDS
+            )
         _advance(ch)
         if ch in matching:
             delim_stack.append((ch, s_line, s_col))
         elif ch in closing:
             if delim_stack and delim_stack[-1][0] == closing[ch]:
+                if ch == "}":
+                    if template_brace_depths and len(delim_stack) == template_brace_depths[-1]:
+                        template_brace_depths.pop()
+                        delim_stack.pop()
+                        _scan_template_body(line, col)
+                        continue
+                if ch == ")":
+                    if paren_is_ctrl and paren_is_ctrl.pop():
+                        ctrl_close_indices.add(len(tokens))
                 delim_stack.pop()
             else:
                 errors.append(

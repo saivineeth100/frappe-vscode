@@ -71,6 +71,46 @@ export class FrappeMcpProvider
     }
 }
 
+export async function ensureMcpStdioLauncher(extensionPath: string, storageDir: string): Promise<string> {
+    const targetScript = path.join(extensionPath, 'python', 'mcp_stdio.py');
+    const launcherPath = path.join(storageDir, 'launch_mcp_stdio.py');
+    const shimContent = [
+        '"""Stable unversioned launcher for frappe-vscode mcp_stdio.py."""',
+        'import runpy',
+        'import sys',
+        '',
+        `TARGET_SCRIPT = ${JSON.stringify(targetScript)}`,
+        'sys.argv[0] = TARGET_SCRIPT',
+        'runpy.run_path(TARGET_SCRIPT, run_name="__main__")',
+        '',
+    ].join('\n');
+    await fs.ensureDir(storageDir);
+    await fs.writeFile(launcherPath, shimContent, 'utf8');
+    return launcherPath;
+}
+
+async function maybeExcludeMcpJsonFromGit(workspaceRoot: string): Promise<void> {
+    const excludeFile = path.join(workspaceRoot, '.git', 'info', 'exclude');
+    if (!(await fs.pathExists(excludeFile))) {
+        return;
+    }
+    const existing = await fs.readFile(excludeFile, 'utf8');
+    const existingLines = new Set(existing.split(/\r?\n/).map((line) => line.trim()));
+    if (existingLines.has('.mcp.json')) {
+        return;
+    }
+    const answer = await vscode.window.showInformationMessage(
+        'Exported .mcp.json contains local machine paths. Exclude .mcp.json in .git/info/exclude?',
+        'Add to .git/info/exclude',
+        'Keep Tracked',
+    );
+    if (answer !== 'Add to .git/info/exclude') {
+        return;
+    }
+    const suffix = existing.endsWith('\n') || existing.length === 0 ? '' : '\n';
+    await fs.appendFile(excludeFile, `${suffix}.mcp.json\n`, 'utf8');
+}
+
 export async function exportMcpConfigCommand(options: {
     extensionPath: string;
     storageDir: string;
@@ -79,8 +119,8 @@ export async function exportMcpConfigCommand(options: {
 }): Promise<void> {
     const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     const pythonCmd = options.interpreterPath || 'python';
-    const stdioScript = path.join(options.extensionPath, 'python', 'mcp_stdio.py');
-    const args = [stdioScript];
+    const launcherScript = await ensureMcpStdioLauncher(options.extensionPath, options.storageDir);
+    const args = [launcherScript];
     if (options.benchRoot) {
         args.push('--bench', options.benchRoot);
     } else if (workspaceRoot) {
@@ -148,6 +188,7 @@ export async function exportMcpConfigCommand(options: {
             }
         }
         await fs.writeJson(targetFile, merged, { spaces: 2 });
+        await maybeExcludeMcpJsonFromGit(workspaceRoot);
         const doc = await vscode.workspace.openTextDocument(targetFile);
         await vscode.window.showTextDocument(doc);
     }

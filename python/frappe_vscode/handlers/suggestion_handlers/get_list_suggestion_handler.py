@@ -6,32 +6,83 @@ import ast
 
 from lsprotocol import types as lsptypes
 
-from frappe_engine import CursorCallContext
-from frappe_vscode.frapee_parser import FrappeParser
+from frappe_engine import CursorCallContext, SchemaMerger
+from frappe_vscode.frappe_parser import FrappeParser
 from frappe_vscode.handlers.base_function_suggestion_handler import (
     FunctionSuggestionsHandler,
 )
 from frappe_vscode.models.function_details import FunctionDetails
 from frappe_vscode.utils import get_default_doc_fields, get_doc_type_suggestions
 
+_LAYOUT_FIELD_TYPES = frozenset({"Section Break", "Tab Break", "Column Break", "Fold"})
+
+_LIST_KWARGS = (
+    "fields",
+    "filters",
+    "or_filters",
+    "docstatus",
+    "group_by",
+    "order_by",
+    "limit_start",
+    "limit_page_length",
+    "as_list",
+    "debug",
+    "ignore_permissions",
+    "user",
+    "with_comment_count",
+    "join",
+    "distinct",
+    "start",
+    "page_length",
+    "limit",
+    "ignore_ifnull",
+    "pluck",
+    "parent_doctype",
+)
+
+METHOD_KWARGS: dict[str, tuple[str, ...]] = {
+    "frappe.get_list": _LIST_KWARGS,
+    "frappe.get_all": _LIST_KWARGS,
+    "frappe.db.get_list": _LIST_KWARGS,
+    "frappe.db.get_all": _LIST_KWARGS,
+    "frappe.db.get_value": ("doctype", "filters", "fieldname", "as_dict", "debug", "order_by", "cache", "for_update", "pluck", "parent"),
+    "frappe.get_cached_value": ("doctype", "filters", "fieldname", "as_dict"),
+    "frappe.db.get_single_value": ("doctype", "fieldname", "cached"),
+    "frappe.db.set_value": ("doctype", "dn", "field", "val", "update_modified", "debug"),
+    "frappe.db.exists": ("dt", "dn", "cache"),
+    "frappe.db.count": ("dt", "filters", "debug", "cache", "distinct"),
+}
+
 
 class GetListSuggestionHandler(FunctionSuggestionsHandler):
     def __init__(self, frappe_parser: FrappeParser) -> None:
         super().__init__(frappe_parser)
+        self._merger = SchemaMerger(frappe_parser.engine)
 
     def handle(self, function_details: FunctionDetails, position: lsptypes.Position):
         frappe_parser = self.frappe_parser
         ctx: CursorCallContext | None = getattr(function_details, "cursor_context", None)
 
         if ctx is not None:
-            if ctx.arg_index == 1 and ctx.active_kwarg in (None, "doctype"):
+            if ctx.active_kwarg in ("doctype", "dt") or (
+                ctx.arg_index == 1 and ctx.active_kwarg is None
+            ):
                 return get_doc_type_suggestions(
                     frappe_parser, ctx.prefix, ctx.within_string
                 )
-            if ctx.in_fields_list or ctx.active_kwarg == "fieldname" or (
-                ctx.callee in ("frappe.db.get_value", "frappe.db.set_value", "frappe.get_cached_value")
-                and ctx.arg_index == 3
-                and ctx.active_kwarg is None
+            if (
+                ctx.in_fields_list
+                or ctx.active_kwarg == "fieldname"
+                or (
+                    ctx.callee in ("frappe.db.get_value", "frappe.db.set_value", "frappe.get_cached_value")
+                    and ctx.arg_index == 3
+                    and ctx.active_kwarg is None
+                )
+                or (
+                    ctx.callee == "frappe.db.get_single_value"
+                    and ctx.arg_index == 2
+                    and ctx.active_kwarg is None
+                )
             ):
                 return self._suggest_fields(
                     ctx.doctype_arg,
@@ -40,8 +91,9 @@ class GetListSuggestionHandler(FunctionSuggestionsHandler):
                     ctx.existing_fields,
                 )
             if ctx.arg_index >= 2 and ctx.active_kwarg is None and not ctx.within_string:
+                allowed = METHOD_KWARGS.get(ctx.callee, _LIST_KWARGS)
                 k_suggestions = [
-                    k for k in KeywordArgs if k.startswith(ctx.prefix)
+                    k for k in allowed if k in KeywordArgs and k.startswith(ctx.prefix)
                 ]
                 return lsptypes.CompletionList(
                     True,
@@ -69,11 +121,20 @@ class GetListSuggestionHandler(FunctionSuggestionsHandler):
     ) -> lsptypes.CompletionList | None:
         if not doc_type_name:
             return None
-        doc_type = self.frappe_parser.FrappeDocTypes.get(doc_type_name)
-        if doc_type is None:
+        if self._merger.engine is not self.frappe_parser.engine:
+            self._merger = SchemaMerger(self.frappe_parser.engine)
+        eff = self._merger.get_effective_doctype(doc_type_name)
+        if eff is None:
             return None
 
-        all_field_names = list(doc_type.Fields.keys()) + get_default_doc_fields()
+        schema_fields = {
+            fname: fobj
+            for fname, fobj in eff.fields.items()
+            if fobj.fieldtype not in _LAYOUT_FIELD_TYPES
+        }
+        all_field_names = list(schema_fields.keys()) + get_default_doc_fields(
+            istable=eff.istable
+        )
         existing_set = set(existing_fields)
         completion_items: list[lsptypes.CompletionItem] = []
         q = (search_query or "").lower()
@@ -81,8 +142,8 @@ class GetListSuggestionHandler(FunctionSuggestionsHandler):
         for field_name in all_field_names:
             if field_name in existing_set:
                 continue
-            field = doc_type.Fields.get(field_name)
-            label = field.Label if field and field.Label else ""
+            field = schema_fields.get(field_name)
+            label = field.label if field and field.label else ""
             if q and not (
                 field_name.lower().startswith(q)
                 or q in field_name.lower()
@@ -100,12 +161,15 @@ class GetListSuggestionHandler(FunctionSuggestionsHandler):
                     )
                 )
             else:
+                detail = f"{field.fieldtype}" + (f" · {field.label}" if field.label else "")
+                if field.source != "base":
+                    detail += f" ({field.source})"
                 completion_items.append(
                     lsptypes.CompletionItem(
-                        field.Name,
+                        field.fieldname,
                         kind=lsptypes.CompletionItemKind.Field,
-                        detail=f"{field.Type}" + (f" · {field.Label}" if field.Label else ""),
-                        insert_text=field.Name if within_string else f'"{field.Name}"',
+                        detail=detail,
+                        insert_text=field.fieldname if within_string else f'"{field.fieldname}"',
                         sort_text="0",
                     )
                 )
@@ -159,4 +223,15 @@ KeywordArgs = {
     "ignore_ifnull": {},
     "pluck": {},
     "parent_doctype": {},
+    "doctype": {},
+    "dt": {},
+    "dn": {},
+    "field": {},
+    "val": {},
+    "fieldname": {},
+    "cached": {},
+    "cache": {},
+    "for_update": {},
+    "update_modified": {},
+    "parent": {},
 }

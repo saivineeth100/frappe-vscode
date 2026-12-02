@@ -83,6 +83,34 @@ class _HooksEvaluator:
                 continue
         return {k: v for k, v in self.env.items() if k in _TRACKED_HOOK_NAMES}
 
+    def _find_assigned_hooks(self, node: parso.tree.NodeOrLeaf) -> set[str]:
+        found: set[str] = set()
+        ntype = getattr(node, "type", None)
+        if ntype == "expr_stmt":
+            ch = getattr(node, "children", [])
+            if len(ch) >= 3:
+                lhs = ch[0]
+                if lhs.type == "name" and lhs.value in _TRACKED_HOOK_NAMES:
+                    found.add(lhs.value)
+                elif lhs.type == "atom_expr":
+                    lhs_ch = getattr(lhs, "children", [])
+                    if lhs_ch and lhs_ch[0].type == "name" and lhs_ch[0].value in _TRACKED_HOOK_NAMES:
+                        found.add(lhs_ch[0].value)
+        elif ntype == "atom_expr":
+            ch = getattr(node, "children", [])
+            if (
+                len(ch) >= 3
+                and ch[0].type == "name"
+                and ch[0].value in _TRACKED_HOOK_NAMES
+                and getattr(ch[1], "type", None) == "trailer"
+                and len(getattr(ch[1], "children", [])) >= 2
+                and ch[1].children[1].value in ("update", "append", "extend", "setdefault")
+            ):
+                found.add(ch[0].value)
+        for ch in getattr(node, "children", []):
+            found.update(self._find_assigned_hooks(ch))
+        return found
+
     def _eval_stmt(self, node: parso.tree.NodeOrLeaf, depth: int) -> None:
         self._tick()
         if depth > MAX_EVAL_DEPTH:
@@ -123,11 +151,9 @@ class _HooksEvaluator:
             return
 
         if ntype in ("if_stmt", "for_stmt", "while_stmt", "try_stmt", "funcdef", "classdef"):
-            # Flag any tracked hook names referenced inside runtime control flow
-            code = node.get_code()
-            for hook_name in _TRACKED_HOOK_NAMES:
-                if hook_name in code:
-                    self._record_opaque(hook_name, node)
+            # Flag tracked hook names only when actually modified/assigned inside control flow
+            for hook_name in sorted(self._find_assigned_hooks(node)):
+                self._record_opaque(hook_name, node)
             return
 
     def _eval_expr_stmt(self, node: Any, depth: int) -> None:
@@ -247,11 +273,20 @@ class _HooksEvaluator:
 
         ntype = node.type
         if ntype == "string":
-            return ast.literal_eval(node.value)
+            try:
+                return ast.literal_eval(node.value)
+            except (SyntaxError, ValueError) as exc:
+                raise _OpaqueExpr() from exc
         if ntype == "strings":
-            return "".join(ast.literal_eval(c.value) for c in node.children if c.type == "string")
+            try:
+                return "".join(ast.literal_eval(c.value) for c in node.children if c.type == "string")
+            except (SyntaxError, ValueError) as exc:
+                raise _OpaqueExpr() from exc
         if ntype == "number":
-            return ast.literal_eval(node.value)
+            try:
+                return ast.literal_eval(node.value)
+            except (SyntaxError, ValueError) as exc:
+                raise _OpaqueExpr() from exc
         if ntype == "keyword":
             if node.value == "True":
                 return True
@@ -408,7 +443,11 @@ def _normalize_targets(val: Any) -> list[str]:
 
 def _find_hook_line(code: str, needle: str) -> int:
     for idx, line in enumerate(code.splitlines(), start=1):
-        if needle in line:
+        stripped = line.lstrip()
+        if stripped.startswith("#"):
+            continue
+        code_part = line.split("#", 1)[0] if "#" in line else line
+        if needle in line and (needle in code_part or f'"{needle}"' in line or f"'{needle}'" in line):
             return idx
     return 1
 

@@ -1,38 +1,32 @@
 import * as cp from 'child_process';
 import * as fs from 'fs-extra';
 import * as path from 'path';
-import * as vscode from 'vscode';
 
 export interface BenchDiscoveryResult {
     benchLocation?: string;
     mode: 'bench' | 'single_app' | 'none';
 }
 
-export function benchcommandsRunner(command: string, args: string | null = null): string | undefined {
-    try {
-        const operation = command + ' ' + args;
-        const cmd = 'bench ' + (args === null ? command : operation);
-        const cwd = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-        const proc = cp.spawnSync(cmd, {
-            cwd,
-            shell: true,
-            encoding: 'utf8',
-            timeout: 3000,
-        });
-        if (proc.status !== 0) {
-            return undefined;
-        }
-        const procData = proc.stdout ? proc.stdout.toString().trim() : '';
-        return procData || undefined;
-    } catch {
-        return undefined;
-    }
-}
+const ANSI_ESCAPE_RE = /\x1B\[[0-9;]*[A-Za-z]/g;
 
-export function runBenchFindCommand(): string | undefined {
-    const resp = benchcommandsRunner('find');
-    const cleaned = resp?.replace(' found!', '').trim();
-    return cleaned || undefined;
+function parseBenchFindOutput(stdout: string): string | undefined {
+    const cleanLines = stdout
+        .replace(ANSI_ESCAPE_RE, '')
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+    for (let i = cleanLines.length - 1; i >= 0; i -= 1) {
+        const line = cleanLines[i];
+        const foundAtMatch = line.match(/^Bench found at\s+(.+)$/i);
+        if (foundAtMatch) {
+            return foundAtMatch[1].trim();
+        }
+        const suffixMatch = line.match(/^(.+?)\s+found!$/i);
+        if (suffixMatch) {
+            return suffixMatch[1].trim();
+        }
+    }
+    return undefined;
 }
 
 function runBenchFindAsync(cwd?: string): Promise<string | undefined> {
@@ -42,8 +36,7 @@ function runBenchFindAsync(cwd?: string): Promise<string | undefined> {
                 resolve(undefined);
                 return;
             }
-            const cleaned = stdout.replace(' found!', '').trim();
-            resolve(cleaned || undefined);
+            resolve(parseBenchFindOutput(stdout));
         });
     });
 }

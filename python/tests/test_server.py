@@ -130,12 +130,12 @@ class TestLspServerEndToEnd(unittest.TestCase):
                     msg = _read_lsp_msg(proc.stdout)
                     if "method" in msg:
                         seen_notifications[msg["method"]] = msg.get("params") or {}
-                    if "frappe/mcpReady" in seen_notifications and "frappe/parser_intiliazed" in seen_notifications:
+                    if "frappe/mcpReady" in seen_notifications and "frappe/parser_initialized" in seen_notifications:
                         break
 
                 self.assertTrue(seen_notifications.get("frappe/benchDetected", {}).get("isBenchWorkspace"))
                 self.assertIn("http://127.0.0.1:", seen_notifications.get("frappe/mcpReady", {}).get("url", ""))
-                self.assertEqual(seen_notifications["frappe/parser_intiliazed"]["docTypeCount"], 1)
+                self.assertEqual(seen_notifications["frappe/parser_initialized"]["docTypeCount"], 1)
 
                 # Open file and verify diagnostics + completion
                 sample_uri = sample_py.as_uri()

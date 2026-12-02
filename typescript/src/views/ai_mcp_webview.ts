@@ -88,7 +88,7 @@ export class FrappeAiWebviewProvider implements vscode.WebviewViewProvider, vsco
         }
         const mcpEnabled = vscode.workspace.getConfiguration('frappe-vscode').get<boolean>('mcp.enabled', true);
 
-        if (!this.treeViewHelper.serverIntialized) {
+        if (!this.treeViewHelper.serverInitialized) {
             await this.view.webview.postMessage({
                 type: 'state',
                 payload: {

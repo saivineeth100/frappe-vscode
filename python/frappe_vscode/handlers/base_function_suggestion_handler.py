@@ -1,4 +1,4 @@
-from frappe_vscode.frapee_parser import FrappeParser
+from frappe_vscode.frappe_parser import FrappeParser
 from frappe_vscode.models.function_details import FunctionDetails
 
 

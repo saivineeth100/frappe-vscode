@@ -61,6 +61,16 @@ class TestSkillsAndPackaging(unittest.TestCase):
         self.assertIn("newplan/**", ignore_lines)
         self.assertFalse(any(line.startswith("skills") for line in ignore_lines))
 
+    def test_activation_events_and_dependabot_hygiene(self) -> None:
+        pkg = json.loads((ROOT_DIR / "package.json").read_text(encoding="utf-8"))
+        events = set(pkg.get("activationEvents") or [])
+        self.assertNotIn("onLanguage:python", events)
+        self.assertNotIn("onLanguage:javascript", events)
+        self.assertNotIn("workspaceContains:*.py", events)
+        self.assertIn("workspaceContains:sites/apps.txt", events)
+        self.assertTrue((ROOT_DIR / ".github" / "dependabot.yml").is_file())
+        self.assertFalse((ROOT_DIR / ".github" / "dependabot_.yml").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

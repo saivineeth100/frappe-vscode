@@ -386,7 +386,7 @@ async def on_files_changed(params: Any) -> None:
     FRAPPE_PARSER.sync_from_snapshot(snapshot)
     if snapshot.dto_revision != before_dto_rev:
         LSP_SERVER.protocol.notify(
-            "frappe/parser_intiliazed",
+            "frappe/parser_initialized",
             {
                 "appCount": len(FRAPPE_PARSER.FrappeApps),
                 "docTypeCount": len(FRAPPE_PARSER.FrappeDocTypes),
@@ -403,7 +403,7 @@ async def refresh_frappe_data(_params: Any = None) -> None:
     if not bench_location and not WORKSPACE_ROOTS:
         TOOL_SERVER.log_warning("No benchLocation or workspace root; cannot refresh.")
         LSP_SERVER.protocol.notify(
-            "frappe/parser_intiliazed", {"appCount": 0, "docTypeCount": 0}
+            "frappe/parser_initialized", {"appCount": 0, "docTypeCount": 0}
         )
         return
     if PARSER_TASK and not PARSER_TASK.done():
@@ -549,14 +549,14 @@ async def _run_parser_init(bench_location: str | None) -> None:
         f"Starting Frappe engine for bench={bench_location or 'auto'}, roots={WORKSPACE_ROOTS}"
     )
     try:
-        snapshot = await FRAPPE_PARSER.Intialize(bench_location, LSP_SERVER, WORKSPACE_ROOTS)
+        snapshot = await FRAPPE_PARSER.initialize(bench_location, LSP_SERVER, WORKSPACE_ROOTS)
         _ensure_mcp_server_started(snapshot)
     except Exception:  # pylint: disable=broad-except
         TOOL_SERVER.log_error(
             f"Failed to initialize Frappe parser:\n{traceback.format_exc()}"
         )
         LSP_SERVER.protocol.notify(
-            "frappe/parser_intiliazed",
+            "frappe/parser_initialized",
             {"appCount": 0, "docTypeCount": 0, "error": True},
         )
 
@@ -617,7 +617,7 @@ async def on_initialized(_params: lsp.InitializedParams) -> None:
             "benchLocation and workspace roots are empty; skipping Frappe indexing."
         )
         LSP_SERVER.protocol.notify(
-            "frappe/parser_intiliazed", {"appCount": 0, "docTypeCount": 0}
+            "frappe/parser_initialized", {"appCount": 0, "docTypeCount": 0}
         )
 
 

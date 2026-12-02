@@ -573,6 +573,64 @@ class TestMcpServerAndBenchBridge(unittest.TestCase):
             finally:
                 engine.close()
 
+    def test_bench_bridge_env_python_sentinel_and_stdio_execution_flag(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            bench, _ = self._build_fixture_bench(root)
+            fake_bin = bench / "env" / ("Scripts" if os.name == "nt" else "bin")
+            fake_bin.mkdir(parents=True, exist_ok=True)
+            fake_py = _write(fake_bin / ("python.exe" if os.name == "nt" else "python"), "")
+
+            seen_cmds: list[list[str]] = []
+
+            def _noisy_runner(cmd, **_kwargs):
+                seen_cmds.append(cmd)
+                return types.SimpleNamespace(
+                    returncode=0,
+                    stdout='DeprecationWarning: ignore me\n__FRAPPE_JSON__:{"custom_fields":[{"fieldname":"cf_1"}],"property_setters":[]}\nTrailing info line\n',
+                    stderr="",
+                )
+
+            engine = FrappeEngine(storage_dir=str(root / "storage"))
+            try:
+                engine.initialize([str(bench)])
+                bridge = BenchBridge(engine, allow_bench_execution=True, runner=_noisy_runner)
+                res = bridge.inspect_live_customizations("site1.local", "Profit & Loss (FY)")
+                self.assertEqual(res["custom_fields"][0]["fieldname"], "cf_1")
+                self.assertEqual(pathlib.Path(seen_cmds[0][0]), fake_py)
+            finally:
+                engine.close()
+
+            stdio_script = PYTHON_DIR / "mcp_stdio.py"
+            proc = subprocess.Popen(
+                [
+                    sys.executable,
+                    str(stdio_script),
+                    "--bench",
+                    str(bench),
+                    "--storage-dir",
+                    str(root / "storage2"),
+                    "--allow-bench-execution",
+                ],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            try:
+                assert proc.stdin is not None and proc.stdout is not None
+                proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}) + "\n")
+                proc.stdin.flush()
+                tools_resp = json.loads(proc.stdout.readline())
+                names = {t["name"] for t in tools_resp["result"]["tools"]}
+                self.assertIn("run_frappe_tests", names)
+                self.assertIn("inspect_live_customizations", names)
+            finally:
+                for stream in (proc.stdin, proc.stdout, proc.stderr):
+                    if stream and not stream.closed:
+                        stream.close()
+                proc.wait(timeout=5)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import pathlib
 import sys
-import types
 import unittest
 
 PYTHON_DIR = pathlib.Path(__file__).resolve().parent.parent
@@ -46,23 +45,11 @@ class TestPythonCommonLayout(unittest.TestCase):
         self.assertEqual(defaults["showNotifications"], "off")
 
     def test_lsp_server_initialize_resolves_bench_location(self) -> None:
-        had_frappe = "frappe" in sys.modules
-        orig_frappe = sys.modules.get("frappe")
-        mock_frappe = types.ModuleType("frappe")
-        mock_frappe.read_file = lambda *_args, **_kwargs: None
-        mock_frappe.scrub = lambda value: value.lower().replace(" ", "_")
-        sys.modules["frappe"] = mock_frappe
-        try:
-            import lsp_server
+        import lsp_server
 
-            self.assertEqual(lsp_server.TOOL_MODULE, "frappe-vscode")
-            resolved = lsp_server._resolve_bench_location({"benchLocation": "/bench"})
-            self.assertEqual(resolved, "/bench")
-        finally:
-            if had_frappe and orig_frappe is not None:
-                sys.modules["frappe"] = orig_frappe
-            else:
-                sys.modules.pop("frappe", None)
+        self.assertEqual(lsp_server.TOOL_MODULE, "frappe-vscode")
+        resolved = lsp_server._resolve_bench_location({"benchLocation": "/bench"})
+        self.assertEqual(resolved, "/bench")
 
     def test_base_doc_fields_and_mcp_setting_precedence(self) -> None:
         from frappe_vscode.utils import get_default_doc_fields

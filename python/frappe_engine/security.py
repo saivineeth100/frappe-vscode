@@ -5,6 +5,7 @@ from __future__ import annotations
 import fnmatch
 import os
 import pathlib
+import stat
 from collections.abc import Sequence
 
 
@@ -131,9 +132,16 @@ def safe_read_text(
     """Read a UTF-8 text file after enforcing path containment, denylist, and size limits."""
     resolved = assert_path_allowed(path, allowed_roots)
     stat_result = os.stat(resolved)
+    if not stat.S_ISREG(stat_result.st_mode):
+        raise OSError(f"Not a regular file: {resolved}")
     if stat_result.st_size > max_bytes:
         raise FileTooLargeError(
             f"File exceeds {max_bytes} byte limit ({stat_result.st_size} bytes): {resolved}"
         )
-    with open(resolved, "r", encoding="utf-8", errors="replace") as handle:
-        return handle.read()
+    with open(resolved, "rb") as handle:
+        raw = handle.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        raise FileTooLargeError(
+            f"File exceeds {max_bytes} byte limit: {resolved}"
+        )
+    return raw.decode("utf-8", errors="replace")

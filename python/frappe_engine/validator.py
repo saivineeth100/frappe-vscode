@@ -28,7 +28,6 @@ STANDARD_DOC_FIELDS = frozenset(
         "modified_by",
         "docstatus",
         "idx",
-        "doctype",
         "_user_tags",
         "_comments",
         "_assign",
@@ -395,6 +394,23 @@ class FrappeValidator:
                                 message=f"Field '{field_arg}' does not exist on effective DocType '{target_dt}'.",
                             )
                         )
+            for dt_override, field_arg in call.filter_field_targets:
+                if dt_override is None:
+                    continue
+                if has_doctypes and self.engine.get_doctype(dt_override) is not None:
+                    if not self._is_field_valid_for_doctype(dt_override, field_arg):
+                        diagnostics.append(
+                            DiagnosticItem(
+                                rule_id="FRAPPE_UNKNOWN_FIELD",
+                                severity="error",
+                                file=file_path,
+                                line=call.line,
+                                col=call.col,
+                                end_line=call.end_line,
+                                end_col=call.end_col,
+                                message=f"Field '{field_arg}' does not exist on effective DocType '{dt_override}'.",
+                            )
+                        )
 
         # Check frappe.db.commit() inside Document lifecycle methods or doc_events hooks
         doc_event_targets: set[str] = set()
@@ -503,14 +519,29 @@ class FrappeValidator:
 
         def _line_for(target: str) -> int:
             for idx, ln in enumerate(lines, start=1):
+                if ln.lstrip().startswith("#"):
+                    continue
                 if target in ln:
                     return idx
             return 1
 
+        has_doctypes = bool(snap.doctypes)
+        doctype_key_severity: Literal["error", "info"] | None = None
+        if has_doctypes:
+            if snap.discovery.mode == "bench":
+                doctype_key_severity = "error"
+            elif "frappe" in snap.apps and "erpnext" in snap.apps:
+                doctype_key_severity = "error"
+            else:
+                doctype_key_severity = "info"
+
+        hook_doctypes: list[str] = []
         dotted_targets: list[str] = []
         doc_events = hooks_dict.get("doc_events")
         if isinstance(doc_events, dict):
-            for ev_map in doc_events.values():
+            for dt_key, ev_map in doc_events.items():
+                if isinstance(dt_key, str) and dt_key != "*":
+                    hook_doctypes.append(dt_key)
                 if isinstance(ev_map, dict):
                     for val in ev_map.values():
                         if isinstance(val, str):
@@ -521,7 +552,20 @@ class FrappeValidator:
         for key in ("override_doctype_class", "override_whitelisted_methods"):
             mapping = hooks_dict.get(key)
             if isinstance(mapping, dict):
+                if key == "override_doctype_class":
+                    hook_doctypes.extend(k for k in mapping.keys() if isinstance(k, str) and k != "*")
                 dotted_targets.extend(v for v in mapping.values() if isinstance(v, str))
+
+        for key in ("permission_query_conditions", "has_permission"):
+            mapping = hooks_dict.get(key)
+            if isinstance(mapping, dict):
+                hook_doctypes.extend(k for k in mapping.keys() if isinstance(k, str) and k != "*")
+                dotted_targets.extend(v for v in mapping.values() if isinstance(v, str))
+
+        for key in ("doctype_js", "doctype_list_js", "doctype_tree_js", "doctype_calendar_js"):
+            mapping = hooks_dict.get(key)
+            if isinstance(mapping, dict):
+                hook_doctypes.extend(k for k in mapping.keys() if isinstance(k, str) and k != "*")
 
         sched = hooks_dict.get("scheduler_events")
         if isinstance(sched, dict):
@@ -532,6 +576,23 @@ class FrappeValidator:
                     for sub in val.values():
                         if isinstance(sub, list):
                             dotted_targets.extend(v for v in sub if isinstance(v, str))
+
+        if doctype_key_severity is not None:
+            for dt_key in dict.fromkeys(hook_doctypes):
+                if self.engine.get_doctype(dt_key) is None:
+                    ln = _line_for(dt_key)
+                    diagnostics.append(
+                        DiagnosticItem(
+                            rule_id="FRAPPE_UNKNOWN_DOCTYPE",
+                            severity=doctype_key_severity,
+                            file=file_path,
+                            line=ln,
+                            col=0,
+                            end_line=ln,
+                            end_col=len(lines[ln - 1]) if 0 <= ln - 1 < len(lines) else 80,
+                            message=f"DocType '{dt_key}' referenced in hooks.py was not found in the indexed bench.",
+                        )
+                    )
 
         for target in dict.fromkeys(dotted_targets):
             if not _DOTTED_PATH_RE.match(target):

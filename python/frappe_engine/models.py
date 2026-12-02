@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from typing import Any, Literal
 
 CACHE_SCHEMA_VERSION = 1
@@ -55,7 +55,9 @@ class DocTypeField:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "DocTypeField":
-        return cls(**data)
+        allowed = {f.name for f in fields(cls)}
+        filtered = {k: v for k, v in data.items() if k in allowed}
+        return cls(**filtered)
 
 
 @dataclass
@@ -129,7 +131,9 @@ class ReportInfo:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "ReportInfo":
-        return cls(**data)
+        allowed = {f.name for f in fields(cls)}
+        filtered = {k: v for k, v in data.items() if k in allowed}
+        return cls(**filtered)
 
 
 @dataclass
@@ -261,6 +265,7 @@ class FrappeCallSite:
     sql_arg_raw: str | None = None
     is_incomplete: bool = False
     callable_arg: str | None = None
+    filter_field_targets: tuple[tuple[str | None, str], ...] = ()
 
 
 @dataclass

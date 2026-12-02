@@ -1,5 +1,5 @@
 import copy
-from frappe_vscode.frapee_parser import FrappeParser
+from frappe_vscode.frappe_parser import FrappeParser
 
 
 from lsprotocol import types as lsptypes
@@ -13,7 +13,9 @@ def get_doc_type_suggestions(frappe_parser: FrappeParser, query_string, within_s
     matched_doctypes = frappe_parser.searchDocTypes(query_string)
 
     CompletionItems = [
-        GetDocTypeCompletion(i, frappe_parser, within_string) for i in matched_doctypes
+        item
+        for i in matched_doctypes
+        if (item := GetDocTypeCompletion(i, frappe_parser, within_string)) is not None
     ]
     is_complete = len(matched_doctypes) < 10
     completion_list = lsptypes.CompletionList(not is_complete, CompletionItems)
@@ -22,14 +24,15 @@ def get_doc_type_suggestions(frappe_parser: FrappeParser, query_string, within_s
 
 def GetDocTypeCompletion(
     name: str, frappe_parser: FrappeParser, within_string: bool = False
-):
+) -> CompletionItem | None:
     doc_type = frappe_parser.FrappeDocTypes.get(name)
-    app = frappe_parser.FrappeApps.get(doc_type.AppName)
+    if doc_type is None:
+        return None
     markdown_values = [
         f"**App - {doc_type.AppName}**  ",
         f"**Module -  {doc_type.ModuleName}**  ",
     ]
-    if doc_type.description != None:
+    if doc_type.description is not None:
         markdown_values.append(f"Description - {doc_type.description}")
 
     mark_down = "  \n".join(markdown_values)

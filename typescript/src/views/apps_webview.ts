@@ -126,7 +126,7 @@ export class FrappeAppsWebviewProvider implements vscode.WebviewViewProvider, vs
             });
             return;
         }
-        if (!this.treeViewHelper.serverIntialized) {
+        if (!this.treeViewHelper.serverInitialized) {
             await this.view.webview.postMessage({
                 type: 'state',
                 payload: {

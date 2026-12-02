@@ -27,7 +27,7 @@ from frappe_engine import (  # pylint: disable=import-error,wrong-import-positio
     discover_bench,
     safe_read_text,
 )
-from frappe_vscode.frapee_parser import FrappeParser  # pylint: disable=import-error,wrong-import-position
+from frappe_vscode.frappe_parser import FrappeParser  # pylint: disable=import-error,wrong-import-position
 
 
 def _write(path: pathlib.Path, content: str) -> pathlib.Path:
@@ -398,6 +398,25 @@ class TestBenchEngine(unittest.TestCase):
                     self.assertGreater(snap_after_dt.dto_revision, snap_after_py.dto_revision)
             finally:
                 engine.close()
+
+    def test_tolerant_cache_deserialization_and_regular_file_read(self) -> None:
+        from frappe_engine.models import DocTypeField, ReportInfo
+
+        field_obj = DocTypeField.from_dict(
+            {"fieldname": "title", "fieldtype": "Data", "unknown_future_key": True}
+        )
+        self.assertEqual(field_obj.fieldname, "title")
+        rep_obj = ReportInfo.from_dict(
+            {
+                "name": "Ledger",
+                "report_type": "Script Report",
+                "module": "Accounts",
+                "app_name": "erpnext",
+                "dir_path": "/tmp",
+                "extra": 123,
+            }
+        )
+        self.assertEqual(rep_obj.name, "Ledger")
 
 
 if __name__ == "__main__":
