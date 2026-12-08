@@ -112,12 +112,16 @@ export async function createServer(options: CreateServerOptions): Promise<Langua
     }
 
     const useDebugpy = (newEnv.USE_DEBUGPY ?? '').toLowerCase();
-    if ((useDebugpy === 'true' || useDebugpy === '1') && debuggerPath) {
-        newEnv.DEBUGPY_PATH = debuggerPath;
-    } else {
-        if (useDebugpy === 'true' || useDebugpy === '1') {
-            traceInfo('USE_DEBUGPY is set but debuggerPath is unavailable — debug disabled.');
+    if (useDebugpy === 'true' || useDebugpy === '1') {
+        if (debuggerPath) {
+            newEnv.DEBUGPY_PATH = debuggerPath;
+            traceInfo(`Python debugpy enabled (DEBUGPY_PATH=${debuggerPath})`);
+        } else {
+            traceInfo(
+                'USE_DEBUGPY is set but debuggerPath is unavailable from ms-python.python/ms-python.debugpy — falling back to environment/extension scan.',
+            );
         }
+    } else {
         newEnv.USE_DEBUGPY = 'False';
     }
 

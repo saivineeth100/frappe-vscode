@@ -28,8 +28,10 @@ try:
 except Exception as ex:  # pylint: disable=broad-except
     # Allow Reload Window / Restart Server to keep running the LSP server
     # when the one-shot VS Code debugpy listener on port 5678 is closed.
-    print(f"debugpy.connect(5678) skipped: {ex}", file=sys.stderr)
+    print(
+        f"debugpy.connect(5678) skipped: {ex} (DEBUGPY_PATH={os.getenv('DEBUGPY_PATH', '')!r})",
+        file=sys.stderr,
+    )
 
-SERVER_PATH = os.fspath(pathlib.Path(__file__).parent / "lsp_server.py")
-# NOTE: Set breakpoint in `lsp_server.py` before continuing.
+SERVER_PATH = os.fspath(pathlib.Path(__file__).resolve().parent / "lsp_server.py")
 runpy.run_path(SERVER_PATH, run_name="__main__")

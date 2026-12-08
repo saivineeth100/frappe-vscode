@@ -6,8 +6,11 @@
  * Uses the existing ms-python.python (@vscode/python-extension) API behind IPythonApi.
  */
 
+import * as fs from 'fs-extra';
+import * as os from 'os';
+import * as path from 'path';
 import { PythonExtension } from '@vscode/python-extension';
-import { Disposable, Event, EventEmitter, Uri } from 'vscode';
+import { Disposable, Event, EventEmitter, extensions, Uri } from 'vscode';
 import { traceError, traceLog } from './logging';
 import { IResolvedPythonEnvironment, ToolConfig } from './types';
 import { getProjectRoot } from './utilities';
@@ -215,8 +218,89 @@ export class PythonEnvironmentsProvider implements Disposable {
     }
 
     async getDebuggerPath(): Promise<string | undefined> {
-        const api = await this.getApi();
-        return api?.getDebuggerPath();
+        const isValidDebugpyPath = async (candidate: string | undefined): Promise<boolean> => {
+            if (!candidate) {
+                return false;
+            }
+            const resolved = path.resolve(candidate);
+            const initFile =
+                path.basename(resolved) === 'debugpy'
+                    ? path.join(resolved, '__init__.py')
+                    : path.join(resolved, 'debugpy', '__init__.py');
+            return fs.pathExists(initFile);
+        };
+
+        const checkExtensionDir = async (extDir: string): Promise<string | undefined> => {
+            const candidates = [
+                path.join(extDir, 'bundled', 'libs', 'debugpy'),
+                path.join(extDir, 'bundled', 'libs', 'no_wheels', 'debugpy'),
+                path.join(extDir, 'python_files', 'lib', 'python', 'debugpy'),
+            ];
+            for (const candidate of candidates) {
+                if (await isValidDebugpyPath(candidate)) {
+                    return candidate;
+                }
+            }
+            return undefined;
+        };
+
+        // 1. Prefer the standalone ms-python.debugpy extension (modern VS Code)
+        const debugpyExt = extensions.getExtension('ms-python.debugpy');
+        if (debugpyExt) {
+            const found = await checkExtensionDir(debugpyExt.extensionPath);
+            if (found) {
+                return found;
+            }
+        }
+
+        // 2. Ask ms-python.python API, verifying the returned path actually contains debugpy
+        try {
+            const api = await this.getApi();
+            const fromPythonExt = await api?.getDebuggerPath();
+            if (await isValidDebugpyPath(fromPythonExt)) {
+                return fromPythonExt;
+            }
+        } catch (error) {
+            traceLog(`ms-python.python getDebuggerPath() failed: ${error}`);
+        }
+
+        // 3. Scan VS Code extension directories (including Remote/Dev Container ~/.vscode-server/extensions)
+        const pythonExt = extensions.getExtension('ms-python.python');
+        const extRoots = new Set<string>();
+        if (pythonExt) {
+            extRoots.add(path.dirname(pythonExt.extensionPath));
+        }
+        const homeDir = os.homedir();
+        for (const rel of [
+            '.vscode-server/extensions',
+            '.vscode-server-insiders/extensions',
+            '.vscode/extensions',
+            '.vscode-insiders/extensions',
+        ]) {
+            extRoots.add(path.join(homeDir, rel));
+        }
+
+        for (const root of extRoots) {
+            try {
+                if (!(await fs.pathExists(root))) {
+                    continue;
+                }
+                const entries = (await fs.readdir(root))
+                    .filter((name) => name.startsWith('ms-python.debugpy-'))
+                    .sort()
+                    .reverse();
+                for (const entry of entries) {
+                    const found = await checkExtensionDir(path.join(root, entry));
+                    if (found) {
+                        return found;
+                    }
+                }
+            } catch {
+                // Ignore unreadable extension directories
+            }
+        }
+
+        return undefined;
     }
 
     dispose(): void {

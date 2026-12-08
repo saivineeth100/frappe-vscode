@@ -188,7 +188,7 @@ npm run package
 Launch configurations are defined in [.vscode/launch.json](../.vscode/launch.json):
 
 1. **`Debug Extension and Python`** *(recommended)*:
-   - Starts `npm: watch` (`webpack --watch`), launches the Extension Development Host with `USE_DEBUGPY=True`, and attaches `debugpy` on `localhost:5678` to `python/_debug_server.py`.
+   - Starts `npm: watch` (`webpack --watch`), launches the Extension Development Host with `USE_DEBUGPY=True`, and attaches `debugpy` on `127.0.0.1:5678` to `python/_debug_server.py`.
    - Set breakpoints in both `typescript/src/**/*.ts` and `python/**/*.py`.
    - When stopping, ensure both the Extension Host and Python debug sessions terminate (`stopAll: true` is configured, or click Stop on both if one lingers).
 2. **`Debug Extension Only`**:
@@ -211,7 +211,7 @@ Launch configurations are defined in [.vscode/launch.json](../.vscode/launch.jso
 
 Commands:
 - **`Frappe: Refresh Apps`** (`frappe-vscode.refreshApps`): Re-indexes Frappe apps, modules, DocTypes, and Reports on the running language server without restarting the Python process.
-- **`Frappe: Restart Server`** (`frappe-vscode.restart`): Reloads configuration and restarts the language server process.
+- **`Frappe: Restart Language Server`** (`frappe-vscode.restart`): Reloads configuration and restarts the language server process.
 - **`Frappe: Find DocType`** (`frappe-vscode.findDocType`): Opens a QuickPick across all indexed DocTypes to jump directly to a DocType controller.
 - **`Frappe: Open Python Controller`** / **`Open JSON Schema`** / **`Copy Name`**: TreeView item actions for DocTypes, Reports, and Fields.
 

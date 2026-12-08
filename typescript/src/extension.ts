@@ -34,6 +34,7 @@ import {
 } from './commands/scaffold_commands';
 import { EXTENSION_ROOT_DIR, TOOL_CONFIG } from './common/constants';
 import { exportMcpConfigCommand, FrappeMcpProvider, McpReadyPayload, ensureMcpStdioLauncher } from './mcp/mcpProvider';
+import { FrappeSemanticTokensManager } from './semantic/semanticTokensProvider';
 import { SkillAppVersion, syncSkillsToWorkspace } from './skills/skillSync';
 import { FrappeTestController, resolveBenchExecutable } from './testing/frappeTestController';
 import { FrappeLanguageClient, TreeViewHelper } from './tree_view_helper';
@@ -228,6 +229,7 @@ let lsClient: FrappeLanguageClient | undefined;
 let serverDisposables: vscode.Disposable[] = [];
 let treeViewHelper: TreeViewHelper | undefined;
 let mcpProvider: FrappeMcpProvider | undefined;
+let semanticTokensManager: FrappeSemanticTokensManager | undefined;
 let activeBenchRoot: string | undefined;
 let activeInterpreterPath: string | undefined;
 let activeBenchApps: SkillAppVersion[] = [];
@@ -248,6 +250,7 @@ async function setBenchContextKey(value: boolean): Promise<void> {
 async function stopCurrentClient(): Promise<void> {
     await setBenchContextKey(false);
     mcpProvider?.clearAll();
+    semanticTokensManager?.attachClient(undefined);
     activeBenchRoot = undefined;
     activeBenchApps = [];
     defaultBenchSite = undefined;
@@ -308,6 +311,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
     treeViewHelper = new TreeViewHelper();
     mcpProvider = new FrappeMcpProvider();
+    semanticTokensManager = new FrappeSemanticTokensManager();
     if (typeof vscode.lm?.registerMcpServerDefinitionProvider === 'function') {
         context.subscriptions.push(
             mcpProvider,
@@ -356,6 +360,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         aiWebviewProvider,
         aiWebviewRegistration,
         treeViewHelper,
+        semanticTokensManager,
         statusBarItem,
         siteStatusBarItem,
         testController,
@@ -506,6 +511,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                         }),
                         configureClient: ({ client, registerDisposable }) => {
                             treeViewHelper?.attachClient(client, registerDisposable);
+                            semanticTokensManager?.attachClient(client);
+                            registerDisposable(
+                                client.onNotification('frappe/parser_initialized', () => {
+                                    semanticTokensManager?.refresh();
+                                }),
+                            );
                             registerDisposable(
                                 client.onNotification(
                                     'frappe/benchDetected',
@@ -599,6 +610,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                 treeViewHelper?.setIndexingPending();
             } else {
                 treeViewHelper?.attachClient(undefined);
+                semanticTokensManager?.attachClient(undefined);
                 traceError('Language server did not start; Frappe Apps tree view will remain empty.');
                 treeViewHelper?.setError('Language server failed to start. Check Output for details.');
             }
@@ -612,6 +624,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
             await runServer();
         }),
         onDidChangeConfiguration(async (e: vscode.ConfigurationChangeEvent) => {
+            if (e.affectsConfiguration(`${serverId}.semanticHighlighting`)) {
+                semanticTokensManager?.handleConfigurationChanged();
+            }
             if (checkIfConfigurationChanged(e, serverId, TOOL_CONFIG.trackedSettings)) {
                 await runServer();
             }
@@ -692,6 +707,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                     { label: '$(export) Copy / Export .mcp.json for External Agents', command: `${serverId}.copyMcpConfig` },
                     { label: '$(sparkle) Sync AI Agent Skills to Workspace', command: `${serverId}.syncSkills` },
                     { label: '$(sync) Reindex Bench Cache', command: `${serverId}.reindexBench` },
+                    { label: '$(debug-restart) Restart Language Server', command: `${serverId}.restart` },
                     { label: '$(output) Open Frappe AI / MCP Output Logs', command: '__openMcpLogs' },
                 ],
                 { placeHolder: 'Frappe Framework & AI Actions' },

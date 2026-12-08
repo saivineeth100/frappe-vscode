@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import pathlib
 import sys
@@ -18,6 +19,60 @@ from pygls.workspace import TextDocument
 
 from . import _routing, _settings
 from .paths import normalize_path
+
+
+class _PyglsLspLogHandler(logging.Handler):
+    """Route pygls warnings/errors to LSP window/logMessage with accurate severity.
+
+    Without a handler on the ``pygls`` logger, Python's ``logging.lastResort``
+    writes WARNING records directly to ``stderr``, which vscode-languageclient
+    unconditionally logs as ``[error]``. Routing through ``window/logMessage``
+    preserves real ``pygls`` errors/warnings at their true severity while
+    downgrading the benign LSP post-completion ``$/cancelRequest`` race to
+    ``MessageType.Debug``.
+    """
+
+    def __init__(self, server: LanguageServer) -> None:
+        super().__init__(level=logging.WARNING)
+        self._server = server
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            message = self.format(record)
+            if record.levelno >= logging.ERROR:
+                msg_type = lsp.MessageType.Error
+            elif (
+                record.name == "pygls.protocol.json_rpc"
+                and str(record.msg).startswith("Cancel notification for unknown message id")
+            ):
+                msg_type = lsp.MessageType.Debug
+            else:
+                msg_type = lsp.MessageType.Warning
+
+            writer = getattr(self._server.protocol, "_writer", None)
+            if writer is not None:
+                self._server.window_log_message(
+                    lsp.LogMessageParams(type=msg_type, message=message)
+                )
+            elif record.levelno >= logging.ERROR:
+                sys.stderr.write(f"{message}\n")
+                sys.stderr.flush()
+        except Exception:  # pylint: disable=broad-except
+            if record.levelno >= logging.ERROR:
+                try:
+                    sys.stderr.write(f"{record.getMessage()}\n")
+                    sys.stderr.flush()
+                except Exception:  # pylint: disable=broad-except
+                    pass
+
+
+def _configure_pygls_logging(server: LanguageServer) -> None:
+    pygls_logger = logging.getLogger("pygls")
+    for existing in list(pygls_logger.handlers):
+        if isinstance(existing, _PyglsLspLogHandler):
+            pygls_logger.removeHandler(existing)
+    pygls_logger.addHandler(_PyglsLspLogHandler(server))
+    pygls_logger.propagate = False
 
 
 @dataclass
@@ -61,6 +116,7 @@ class ToolServer:
                 max_workers=5,
             )
         self.server = server
+        _configure_pygls_logging(self.server)
 
     # -----------------------------------------------------------------
     # Settings management

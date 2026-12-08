@@ -101,6 +101,17 @@ class TestSkillsAndPackaging(unittest.TestCase):
         for invalid in ["v0.0.2", "0.0.2", "tag-foo", "tag-0.0.2-alpha", "tag-0.0.2-rc1"]:
             self.assertIsNone(tag_regex.match(invalid), f"Expected tag {invalid!r} to be rejected")
 
+    def test_restart_command_and_debug_sourcemap_config(self) -> None:
+        pkg = json.loads((ROOT_DIR / "package.json").read_text(encoding="utf-8"))
+        commands = {cmd["command"]: cmd for cmd in pkg["contributes"].get("commands") or []}
+        self.assertIn("frappe-vscode.restart", commands)
+        self.assertEqual(commands["frappe-vscode.restart"]["title"], "Restart Language Server")
+        self.assertEqual(commands["frappe-vscode.restart"]["category"], "Frappe")
+
+        webpack_cfg = (ROOT_DIR / "webpack.config.js").read_text(encoding="utf-8")
+        self.assertIn("devtoolModuleFilenameTemplate", webpack_cfg)
+        self.assertIn("../[resource-path]", webpack_cfg)
+
 
 if __name__ == "__main__":
     unittest.main()

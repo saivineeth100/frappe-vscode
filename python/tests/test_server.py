@@ -384,17 +384,49 @@ class TestLspServerEndToEnd(unittest.TestCase):
                     )
                 proc.stdin.flush()
 
+                # Benign $/cancelRequest for an already-completed or unknown id must not spam stderr
+                # or emit Error/Warning window/logMessage notifications
+                proc.stdin.write(
+                    _encode_lsp_msg(
+                        {
+                            "jsonrpc": "2.0",
+                            "method": "$/cancelRequest",
+                            "params": {"id": 2},
+                        }
+                    )
+                )
+                proc.stdin.write(
+                    _encode_lsp_msg(
+                        {
+                            "jsonrpc": "2.0",
+                            "method": "$/cancelRequest",
+                            "params": {"id": 9999},
+                        }
+                    )
+                )
+                proc.stdin.flush()
+
                 # Clean shutdown + exit
                 proc.stdin.write(_encode_lsp_msg({"jsonrpc": "2.0", "id": 99, "method": "shutdown"}))
                 proc.stdin.flush()
-                for _ in range(20):
+                log_messages: list[dict] = []
+                for _ in range(30):
                     msg = _read_lsp_msg(proc.stdout)
+                    if msg.get("method") == "window/logMessage":
+                        log_messages.append(msg.get("params") or {})
                     if msg.get("id") == 99:
                         break
+                cancel_logs = [
+                    m for m in log_messages if "Cancel notification for unknown message id" in str(m.get("message", ""))
+                ]
+                for entry in cancel_logs:
+                    self.assertEqual(entry.get("type"), 5, f"Expected Debug (5) severity, got {entry}")
                 proc.stdin.write(_encode_lsp_msg({"jsonrpc": "2.0", "method": "exit"}))
                 proc.stdin.flush()
                 rc = proc.wait(timeout=5)
                 self.assertEqual(rc, 0)
+                stderr_output = proc.stderr.read().decode("utf-8", errors="replace") if proc.stderr else ""
+                self.assertNotIn("Cancel notification for unknown message id", stderr_output)
             finally:
                 for stream in (proc.stdin, proc.stdout, proc.stderr):
                     if stream and not stream.closed:

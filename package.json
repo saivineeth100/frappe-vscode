@@ -182,9 +182,89 @@
                     "description": "Opt-in to allowlisted local bench execution MCP tools (run_frappe_tests, inspect_live_customizations). Disabled by default.",
                     "scope": "resource",
                     "type": "boolean"
+                },
+                "frappe-vscode.semanticHighlighting.enabled": {
+                    "default": true,
+                    "description": "Enable Frappe semantic tokens layered safely on top of Pylance (Python) and JavaScript semantic highlighting.",
+                    "scope": "window",
+                    "type": "boolean"
+                },
+                "frappe-vscode.semanticHighlighting.mode": {
+                    "default": "auto",
+                    "description": "Controls how Frappe semantic tokens coexist with upstream language servers.",
+                    "enum": [
+                        "auto",
+                        "frappeOnly",
+                        "off"
+                    ],
+                    "enumDescriptions": [
+                        "Combine Frappe semantic tokens on top of Pylance/JS range semantic tokens when available, and yield to full-only upstream providers so upstream tokens are never lost.",
+                        "Emit only Frappe semantic tokens without merging upstream range tokens.",
+                        "Disable Frappe semantic tokens."
+                    ],
+                    "scope": "window",
+                    "type": "string"
                 }
             }
         },
+        "semanticTokenTypes": [
+            {
+                "id": "frappeDocType",
+                "superType": "class",
+                "description": "Verified Frappe DocType reference inside API calls, forms, or hooks.py"
+            },
+            {
+                "id": "frappeField",
+                "superType": "property",
+                "description": "Verified Frappe DocType field reference"
+            },
+            {
+                "id": "frappeEndpoint",
+                "superType": "function",
+                "description": "Verified Frappe whitelisted API or dotted controller method path"
+            },
+            {
+                "id": "frappeHook",
+                "superType": "event",
+                "description": "Frappe document or form lifecycle hook name"
+            }
+        ],
+        "semanticTokenModifiers": [
+            {
+                "id": "frappeCustom",
+                "description": "Custom Field added via fixtures or custom app customizations"
+            },
+            {
+                "id": "frappeWhitelisted",
+                "description": "Method or endpoint decorated with @frappe.whitelist"
+            },
+            {
+                "id": "frappeGuest",
+                "description": "Whitelisted endpoint accessible to guests (allow_guest=True)"
+            }
+        ],
+        "semanticTokenScopes": [
+            {
+                "scopes": {
+                    "frappeDocType": [
+                        "entity.name.type.doctype.frappe",
+                        "entity.name.type.class"
+                    ],
+                    "frappeField": [
+                        "variable.other.property.field.frappe",
+                        "variable.other.property"
+                    ],
+                    "frappeEndpoint": [
+                        "entity.name.function.endpoint.frappe",
+                        "entity.name.function"
+                    ],
+                    "frappeHook": [
+                        "variable.other.enummember.hook.frappe",
+                        "support.function"
+                    ]
+                }
+            }
+        ],
         "mcpServerDefinitionProviders": [
             {
                 "id": "frappe-vscode.mcp",
@@ -226,7 +306,7 @@
                 "command": "frappe-vscode.showLogs"
             },
             {
-                "title": "Restart Server",
+                "title": "Restart Language Server",
                 "category": "Frappe",
                 "command": "frappe-vscode.restart"
             },

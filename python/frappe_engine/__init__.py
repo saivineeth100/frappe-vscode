@@ -46,6 +46,7 @@ from .parso_analyzer import (
 )
 from .schema_compressor import compress_doctype_schema
 from .schema_merger import SchemaMerger
+from .semantic_tokens import FrappeSemanticTokenizer, SemanticTokenSpan
 from .security import (
     FileTooLargeError,
     SensitivePathError,
@@ -76,6 +77,7 @@ __all__ = [
     "FileTooLargeError",
     "FrappeCallSite",
     "FrappeEngine",
+    "FrappeSemanticTokenizer",
     "FrappeValidator",
     "FunctionSymbol",
     "HookEntry",
@@ -92,6 +94,7 @@ __all__ = [
     "PythonFileAnalysis",
     "ReportInfo",
     "SchemaMerger",
+    "SemanticTokenSpan",
     "SensitivePathError",
     "SyntaxErrorInfo",
     "WhitelistedApiInfo",

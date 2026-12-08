@@ -84,6 +84,25 @@ class TestPythonCommonLayout(unittest.TestCase):
             lsp_server.TOOL_SERVER.workspace_settings.clear()
             lsp_server.TOOL_SERVER.workspace_settings.update(orig_ws)
 
+    def test_debugpy_path_normalization_validates_package(self) -> None:
+        import tempfile
+        from lsp_common.debug import _normalize_debugpy_parent
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            # Missing debugpy/__init__.py must be rejected
+            stale = root / "stale" / "debugpy"
+            stale.mkdir(parents=True)
+            self.assertIsNone(_normalize_debugpy_parent(stale))
+            self.assertIsNone(_normalize_debugpy_parent(root / "stale"))
+
+            # Valid debugpy package accepts either the package dir or its parent libs dir
+            valid_pkg = root / "libs" / "debugpy"
+            valid_pkg.mkdir(parents=True)
+            (valid_pkg / "__init__.py").write_text("", encoding="utf-8")
+            self.assertEqual(_normalize_debugpy_parent(valid_pkg), str(root / "libs"))
+            self.assertEqual(_normalize_debugpy_parent(root / "libs"), str(root / "libs"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -12,6 +12,10 @@ export interface FrappeSettings {
     'mcp.enabled': boolean;
     // eslint-disable-next-line @typescript-eslint/naming-convention
     'mcp.allowBenchExecution': boolean;
+    // eslint-disable-next-line @typescript-eslint/naming-convention
+    'semanticHighlighting.enabled': boolean;
+    // eslint-disable-next-line @typescript-eslint/naming-convention
+    'semanticHighlighting.mode': string;
 }
 
 export const EXTENSION_ROOT_DIR = resolveExtensionRoot(__dirname);
@@ -34,6 +38,10 @@ export const TOOL_CONFIG: ToolDefinition<FrappeSettings> = {
         'mcp.enabled': true,
         // eslint-disable-next-line @typescript-eslint/naming-convention
         'mcp.allowBenchExecution': false,
+        // eslint-disable-next-line @typescript-eslint/naming-convention
+        'semanticHighlighting.enabled': true,
+        // eslint-disable-next-line @typescript-eslint/naming-convention
+        'semanticHighlighting.mode': 'auto',
     },
     trackedSettings: [
         'args',
