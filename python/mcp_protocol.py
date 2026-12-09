@@ -39,24 +39,6 @@ def _load_ext_version() -> str:
     return "0.0.0-dev"
 
 
-def _infer_dotted_module(file_path: str, app_paths: dict[str, str]) -> str | None:
-    norm = pathlib.Path(os.path.realpath(file_path))
-    for app_path in app_paths.values():
-        try:
-            rel = norm.relative_to(pathlib.Path(os.path.realpath(app_path)))
-        except ValueError:
-            continue
-        parts = list(rel.parts)
-        if not parts:
-            return None
-        if parts[-1] == "__init__.py":
-            parts = parts[:-1]
-        else:
-            parts[-1] = pathlib.Path(parts[-1]).stem
-        return ".".join(parts)
-    return None
-
-
 def _cap_json_text(payload: Any, *, max_bytes: int = MAX_TEXT_PAYLOAD_BYTES) -> tuple[str, bool]:
     text = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
     raw_bytes = len(text.encode("utf-8"))
@@ -181,13 +163,14 @@ class McpProtocolRouter:
         if sig_and_text is None:
             return None
         sig, text = sig_and_text
-        full_sig = (sig, py_ver)
+        registry = self.engine.get_registry()
+        full_sig = (sig, py_ver, registry)
         with self._svc_lock:
             cached = self._py_index_cache.get(fpath)
             if cached is not None and cached[0] == full_sig:
                 return cached[1], cached[2]
-        analysis = analyze_python(text, file_path=fpath, py_version=py_ver)
-        mod_dotted = _infer_dotted_module(fpath, app_paths)
+        analysis = analyze_python(text, file_path=fpath, py_version=py_ver, registry=registry)
+        mod_dotted = self.engine.infer_dotted_module(fpath, app_paths)
         with self._svc_lock:
             self._py_index_cache[fpath] = (full_sig, analysis, mod_dotted)
         return analysis, mod_dotted
@@ -197,11 +180,13 @@ class McpProtocolRouter:
         if sig_and_text is None:
             return None
         sig, text = sig_and_text
+        registry = self.engine.get_registry()
+        sig = (sig, registry)
         with self._svc_lock:
             cached = self._js_index_cache.get(fpath)
             if cached is not None and cached[0] == sig:
                 return cached[1]
-        analysis = analyze_js(text, file_path=fpath)
+        analysis = analyze_js(text, file_path=fpath, registry=registry)
         with self._svc_lock:
             self._js_index_cache[fpath] = (sig, analysis)
         return analysis

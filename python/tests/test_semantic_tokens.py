@@ -7,6 +7,8 @@ import pathlib
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
 
 PYTHON_DIR = pathlib.Path(__file__).resolve().parent.parent
 BUNDLED_LIBS_DIR = PYTHON_DIR.parent / "bundled" / "libs"
@@ -18,6 +20,17 @@ if BUNDLED_LIBS_DIR.is_dir() and str(BUNDLED_LIBS_DIR) not in sys.path:
 
 from frappe_engine import DepInspector, FrappeEngine, FrappeSemanticTokenizer, SchemaMerger  # pylint: disable=import-error,wrong-import-position
 
+
+from frappe_engine import js_analyzer
+from frappe_engine.hooks_evaluator import evaluate_hooks_text
+from frappe_engine.parso_analyzer import (
+    analyze_python,
+    extract_call_at_position,
+    extract_python_attribute_context,
+)
+from frappe_engine.python_source import get_parso_grammar, python_source
+from frappe_engine.registry import RemovalInfo, VersionDelta, build_registry
+from frappe_engine.validator import FrappeValidator
 
 def _write(path: pathlib.Path, content: str) -> pathlib.Path:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -100,6 +113,333 @@ def _build_sample_bench(root: pathlib.Path) -> tuple[FrappeEngine, pathlib.Path]
     engine.initialize(workspace_roots=[str(root)], configured_bench_path=str(root))
     engine.build_python_index()
     return engine, root
+
+
+class TestSharedAnalysis(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.engine, self.root = _build_sample_bench(pathlib.Path(tmp.name))
+        self.addCleanup(self.engine.close)
+        self.tokenizer = FrappeSemanticTokenizer(self.engine)
+        self.path = self.root / "apps" / "my_app" / "my_app" / "check.py"
+
+    def test_aliases_and_literals_across_features(self):
+        code = """import frappe as f
+db = f.db
+get = db.get_value
+read = get
+DT = "Sales Invoice"
+FIELD = "customer"
+COLS = [FIELD, "bogus"]
+filters = [["status", "in", ["customer", "grand_total"]]]
+read(DT, filters, COLS)"""
+        (call,) = analyze_python(code).frappe_calls
+        self.assertEqual(call.callee, "frappe.db.get_value")
+        self.assertEqual(call.doctype_arg, "Sales Invoice")
+        self.assertEqual(set(call.field_args), {"status", "customer", "bogus"})
+        spans = self.tokenizer.tokenize_python(code)
+        self.assertEqual(
+            [(s.line, s.token_type) for s in spans],
+            [
+                (4, "frappeDocType"),
+                (5, "frappeField"),
+                (7, "frappeField"),
+            ],
+        )
+        self.engine.set_buffer(str(self.path), code, "python", 1)
+        errors = FrappeValidator(self.engine).validate_file(str(self.path))
+        self.assertEqual([d.rule_id for d in errors], ["FRAPPE_UNKNOWN_FIELD"])
+        self.assertIn("bogus", errors[0].message)
+        incomplete = code.rsplit(",", 1)[0] + ', "cu'
+        cursor = extract_call_at_position(incomplete, 9, len(incomplete.splitlines()[-1]))
+        self.assertEqual(
+            (cursor.callee, cursor.doctype_arg, cursor.prefix), (call.callee, "Sales Invoice", "cu")
+        )
+
+    def test_shadowed_dynamic_and_unrelated_methods(self):
+        code = """from frappe import get_doc as load
+from other import frappe
+from other import whitelist
+@whitelist()
+def f(load):
+    return load("Sales Invoice")
+frappe.get_doc("Sales Invoice")
+other.frappe.get_doc("Sales Invoice")
+get_doc("Sales Invoice")
+load = something_else
+load("Sales Invoice")
+"""
+        self.assertFalse(analyze_python(code).frappe_calls)
+        self.assertFalse(self.tokenizer.tokenize_python(code))
+        self.assertIsNone(extract_call_at_position(code, 7, 19))
+        code = """from frappe import get_all as fetch
+dt = "Sales Invoice"
+cols = ["customer"]
+alias = cols
+alias.clear()
+fetch(dt, fields=cols)
+if condition:
+    dt = "Other"
+fetch(dt, fields=["status"])
+"""
+        a, b = analyze_python(code).frappe_calls
+        self.assertFalse(a.field_args)
+        self.assertTrue(b.doctype_is_dynamic)
+        self.assertEqual([s.token_type for s in self.tokenizer.tokenize_python(code)], ["frappeDocType"])
+
+    def test_decorators_and_bound_document(self):
+        code = """from frappe import whitelist as public, get_doc as load
+expose = public
+@other
+@expose(allow_guest=True)
+async def endpoint():
+    invoice = load("Sales Invoice", "INV")
+    copy = invoice
+    return copy.customer
+"""
+        spans = self.tokenizer.tokenize_python(code)
+        self.assertEqual([s.token_type for s in spans], ["function", "frappeDocType", "frappeField"])
+        self.assertIn("frappeGuest", spans[0].modifiers)
+        self.assertEqual(extract_python_attribute_context(code, 8, 20).doctype, "Sales Invoice")
+
+    def test_bound_document_method_keeps_original_receiver(self):
+        code = """from frappe.model.document import get_doc as load
+from frappe.query_builder import DocType as Table
+invoice = load("Sales Invoice", "INV")
+save = invoice.db_set
+invoice = other()
+field = "customer"
+save(field, "New customer")
+query = Table("Sales Invoice")
+query.grand_total
+other.db_set("status", "Open")
+"""
+        spans = self.tokenizer.tokenize_python(code)
+        self.assertEqual(
+            [(s.line, s.token_type) for s in spans],
+            [
+                (2, "frappeDocType"),
+                (5, "frappeField"),
+                (7, "frappeDocType"),
+                (8, "frappeField"),
+            ],
+        )
+
+    def test_one_parse_per_live_revision(self):
+        import lsp_server
+
+        version = self.engine.get_snapshot().discovery.python_version
+        grammar = get_parso_grammar(version)
+        controller = self.root / "apps/erpnext/erpnext/accounts/doctype/sales_invoice/sales_invoice.py"
+        path = str(controller)
+        code = f'# {self.root.name}\nimport frappe as f\ndoc = f.get_doc("Sales Invoice")\ndoc.customer\nclass SalesInvoice: pass\n'
+        changed = code.replace("customer", "status")
+        with patch.object(grammar, "parse", wraps=grammar.parse) as parse:
+            self.engine.set_buffer(path, code, "python", 1)
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                trees = list(pool.map(lambda _: python_source(code, version).tree, range(8)))
+            self.assertTrue(all(t is trees[0] for t in trees))
+            for i in range(80):
+                python_source(f"# unrelated file {i}", version)
+            self.tokenizer.tokenize_python(code, path)
+            FrappeValidator(self.engine).validate_file(path)
+            extract_call_at_position(code, 3, 20, version)
+            extract_python_attribute_context(code, 4, 8, py_version=version)
+            evaluate_hooks_text(code, "my_app", path, py_version=version)
+            with (
+                patch.object(lsp_server.FRAPPE_PARSER, "engine", self.engine),
+                patch.object(lsp_server, "DEP_INSPECTOR", DepInspector(self.engine)),
+            ):
+                self.assertTrue(lsp_server._compute_code_lens(controller.as_uri(), path, code))
+            self.engine.set_buffer(path, changed, "python", 2)
+            self.tokenizer.tokenize_python(changed, path)
+            FrappeValidator(self.engine).validate_file(path)
+        sources = [c.args[0] for c in parse.call_args_list]
+        self.assertEqual((sources.count(code), sources.count(changed)), (1, 1))
+
+    def test_registry_change_reuses_syntax_but_rechecks_alias(self):
+        source = 'from frappe import get_lazy_doc as load\nload("Sales Invoice", "S-1")'
+        version = self.engine.get_snapshot().discovery.python_version
+        before = analyze_python(source, py_version=version, registry=self.engine.get_registry())
+        self.assertEqual(before.frappe_calls[0].doctype_arg, "Sales Invoice")
+        self.assertEqual(len(self.tokenizer.tokenize_python(source)), 1)
+        delta = VersionDelta(
+            from_version=16,
+            to_version=15,
+            py_methods_remove={"frappe.get_lazy_doc": RemovalInfo(introduced_in="16")},
+        )
+        self.engine.set_registry_override(build_registry(15, deltas=(delta,)))
+        grammar = get_parso_grammar(version)
+        with patch.object(grammar, "parse", side_effect=AssertionError("unexpected reparse")):
+            after = analyze_python(source, py_version=version, registry=self.engine.get_registry())
+            self.assertIsNot(after, before)
+            self.assertEqual(after.frappe_calls[0].callee, "frappe.get_lazy_doc")
+            self.assertFalse(self.tokenizer.tokenize_python(source))
+            self.assertIsNone(
+                extract_call_at_position(source, 2, 8, version, registry=self.engine.get_registry())
+            )
+
+    def test_js_shared_scan_and_scoped_values(self):
+        js = """const {get_list: list} = frappe.db;
+const read = list;
+const dt = "Sales Invoice";
+const fields = ["customer", "bad"];
+read(dt, {fields});
+function test(frappe) { frappe.db.get_list("Sales Invoice"); }
+other.frappe.db.get_list("Sales Invoice");
+frappe.call({args: {method: "my_app.api.get_summary"}, method: "no.such"});
+"""
+        path = str(self.path.with_suffix(".js"))
+        with patch.object(js_analyzer, "_tokenize_js", wraps=js_analyzer._tokenize_js) as scan:
+            spans = self.tokenizer.tokenize_js(js, path)
+            analysis = js_analyzer.analyze_js(js, path, registry=self.engine.get_registry())
+            js_analyzer.extract_js_cursor_context(
+                js, 5, 12, file_path=path, registry=self.engine.get_registry()
+            )
+            self.engine.set_buffer(path, js, "javascript", 1)
+            errors = FrappeValidator(self.engine).validate_file(path)
+            self.assertEqual([d.rule_id for d in errors], ["FRAPPE_UNKNOWN_FIELD"])
+            self.assertIn("bad", errors[0].message)
+            self.assertEqual(scan.call_count, 1)
+        self.assertEqual([(s.line, s.token_type) for s in spans], [(2, "frappeDocType"), (3, "frappeField")])
+        self.assertEqual([c.callee for c in analysis.calls], ["frappe.db.get_list", "frappe.call"])
+        self.assertEqual(analysis.calls[0].field_args, ("customer", "bad"))
+        self.assertEqual(analysis.calls[1].callable_arg, "no.such")
+
+    def test_js_arrow_shadowing_and_filter_values(self):
+        js = """import {db as database} from "frappe";
+const read = database.get_list;
+const fn = read => read("Unknown");
+const fn2 = (frappe) => { frappe.db.get_list("Unknown"); };
+const filters = [["status", "in", ["grand_total", "customer"]]];
+read("Sales Invoice", {filters});
+frappe.ui.form.on("Sales Invoice", {refresh: form => form.doc.customer});
+"""
+        spans = self.tokenizer.tokenize_js(js)
+        self.assertEqual(
+            [s.token_type for s in spans],
+            ["frappeField", "frappeDocType", "frappeDocType", "frappeHook", "frappeField"],
+        )
+        self.assertFalse(FrappeValidator(self.engine).validate_snippet(js, "javascript"))
+        foreign = 'import {frappe} from "unrelated"; frappe.db.get_list("Sales Invoice");'
+        self.assertFalse(js_analyzer.analyze_js(foreign).calls)
+
+    def test_form_fields_and_trigger_events(self):
+        js = """frappe.ui.form.on("Sales Invoice", {
+    async "refresh"(form) {
+        const fields = ["customer", "custom_tax_code"];
+        const toggle = form.toggle_enable;
+        toggle(fields, true);
+        form.refresh_field("grand_total");
+        form.trigger("validate");
+        form.trigger("status");
+        form.trigger("unknown_event");
+        form.trigger("customer", dynamicType);
+        other.refresh_field("customer");
+    }
+});
+frappe.ui.form.on("Missing", {refresh(form) { form.trigger("status"); }});
+"""
+        spans = self.tokenizer.tokenize_js(js)
+        self.assertEqual(
+            [(s.line, s.token_type) for s in spans],
+            [
+                (0, "frappeDocType"),
+                (1, "frappeHook"),
+                (2, "frappeField"),
+                (2, "frappeField"),
+                (5, "frappeField"),
+                (6, "frappeHook"),
+                (7, "frappeField"),
+            ],
+        )
+        self.assertIn("frappeCustom", spans[3].modifiers)
+        ctx = js_analyzer.extract_js_cursor_context(js, 7, len('        form.trigger("val'))
+        self.assertEqual(
+            (ctx.kind, ctx.doctype, ctx.prefix, ctx.within_string),
+            ("handler_key", "Sales Invoice", "val", True),
+        )
+        errors = FrappeValidator(self.engine).validate_snippet(js, "javascript")
+        self.assertEqual([error.rule_id for error in errors], ["FRAPPE_UNKNOWN_DOCTYPE"])
+
+    def test_unsaved_schema_fixture_controller_and_hook_updates(self):
+        schema = self.root / "apps/erpnext/erpnext/accounts/doctype/sales_invoice/sales_invoice.json"
+        app = self.root / "apps/my_app/my_app"
+        query = 'frappe.get_all("Sales Invoice", fields=["live_field", "live_custom"])'
+        form = 'frappe.ui.form.on("Sales Invoice", {refresh(frm) {frm.call("run_now")}});'
+        handler = "def on_save(doc): return doc.customer"
+        api = str(app / "api.py")
+        self.assertEqual(len(self.tokenizer.tokenize_python(query)), 1)
+        self.assertEqual(len(self.tokenizer.tokenize_js(form)), 2)
+        self.assertFalse(self.tokenizer.tokenize_python(handler, api))
+
+        data = json.loads(schema.read_text(encoding="utf-8"))
+        data["fields"].append({"fieldname": "live_field", "fieldtype": "Data"})
+        self.engine.set_buffer(str(schema), json.dumps(data), "json", 1)
+        self.assertEqual(len(self.tokenizer.tokenize_python(query)), 2)
+        fixture = [
+            {
+                "doctype": "Custom Field",
+                "dt": "Sales Invoice",
+                "fieldname": "live_custom",
+                "fieldtype": "Data",
+            }
+        ]
+        self.engine.set_buffer(str(app / "fixtures/custom_field.json"), json.dumps(fixture), "json", 1)
+        self.assertEqual(self.tokenizer.tokenize_python(query)[-1].modifiers, ("frappeCustom",))
+
+        controller = (
+            "import frappe\nclass SalesInvoice:\n    @frappe.whitelist()\n    def run_now(self): pass\n"
+        )
+        self.engine.set_buffer(str(schema.with_suffix(".py")), controller, "python", 1)
+        self.assertEqual(self.tokenizer.tokenize_js(form)[-1].token_type, "frappeEndpoint")
+        hooks = 'doc_events = {"Sales Invoice": {"validate": "my_app.api.on_save"}}'
+        self.engine.set_buffer(str(app / "hooks.py"), hooks, "python", 1)
+        self.assertEqual(self.tokenizer.tokenize_python(handler, api)[0].token_type, "frappeField")
+
+    def test_controller_and_hook_receivers_are_verified(self):
+        code = """class Helper:
+    def validate(self):
+        return self.customer
+class SalesInvoice:
+    def validate(self):
+        return self.customer
+"""
+        path = self.root / "apps/erpnext/erpnext/accounts/doctype/sales_invoice/sales_invoice.py"
+        spans = self.tokenizer.tokenize_python(code, str(path))
+        self.assertEqual([(s.line, s.token_type) for s in spans], [(4, "frappeHook"), (5, "frappeField")])
+        api = self.root / "apps/my_app/my_app/api.py"
+        code = "def get_summary(doc): return doc.customer\ndef unrelated(doc): return doc.customer"
+        (field,) = self.tokenizer.tokenize_python(code, str(api))
+        self.assertEqual((field.line, field.token_type), (0, "frappeField"))
+
+    def test_await_and_positional_orm_arguments(self):
+        src = """from frappe import get_list as query
+dt = "Sales Invoice"
+cols = ["customer"]
+async def run():
+    await query(dt, cols, {"status": "Open"})
+"""
+        (call,) = analyze_python(src).frappe_calls
+        self.assertEqual(call.field_args, ("customer", "status"))
+        spans = self.tokenizer.tokenize_python(src)
+        self.assertEqual([s.line for s in spans], [1, 2, 4])
+
+    def test_endpoint_lookup_and_size_guards(self):
+        js = 'frappe.call({method: "my_app.api.get_summary"});'
+        with patch.object(self.engine, "get_whitelisted_apis", side_effect=AssertionError):
+            self.assertEqual(len(self.tokenizer.tokenize_js(js * 2)), 2)
+        with patch.object(self.tokenizer, "tokenize_js", side_effect=AssertionError):
+            self.assertFalse(
+                self.tokenizer.tokenize_file(
+                    "<memory>", source=js + "\U0001f600" * 50000, language_id="javascriptreact"
+                )
+            )
+        with patch.object(self.tokenizer, "tokenize_python", side_effect=AssertionError):
+            self.assertFalse(
+                self.tokenizer.tokenize_file("<memory>", source="\u20ac" * 700000, language_id="python")
+            )
 
 
 class TestFrappeSemanticTokens(unittest.TestCase):

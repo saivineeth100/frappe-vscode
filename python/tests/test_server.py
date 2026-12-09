@@ -368,8 +368,47 @@ class TestLspServerEndToEnd(unittest.TestCase):
                     any("frappe-ignore: FRAPPE_N_PLUS_ONE" in a["title"] for a in extra_resps[10]["result"])
                 )
 
+                # Read the unsaved alias and literal, and reject the previous revision.
+                live = 'from frappe import get_doc as load\ndt = "User"\nload(dt)\n'
+                proc.stdin.write(
+                    _encode_lsp_msg(
+                        {
+                            "jsonrpc": "2.0",
+                            "method": "textDocument/didChange",
+                            "params": {
+                                "textDocument": {"uri": sample_uri, "version": 4},
+                                "contentChanges": [{"text": live}],
+                            },
+                        }
+                    )
+                )
+                for request_id, revision in ((11, 4), (12, 3)):
+                    proc.stdin.write(
+                        _encode_lsp_msg(
+                            {
+                                "jsonrpc": "2.0",
+                                "id": request_id,
+                                "method": "frappe/semanticTokens",
+                                "params": {"uri": sample_uri, "languageId": "python", "version": revision},
+                            }
+                        )
+                    )
+                proc.stdin.flush()
+                responses = {}
+                for _ in range(20):
+                    msg = _read_lsp_msg(proc.stdout)
+                    if msg.get("id") in (11, 12):
+                        responses[msg["id"]] = msg["result"]["tokens"]
+                        if len(responses) == 2:
+                            break
+                self.assertEqual(responses[12], [])
+                (span,) = responses[11]
+                self.assertEqual(
+                    (span["type"], span["line"], span["char"], span["length"]), ("frappeDocType", 1, 6, 4)
+                )
+
                 # Rapid didChange notifications followed by immediate shutdown must not crash
-                for ver in range(3, 8):
+                for ver in range(5, 10):
                     proc.stdin.write(
                         _encode_lsp_msg(
                             {

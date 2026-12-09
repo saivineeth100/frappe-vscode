@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from .dep_inspector import DepInspector
 from .hooks_evaluator import evaluate_bench_hooks, evaluate_hooks_text
 from .js_analyzer import analyze_js
-from .models import DiagnosticItem, MergedHooks
+from .models import DiagnosticItem, FrappeCallSite, MergedHooks
 from .parso_analyzer import analyze_python
 from .python_source import python_source
 from .registry import (
@@ -229,7 +229,6 @@ class FrappeValidator:
         doctype_context: str | None,
         diagnostics: list[DiagnosticItem],
     ) -> None:
-        _ = doctype_context
         reg = self.engine.get_registry()
         analysis = analyze_js(code, file_path=file_path, registry=reg)
         for err in analysis.syntax_errors:
@@ -248,21 +247,6 @@ class FrappeValidator:
 
         snap = self.engine.get_snapshot()
         has_doctypes = bool(snap.doctypes)
-        for reg_form in analysis.form_handlers:
-            if has_doctypes and self.engine.get_doctype(reg_form.doctype) is None:
-                diagnostics.append(
-                    DiagnosticItem(
-                        rule_id="FRAPPE_UNKNOWN_DOCTYPE",
-                        severity="error",
-                        file=file_path,
-                        line=reg_form.line,
-                        col=reg_form.col,
-                        end_line=reg_form.end_line,
-                        end_col=reg_form.end_col,
-                        message=f"DocType '{reg_form.doctype}' was not found in the indexed bench.",
-                    )
-                )
-
         frappe_ver = self.engine.get_frappe_major_version()
         if reg.flags.get("deprecate_cur_frm", True) and (frappe_ver is None or frappe_ver >= 14):
             for line, col in analysis.cur_frm_usages:
@@ -326,29 +310,15 @@ class FrappeValidator:
                     )
                 )
 
-            if (
-                js_spec is not None
-                and js_spec.is_single_doctype_only()
-                and call.doctype_arg
-                and has_doctypes
-            ):
-                dt_obj = self.engine.get_doctype(call.doctype_arg)
-                if dt_obj is not None and not dt_obj.issingle:
-                    diagnostics.append(
-                        DiagnosticItem(
-                            rule_id="FRAPPE_NON_SINGLE_DOCTYPE",
-                            severity="error",
-                            file=file_path,
-                            line=call.line,
-                            col=call.col,
-                            end_line=call.end_line,
-                            end_col=call.end_col,
-                            message=(
-                                f"DocType '{call.doctype_arg}' is not a Single DocType; "
-                                f"`{call.callee}` only supports Single DocTypes."
-                            ),
-                        )
-                    )
+            if has_doctypes and js_spec is not None:
+                self._validate_call_schema(
+                    call,
+                    file_path,
+                    diagnostics,
+                    doctype_context,
+                    single=js_spec.is_single_doctype_only(),
+                    implicit=js_spec.doctype_from_enclosing_form,
+                )
 
             if call.callee in reg.js_callable_callees and call.callable_arg:
                 self._validate_callable_call(
@@ -443,6 +413,53 @@ class FrappeValidator:
                 )
             )
 
+    def _validate_call_schema(
+        self,
+        call: FrappeCallSite,
+        file_path: str,
+        diagnostics: list[DiagnosticItem],
+        doctype_context: str | None,
+        *,
+        single: bool,
+        implicit: bool = False,
+    ) -> None:
+        def error(rule: str, message: str) -> None:
+            diagnostics.append(
+                DiagnosticItem(
+                    rule_id=rule,
+                    severity="error",
+                    file=file_path,
+                    line=call.line,
+                    col=call.col,
+                    end_line=call.end_line,
+                    end_col=call.end_col,
+                    message=message,
+                )
+            )
+
+        target = call.doctype_arg or (None if call.doctype_is_dynamic else doctype_context)
+        if call.doctype_arg:
+            dt = self.engine.get_doctype(call.doctype_arg)
+            if dt is None:
+                # A form registration reports the error once for all its handlers.
+                if not implicit:
+                    error("FRAPPE_UNKNOWN_DOCTYPE", f"DocType '{target}' was not found in the indexed bench.")
+                return
+            if single and not dt.issingle:
+                error(
+                    "FRAPPE_NON_SINGLE_DOCTYPE",
+                    f"DocType '{target}' is not a Single DocType; `{call.callee}` only supports Single DocTypes.",
+                )
+
+        fields = [(target, field) for field in call.field_args]
+        fields.extend((dt, field) for dt, field in call.filter_field_targets if dt)
+        for dt_name, field in dict.fromkeys(fields):
+            if dt_name and not self._is_field_valid_for_doctype(dt_name, field):
+                error(
+                    "FRAPPE_UNKNOWN_FIELD",
+                    f"Field '{field}' does not exist on effective DocType '{dt_name}'.",
+                )
+
     def _is_field_valid_for_doctype(self, dt_name: str, field_expr: str) -> bool:
         raw = field_expr.strip()
         if not raw or _SQL_EXPR_HINT_RE.search(raw):
@@ -451,7 +468,7 @@ class FrappeValidator:
         if not cleaned:
             return True
 
-        eff = self.schema_merger.get_effective_doctype(dt_name)
+        eff = self.schema_merger.get_effective_doctype(dt_name, include_behavior=False)
         if eff is None:
             return True
 
@@ -612,72 +629,14 @@ class FrappeValidator:
                     )
                 )
 
-            target_dt = call.doctype_arg or doctype_context
-            if call.doctype_arg and not call.doctype_is_dynamic and has_doctypes:
-                dt_obj = self.engine.get_doctype(call.doctype_arg)
-                if dt_obj is None:
-                    diagnostics.append(
-                        DiagnosticItem(
-                            rule_id="FRAPPE_UNKNOWN_DOCTYPE",
-                            severity="error",
-                            file=file_path,
-                            line=call.line,
-                            col=call.col,
-                            end_line=call.end_line,
-                            end_col=call.end_col,
-                            message=f"DocType '{call.doctype_arg}' was not found in the indexed bench.",
-                        )
-                    )
-                    continue
-                if spec is not None and spec.is_single_doctype_only() and not dt_obj.issingle:
-                    diagnostics.append(
-                        DiagnosticItem(
-                            rule_id="FRAPPE_NON_SINGLE_DOCTYPE",
-                            severity="error",
-                            file=file_path,
-                            line=call.line,
-                            col=call.col,
-                            end_line=call.end_line,
-                            end_col=call.end_col,
-                            message=(
-                                f"DocType '{call.doctype_arg}' is not a Single DocType; "
-                                f"`{call.callee}` only supports Single DocTypes."
-                            ),
-                        )
-                    )
-
-            if target_dt and has_doctypes and self.engine.get_doctype(target_dt) is not None:
-                for field_arg in call.field_args:
-                    if not self._is_field_valid_for_doctype(target_dt, field_arg):
-                        diagnostics.append(
-                            DiagnosticItem(
-                                rule_id="FRAPPE_UNKNOWN_FIELD",
-                                severity="error",
-                                file=file_path,
-                                line=call.line,
-                                col=call.col,
-                                end_line=call.end_line,
-                                end_col=call.end_col,
-                                message=f"Field '{field_arg}' does not exist on effective DocType '{target_dt}'.",
-                            )
-                        )
-            for dt_override, field_arg in call.filter_field_targets:
-                if dt_override is None:
-                    continue
-                if has_doctypes and self.engine.get_doctype(dt_override) is not None:
-                    if not self._is_field_valid_for_doctype(dt_override, field_arg):
-                        diagnostics.append(
-                            DiagnosticItem(
-                                rule_id="FRAPPE_UNKNOWN_FIELD",
-                                severity="error",
-                                file=file_path,
-                                line=call.line,
-                                col=call.col,
-                                end_line=call.end_line,
-                                end_col=call.end_col,
-                                message=f"Field '{field_arg}' does not exist on effective DocType '{dt_override}'.",
-                            )
-                        )
+            if has_doctypes:
+                self._validate_call_schema(
+                    call,
+                    file_path,
+                    diagnostics,
+                    doctype_context,
+                    single=bool(spec and spec.is_single_doctype_only()),
+                )
 
         # Check frappe.db.commit() inside Document lifecycle methods or doc_events hooks
         doc_event_targets: set[str] = set()
@@ -687,7 +646,9 @@ class FrappeValidator:
                 for entry in entries:
                     doc_event_targets.add(entry.target)
 
-        mod_dotted_prefix = self._infer_dotted_module(file_path)
+        mod_dotted_prefix = self.engine.infer_dotted_module(
+            file_path, self.engine.get_snapshot().discovery.app_paths
+        )
         for cls in analysis.classes:
             is_doc_subclass = any("Document" in b or "Controller" in b for b in cls.bases)
             for fn in cls.methods:
@@ -778,27 +739,6 @@ class FrappeValidator:
                     )
                 )
             return
-
-    def _infer_dotted_module(self, file_path: str) -> str | None:
-        if file_path.startswith("<"):
-            return None
-        norm = pathlib.Path(normalize_path(file_path))
-        snap = self.engine.get_snapshot()
-        for app_name, app_path in snap.discovery.app_paths.items():
-            app_root = pathlib.Path(app_path)
-            try:
-                rel = norm.relative_to(app_root)
-            except ValueError:
-                continue
-            parts = list(rel.parts)
-            if not parts:
-                return None
-            if parts[-1] == "__init__.py":
-                parts = parts[:-1]
-            else:
-                parts[-1] = pathlib.Path(parts[-1]).stem
-            return ".".join(parts)
-        return None
 
     def _validate_hooks_py(
         self, code: str, file_path: str, diagnostics: list[DiagnosticItem]

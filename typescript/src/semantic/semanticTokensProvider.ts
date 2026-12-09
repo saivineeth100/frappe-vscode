@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { isVirtualWorkspace, traceLog, traceVerbose } from '../common';
+import { getDocumentSelector, traceLog, traceVerbose } from '../common';
 import { FrappeLanguageClient } from '../tree_view_helper';
 import {
     createDefaultCompositeLegend,
@@ -41,27 +41,6 @@ function getBucketForLanguage(languageId: string): LanguageBucket | undefined {
     return undefined;
 }
 
-function getBucketSelector(bucket: LanguageBucket): vscode.DocumentFilter[] {
-    if (bucket === 'python') {
-        return isVirtualWorkspace()
-            ? [{ language: 'python' }]
-            : [
-                { scheme: 'file', language: 'python' },
-                { scheme: 'untitled', language: 'python' },
-                { scheme: 'vscode-notebook', language: 'python' },
-                { scheme: 'vscode-notebook-cell', language: 'python' },
-            ];
-    }
-    return isVirtualWorkspace()
-        ? [{ language: 'javascript' }, { language: 'javascriptreact' }]
-        : [
-            { scheme: 'file', language: 'javascript' },
-            { scheme: 'untitled', language: 'javascript' },
-            { scheme: 'file', language: 'javascriptreact' },
-            { scheme: 'untitled', language: 'javascriptreact' },
-        ];
-}
-
 function getFullDocumentRange(document: vscode.TextDocument): vscode.Range {
     const lastLine = Math.max(0, document.lineCount - 1);
     const lastChar = document.lineAt(lastLine).text.length;
@@ -84,8 +63,7 @@ function delay(ms: number): Promise<void> {
 /**
  * Coordinates Frappe semantic tokens on top of Pylance (Python) and TSServer (JS).
  *
- * VS Code only invokes a single full `DocumentSemanticTokensProvider` per document,
- * while maintaining a separate `DocumentRangeSemanticTokensProvider` registry.
+ * VS Code maintains separate full-document and range provider registries.
  * By registering only as a full provider and querying Pylance / TSServer through the
  * range registry, we combine both token streams cleanly without recursion or loops.
  */
@@ -95,20 +73,14 @@ export class FrappeSemanticTokensManager implements vscode.DocumentSemanticToken
 
     private _client?: FrappeLanguageClient;
     private _disposed = false;
-    private _legendSpec: SemanticTokensLegendLike = createDefaultCompositeLegend();
-    private _legend: vscode.SemanticTokensLegend = new vscode.SemanticTokensLegend(
-        [...this._legendSpec.tokenTypes],
-        [...this._legendSpec.tokenModifiers],
-    );
-
-    private _pythonRegistration?: vscode.Disposable;
-    private _jsRegistration?: vscode.Disposable;
+    private readonly _registrations = new Map<LanguageBucket, vscode.Disposable>();
+    private readonly _legends = new Map<LanguageBucket, SemanticTokensLegendLike>();
+    private readonly _probes = new Map<LanguageBucket, Promise<void>>();
     private readonly _listeners: vscode.Disposable[] = [];
     private readonly _lastReclaimMs = new Map<LanguageBucket, number>();
     private readonly _warmupRetries = new Map<string, number>();
     private readonly _warmupTimers = new Map<string, NodeJS.Timeout>();
     private _postStartupTimer?: NodeJS.Timeout;
-    private _legendReRegisterTimer?: NodeJS.Timeout;
     private _initGeneration = 0;
 
     constructor() {
@@ -135,29 +107,20 @@ export class FrappeSemanticTokensManager implements vscode.DocumentSemanticToken
 
     attachClient(client: FrappeLanguageClient | undefined): void {
         this._client = client;
-        this._initGeneration += 1;
-        this._clearTimers();
-
-        if (!client) {
-            this._disposeRegistrations();
-            return;
-        }
-
-        const gen = this._initGeneration;
-        void this._initializeRegistrations(gen);
+        this.handleConfigurationChanged();
     }
 
     handleConfigurationChanged(): void {
-        if (this._disposed || !this._client) {
-            return;
+        this._initGeneration++;
+        this._clearTimers();
+        this._probes.clear();
+        this._lastReclaimMs.clear();
+        this._disposeRegistrations();
+        this._legends.clear();
+        if (!this._disposed && this._client) {
+            void this._initializeRegistrations(this._initGeneration);
+            this.refresh();
         }
-        const { enabled, mode } = readSemanticConfig();
-        if (!enabled || mode === 'off') {
-            this._disposeRegistrations();
-            return;
-        }
-        this._initGeneration += 1;
-        void this._initializeRegistrations(this._initGeneration);
     }
 
     refresh(): void {
@@ -181,28 +144,47 @@ export class FrappeSemanticTokensManager implements vscode.DocumentSemanticToken
             return null;
         }
 
+        const bucket = getBucketForLanguage(document.languageId);
+        const legend = bucket && this._legends.get(bucket);
+        if (!bucket || !legend || !this._client) {
+            return null;
+        }
+        const generation = this._initGeneration;
+        const version = document.version;
+        const size = document.offsetAt(getFullDocumentRange(document).end);
+        const limit = bucket === 'javascript' ? TS_CONTENT_LENGTH_LIMIT : 2_000_000;
         const [upstream, frappeSpans] = await Promise.all([
             mode === 'frappeOnly'
                 ? Promise.resolve<{ baseSpans: DecodedSemanticSpan[]; legend?: vscode.SemanticTokensLegend }>({
-                    baseSpans: [],
-                })
+                      baseSpans: [],
+                  })
                 : this._fetchUpstreamRangeTokens(document),
-            this._fetchFrappeTokens(document, token),
+            size > limit ? [] : this._fetchFrappeTokens(document, token),
         ]);
 
-        if (this._disposed || token.isCancellationRequested) {
+        if (
+            !this._current(generation) ||
+            token.isCancellationRequested ||
+            document.isClosed ||
+            document.version !== version ||
+            legend !== this._legends.get(bucket)
+        ) {
             return null;
         }
-
         if (upstream.legend) {
-            this._absorbUpstreamLegend(upstream.legend);
+            const extended = extendCompositeLegend(legend, upstream.legend);
+            if (extended.changed) {
+                // VS Code captures the legend at registration. Never return new indices to an old registration.
+                this._registerBucket(bucket, extended.legend);
+                return null;
+            }
+        }
+        if (size > 0 && size <= limit) {
+            this._maybeSchedulePylanceWarmupRetry(document, mode, upstream.baseSpans.length);
         }
 
-        // If Pylance is installed but still warming up on cold start, schedule a bounded retry
-        this._maybeSchedulePylanceWarmupRetry(document, mode, upstream.baseSpans.length);
-
         const merged = mergeSemanticTokenSpans(upstream.baseSpans, frappeSpans);
-        const encoded = encodeSemanticTokens(merged, this._legendSpec);
+        const encoded = encodeSemanticTokens(merged, legend);
         return new vscode.SemanticTokens(encoded);
     }
 
@@ -221,10 +203,6 @@ export class FrappeSemanticTokensManager implements vscode.DocumentSemanticToken
             clearTimeout(this._postStartupTimer);
             this._postStartupTimer = undefined;
         }
-        if (this._legendReRegisterTimer) {
-            clearTimeout(this._legendReRegisterTimer);
-            this._legendReRegisterTimer = undefined;
-        }
         for (const timer of this._warmupTimers.values()) {
             clearTimeout(timer);
         }
@@ -232,44 +210,30 @@ export class FrappeSemanticTokensManager implements vscode.DocumentSemanticToken
         this._warmupRetries.clear();
     }
 
+    private _current(generation: number): boolean {
+        return !this._disposed && !!this._client && generation === this._initGeneration;
+    }
+
     private _disposeRegistrations(): void {
-        this._pythonRegistration?.dispose();
-        this._pythonRegistration = undefined;
-        this._jsRegistration?.dispose();
-        this._jsRegistration = undefined;
+        for (const registration of this._registrations.values()) {
+            registration.dispose();
+        }
+        this._registrations.clear();
     }
 
-    private _registerBucket(bucket: LanguageBucket): void {
-        if (this._disposed) {
-            return;
-        }
-        const selector = getBucketSelector(bucket);
-        if (bucket === 'python') {
-            this._pythonRegistration?.dispose();
-            this._pythonRegistration = vscode.languages.registerDocumentSemanticTokensProvider(
+    private _registerBucket(bucket: LanguageBucket, legend: SemanticTokensLegendLike): void {
+        const selector = getDocumentSelector().filter((filter) => getBucketForLanguage(filter.language) === bucket);
+        this._registrations.get(bucket)?.dispose();
+        this._legends.set(bucket, legend);
+        this._registrations.set(
+            bucket,
+            vscode.languages.registerDocumentSemanticTokensProvider(
                 selector,
                 this,
-                this._legend,
-            );
-        } else {
-            this._jsRegistration?.dispose();
-            this._jsRegistration = vscode.languages.registerDocumentSemanticTokensProvider(
-                selector,
-                this,
-                this._legend,
-            );
-        }
-        traceVerbose(`Frappe semantic tokens provider registered for ${bucket}.`);
-    }
-
-    private _unregisterBucket(bucket: LanguageBucket): void {
-        if (bucket === 'python') {
-            this._pythonRegistration?.dispose();
-            this._pythonRegistration = undefined;
-        } else {
-            this._jsRegistration?.dispose();
-            this._jsRegistration = undefined;
-        }
+                new vscode.SemanticTokensLegend([...legend.tokenTypes], [...legend.tokenModifiers]),
+            ),
+        );
+        this._lastReclaimMs.set(bucket, Date.now());
     }
 
     private async _awaitPylanceActivationIfPresent(): Promise<void> {
@@ -291,154 +255,106 @@ export class FrappeSemanticTokensManager implements vscode.DocumentSemanticToken
             return;
         }
 
-        await this._awaitPylanceActivationIfPresent();
-        if (this._disposed || generation !== this._initGeneration || !this._client) {
+        if (mode === 'frappeOnly') {
+            for (const bucket of ['python', 'javascript'] as const) {
+                this._registerBucket(bucket, createDefaultCompositeLegend());
+            }
             return;
         }
-
-        // Probe open documents before registering so we respect full-only upstream providers (e.g. BasedPyright)
-        const openPyDoc = vscode.workspace.textDocuments.find((d) => getBucketForLanguage(d.languageId) === 'python');
-        if (openPyDoc) {
-            await this._verifyPriorityForDocument(openPyDoc, true);
-        } else {
-            this._registerBucket('python');
-        }
-
-        const openJsDoc = vscode.workspace.textDocuments.find(
-            (d) => getBucketForLanguage(d.languageId) === 'javascript',
-        );
-        if (openJsDoc) {
-            await this._verifyPriorityForDocument(openJsDoc, true);
-        } else {
-            this._registerBucket('javascript');
-        }
-
-        // One-shot post-startup check in case Pylance finishes async LSP initialize right after activate()
-        if (this._postStartupTimer) {
-            clearTimeout(this._postStartupTimer);
+        // Wait for a document before claiming a language, so a full-only upstream provider remains visible.
+        await Promise.all(vscode.workspace.textDocuments.map((doc) => this._verifyPriorityForDocument(doc)));
+        if (!this._current(generation)) {
+            return;
         }
         this._postStartupTimer = setTimeout(() => {
             this._postStartupTimer = undefined;
-            if (this._disposed || generation !== this._initGeneration) {
-                return;
-            }
-            const activeDoc = vscode.window.activeTextEditor?.document;
-            if (activeDoc) {
-                void this._verifyPriorityForDocument(activeDoc, true);
+            if (this._current(generation)) {
+                for (const editor of vscode.window.visibleTextEditors) {
+                    void this._verifyPriorityForDocument(editor.document, true);
+                }
             }
         }, POST_STARTUP_PROBE_DELAY_MS);
     }
 
     private async _verifyPriorityForDocument(document: vscode.TextDocument, force = false): Promise<void> {
-        if (this._disposed || !this._client) {
-            return;
-        }
+        const generation = this._initGeneration;
         const bucket = getBucketForLanguage(document.languageId);
-        if (!bucket) {
+        if (!bucket || !this._current(generation) || document.isClosed) {
             return;
         }
-
         const { enabled, mode } = readSemanticConfig();
         if (!enabled || mode === 'off') {
-            this._unregisterBucket(bucket);
             return;
         }
-
-        const now = Date.now();
-        const lastReclaim = this._lastReclaimMs.get(bucket) ?? 0;
-        if (!force && now - lastReclaim < RECLAIM_COOLDOWN_MS) {
+        if (!force && Date.now() - (this._lastReclaimMs.get(bucket) ?? 0) < RECLAIM_COOLDOWN_MS) {
             return;
         }
-
-        let fullLegend: vscode.SemanticTokensLegend | undefined;
-        let rangeLegend: vscode.SemanticTokensLegend | undefined;
+        const existing = this._probes.get(bucket);
+        if (existing) {
+            return existing;
+        }
+        const probe = this._probe(document, bucket, generation, mode);
+        this._probes.set(bucket, probe);
         try {
-            fullLegend = await vscode.commands.executeCommand<vscode.SemanticTokensLegend>(
-                'vscode.provideDocumentSemanticTokensLegend',
-                document.uri,
-            );
-        } catch {
-            fullLegend = undefined;
-        }
-
-        const isOurs = isFrappeCompositeLegend(fullLegend);
-        if (isOurs && !force) {
-            return;
-        }
-
-        try {
-            const probeRange = new vscode.Range(new vscode.Position(0, 0), new vscode.Position(0, 0));
-            rangeLegend = await vscode.commands.executeCommand<vscode.SemanticTokensLegend>(
-                'vscode.provideDocumentRangeSemanticTokensLegend',
-                document.uri,
-                probeRange,
-            );
-        } catch {
-            rangeLegend = undefined;
-        }
-
-        if (this._disposed || !this._client) {
-            return;
-        }
-
-        if (rangeLegend) {
-            const extended = extendCompositeLegend(this._legendSpec, rangeLegend);
-            if (extended.changed) {
-                this._legendSpec = extended.legend;
-                this._legend = new vscode.SemanticTokensLegend(
-                    [...this._legendSpec.tokenTypes],
-                    [...this._legendSpec.tokenModifiers],
-                );
+            await probe;
+        } finally {
+            if (this._probes.get(bucket) === probe) {
+                this._probes.delete(bucket);
             }
-        }
-
-        const decision = decideProviderRegistration({
-            enabled,
-            mode,
-            isOurFullLegend: isOurs,
-            hasUpstreamFullLegend: Boolean(fullLegend && !isOurs),
-            hasUpstreamRangeLegend: Boolean(rangeLegend),
-        });
-
-        if (decision === 'unregister') {
-            this._unregisterBucket(bucket);
-        } else if (decision === 'yield_to_upstream') {
-            this._unregisterBucket(bucket);
-            traceLog(
-                `Frappe semantic tokens yielded for ${bucket}: upstream provides full tokens without range support (preserving upstream highlighting).`,
-            );
-        } else if (decision === 'ensure_registered') {
-            this._lastReclaimMs.set(bucket, Date.now());
-            this._registerBucket(bucket);
         }
     }
 
-    private _absorbUpstreamLegend(upstreamLegend: vscode.SemanticTokensLegend): void {
-        const extended = extendCompositeLegend(this._legendSpec, upstreamLegend);
-        if (!extended.changed) {
+    private async _probe(
+        document: vscode.TextDocument,
+        bucket: LanguageBucket,
+        generation: number,
+        mode: SemanticHighlightingMode,
+    ): Promise<void> {
+        if (bucket === 'python' && mode === 'auto') {
+            await this._awaitPylanceActivationIfPresent();
+        }
+        if (!this._current(generation) || document.isClosed) {
             return;
         }
-        this._legendSpec = extended.legend;
-        this._legend = new vscode.SemanticTokensLegend(
-            [...this._legendSpec.tokenTypes],
-            [...this._legendSpec.tokenModifiers],
-        );
-        if (this._legendReRegisterTimer) {
+        const probeLegend = async (command: string, ...args: unknown[]) => {
+            try {
+                return await vscode.commands.executeCommand<vscode.SemanticTokensLegend>(
+                    command,
+                    document.uri,
+                    ...args,
+                );
+            } catch {
+                return undefined;
+            }
+        };
+        const [full, range] = await Promise.all([
+            probeLegend('vscode.provideDocumentSemanticTokensLegend'),
+            mode === 'auto'
+                ? probeLegend('vscode.provideDocumentRangeSemanticTokensLegend', new vscode.Range(0, 0, 0, 0))
+                : undefined,
+        ]);
+        if (!this._current(generation) || document.isClosed) {
             return;
         }
-        // Re-register outside provideDocumentSemanticTokens to avoid cancelling the active token request
-        this._legendReRegisterTimer = setTimeout(() => {
-            this._legendReRegisterTimer = undefined;
-            if (this._disposed || !this._client) {
-                return;
-            }
-            if (this._pythonRegistration) {
-                this._registerBucket('python');
-            }
-            if (this._jsRegistration) {
-                this._registerBucket('javascript');
-            }
-        }, 250);
+        const ours = isFrappeCompositeLegend(full);
+        const decision = decideProviderRegistration({
+            enabled: true,
+            mode,
+            isOurFullLegend: ours,
+            hasUpstreamFullLegend: !!full && !ours,
+            hasUpstreamRangeLegend: !!range,
+        });
+        if (decision === 'yield_to_upstream' || decision === 'unregister') {
+            this._registrations.get(bucket)?.dispose();
+            this._registrations.delete(bucket);
+            this._legends.delete(bucket);
+            traceLog('Frappe semantic tokens yielded to upstream for ' + bucket);
+            return;
+        }
+        const extended = extendCompositeLegend(this._legends.get(bucket) ?? createDefaultCompositeLegend(), range);
+        if (decision === 'ensure_registered' || extended.changed || !this._registrations.has(bucket)) {
+            this._registerBucket(bucket, extended.legend);
+        }
     }
 
     private _maybeSchedulePylanceWarmupRetry(
@@ -462,9 +378,6 @@ export class FrappeSemanticTokensManager implements vscode.DocumentSemanticToken
         if (!vscode.extensions.getExtension(PYLANCE_EXTENSION_ID)) {
             return;
         }
-        if (document.getText().trim().length === 0) {
-            return;
-        }
         const attempts = this._warmupRetries.get(key) ?? 0;
         if (attempts >= MAX_WARMUP_RETRIES || this._warmupTimers.has(key)) {
             return;
@@ -482,13 +395,6 @@ export class FrappeSemanticTokensManager implements vscode.DocumentSemanticToken
     private async _fetchUpstreamRangeTokens(
         document: vscode.TextDocument,
     ): Promise<{ baseSpans: DecodedSemanticSpan[]; legend?: vscode.SemanticTokensLegend }> {
-        // Mirror vscode.typescript-language-features CONTENT_LENGTH_LIMIT for huge JS bundles
-        if (
-            (document.languageId === 'javascript' || document.languageId === 'javascriptreact') &&
-            document.getText().length > TS_CONTENT_LENGTH_LIMIT
-        ) {
-            return { baseSpans: [] };
-        }
         const fullRange = getFullDocumentRange(document);
         try {
             const [legend, tokens] = await Promise.all([
@@ -530,6 +436,7 @@ export class FrappeSemanticTokensManager implements vscode.DocumentSemanticToken
                 {
                     uri: document.uri.toString(),
                     languageId: document.languageId,
+                    version: document.version,
                 },
                 token,
             );

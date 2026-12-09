@@ -6,12 +6,19 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from functools import lru_cache
 from threading import Lock, RLock
-from weakref import WeakValueDictionary
 from typing import Any
+from weakref import WeakValueDictionary
 
 import parso
 
 from .models import PythonFileAnalysis
+
+# Fully qualified implementations also exposed under the public registry paths.
+_REEXPORTS = {
+    "frappe.model.document.get_doc": "frappe.get_doc",
+    "frappe.query_builder.DocType": "frappe.qb.DocType",
+    "frappe.query_builder.utils.get_query": "frappe.qb.get_query",
+}
 
 
 @lru_cache(maxsize=12)
@@ -36,14 +43,19 @@ def import_paths(node: Any) -> dict[str, str]:
 
 def dotted_head(expr: Any) -> tuple[list[str], list[Any]] | None:
     children = getattr(expr, "children", ())
-    if not children or children[0].type != "name":
+    start = 1 if children and children[0] == "await" else 0
+    if len(children) <= start or children[start].type != "name":
         return None
-    parts = [children[0].value]
-    i = 1
+    parts = [children[start].value]
+    i = start + 1
     while i < len(children):
         trailer = children[i]
-        if (trailer.type != "trailer" or len(trailer.children) != 2
-                or trailer.children[0] != "." or trailer.children[1].type != "name"):
+        if (
+            trailer.type != "trailer"
+            or len(trailer.children) != 2
+            or trailer.children[0] != "."
+            or trailer.children[1].type != "name"
+        ):
             break
         parts.append(trailer.children[1].value)
         i += 1
@@ -75,6 +87,7 @@ class Bindings:
     def __init__(self, tree: Any):
         self._uses: dict[Any, Any] = {}
         self._scopes: list[dict[str, Any]] = [{}]
+        self._class_scopes: set[int] = set()
         self._visit(tree)
         self._scopes.clear()
 
@@ -82,7 +95,8 @@ class Bindings:
         path = self._uses.get(head, parts[0])
         if not isinstance(path, str):
             return ""
-        return ".".join((path, *parts[1:]))
+        qualified = ".".join((path, *parts[1:]))
+        return _REEXPORTS.get(qualified, qualified)
 
     def value(self, node: Any) -> Any:
         if getattr(node, "type", None) != "name":
@@ -96,7 +110,8 @@ class Bindings:
         if node.type == "atom_expr":
             parsed = dotted_head(node)
             if parsed and not parsed[1]:
-                return self.canonical(node.children[0], parsed[0]) or None
+                # Retain a bound document method with its original receiver.
+                return self.canonical(node.children[0], parsed[0]) or node
         if node.type == "atom" and len(node.children) == 3 and node.children[0] == "(":
             if node.children[1].type != "testlist_comp":
                 return self._rhs(node.children[1])
@@ -115,6 +130,8 @@ class Bindings:
         scope = self._scopes[-1]
         if kind == "name":
             for env in reversed(self._scopes):
+                if env is not scope and id(env) in self._class_scopes:
+                    continue
                 if node.value in env:
                     self._uses[node] = env[node.value]
                     break
@@ -134,10 +151,24 @@ class Bindings:
                 local = dict.fromkeys(_local_names(body))
                 for param in node.get_params():
                     local[param.name.value] = param
+            if kind == "classdef":
+                self._class_scopes.add(id(local))
             self._scopes.append(local)
             self._visit(body)
+            self._class_scopes.discard(id(local))
             self._scopes.pop()
             return
+        if kind in ("testlist_comp", "dictorsetmaker", "argument"):
+            comp = next((c for c in children if c.type in ("sync_comp_for", "comp_for")), None)
+            if comp:
+                # Comprehension targets shadow the outer binding in the element expression.
+                head = comp.children[-1] if comp.type == "comp_for" else comp
+                targets = {name.value: None for name in head.get_defined_names()}
+                self._scopes.append(targets)
+                for child in children:
+                    self._visit(child)
+                self._scopes.pop()
+                return
         if kind == "expr_stmt":
             rhs = children[-1]
             if rhs.type == "annassign":
@@ -180,7 +211,25 @@ class Bindings:
             value = self.value(children[0])
             if getattr(value, "type", None) == "atom":
                 parsed = dotted_head(node)
-                if parsed and len(parsed[0]) > 1 and parsed[1]:
+                if (
+                    parsed
+                    and len(parsed[0]) > 1
+                    and parsed[1]
+                    and parsed[0][1]
+                    in {
+                        "append",
+                        "extend",
+                        "insert",
+                        "pop",
+                        "remove",
+                        "clear",
+                        "update",
+                        "setdefault",
+                        "add",
+                        "discard",
+                        "popitem",
+                    }
+                ):
                     self._invalidate(value)
 
 
@@ -192,6 +241,7 @@ class PythonSource:
     version: tuple[int, int]
     lock: Any = field(default_factory=RLock)
     analysis: PythonFileAnalysis | None = None
+    analysis_registry: Any = None
     _tree: Any = None
     _bindings: Bindings | None = None
 

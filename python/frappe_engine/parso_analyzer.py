@@ -105,35 +105,46 @@ def _safe_primitive_literal(node: parso.tree.NodeOrLeaf | None) -> tuple[bool, A
     return False, None
 
 
-def _extract_trailer_args(trailer: parso.tree.NodeOrLeaf) -> tuple[list[Any], dict[str, Any], bool]:
-    """Return (positional_nodes, kwarg_map, is_incomplete) from a '(' ... ')' trailer."""
-    pos_args: list[Any] = []
+def _arguments(inner: Any) -> tuple[list[Any], dict[str, Any]]:
+    """Read the single argument or arglist shared by trailers and incomplete calls."""
+    pos: list[Any] = []
     kwargs: dict[str, Any] = {}
-    children = getattr(trailer, "children", None) or []
-    is_incomplete = not children or getattr(children[-1], "value", None) != ")"
-
-    if len(children) < 2:
-        return pos_args, kwargs, True
-
-    inner = children[1] if children[1].type == "arglist" else None
-    items = inner.children if inner is not None else children[1:-1]
-
-    for item in items:
-        if getattr(item, "type", None) in ("operator", "error_leaf"):
-            if getattr(item, "value", "") == ",":
+    if inner is not None:
+        for item in inner.children if inner.type == "arglist" else (inner,):
+            if item.type in ("operator", "error_leaf"):
                 continue
-        if item.type == "argument":
-            arg_children = getattr(item, "children", [])
-            if len(arg_children) >= 3 and getattr(arg_children[1], "value", None) == "=":
-                knode = arg_children[0]
-                if knode.type == "name":
-                    kwargs[knode.value] = arg_children[2]
+            if item.type == "argument":
+                parts = item.children
+                if len(parts) >= 3 and parts[0].type == "name" and parts[1] == "=":
+                    kwargs[parts[0].value] = parts[2]
                     continue
-            pos_args.append(item)
-        elif item.type not in ("operator",):
-            pos_args.append(item)
+            pos.append(item)
+    return pos, kwargs
 
-    return pos_args, kwargs, is_incomplete
+
+def _extract_trailer_args(trailer: Any) -> tuple[list[Any], dict[str, Any], bool]:
+    children = trailer.children
+    pos, kwargs = _arguments(children[1] if len(children) > 1 else None)
+    return pos, kwargs, children[-1] != ")"
+
+
+def _incomplete_calls(node: Any, bindings: Bindings):
+    """Parso leaves the opening parenthesis outside a trailer while typing."""
+    children = node.children
+    for index, head in enumerate(children):
+        if head.type != "name":
+            continue
+        parts = [head.value]
+        i = index + 1
+        while i < len(children) and children[i].type == "trailer":
+            trailer = children[i].children
+            if len(trailer) != 2 or trailer[0] != "." or trailer[1].type != "name":
+                break
+            parts.append(trailer[1].value)
+            i += 1
+        if i < len(children) and children[i] == "(":
+            pos, kwargs = _arguments(children[i + 1] if i + 1 < len(children) else None)
+            yield bindings.canonical(head, parts), head.start_pos, children[i].start_pos, pos, kwargs
 
 
 def dict_entries(node: Any) -> list[tuple[Any, Any]]:
@@ -209,7 +220,8 @@ def call_parts(expr: Any, bindings: Bindings):
     parts, trailers = parsed
     if not trailers or trailers[0].children[0] != "(":
         return None
-    return bindings.canonical(expr.children[0], parts), trailers[0]
+    head = expr.children[1] if expr.children[0] == "await" else expr.children[0]
+    return bindings.canonical(head, parts), trailers[0]
 
 
 def _is_unsafe_sql_node(node: parso.tree.NodeOrLeaf | None) -> bool:
@@ -340,11 +352,14 @@ def analyze_python(
     """Parse *code* with parso and extract symbols and Frappe API call sites safely."""
     source = python_source(code, py_version)
     reg = registry or DEFAULT_REGISTRY
-    if reg is not DEFAULT_REGISTRY:
-        return _analyze_source(source, file_path, registry=reg)
     with source.lock:
-        if source.analysis is None or source.analysis.file_path != file_path:
+        if (
+            source.analysis is None
+            or source.analysis.file_path != file_path
+            or source.analysis_registry is not reg
+        ):
             source.analysis = _analyze_source(source, file_path, registry=reg)
+            source.analysis_registry = reg
         return source.analysis
 
 
@@ -997,54 +1012,17 @@ def _analyze_source(
     def _try_extract_error_node_calls(
         error_node: Any, active_func: FunctionSymbol | None, in_loop: bool
     ) -> None:
-        children = getattr(error_node, "children", [])
-        idx = 0
-        while idx < len(children):
-            ch = children[idx]
-            if ch.type == "name":
-                name_parts = [ch.value]
-                scan = idx + 1
-                while scan < len(children):
-                    tr = children[scan]
-                    if (
-                        tr.type == "trailer"
-                        and getattr(tr, "children", None)
-                        and getattr(tr.children[0], "value", None) == "."
-                        and len(tr.children) >= 2
-                        and tr.children[1].type == "name"
-                    ):
-                        name_parts.append(tr.children[1].value)
-                        scan += 1
-                    else:
-                        break
-                if scan < len(children) and getattr(children[scan], "value", None) == "(":
-                    canonical = bindings.canonical(ch, name_parts)
-                    pos_args: list[Any] = []
-                    kwargs: dict[str, Any] = {}
-                    if scan + 1 < len(children):
-                        nxt = children[scan + 1]
-                        if nxt.type == "arglist":
-                            for item in nxt.children:
-                                if item.type == "argument" and len(getattr(item, "children", [])) >= 3 and getattr(item.children[1], "value", None) == "=":
-                                    if item.children[0].type == "name":
-                                        kwargs[item.children[0].value] = item.children[2]
-                                elif item.type != "operator":
-                                    pos_args.append(item)
-                        elif nxt.type not in ("operator", "error_leaf"):
-                            pos_args.append(nxt)
-                    _record_frappe_call(
-                        canonical,
-                        ch.start_pos,
-                        error_node.end_pos,
-                        pos_args,
-                        kwargs,
-                        True,
-                        active_func,
-                        in_loop=in_loop,
-                    )
-                    idx = scan + 1
-                    continue
-            idx += 1
+        for callee, start, _, pos, kwargs in _incomplete_calls(error_node, bindings):
+            _record_frappe_call(
+                callee,
+                start,
+                error_node.end_pos,
+                pos,
+                kwargs,
+                True,
+                active_func,
+                in_loop=in_loop,
+            )
 
     def _visit(
         node: parso.tree.NodeOrLeaf,
@@ -1210,32 +1188,26 @@ def extract_wrapper_hook_calls(
     def _walk(node: parso.tree.NodeOrLeaf, active_qual: str | None = None) -> None:
         ntype = node.type
         if ntype == "atom_expr":
-            parsed = dotted_head(node)
-            if parsed is not None and parsed[1]:
-                parts, trailers = parsed
-                tr0 = trailers[0]
-                if getattr(tr0, "children", None) and getattr(tr0.children[0], "value", None) == "(":
-                    canonical = bindings.canonical(node.children[0], parts)
-                    spec = wrapper_map.get(canonical)
-                    if spec is not None:
-                        p_idx, p_name = spec
-                        pos_args, kwargs, _ = _extract_trailer_args(tr0)
-                        arg_node = kwargs.get(p_name) or (pos_args[p_idx] if len(pos_args) > p_idx else None)
-                        hook_val = _safe_string_literal(bindings.value(arg_node))
-                        if hook_val:
-                            results.append(
-                                HookCallSite(
-                                    hook_name=hook_val.strip(),
-                                    file_path=file_path,
-                                    line=node.start_pos[0],
-                                    col=node.start_pos[1],
-                                    end_line=node.end_pos[0],
-                                    end_col=node.end_pos[1],
-                                    access_kind="wrapper",
-                                    symbol=active_qual,
-                                    call_expr=_compact_call_expr(node),
-                                )
-                            )
+            call = call_parts(node, bindings)
+            if call and (spec := wrapper_map.get(call[0])) is not None:
+                p_idx, p_name = spec
+                pos_args, kwargs, _ = _extract_trailer_args(call[1])
+                arg_node = kwargs.get(p_name) or (pos_args[p_idx] if len(pos_args) > p_idx else None)
+                hook_val = _safe_string_literal(bindings.value(arg_node))
+                if hook_val:
+                    results.append(
+                        HookCallSite(
+                            hook_name=hook_val.strip(),
+                            file_path=file_path,
+                            line=node.start_pos[0],
+                            col=node.start_pos[1],
+                            end_line=node.end_pos[0],
+                            end_col=node.end_pos[1],
+                            access_kind="wrapper",
+                            symbol=active_qual,
+                            call_expr=_compact_call_expr(node),
+                        )
+                    )
         if ntype == "funcdef":
             fname = node.name.value if getattr(node, "name", None) else "<anonymous>"
             for ch in getattr(node, "children", []):
@@ -1286,61 +1258,19 @@ def extract_call_at_position(
 
     def _find_calls(n: parso.tree.NodeOrLeaf) -> None:
         nonlocal best_callee, best_open_pos, best_pos_args, best_kwargs
+        if n.start_pos > cursor or (n.end_pos < cursor and n.type not in ("file_input", "error_node")):
+            return
         if n.type == "atom_expr":
-            children = getattr(n, "children", [])
-            if len(children) >= 2 and children[0].type == "name":
-                name_parts = [children[0].value]
-                for ch in children[1:]:
-                    if ch.type == "trailer" and getattr(ch, "children", None):
-                        first_tok = getattr(ch.children[0], "value", None)
-                        if first_tok == "." and len(ch.children) >= 2 and ch.children[1].type == "name":
-                            name_parts.append(ch.children[1].value)
-                            continue
-                        if first_tok == "(" and _pos_in_trailer(ch):
-                            best_callee = bindings.canonical(children[0], name_parts)
-                            best_open_pos = ch.start_pos
-                            best_pos_args, best_kwargs, _ = _extract_trailer_args(ch)
-                        break
+            call = call_parts(n, bindings)
+            if call and _pos_in_trailer(call[1]):
+                best_callee, trailer = call
+                best_open_pos = trailer.start_pos
+                best_pos_args, best_kwargs, _ = _extract_trailer_args(trailer)
         elif n.type == "error_node":
-            children = getattr(n, "children", [])
-            idx = 0
-            while idx < len(children):
-                ch = children[idx]
-                if ch.type == "name":
-                    name_parts = [ch.value]
-                    scan = idx + 1
-                    while scan < len(children):
-                        tr = children[scan]
-                        if (
-                            tr.type == "trailer"
-                            and getattr(tr, "children", None)
-                            and getattr(tr.children[0], "value", None) == "."
-                            and len(tr.children) >= 2
-                            and tr.children[1].type == "name"
-                        ):
-                            name_parts.append(tr.children[1].value)
-                            scan += 1
-                        else:
-                            break
-                    if scan < len(children) and getattr(children[scan], "value", None) == "(":
-                        open_pos = children[scan].start_pos
-                        if open_pos < cursor:
-                            best_callee = bindings.canonical(ch, name_parts)
-                            best_open_pos = open_pos
-                            best_pos_args = []
-                            best_kwargs = {}
-                            if scan + 1 < len(children):
-                                nxt = children[scan + 1]
-                                if nxt.type == "arglist":
-                                    for item in nxt.children:
-                                        if item.type == "argument" and len(getattr(item, "children", [])) >= 3 and getattr(item.children[1], "value", None) == "=":
-                                            if item.children[0].type == "name":
-                                                best_kwargs[item.children[0].value] = item.children[2]
-                                        elif item.type != "operator":
-                                            best_pos_args.append(item)
-                                elif nxt.type not in ("operator", "error_leaf"):
-                                    best_pos_args.append(nxt)
-                idx += 1
+            for callee, _, opening, pos, kwargs in _incomplete_calls(n, bindings):
+                if opening < cursor:
+                    best_callee, best_open_pos = callee, opening
+                    best_pos_args, best_kwargs = pos, kwargs
         for ch in getattr(n, "children", []):
             _find_calls(ch)
 
@@ -1351,12 +1281,9 @@ def extract_call_at_position(
     callee = best_callee
     pos_args, kwargs = best_pos_args, best_kwargs
     callee_spec = reg.py_methods.get(callee)
-    dt_node = (
-        callee_spec.resolve_role_node(ArgRole.DOCTYPE, pos_args, kwargs)
-        if callee_spec is not None and callee_spec.has_doctype_role()
-        else (kwargs.get("doctype") or (pos_args[0] if pos_args else None))
-    )
-    doctype_arg = _safe_string_literal(doctype_node(callee_spec, pos_args, kwargs, bindings) if callee_spec else bindings.value(dt_node))
+    if callee_spec is None:
+        return None
+    doctype_arg = _safe_string_literal(doctype_node(callee_spec, pos_args, kwargs, bindings))
 
     # Scan characters from '(' up to cursor offset cleanly
     source_lines = source.splitlines(keepends=True)
@@ -1472,7 +1399,7 @@ def extract_call_at_position(
     )
 
 
-_ATTR_CURSOR_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z0-9_]*)$")
+_ATTR_CURSOR_RE = re.compile(r"(?<![\w.])([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z0-9_]*)$")
 
 
 def document_type(
@@ -1498,12 +1425,69 @@ def document_type(
     return _safe_string_literal(doctype_node(spec, pos, kwargs, bindings))
 
 
+def method_class(fn: Any) -> Any:
+    """A nested function inside a method is not itself a method."""
+    parent = fn.search_ancestor("funcdef", "classdef")
+    return parent if parent and parent.type == "classdef" else None
+
+
+def receiver_type(
+    head: Any,
+    bindings: Bindings,
+    registry: VersionedRegistry,
+    *,
+    controller: str | dict[str, str] | None = None,
+    events: dict[str, str] | None = None,
+    merger: Any = None,
+) -> tuple[str, bool] | None:
+    """Resolve only the binding visible at this use, including a child-table iteration."""
+    value = bindings.value(head)
+    if getattr(value, "type", None) == "param":
+        fn = value.parent.parent
+        if fn.type != "funcdef" or fn.get_params()[0] is not value:
+            return None
+        cls = method_class(fn)
+        if controller and cls and value.name.value == "self":
+            dt = controller.get(cls.name.value) if isinstance(controller, dict) else controller
+            if dt:
+                return dt, False
+        if events:
+            qual = f"{cls.name.value}.{fn.name.value}" if cls else fn.name.value
+            if dt := events.get(qual):
+                return dt, False
+        return None
+    if getattr(value, "type", None) == "for_stmt":
+        iterable = value.children[3]
+        parsed = dotted_head(iterable)
+        if parsed and len(parsed[0]) == 2 and not parsed[1] and merger is not None:
+            parent = receiver_type(
+                iterable.children[0], bindings, registry, controller=controller, events=events, merger=merger
+            )
+            if parent:
+                schema = merger.get_effective_doctype(
+                    parent[0], include_child_tables=False, include_behavior=False
+                )
+                field = schema.fields.get(parsed[0][1]) if schema else None
+                if field and field.fieldtype in ("Table", "Table MultiSelect") and field.options:
+                    return field.options, True
+        value = bindings.value(iterable)
+        call = call_parts(value, bindings) if getattr(value, "type", None) == "atom_expr" else None
+        if not call or call[0] != "frappe.get_docs":
+            return None
+    elif getattr(value, "type", None) == "atom_expr":
+        call = call_parts(value, bindings)
+        if call and call[0] == "frappe.get_docs":
+            return None
+    dt = document_type(value, bindings, registry=registry)
+    return (dt, False) if dt else None
+
+
 def extract_python_attribute_context(
     source: str,
     line_1based: int,
     col_0based: int,
     *,
-    controller_doctype: str | None = None,
+    controller_doctype: str | dict[str, str] | None = None,
     doc_event_doctypes: dict[str, str] | None = None,
     schema_merger: Any = None,
     py_version: tuple[int, int] = (3, 12),
@@ -1522,77 +1506,12 @@ def extract_python_attribute_context(
 
     parsed = python_source(source, py_version)
     tree, bindings = parsed.tree, parsed.bindings
-    cursor = (line_1based, col_0based)
-    # Track variable -> (doctype, is_child_row)
-    var_types: dict[str, tuple[str, bool]] = {}
-    if controller_doctype:
-        var_types["self"] = (controller_doctype, False)
-
-    def _walk_scope(node: parso.tree.NodeOrLeaf, enclosing_class: str | None = None) -> None:
-        ntype = getattr(node, "type", None)
-        if node.start_pos > cursor:
-            return
-
-        if ntype == "classdef":
-            cname = node.name.value if getattr(node, "name", None) else None
-            if node.start_pos <= cursor <= node.end_pos or node.end_pos[0] >= line_1based - 1:
-                if controller_doctype:
-                    var_types["self"] = (controller_doctype, False)
-                for ch in getattr(node, "children", []):
-                    _walk_scope(ch, enclosing_class=cname)
-            return
-
-        if ntype == "funcdef":
-            if node.start_pos <= cursor <= node.end_pos or node.end_pos[0] >= line_1based - 1:
-                fname = node.name.value if getattr(node, "name", None) else ""
-                qual = f"{enclosing_class}.{fname}" if enclosing_class else fname
-                if doc_event_doctypes:
-                    mapped_dt = doc_event_doctypes.get(qual) or doc_event_doctypes.get(fname)
-                    if mapped_dt:
-                        params = _extract_params(node)
-                        if params:
-                            var_types[params[0].name] = (mapped_dt, False)
-                for ch in getattr(node, "children", []):
-                    _walk_scope(ch, enclosing_class=enclosing_class)
-            return
-
-        if ntype == "expr_stmt" and node.start_pos[0] <= line_1based:
-            ch = getattr(node, "children", [])
-            if len(ch) >= 3 and ch[0].type == "name" and getattr(ch[1], "value", None) == "=":
-                dt = document_type(ch[2], bindings, registry=reg)
-                if dt:
-                    var_types[ch[0].value] = (dt, False)
-
-        if ntype == "for_stmt" and node.start_pos <= cursor:
-            # Handle `for row in doc.items:`
-            ch = getattr(node, "children", [])
-            # for <target> in <iter> : <suite>
-            if len(ch) >= 4 and ch[1].type == "name":
-                loop_var = ch[1].value
-                iter_node = ch[3]
-                if iter_node.type == "atom_expr":
-                    it_ch = getattr(iter_node, "children", [])
-                    if (
-                        len(it_ch) == 2
-                        and it_ch[0].type == "name"
-                        and it_ch[1].type == "trailer"
-                        and len(getattr(it_ch[1], "children", [])) >= 2
-                        and getattr(it_ch[1].children[0], "value", None) == "."
-                        and it_ch[1].children[1].type == "name"
-                    ):
-                        parent_var = it_ch[0].value
-                        table_field = it_ch[1].children[1].value
-                        parent_info = var_types.get(parent_var)
-                        if parent_info and schema_merger is not None:
-                            eff = schema_merger.get_effective_doctype(parent_info[0])
-                            if eff is not None and table_field in eff.child_tables:
-                                var_types[loop_var] = (eff.child_tables[table_field].name, True)
-
-        for ch in getattr(node, "children", []):
-            _walk_scope(ch, enclosing_class=enclosing_class)
-
-    _walk_scope(tree)
-    resolved = var_types.get(var_name)
+    head = tree.get_leaf_for_position((line_1based, m.start(1) + 1))
+    if head is None or head.type != "name" or head.value != var_name:
+        return None
+    resolved = receiver_type(
+        head, bindings, reg, controller=controller_doctype, events=doc_event_doctypes, merger=schema_merger
+    )
     if resolved is None:
         return None
     return AttributeCursorContext(

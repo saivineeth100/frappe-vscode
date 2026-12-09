@@ -212,6 +212,7 @@ class SchemaMerger:
                 methods.append(
                     {
                         "name": fn.name,
+                        "file_path": py_path,
                         "class": cls.name,
                         "line": fn.line,
                         "lifecycle": fn.name in reg.lifecycle_method_names,
@@ -350,7 +351,11 @@ class SchemaMerger:
 
         # Behavioral surface: DocType controller + hooks overrides
         controller_py = os.path.join(base.dir_path, f"{scrub(base.name)}.py")
-        effective.controller_methods = self._extract_controller_methods(controller_py)
+        effective.controller_methods = [
+            method
+            for method in self._extract_controller_methods(controller_py)
+            if method["class"] == _controller_class(base.name)
+        ]
 
         hooks = self._get_hooks()
         override_chain = hooks.override_doctype_class.get(base.name)
@@ -394,22 +399,46 @@ class SchemaMerger:
         """Return (is_custom, source_app) for a merged DocTypeField."""
         return field.is_custom, field.source_app
 
-    def get_controller_doctype_map(self) -> dict[str, list[str]]:
-        """Map normalized controller/override .py paths to canonical DocType names."""
+    def document_bindings(self, file_path: str) -> tuple[dict[str, str], dict[str, str]]:
+        """Resolve controller classes and event handlers for this module only."""
+        if not file_path or file_path.startswith("<"):
+            return {}, {}
+        path = normalize_path(file_path)
         snap = self.engine.get_snapshot()
-        mapping: dict[str, list[str]] = {}
-        for dt in snap.doctypes.values():
-            ctrl_path = normalize_path(os.path.join(dt.dir_path, f"{scrub(dt.name)}.py"))
-            mapping.setdefault(ctrl_path, []).append(dt.name)
+        classes: dict[str, set[str]] = {}
+        events: dict[str, set[str]] = {}
+        # The adjacent DocType JSON is already indexed. Avoid walking every
+        # controller on the bench or reading the source of unrelated overrides.
+        json_path = os.path.splitext(path)[0] + ".json"
+        dt = snap.doctypes.get(snap.file_payloads.get(json_path, {}).get("name"))
+        if (
+            dt
+            and normalize_path(dt.json_path) == json_path
+            and os.path.basename(path) == scrub(dt.name) + ".py"
+        ):
+            classes[_controller_class(dt.name)] = {dt.name}
+        module = snap.file_payloads.get(path, {}).get("mod") or self.engine.infer_dotted_module(
+            path, snap.discovery.app_paths
+        )
+        if module:
+            hooks = self._get_hooks()
+            prefix = module + "."
+            for name, chain in hooks.override_doctype_class.items():
+                for entry in chain.entries:
+                    if entry.target.startswith(prefix) and name in snap.doctypes:
+                        classes.setdefault(entry.target[len(prefix) :], set()).add(name)
+            for name, handlers in hooks.doc_events.items():
+                if name in snap.doctypes:
+                    for entries in handlers.values():
+                        for entry in entries:
+                            if entry.target.startswith(prefix):
+                                events.setdefault(entry.target[len(prefix) :], set()).add(name)
 
-        hooks = self._get_hooks()
-        for dt_name, chain in hooks.override_doctype_class.items():
-            for entry in chain.entries:
-                resolved = self.dep_inspector.resolve_symbol(entry.target)
-                fpath = resolved.get("file_path")
-                if resolved.get("found") and fpath:
-                    norm_fp = normalize_path(fpath)
-                    bucket = mapping.setdefault(norm_fp, [])
-                    if dt_name not in bucket:
-                        bucket.append(dt_name)
-        return mapping
+        def unique(mapping):
+            return {symbol: next(iter(names)) for symbol, names in mapping.items() if len(names) == 1}
+
+        return unique(classes), unique(events)
+
+
+def _controller_class(doctype: str) -> str:
+    return doctype.replace(" ", "").replace("-", "")

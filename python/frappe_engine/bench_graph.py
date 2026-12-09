@@ -1259,7 +1259,7 @@ class FrappeEngine:
             if fkind != "python":
                 continue
 
-            mod_dotted = payload.get("mod") or cls._infer_dotted_module(
+            mod_dotted = payload.get("mod") or cls.infer_dotted_module(
                 fpath, discovery.app_paths
             )
             akind = app_kinds.get(app_name, classify_app_kind(app_name, discovery))
@@ -1367,7 +1367,7 @@ class FrappeEngine:
                     continue
                 if not any(leaf in text for leaf in wrapper_leaf_names):
                     continue
-                mod_dotted = (file_payloads.get(fpath) or {}).get("mod") or cls._infer_dotted_module(
+                mod_dotted = (file_payloads.get(fpath) or {}).get("mod") or cls.infer_dotted_module(
                     fpath, discovery.app_paths
                 )
                 akind = app_kinds.get(app_name, classify_app_kind(app_name, discovery))
@@ -2169,7 +2169,9 @@ class FrappeEngine:
                 self._cache = None
 
     @staticmethod
-    def _infer_dotted_module(file_path: str, app_paths: dict[str, str]) -> str | None:
+    def infer_dotted_module(file_path: str, app_paths: dict[str, str]) -> str | None:
+        if file_path.startswith("<"):
+            return None
         norm = pathlib.Path(normalize_path(file_path))
         for app_path in app_paths.values():
             app_root = pathlib.Path(normalize_path(app_path))
@@ -2187,9 +2189,8 @@ class FrappeEngine:
             return ".".join(parts)
         return None
 
-    @classmethod
     def _summarize_python_text(
-        cls,
+        self,
         code: str,
         fpath: str,
         app_name: str,
@@ -2198,8 +2199,8 @@ class FrappeEngine:
     ) -> dict[str, Any]:
         from .parso_analyzer import analyze_python
 
-        analysis = analyze_python(code, file_path=fpath, py_version=py_ver)
-        mod_dotted = cls._infer_dotted_module(fpath, app_paths)
+        analysis = analyze_python(code, file_path=fpath, py_version=py_ver, registry=self.get_registry())
+        mod_dotted = self.infer_dotted_module(fpath, app_paths)
 
         def _pack_params(params: Sequence[Any]) -> list[dict[str, Any]]:
             return [
@@ -2434,7 +2435,7 @@ class FrappeEngine:
             app_name, fkind = self._classify_buffer_path(norm_path, snap)
             if app_name is None or fkind != "python":
                 continue
-            mod_dotted = self._infer_dotted_module(norm_path, snap.discovery.app_paths)
+            mod_dotted = self.infer_dotted_module(norm_path, snap.discovery.app_paths)
             if mod_dotted != clean:
                 continue
             summary = self._summarize_python_text(
@@ -2477,7 +2478,7 @@ class FrappeEngine:
             app_name, fkind = self._classify_buffer_path(norm_path, snap)
             if app_name is None or fkind != "python":
                 continue
-            mod_dotted = self._infer_dotted_module(norm_path, snap.discovery.app_paths)
+            mod_dotted = self.infer_dotted_module(norm_path, snap.discovery.app_paths)
             if not mod_dotted:
                 continue
             summary = self._summarize_python_text(
@@ -3198,7 +3199,7 @@ class FrappeEngine:
                     continue
                 if fieldname not in text:
                     continue
-                js_res = analyze_js(text, file_path=fpath)
+                js_res = analyze_js(text, file_path=fpath, registry=self.get_registry())
                 has_dt = any(h.doctype == canon_dt for h in js_res.form_handlers) or any(
                     c.doctype_arg == canon_dt for c in js_res.calls
                 )

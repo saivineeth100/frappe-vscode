@@ -277,7 +277,8 @@ export function mergeSemanticTokenSpans(
             continue;
         }
         const prev = pending[pending.length - 1];
-        const start = prev?.line === span.line ? Math.max(span.startChar, prev.startChar + prev.length) : span.startChar;
+        const start =
+            prev?.line === span.line ? Math.max(span.startChar, prev.startChar + prev.length) : span.startChar;
         const length = span.startChar + span.length - start;
         if (length > 0) {
             pending.push(start === span.startChar ? span : { ...span, startChar: start, length });
@@ -322,7 +323,12 @@ export function mergeSemanticTokenSpans(
                 }
                 const left = Math.max(startChar, next.startChar);
                 cursor = Math.min(end, right);
-                pieces.push({ ...next, startChar: left, length: cursor - left, modifiers: unionModifiers(next.modifiers, modifiers) });
+                pieces.push({
+                    ...next,
+                    startChar: left,
+                    length: cursor - left,
+                    modifiers: unionModifiers(next.modifiers, modifiers),
+                });
             } else if (next.startChar === startChar && right === end) {
                 modifiers = unionModifiers(next.modifiers, modifiers);
             }
@@ -345,7 +351,10 @@ export function mergeSemanticTokenSpans(
     return result;
 }
 
-const legendIndexes = new WeakMap<SemanticTokensLegendLike, { types: Map<string, number>; modifiers: Map<string, number> }>();
+const legendIndexes = new WeakMap<
+    SemanticTokensLegendLike,
+    { types: Map<string, number>; modifiers: Map<string, number> }
+>();
 
 /**
  * Encode sorted, non-overlapping spans into LSP / VS Code delta-encoded Uint32Array.

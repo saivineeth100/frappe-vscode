@@ -22,7 +22,8 @@ from .parso_analyzer import (
     call_parts,
     dict_entries,
     doctype_node,
-    document_type,
+    method_class,
+    receiver_type,
     filter_nodes,
     string_nodes,
     _safe_string_literal,
@@ -146,9 +147,7 @@ class FrappeSemanticTokenizer:
     ) -> None:
         self.engine = engine
         self.dep_inspector = dep_inspector or DepInspector(engine)
-        self.schema_merger = schema_merger or SchemaMerger(
-            engine, dep_inspector=self.dep_inspector
-        )
+        self.schema_merger = schema_merger or SchemaMerger(engine, dep_inspector=self.dep_inspector)
         self._symbols: dict[str, dict[str, Any]] = {}
 
     def _get_effective_doctype(self, doctype: str):
@@ -179,8 +178,9 @@ class FrappeSemanticTokenizer:
             return True, False
         return False, False
 
-    def _classify_endpoint(self, dotted_path: str, *, want_class: bool = False,
-                           require_whitelist: bool = False) -> tuple[bool, tuple[str, ...]]:
+    def _classify_endpoint(
+        self, dotted_path: str, *, want_class: bool = False, require_whitelist: bool = False
+    ) -> tuple[bool, tuple[str, ...]]:
         if "." not in dotted_path or not all(part.isidentifier() for part in dotted_path.split(".")):
             return False, ()
         if dotted_path not in self._symbols:
@@ -272,21 +272,31 @@ class FrappeSemanticTokenizer:
             # Only map simple source-aligned identifiers, never SQL expressions or escapes.
             if _py_col_to_utf16(name, len(name)) != size:
                 return
-            for match in re.finditer(r"(?:^|,)\s*(\w+)(?:\.(\w+))?(?:\s+(?:asc|desc|as\s+\w+))?\s*(?=,|$)", name, re.I):
+            for match in re.finditer(
+                r"(?:^|,)\s*(\w+)(?:\.(\w+))?(?:\s+(?:asc|desc|as\s+\w+))?\s*(?=,|$)", name, re.I
+            ):
                 target = doctype
                 for group in (1, 2):
                     part = match.group(group)
                     if not part or not target:
                         break
-                    field_at(target, part, (line, start + _py_col_to_utf16(name, match.start(group)),
-                                            _py_col_to_utf16(part, len(part))))
+                    field_at(
+                        target,
+                        part,
+                        (
+                            line,
+                            start + _py_col_to_utf16(name, match.start(group)),
+                            _py_col_to_utf16(part, len(part)),
+                        ),
+                    )
                     target = self._child_doctype(target, part)
 
         def _emit_endpoint_node(node, *, token_type="frappeEndpoint", require_whitelist=False):
             info = literal(node)
             if info:
-                ok, mods = self._classify_endpoint(info[3], want_class=token_type == "class",
-                                                   require_whitelist=require_whitelist)
+                ok, mods = self._classify_endpoint(
+                    info[3], want_class=token_type == "class", require_whitelist=require_whitelist
+                )
                 if ok:
                     emit(info, token_type, mods)
 
@@ -310,17 +320,9 @@ class FrappeSemanticTokenizer:
                 for k_node, v_node in entries(rhs):
                     _emit_doctype_node(k_node)
                     for ev_node, target_val in entries(v_node):
-                        ev_info = _string_leaf_inner_span(ev_node, lines)
+                        ev_info = literal(ev_node)
                         if ev_info is not None and ev_info[3] in reg.doc_event_names:
-                            spans.append(
-                                SemanticTokenSpan(
-                                    line=ev_info[0],
-                                    start_char=ev_info[1],
-                                    length=ev_info[2],
-                                    token_type="frappeHook",
-                                    merge_mode="overlay",
-                                )
-                            )
+                            emit(ev_info, "frappeHook")
                         for target_str in strings(target_val):
                             _emit_endpoint_node(target_str)
             elif shape == HookShape.DOCTYPE_CLASS_MAP:
@@ -342,17 +344,9 @@ class FrappeSemanticTokenizer:
                     _emit_endpoint_node(v_node)
             elif shape == HookShape.SCHEDULER_EVENTS:
                 for freq_node, targets_node in entries(rhs):
-                    freq_info = _string_leaf_inner_span(freq_node, lines)
+                    freq_info = literal(freq_node)
                     if freq_info is not None and freq_info[3] in reg.scheduler_event_names:
-                        spans.append(
-                            SemanticTokenSpan(
-                                line=freq_info[0],
-                                start_char=freq_info[1],
-                                length=freq_info[2],
-                                token_type="frappeHook",
-                                merge_mode="overlay",
-                            )
-                        )
+                        emit(freq_info, "frappeHook")
                     if freq_info is not None and freq_info[3] == "cron":
                         for _cron_k, cron_val in entries(targets_node):
                             for target_str in strings(cron_val):
@@ -380,76 +374,85 @@ class FrappeSemanticTokenizer:
                 for dt_node in strings(rhs):
                     _emit_doctype_node(dt_node)
 
-        controller_dt = None
-        if "class " in code and not file_path.startswith("<"):
-            from .models import scrub
-            from .security import normalize_path
-            path = normalize_path(file_path)
-            meta = snap.file_index.get(path)
-            base = os.path.splitext(os.path.basename(path))[0]
-            candidate = self.engine.get_doctype(base.replace("_", " "))
-            if candidate and normalize_path(os.path.join(candidate.dir_path, scrub(candidate.name) + ".py")) == path:
-                controller_dt = candidate.name
-            elif meta and "self." in code:
-                matches = self.schema_merger.get_controller_doctype_map().get(path, [])
-                if len(matches) == 1:
-                    controller_dt = matches[0]
+        controllers, events = (
+            self.schema_merger.document_bindings(file_path)
+            if "class " in code or "def " in code and "." in code
+            else ({}, {})
+        )
 
-        def receiver_type(head):
-            value = bindings.value(head)
-            if getattr(value, "type", None) == "param" and value.name.value == "self":
-                return controller_dt
-            if getattr(value, "type", None) == "for_stmt":
-                iterable = value.children[3]
-                parsed = dotted_head(iterable)
-                if parsed and len(parsed[0]) == 2 and not parsed[1]:
-                    parent = receiver_type(iterable.children[0])
-                    return self._child_doctype(parent, parsed[0][1]) if parent else None
-                return document_type(iterable, bindings, registry=reg)
-            return document_type(value, bindings, registry=reg)
+        def _handle_fields(dt, spec, pos, kwargs):
+            table = None
+            for arg in spec.args:
+                node = arg.resolve_node(pos, kwargs)
+                if node is None:
+                    continue
+                if arg.role in (
+                    ArgRole.FIELD,
+                    ArgRole.FIELDS,
+                    ArgRole.TABLE_FIELD,
+                    ArgRole.FIELD_VALUE_MAP,
+                    ArgRole.ORDER,
+                ):
+                    if arg.role == ArgRole.TABLE_FIELD:
+                        table = _safe_string_literal(bindings.value(node))
+                    for field in strings(node):
+                        _emit_field_node(dt, field, expression=arg.role in (ArgRole.FIELDS, ArgRole.ORDER))
+                elif arg.role == ArgRole.CHILD_ROW_DICT and table:
+                    child = self._child_doctype(dt, table)
+                    if child:
+                        for key, _ in entries(node):
+                            _emit_field_node(child, key)
+                elif arg.role == ArgRole.FILTERS:
+                    for override, field in filter_nodes(node, bindings):
+                        target = _emit_doctype_node(override) if override else dt
+                        if target:
+                            _emit_field_node(target, field)
+
+        def _handle_document_member(expr, call):
+            parsed = dotted_head(expr)
+            if not parsed:
+                return
+            start = 1 if expr.children[0] == "await" else 0
+            if len(parsed[0]) == 1 and call:
+                # An assignment such as save = invoice.db_set captures invoice
+                # at assignment time, even if the name is subsequently reused.
+                expr = bindings.value(expr.children[start])
+                parsed = dotted_head(expr)
+                if not parsed or parsed[1]:
+                    return
+                start = 0
+            if len(parsed[0]) < 2:
+                return
+            receiver = receiver_type(
+                expr.children[start],
+                bindings,
+                reg,
+                controller=controllers,
+                events=events,
+                merger=self.schema_merger,
+            )
+            if not receiver:
+                return
+            dt, _ = receiver
+            attr = expr.children[start + 1].children[1]
+            if not call or len(parsed[0]) > 2:
+                field_at(dt, attr.value, _to_utf16_span(lines, *attr.start_pos, attr.end_pos[1]))
+            elif doc_spec := reg.doc_methods.get(attr.value):
+                pos, kwargs, _ = _extract_trailer_args(call[1])
+                _handle_fields(dt, doc_spec, pos, kwargs)
 
         def _handle_call(expr):
             call = call_parts(expr, bindings)
             spec = reg.py_methods.get(call[0]) if call else None
             if spec is None:
-                parsed = dotted_head(expr)
-                if not parsed or len(parsed[0]) < 2:
-                    return
-                dt = receiver_type(expr.children[0])
-                if not dt:
-                    return
-                attr = expr.children[1].children[1]
-                if not call or len(parsed[0]) > 2:
-                    field_at(dt, attr.value, _to_utf16_span(lines, *attr.start_pos, attr.end_pos[1]))
-                else:
-                    doc_spec = reg.doc_methods.get(attr.value)
-                    if doc_spec is not None and doc_spec.args:
-                        pos_args, kw_args, _ = _extract_trailer_args(call[1])
-                        table_field_name: str | None = None
-                        for d_arg in doc_spec.args:
-                            node = d_arg.resolve_node(pos_args, kw_args)
-                            if node is None:
-                                continue
-                            if d_arg.role in (ArgRole.FIELD, ArgRole.FIELDS, ArgRole.TABLE_FIELD, ArgRole.FIELD_VALUE_MAP):
-                                if d_arg.role == ArgRole.TABLE_FIELD:
-                                    table_field_name = _safe_string_literal(bindings.value(node))
-                                for field in strings(node):
-                                    _emit_field_node(dt, field)
-                            elif d_arg.role == ArgRole.CHILD_ROW_DICT and table_field_name:
-                                child = self._child_doctype(dt, table_field_name)
-                                if child:
-                                    for key, _ in entries(node):
-                                        _emit_field_node(child, key)
-                            elif d_arg.role == ArgRole.FILTERS:
-                                for override, field in filter_nodes(node, bindings):
-                                    target = _emit_doctype_node(override) if override else dt
-                                    if target:
-                                        _emit_field_node(target, field)
+                _handle_document_member(expr, call)
                 return
             pos, kwargs, _ = _extract_trailer_args(call[1])
             if spec.has_role(ArgRole.CALLABLE):
-                _emit_endpoint_node(spec.resolve_role_node(ArgRole.CALLABLE, pos, kwargs),
-                                    require_whitelist=spec.require_whitelist)
+                _emit_endpoint_node(
+                    spec.resolve_role_node(ArgRole.CALLABLE, pos, kwargs),
+                    require_whitelist=spec.require_whitelist,
+                )
             if spec.has_role(ArgRole.HOOK_NAME):
                 info = literal(spec.resolve_role_node(ArgRole.HOOK_NAME, pos, kwargs))
                 if info and (info[3] in reg.hooks or info[3] in snap.discovered_hooks):
@@ -463,16 +466,7 @@ class FrappeSemanticTokenizer:
                 for key, _ in entries(spec.resolve_role_node(ArgRole.DOCTYPE, pos, kwargs)):
                     if _safe_string_literal(key) != "doctype":
                         _emit_field_node(dt, key)
-            for arg in spec.args:
-                node = arg.resolve_node(pos, kwargs)
-                if arg.role in (ArgRole.FIELD, ArgRole.FIELDS, ArgRole.ORDER, ArgRole.TABLE_FIELD, ArgRole.FIELD_VALUE_MAP):
-                    for field in strings(node):
-                        _emit_field_node(dt, field, expression=arg.role in (ArgRole.FIELDS, ArgRole.ORDER))
-                elif arg.role == ArgRole.FILTERS:
-                    for override, field in filter_nodes(node, bindings):
-                        target = _emit_doctype_node(override) if override else dt
-                        if target:
-                            _emit_field_node(target, field)
+            _handle_fields(dt, spec, pos, kwargs)
 
         def _visit(node: parso.tree.NodeOrLeaf, *, is_module_level: bool = True) -> None:
             ntype = node.type
@@ -485,29 +479,17 @@ class FrappeSemanticTokenizer:
             if ntype == "funcdef":
                 _, is_wl, allow_guest = _extract_decorators(node, bindings)
                 name_leaf = getattr(node, "name", None)
-                if controller_dt and name_leaf and name_leaf.value in reg.lifecycle_method_names and node.parent.parent.type == "classdef":
+                if (
+                    controllers
+                    and name_leaf
+                    and name_leaf.value in reg.lifecycle_method_names
+                    and (cls := method_class(node))
+                    and cls.name.value in controllers
+                ):
                     emit(_to_utf16_span(lines, *name_leaf.start_pos, name_leaf.end_pos[1]), "frappeHook")
                 if is_wl and name_leaf is not None and name_leaf.start_pos[0] == name_leaf.end_pos[0]:
-                    span = _to_utf16_span(
-                        lines,
-                        name_leaf.start_pos[0],
-                        name_leaf.start_pos[1],
-                        name_leaf.end_pos[1],
-                    )
-                    if span is not None:
-                        mods: list[str] = ["declaration", "frappeWhitelisted"]
-                        if allow_guest:
-                            mods.append("frappeGuest")
-                        spans.append(
-                            SemanticTokenSpan(
-                                line=span[0],
-                                start_char=span[1],
-                                length=span[2],
-                                token_type="function",
-                                modifiers=tuple(mods),
-                                merge_mode="augment",
-                            )
-                        )
+                    span = _to_utf16_span(lines, *name_leaf.start_pos, name_leaf.end_pos[1])
+                    emit(span, "function", ("declaration", *_modifiers(True, allow_guest)), "augment")
             next_mod = is_module_level and ntype not in ("classdef", "funcdef")
             for ch in getattr(node, "children", []):
                 _visit(ch, is_module_level=next_mod)
@@ -529,7 +511,12 @@ class FrappeSemanticTokenizer:
             start, end = tok.col, tok.end_col
             if tok.kind == "string":
                 line = lines[tok.line - 1]
-                if end > len(line) or end - start < 2 or line[start] not in ("'", '"') or line[start] != line[end-1]:
+                if (
+                    end > len(line)
+                    or end - start < 2
+                    or line[start] not in ("'", '"')
+                    or line[start] != line[end - 1]
+                ):
                     continue
                 start += 1
                 end -= 1
@@ -547,8 +534,14 @@ class FrappeSemanticTokenizer:
                     eff = self.schema_merger.get_effective_doctype(dt, include_child_tables=False)
                     if not eff:
                         continue
-                    method = next((m for m in [*reversed(eff.override_methods), *eff.controller_methods]
-                                   if m["name"] == name), None)
+                    method = next(
+                        (
+                            m
+                            for m in [*reversed(eff.override_methods), *eff.controller_methods]
+                            if m["name"] == name
+                        ),
+                        None,
+                    )
                     if not method or not method.get("whitelisted"):
                         continue
                     mods = _modifiers(True, method.get("allow_guest", False))
@@ -568,7 +561,9 @@ class FrappeSemanticTokenizer:
                     if not valid:
                         if ref.role != "handler":
                             continue
-                        match = re.fullmatch(r"(?:before_(\w+)_remove|(\w+)_(?:add|remove|move|on_form_rendered))", name)
+                        match = re.fullmatch(
+                            r"(?:before_(\w+)_remove|(\w+)_(?:add|remove|move|on_form_rendered))", name
+                        )
                         if not match:
                             continue
                         field = match[1] or match[2]

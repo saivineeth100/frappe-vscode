@@ -804,6 +804,7 @@ JS_METHOD_SPECS: tuple[JSMethodSpec, ...] = (
     JSMethodSpec(
         name='frm.refresh_field',
         scope=JSScope.FRM,
+        args=(JSArgSpec(ArgRole.FIELD, pos=0, semantic_kind='FieldName(ref=frm.doctype)'),),
         doctype_from_enclosing_form=True,
         signature='frm.refresh_field(fname)',
         source_ref='frappe/public/js/frappe/form/form.js:1884',
@@ -842,6 +843,7 @@ JS_METHOD_SPECS: tuple[JSMethodSpec, ...] = (
     JSMethodSpec(
         name='frm.toggle_enable',
         scope=JSScope.FRM,
+        args=(JSArgSpec(ArgRole.FIELDS, pos=0, semantic_kind='FieldName(ref=frm.doctype) | list[FieldName(ref=frm.doctype)]'),),
         doctype_from_enclosing_form=True,
         summary='Enables or disables (read-only) one or more fields.',
         signature='frm.toggle_enable(fnames, enable)',
@@ -850,6 +852,7 @@ JS_METHOD_SPECS: tuple[JSMethodSpec, ...] = (
     JSMethodSpec(
         name='frm.toggle_reqd',
         scope=JSScope.FRM,
+        args=(JSArgSpec(ArgRole.FIELDS, pos=0, semantic_kind='FieldName(ref=frm.doctype) | list[FieldName(ref=frm.doctype)]'),),
         doctype_from_enclosing_form=True,
         summary='Marks one or more fields mandatory or optional.',
         signature='frm.toggle_reqd(fnames, mandatory)',
@@ -858,6 +861,7 @@ JS_METHOD_SPECS: tuple[JSMethodSpec, ...] = (
     JSMethodSpec(
         name='frm.toggle_display',
         scope=JSScope.FRM,
+        args=(JSArgSpec(ArgRole.FIELDS, pos=0, semantic_kind='FieldName(ref=frm.doctype) | list[FieldName(ref=frm.doctype)]'),),
         doctype_from_enclosing_form=True,
         summary='Shows or hides one or more fields on the form.',
         signature='frm.toggle_display(fnames, show)',
@@ -935,6 +939,7 @@ JS_METHOD_SPECS: tuple[JSMethodSpec, ...] = (
         name='frm.trigger',
         scope=JSScope.FRM,
         args=(
+            JSArgSpec(ArgRole.HOOK_NAME, pos=0, semantic_kind='FormEvent(ref=frm.doctype)'),
             JSArgSpec(ArgRole.DOCTYPE, pos=1, semantic_kind='DocType'),
         ),
         doctype_from_enclosing_form=True,
