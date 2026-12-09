@@ -1,0 +1,239 @@
+"""Read-only syntax and lexical bindings shared by Python editor features."""
+
+from __future__ import annotations
+
+from collections import OrderedDict
+from dataclasses import dataclass, field
+from functools import lru_cache
+from threading import Lock, RLock
+from weakref import WeakValueDictionary
+from typing import Any
+
+import parso
+
+from .models import PythonFileAnalysis
+
+
+@lru_cache(maxsize=12)
+def get_parso_grammar(py_version: tuple[int, int] = (3, 12)):
+    try:
+        return parso.load_grammar(version=f"{py_version[0]}.{py_version[1]}")
+    except NotImplementedError:
+        return parso.load_grammar()
+
+
+def import_paths(node: Any) -> dict[str, str]:
+    """Use Parso's import targets, including dotted imports and relative prefixes."""
+    result = {}
+    for target, path in zip(node.get_defined_names(), node.get_paths()):
+        if node.type == "import_name" and target is path[0]:
+            result[target.value] = target.value
+        else:
+            prefix = "." * (getattr(node, "level", 0) or 0)
+            result[target.value] = prefix + ".".join(part.value for part in path)
+    return result
+
+
+def dotted_head(expr: Any) -> tuple[list[str], list[Any]] | None:
+    children = getattr(expr, "children", ())
+    if not children or children[0].type != "name":
+        return None
+    parts = [children[0].value]
+    i = 1
+    while i < len(children):
+        trailer = children[i]
+        if (trailer.type != "trailer" or len(trailer.children) != 2
+                or trailer.children[0] != "." or trailer.children[1].type != "name"):
+            break
+        parts.append(trailer.children[1].value)
+        i += 1
+    return parts, children[i:]
+
+
+def _local_names(node: Any):
+    """Collect lexical definitions without entering nested functions or classes."""
+    if node.type in ("funcdef", "classdef"):
+        yield node.name.value
+    elif node.type in ("import_name", "import_from", "expr_stmt", "for_stmt", "with_stmt"):
+        yield from (name.value for name in node.get_defined_names())
+        if node.type in ("for_stmt", "with_stmt"):
+            for child in node.children:
+                if child.type in ("suite", "simple_stmt"):
+                    yield from _local_names(child)
+    elif node.type not in ("atom_expr", "atom", "lambdef"):
+        for child in getattr(node, "children", ()):
+            yield from _local_names(child)
+
+
+class Bindings:
+    """Resolve names at the point of use, never from later assignments or sibling scopes.
+
+    Strings are canonical import paths. CST nodes retain the original literal or
+    constructor location. None means a known shadow or an ambiguous binding.
+    """
+
+    def __init__(self, tree: Any):
+        self._uses: dict[Any, Any] = {}
+        self._scopes: list[dict[str, Any]] = [{}]
+        self._visit(tree)
+        self._scopes.clear()
+
+    def canonical(self, head: Any, parts: list[str]) -> str:
+        path = self._uses.get(head, parts[0])
+        if not isinstance(path, str):
+            return ""
+        return ".".join((path, *parts[1:]))
+
+    def value(self, node: Any) -> Any:
+        if getattr(node, "type", None) != "name":
+            return node
+        value = self._uses.get(node)
+        return None if isinstance(value, str) else value
+
+    def _rhs(self, node: Any) -> Any:
+        if node.type == "name":
+            return self._uses.get(node, "frappe" if node.value == "frappe" else None)
+        if node.type == "atom_expr":
+            parsed = dotted_head(node)
+            if parsed and not parsed[1]:
+                return self.canonical(node.children[0], parsed[0]) or None
+        if node.type == "atom" and len(node.children) == 3 and node.children[0] == "(":
+            if node.children[1].type != "testlist_comp":
+                return self._rhs(node.children[1])
+        return node
+
+    def _invalidate(self, value: Any) -> None:
+        if getattr(value, "type", None) != "atom":
+            return
+        for scope in self._scopes:
+            for key, other in scope.items():
+                if other is value:
+                    self._scopes[-1][key] = None
+
+    def _visit(self, node: Any) -> None:
+        kind = node.type
+        scope = self._scopes[-1]
+        if kind == "name":
+            for env in reversed(self._scopes):
+                if node.value in env:
+                    self._uses[node] = env[node.value]
+                    break
+            return
+        children = getattr(node, "children", ())
+        if kind in ("import_name", "import_from"):
+            scope.update(import_paths(node))
+            return
+        if kind in ("funcdef", "classdef", "lambdef"):
+            body = children[-1]
+            for part in children[:-1]:
+                self._visit(part)
+            if kind != "lambdef":
+                scope[node.name.value] = None
+            local = {}
+            if kind != "classdef":
+                local = dict.fromkeys(_local_names(body))
+                for param in node.get_params():
+                    local[param.name.value] = param
+            self._scopes.append(local)
+            self._visit(body)
+            self._scopes.pop()
+            return
+        if kind == "expr_stmt":
+            rhs = children[-1]
+            if rhs.type == "annassign":
+                rhs = rhs.children[-1] if len(rhs.children) >= 4 else None
+            if rhs is not None:
+                self._visit(rhs)
+            if children[0].type == "atom_expr":
+                self._visit(children[0])
+                self._invalidate(self.value(children[0].children[0]))
+            simple = children[1] == "=" or children[1].type == "annassign"
+            for target in node.get_defined_names():
+                if target.parent.type == "trailer":
+                    continue
+                scope[target.value] = (
+                    self._rhs(rhs) if simple and rhs is not None and target in children else None
+                )
+            return
+        if kind in ("if_stmt", "try_stmt", "while_stmt", "for_stmt", "with_stmt"):
+            # A write on only one path is no longer a proven value after the join.
+            assigned = set(_local_names(node))
+            before = scope.copy()
+            for child in children:
+                if child.type in ("suite", "simple_stmt"):
+                    scope.clear()
+                    scope.update(before)
+                    if kind in ("for_stmt", "with_stmt"):
+                        for target in node.get_defined_names():
+                            scope[target.value] = node if kind == "for_stmt" else None
+                self._visit(child)
+            scope.update(dict.fromkeys(assigned))
+            return
+        if kind in ("del_stmt", "namedexpr_test"):
+            for child in children:
+                if child.type == "name":
+                    scope[child.value] = None
+            return
+        for child in children:
+            self._visit(child)
+        if kind == "atom_expr" and children[0].type == "name":
+            value = self.value(children[0])
+            if getattr(value, "type", None) == "atom":
+                parsed = dotted_head(node)
+                if parsed and len(parsed[0]) > 1 and parsed[1]:
+                    self._invalidate(value)
+
+
+@dataclass
+class PythonSource:
+    """One immutable source revision. Consumers must treat cached results as read-only."""
+
+    code: str
+    version: tuple[int, int]
+    lock: Any = field(default_factory=RLock)
+    analysis: PythonFileAnalysis | None = None
+    _tree: Any = None
+    _bindings: Bindings | None = None
+
+    @property
+    def tree(self):
+        with self.lock:
+            if self._tree is None:
+                self._tree = get_parso_grammar(self.version).parse(self.code, error_recovery=True)
+            return self._tree
+
+    @property
+    def bindings(self) -> Bindings:
+        tree = self.tree
+        with self.lock:
+            if self._bindings is None:
+                self._bindings = Bindings(tree)
+            return self._bindings
+
+
+# Bound background indexing by source volume as well as entry count. Live
+# documents keep their own strong reference, so indexing cannot evict them.
+_cache: OrderedDict[tuple[str, tuple[int, int]], PythonSource] = OrderedDict()
+_live: WeakValueDictionary[tuple[str, tuple[int, int]], PythonSource] = WeakValueDictionary()
+_cache_lock = Lock()
+_cache_chars = 0
+
+
+def python_source(code: str, version: tuple[int, int] = (3, 12)) -> PythonSource:
+    global _cache_chars
+    key = (code, version)
+    with _cache_lock:
+        obj = _cache.get(key)
+        if obj is not None:
+            _cache.move_to_end(key)
+            return obj
+        obj = _live.get(key)
+        if obj is None:
+            obj = PythonSource(code, version)
+            _live[key] = obj
+        _cache[key] = obj
+        _cache_chars += len(code)
+        while len(_cache) > 64 or (_cache_chars > 1_000_000 and len(_cache) > 1):
+            _, old = _cache.popitem(last=False)
+            _cache_chars -= len(old.code)
+        return obj

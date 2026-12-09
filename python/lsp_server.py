@@ -53,12 +53,9 @@ from frappe_engine import (
     get_doctype_hooks,
 )
 from frappe_engine.registry import (
-    DOC_EVENT_SPECS,
-    FRAPPE_HOOK_SPECS,
-    FRAPPE_METHOD_SPECS,
-    JS_LIFECYCLE_HOOKS as _JS_LIFECYCLE_HOOKS,
+    ArgRole,
+    DOCFIELD_MUTABLE_PROPERTIES,
     LAYOUT_FIELD_TYPES as _LAYOUT_FIELD_TYPES,
-    SCHEDULER_EVENT_SPECS,
 )
 from frappe_engine.security import (
     FileTooLargeError,
@@ -80,6 +77,7 @@ TOOL_SERVER = ToolServer(
         tool_display=TOOL_DISPLAY,
         default_settings={
             "benchPath": "",
+            "frappeVersion": "auto",
             "mcp.enabled": True,
             "mcp.allowBenchExecution": False,
             "semanticHighlighting.enabled": True,
@@ -489,41 +487,130 @@ def _python_tree_completion_items(
     return lsp.CompletionList(is_incomplete=len(entries) >= 40, items=items)
 
 
+def _format_traced_hook_markdown(
+    name: str, spec: Any, info: Any
+) -> str | None:
+    lines: list[str] = [f"### Hook: `{name}`"]
+    shape_parts: list[str] = []
+    if spec is not None:
+        shape_parts.append(f"shape: `{spec.shape}`")
+        if getattr(spec, "since", None):
+            shape_parts.append(f"since: `v{spec.since}`")
+    if info is not None and info.inferred_type:
+        shape_parts.append(f"type: `{info.inferred_type}`")
+    if shape_parts:
+        lines.append(f"- **Signature:** {' · '.join(shape_parts)}")
+    if spec is not None and spec.description:
+        lines.append(f"- {spec.description}")
+    if spec is not None and getattr(spec, "deprecation", None) is not None:
+        lines.append(f"- **Deprecated:** {spec.deprecation.format_message(f'Hook `{name}`')}")
+
+    if info is not None:
+        if info.doctypes:
+            preview = ", ".join(f"`{d}`" for d in info.doctypes[:10])
+            if len(info.doctypes) > 10:
+                preview += f" (+{len(info.doctypes) - 10} more)"
+            lines.append(f"- **DocTypes:** {preview}")
+
+        def _append_sites(heading: str, sites: tuple[Any, ...]) -> None:
+            if not sites:
+                return
+            lines.append(f"\n**{heading} (`get_hooks` call sites):**")
+            for s in sites[:8]:
+                sym = f"`{s.symbol}` · " if s.symbol else ""
+                kind = f" [{s.access_kind}]" if s.access_kind != "direct" else ""
+                lines.append(f"- `{s.app_name}` · {sym}`{s.file_path}:{s.line}`{kind}")
+            if len(sites) > 8:
+                lines.append(f"- *...and {len(sites) - 8} more*")
+
+        def _append_usages(heading: str, usages: tuple[Any, ...]) -> None:
+            if not usages:
+                return
+            lines.append(f"\n**{heading} (`hooks.py` usages):**")
+            for u in usages[:8]:
+                dt_txt = (
+                    f" · DocTypes: {', '.join(f'`{d}`' for d in u.doctypes[:4])}"
+                    if u.doctypes
+                    else ""
+                )
+                lines.append(f"- `{u.app_name}` · `{u.file_path}:{u.line}`{dt_txt}")
+            if len(usages) > 8:
+                lines.append(f"- *...and {len(usages) - 8} more*")
+
+        _append_sites("Installed Apps", info.installed_call_sites)
+        _append_sites("Custom Apps", info.custom_call_sites)
+        _append_usages("Installed Apps", info.installed_usages)
+        _append_usages("Custom Apps", info.custom_usages)
+
+    if len(lines) == 1:
+        return None
+    return "\n".join(lines)
+
+
 def _hooks_py_completion_items(
     params: lsp.CompletionParams, text_doc: _DocSnapshot, fs_path: str
 ) -> lsp.CompletionList | None:
+    reg = FRAPPE_PARSER.engine.get_registry()
     hooks_ctx = extract_hooks_cursor_context(
         text_doc.source,
         params.position.line + 1,
         params.position.character,
+        registry=reg,
     )
     if hooks_ctx is None:
         return None
 
     if hooks_ctx.kind == "hook_name":
         q = hooks_ctx.prefix.lower()
+        traced_map = FRAPPE_PARSER.engine.get_traced_hooks()
         known = FRAPPE_PARSER.engine.get_known_hook_names()
         items: list[lsp.CompletionItem] = []
         for name in sorted(known):
             if q and not (name.startswith(q) or q in name):
                 continue
-            spec = FRAPPE_HOOK_SPECS.get(name)
-            detail = f"Frappe hook ({spec.shape})" if spec else "Bench hook (frappe.get_hooks)"
-            doc = spec.description if spec and spec.description else None
+            spec = reg.hooks.get(name)
+            info = traced_map.get(name)
+            detail_parts: list[str] = []
+            if spec:
+                detail_parts.append(f"Frappe hook ({spec.shape})")
+                if spec.deprecation is not None:
+                    detail_parts.append(f"deprecated since v{spec.deprecation.since}")
+            else:
+                detail_parts.append("Traced hook (frappe.get_hooks)")
+            if info is not None:
+                if info.installed_apps:
+                    detail_parts.append(f"Installed: {', '.join(info.installed_apps[:3])}")
+                if info.custom_apps:
+                    detail_parts.append(f"Custom: {', '.join(info.custom_apps[:3])}")
+                if info.inferred_type and not spec:
+                    detail_parts.append(info.inferred_type)
+            detail = " · ".join(detail_parts)
+            md_doc = _format_traced_hook_markdown(name, spec, info)
+            documentation = (
+                lsp.MarkupContent(kind=lsp.MarkupKind.Markdown, value=md_doc)
+                if md_doc
+                else None
+            )
             snippet = spec.snippet if spec and spec.snippet else None
+            tags = (
+                [lsp.CompletionItemTag.Deprecated]
+                if spec is not None and spec.deprecation is not None
+                else None
+            )
             items.append(
                 lsp.CompletionItem(
                     label=name,
                     kind=lsp.CompletionItemKind.Property,
                     detail=detail,
-                    documentation=doc,
+                    documentation=documentation,
+                    tags=tags,
                     insert_text=snippet or f"{name} = ",
                     insert_text_format=(
                         lsp.InsertTextFormat.Snippet
                         if snippet
                         else lsp.InsertTextFormat.PlainText
                     ),
-                    sort_text="0" if name.startswith(q) else "1",
+                    sort_text="2" if tags else ("0" if name.startswith(q) else "1"),
                 )
             )
         return lsp.CompletionList(is_incomplete=False, items=items)
@@ -551,15 +638,21 @@ def _hooks_py_completion_items(
     if hooks_ctx.kind == "doc_event":
         q = hooks_ctx.prefix.lower()
         items = []
-        for ev_name, desc in DOC_EVENT_SPECS:
+        for ev_name, ev_spec in reg.doc_events.items():
             if q and not (ev_name.startswith(q) or q in ev_name):
                 continue
+            tags = (
+                [lsp.CompletionItemTag.Deprecated]
+                if ev_spec.deprecation is not None
+                else None
+            )
             items.append(
                 lsp.CompletionItem(
                     label=ev_name,
                     kind=lsp.CompletionItemKind.Event,
                     detail="Frappe doc_events lifecycle hook",
-                    documentation=desc,
+                    documentation=ev_spec.description,
+                    tags=tags,
                     insert_text=ev_name if hooks_ctx.within_string else f'"{ev_name}"',
                     sort_text="0" if ev_name.startswith(q) else "1",
                 )
@@ -569,15 +662,21 @@ def _hooks_py_completion_items(
     if hooks_ctx.kind == "scheduler_event":
         q = hooks_ctx.prefix.lower()
         items = []
-        for freq_name, desc in SCHEDULER_EVENT_SPECS:
+        for freq_name, ev_spec in reg.scheduler_events.items():
             if q and not (freq_name.startswith(q) or q in freq_name):
                 continue
+            tags = (
+                [lsp.CompletionItemTag.Deprecated]
+                if ev_spec.deprecation is not None
+                else None
+            )
             items.append(
                 lsp.CompletionItem(
                     label=freq_name,
                     kind=lsp.CompletionItemKind.Event,
                     detail="Frappe scheduler_events frequency",
-                    documentation=desc,
+                    documentation=ev_spec.description,
+                    tags=tags,
                     insert_text=freq_name if hooks_ctx.within_string else f'"{freq_name}"',
                     sort_text="0" if freq_name.startswith(q) else "1",
                 )
@@ -649,21 +748,23 @@ def _compute_completion(params: lsp.CompletionParams, text_doc: _DocSnapshot) ->
             return res
 
         snap = FRAPPE_PARSER.engine.get_snapshot()
+        reg = FRAPPE_PARSER.engine.get_registry()
         py_ver = snap.discovery.python_version
         ctx = extract_call_at_position(
             text_doc.source,
             params.position.line + 1,
             params.position.character,
             py_version=py_ver,
+            registry=reg,
         )
         if ctx is not None:
-            callee_spec = FRAPPE_METHOD_SPECS.get(ctx.callee)
+            callee_spec = reg.py_methods.get(ctx.callee)
             if (
                 callee_spec is not None
                 and callee_spec.role_at_cursor(
                     ctx.arg_index, ctx.active_kwarg, in_fields_list=ctx.in_fields_list
                 )
-                == "callable"
+                == ArgRole.CALLABLE
             ):
                 if callee_spec.require_whitelist:
                     return _whitelisted_api_completion_items(ctx.prefix)
@@ -687,6 +788,7 @@ def _compute_completion(params: lsp.CompletionParams, text_doc: _DocSnapshot) ->
             doc_event_doctypes=doc_ev_map,
             schema_merger=merger,
             py_version=py_ver,
+            registry=reg,
         )
         if attr_ctx is not None:
             eff = merger.get_effective_doctype(attr_ctx.doctype)
@@ -695,10 +797,12 @@ def _compute_completion(params: lsp.CompletionParams, text_doc: _DocSnapshot) ->
         return None
 
     if lang in ("javascript", "javascriptreact"):
+        reg = FRAPPE_PARSER.engine.get_registry()
         js_ctx = extract_js_cursor_context(
             text_doc.source,
             params.position.line + 1,
             params.position.character,
+            registry=reg,
         )
         if js_ctx is None:
             lines = text_doc.source.splitlines()
@@ -709,15 +813,48 @@ def _compute_completion(params: lsp.CompletionParams, text_doc: _DocSnapshot) ->
                     return get_doc_type_suggestions(FRAPPE_PARSER, m.group(2), True)
             return None
 
+        if js_ctx.kind == "db_single_doctype":
+            return get_doc_type_suggestions(
+                FRAPPE_PARSER, js_ctx.prefix, js_ctx.within_string, single_only=True
+            )
         if js_ctx.kind in ("form_doctype", "db_doctype"):
             return get_doc_type_suggestions(FRAPPE_PARSER, js_ctx.prefix, js_ctx.within_string)
         if js_ctx.kind == "call_method":
             return _whitelisted_api_completion_items(js_ctx.prefix)
+        if js_ctx.kind == "docfield_property":
+            q = js_ctx.prefix.lower()
+            items = [
+                lsp.CompletionItem(
+                    label=str(prop),
+                    kind=lsp.CompletionItemKind.Property,
+                    detail="Frappe DocField property",
+                    insert_text=str(prop) if js_ctx.within_string else f'"{prop}"',
+                    sort_text="0",
+                )
+                for prop in DOCFIELD_MUTABLE_PROPERTIES
+                if not q or str(prop).startswith(q)
+            ]
+            return lsp.CompletionList(is_incomplete=False, items=items)
 
         if js_ctx.doctype:
             merger = SchemaMerger(FRAPPE_PARSER.engine, dep_inspector=DEP_INSPECTOR)
             eff = merger.get_effective_doctype(js_ctx.doctype)
             if eff is not None:
+                if js_ctx.kind == "frm_table_field":
+                    q = js_ctx.prefix.lower()
+                    items = [
+                        lsp.CompletionItem(
+                            label=fname,
+                            kind=lsp.CompletionItemKind.Field,
+                            detail=f"{fobj.fieldtype} -> {fobj.options or ''}",
+                            insert_text=fname if js_ctx.within_string else f'"{fname}"',
+                            sort_text="0",
+                        )
+                        for fname, fobj in eff.fields.items()
+                        if fobj.fieldtype in ("Table", "Table MultiSelect")
+                        and (not q or q in fname.lower())
+                    ]
+                    return lsp.CompletionList(is_incomplete=False, items=items)
                 if js_ctx.kind in ("frm_field", "frm_doc_attr", "db_field"):
                     return _field_completion_items(
                         eff, js_ctx.prefix, within_string=js_ctx.within_string
@@ -725,7 +862,7 @@ def _compute_completion(params: lsp.CompletionParams, text_doc: _DocSnapshot) ->
                 if js_ctx.kind == "handler_key":
                     q = js_ctx.prefix.lower()
                     items: list[lsp.CompletionItem] = []
-                    for hook_name, doc_str in _JS_LIFECYCLE_HOOKS:
+                    for hook_name, ev_spec in reg.js_lifecycle_hooks.items():
                         if q and not hook_name.startswith(q):
                             continue
                         items.append(
@@ -733,7 +870,7 @@ def _compute_completion(params: lsp.CompletionParams, text_doc: _DocSnapshot) ->
                                 label=hook_name,
                                 kind=lsp.CompletionItemKind.Method,
                                 detail=f"Form lifecycle hook · {eff.name}",
-                                documentation=doc_str,
+                                documentation=ev_spec.description,
                                 insert_text=f"{hook_name}(frm) {{\n\t$0\n}}",
                                 insert_text_format=lsp.InsertTextFormat.Snippet,
                                 sort_text="0",
@@ -773,6 +910,18 @@ def _extract_quoted_token_at(line_text: str, character: int) -> str | None:
     for m in re.finditer(r'(["\'])([^"\']+)\1', line_text):
         if m.start(2) <= character <= m.end(2):
             return m.group(2)
+    return None
+
+
+_HOOKS_LHS_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*(?:\[|\+?=)")
+
+
+def _extract_hooks_lhs_ident_at(line_text: str, character: int) -> str | None:
+    m = _HOOKS_LHS_RE.match(line_text)
+    if not m:
+        return None
+    if m.start(1) <= character <= m.end(1):
+        return m.group(1)
     return None
 
 
@@ -843,7 +992,24 @@ def _compute_hover(params: lsp.HoverParams, text_doc: _DocSnapshot) -> lsp.Hover
     lines = text_doc.source.splitlines()
     if not (0 <= params.position.line < len(lines)):
         return None
-    token = _extract_quoted_token_at(lines[params.position.line], params.position.character)
+    line_text = lines[params.position.line]
+    fs_path = _uri_to_path_or_uri(params.text_document.uri)
+    if os.path.basename(fs_path).lower() == "hooks.py":
+        hook_ident = _extract_hooks_lhs_ident_at(line_text, params.position.character)
+        if hook_ident:
+            reg = FRAPPE_PARSER.engine.get_registry()
+            spec = reg.hooks.get(hook_ident)
+            info = FRAPPE_PARSER.engine.get_hook_info(hook_ident)
+            if spec is not None or info is not None:
+                md_doc = _format_traced_hook_markdown(hook_ident, spec, info)
+                if md_doc:
+                    return lsp.Hover(
+                        contents=lsp.MarkupContent(
+                            kind=lsp.MarkupKind.Markdown, value=md_doc
+                        )
+                    )
+
+    token = _extract_quoted_token_at(line_text, params.position.character)
     if not token:
         return None
 
@@ -922,11 +1088,41 @@ async def provide_hover(params: lsp.HoverParams) -> lsp.Hover | None:
     return await asyncio.to_thread(_compute_hover, params, doc)
 
 
-def _compute_definition(params: lsp.DefinitionParams, text_doc: _DocSnapshot) -> lsp.Location | None:
+def _compute_definition(
+    params: lsp.DefinitionParams, text_doc: _DocSnapshot
+) -> lsp.Location | list[lsp.Location] | None:
     lines = text_doc.source.splitlines()
     if not (0 <= params.position.line < len(lines)):
         return None
-    token = _extract_quoted_token_at(lines[params.position.line], params.position.character)
+    line_text = lines[params.position.line]
+    fs_path = _uri_to_path_or_uri(params.text_document.uri)
+    if os.path.basename(fs_path).lower() == "hooks.py":
+        hook_ident = _extract_hooks_lhs_ident_at(line_text, params.position.character)
+        if hook_ident:
+            info = FRAPPE_PARSER.engine.get_hook_info(hook_ident)
+            if info is not None and info.call_sites:
+                locs: list[lsp.Location] = []
+                for site in info.call_sites:
+                    target_uri = uris.from_fs_path(site.file_path)
+                    if not target_uri:
+                        continue
+                    line_idx = max(0, site.line - 1)
+                    col_idx = max(0, site.col)
+                    locs.append(
+                        lsp.Location(
+                            uri=target_uri,
+                            range=lsp.Range(
+                                start=lsp.Position(line=line_idx, character=col_idx),
+                                end=lsp.Position(line=line_idx, character=col_idx),
+                            ),
+                        )
+                    )
+                if len(locs) == 1:
+                    return locs[0]
+                if locs:
+                    return locs
+
+    token = _extract_quoted_token_at(line_text, params.position.character)
     if not token:
         return None
 
@@ -1077,6 +1273,13 @@ async def provide_code_lens(params: lsp.CodeLensParams) -> list[lsp.CodeLens]:
     return await asyncio.to_thread(_compute_code_lens, uri, fs_path, doc.source)
 
 
+_QF_KWARG_RE = re.compile(
+    r"Keyword argument `([^`]+)` on `[^`]+`.*Use `([^`]+)` instead\."
+)
+_QF_HOOK_RE = re.compile(r"Hook `([^`]+)`.*Use `([^`]+)` instead\.")
+_QF_API_RE = re.compile(r"^`([^`]+)`.*Use `([^`]+)` instead\.")
+
+
 def _compute_code_actions(
     params: lsp.CodeActionParams, text_doc: _DocSnapshot
 ) -> list[lsp.CodeAction]:
@@ -1091,6 +1294,140 @@ def _compute_code_actions(
         if diag.source != "frappe-vscode" or not diag.code:
             continue
         code_str = str(diag.code)
+
+        if code_str == "FRAPPE_DEPRECATED_KWARG":
+            m_kw = _QF_KWARG_RE.search(diag.message or "")
+            if m_kw:
+                old_kw, new_kw = m_kw.group(1), m_kw.group(2)
+                start_l = max(0, diag.range.start.line)
+                end_l = min(len(lines) - 1, max(start_l, diag.range.end.line))
+                kw_pat = re.compile(rf"\b({re.escape(old_kw)})\s*=")
+                for lno in range(start_l, end_l + 1):
+                    km = kw_pat.search(lines[lno])
+                    if km:
+                        actions.append(
+                            lsp.CodeAction(
+                                title=f"Replace `{old_kw}=` with `{new_kw}=`",
+                                kind=lsp.CodeActionKind.QuickFix,
+                                diagnostics=[diag],
+                                is_preferred=True,
+                                edit=lsp.WorkspaceEdit(
+                                    changes={
+                                        uri: [
+                                            lsp.TextEdit(
+                                                range=lsp.Range(
+                                                    start=lsp.Position(line=lno, character=km.start(1)),
+                                                    end=lsp.Position(line=lno, character=km.end(1)),
+                                                ),
+                                                new_text=new_kw,
+                                            )
+                                        ]
+                                    }
+                                ),
+                            )
+                        )
+                        break
+
+        elif code_str == "FRAPPE_DEPRECATED_CUR_FRM":
+            line_idx = diag.range.start.line
+            if 0 <= line_idx < len(lines):
+                s_ch = diag.range.start.character
+                e_ch = diag.range.end.character
+                if lines[line_idx][s_ch:e_ch] == "cur_frm":
+                    actions.append(
+                        lsp.CodeAction(
+                            title="Replace `cur_frm` with `frm`",
+                            kind=lsp.CodeActionKind.QuickFix,
+                            diagnostics=[diag],
+                            is_preferred=True,
+                            edit=lsp.WorkspaceEdit(
+                                changes={
+                                    uri: [
+                                        lsp.TextEdit(
+                                            range=diag.range,
+                                            new_text="frm",
+                                        )
+                                    ]
+                                }
+                            ),
+                        )
+                    )
+
+        elif code_str in (
+            "FRAPPE_DEPRECATED_HOOK",
+            "FRAPPE_DEPRECATED_API",
+            "FRAPPE_UNAVAILABLE_IN_VERSION",
+        ):
+            msg = diag.message or ""
+            m_hook = _QF_HOOK_RE.search(msg)
+            m_api = _QF_API_RE.search(msg) if not m_hook else None
+            if m_hook:
+                old_sym, new_sym = m_hook.group(1), m_hook.group(2)
+                line_idx = diag.range.start.line
+                if 0 <= line_idx < len(lines):
+                    s_ch = diag.range.start.character
+                    e_ch = diag.range.end.character
+                    target_range: lsp.Range | None = None
+                    if lines[line_idx][s_ch:e_ch] == old_sym:
+                        target_range = diag.range
+                    else:
+                        hm = re.search(rf"\b{re.escape(old_sym)}\b", lines[line_idx])
+                        if hm:
+                            target_range = lsp.Range(
+                                start=lsp.Position(line=line_idx, character=hm.start()),
+                                end=lsp.Position(line=line_idx, character=hm.end()),
+                            )
+                    if target_range is not None:
+                        actions.append(
+                            lsp.CodeAction(
+                                title=f"Replace `{old_sym}` with `{new_sym}`",
+                                kind=lsp.CodeActionKind.QuickFix,
+                                diagnostics=[diag],
+                                is_preferred=True,
+                                edit=lsp.WorkspaceEdit(
+                                    changes={
+                                        uri: [
+                                            lsp.TextEdit(
+                                                range=target_range,
+                                                new_text=new_sym,
+                                            )
+                                        ]
+                                    }
+                                ),
+                            )
+                        )
+            elif m_api:
+                old_sym, new_sym = m_api.group(1), m_api.group(2)
+                line_idx = diag.range.start.line
+                if 0 <= line_idx < len(lines):
+                    idx = lines[line_idx].find(old_sym, max(0, diag.range.start.character))
+                    if idx < 0:
+                        idx = lines[line_idx].find(old_sym)
+                    if idx >= 0:
+                        actions.append(
+                            lsp.CodeAction(
+                                title=f"Replace `{old_sym}` with `{new_sym}`",
+                                kind=lsp.CodeActionKind.QuickFix,
+                                diagnostics=[diag],
+                                is_preferred=True,
+                                edit=lsp.WorkspaceEdit(
+                                    changes={
+                                        uri: [
+                                            lsp.TextEdit(
+                                                range=lsp.Range(
+                                                    start=lsp.Position(line=line_idx, character=idx),
+                                                    end=lsp.Position(
+                                                        line=line_idx,
+                                                        character=idx + len(old_sym),
+                                                    ),
+                                                ),
+                                                new_text=new_sym,
+                                            )
+                                        ]
+                                    }
+                                ),
+                            )
+                        )
 
         if code_str == "FRAPPE_UNREGISTERED_PATCH" and uri.startswith("file://"):
             snap = FRAPPE_PARSER.engine.get_snapshot()
@@ -1218,12 +1555,14 @@ async def on_files_changed(params: Any) -> None:
     deleted = [str(p) for p in (params.get("deleted") or []) if p]
     if not changed and not deleted:
         return
-    before_dto_rev = FRAPPE_PARSER.engine.get_snapshot().dto_revision
+    before_snap = FRAPPE_PARSER.engine.get_snapshot()
+    before_dto_rev = before_snap.dto_revision
+    before_hooks_rev = before_snap.hooks_revision
     snapshot = await asyncio.to_thread(
         FRAPPE_PARSER.engine.reconcile_paths, changed, deleted
     )
     FRAPPE_PARSER.sync_from_snapshot(snapshot)
-    if snapshot.dto_revision != before_dto_rev:
+    if snapshot.dto_revision != before_dto_rev or snapshot.hooks_revision != before_hooks_rev:
         LSP_SERVER.protocol.notify(
             "frappe/parser_initialized",
             {
@@ -1471,13 +1810,22 @@ async def _run_py_index_bg() -> None:
         )
 
 
-async def _run_parser_init(bench_location: str | None) -> None:
+async def _run_parser_init(
+    bench_location: str | None,
+    configured_frappe_version: str | None = None,
+) -> None:
     global PY_INDEX_TASK
     TOOL_SERVER.log_always(
-        f"Starting Frappe engine for bench={bench_location or 'auto'}, roots={WORKSPACE_ROOTS}"
+        f"Starting Frappe engine for bench={bench_location or 'auto'}, "
+        f"frappeVersion={configured_frappe_version or 'auto'}, roots={WORKSPACE_ROOTS}"
     )
     try:
-        snapshot = await FRAPPE_PARSER.initialize(bench_location, LSP_SERVER, WORKSPACE_ROOTS)
+        snapshot = await FRAPPE_PARSER.initialize(
+            bench_location,
+            LSP_SERVER,
+            WORKSPACE_ROOTS,
+            configured_frappe_version=configured_frappe_version,
+        )
         _ensure_mcp_server_started(snapshot)
         if snapshot.discovery.mode != "none":
             if PY_INDEX_TASK and not PY_INDEX_TASK.done():
@@ -1491,6 +1839,21 @@ async def _run_parser_init(bench_location: str | None) -> None:
             "frappe/parser_initialized",
             {"appCount": 0, "docTypeCount": 0, "error": True},
         )
+
+
+def _resolve_frappe_version(init_options: dict[str, Any]) -> str | None:
+    ver = (
+        init_options.get("frappeVersion")
+        or os.getenv("FRAPPE_VERSION")
+        or TOOL_SERVER.global_settings.get("frappeVersion")
+    )
+    if (not ver or str(ver).strip().lower() == "auto") and TOOL_SERVER.workspace_settings:
+        first_ws = next(iter(TOOL_SERVER.workspace_settings.values()))
+        ws_ver = first_ws.get("frappeVersion")
+        if ws_ver and str(ws_ver).strip().lower() != "auto":
+            ver = ws_ver
+    clean = str(ver).strip() if ver is not None else ""
+    return None if not clean or clean.lower() == "auto" else clean
 
 
 def _resolve_bench_location(init_options: dict[str, Any]) -> str | None:
@@ -1530,7 +1893,9 @@ async def initialize(params: lsp.InitializeParams) -> None:
     init_options = params.initialization_options or {}
     WORKSPACE_ROOTS = _collect_workspace_roots(params)
     bench_location = _resolve_bench_location(init_options)
+    frappe_version = _resolve_frappe_version(init_options)
     TOOL_SERVER.global_settings["benchLocation"] = bench_location
+    TOOL_SERVER.global_settings["resolvedFrappeVersionOverride"] = frappe_version
     TOOL_SERVER.log_startup_info(init_options.get("settings"))
     TOOL_SERVER.log_always("Language server initialize handler finished.")
 
@@ -1540,10 +1905,11 @@ async def on_initialized(_params: lsp.InitializedParams) -> None:
     """Kick off Frappe app indexing after LSP handshake completes."""
     global PARSER_TASK
     bench_location = TOOL_SERVER.global_settings.get("benchLocation")
+    frappe_version = TOOL_SERVER.global_settings.get("resolvedFrappeVersionOverride")
     if bench_location or WORKSPACE_ROOTS:
         if PARSER_TASK and not PARSER_TASK.done():
             PARSER_TASK.cancel()
-        PARSER_TASK = asyncio.create_task(_run_parser_init(bench_location))
+        PARSER_TASK = asyncio.create_task(_run_parser_init(bench_location, frappe_version))
     else:
         TOOL_SERVER.log_warning(
             "benchLocation and workspace roots are empty; skipping Frappe indexing."

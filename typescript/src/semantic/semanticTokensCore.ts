@@ -224,9 +224,9 @@ export function normalizeFrappeTokens(rawTokens: readonly FrappeSemanticTokenDto
     for (const raw of rawTokens) {
         if (
             !raw ||
-            typeof raw.line !== 'number' ||
-            typeof raw.char !== 'number' ||
-            typeof raw.length !== 'number' ||
+            !Number.isSafeInteger(raw.line) ||
+            !Number.isSafeInteger(raw.char) ||
+            !Number.isSafeInteger(raw.length) ||
             typeof raw.type !== 'string' ||
             raw.line < 0 ||
             raw.char < 0 ||
@@ -241,9 +241,9 @@ export function normalizeFrappeTokens(rawTokens: readonly FrappeSemanticTokenDto
             ? raw.modifiers.filter((m: unknown): m is string => typeof m === 'string' && m.length > 0)
             : [];
         out.push({
-            line: Math.floor(raw.line),
-            startChar: Math.floor(raw.char),
-            length: Math.floor(raw.length),
+            line: raw.line,
+            startChar: raw.char,
+            length: raw.length,
             tokenType: raw.type,
             modifiers,
             mergeMode: mode,
@@ -252,259 +252,100 @@ export function normalizeFrappeTokens(rawTokens: readonly FrappeSemanticTokenDto
     return out;
 }
 
-interface LineInterval {
-    start: number;
-    end: number;
-    tokenType: string;
-    modifiers: string[];
+function unionModifiers(a: readonly string[], b: readonly string[]): readonly string[] {
+    return a.length && b.length ? [...new Set([...a, ...b])] : a.length ? a : b;
 }
 
-function unionModifiers(a: readonly string[], b: readonly string[]): string[] {
-    if (a.length === 0) {
-        return [...b];
-    }
-    if (b.length === 0) {
-        return [...a];
-    }
-    const seen = new Set<string>(a);
-    const out = [...a];
-    for (const item of b) {
-        if (!seen.has(item)) {
-            seen.add(item);
-            out.push(item);
-        }
-    }
-    return out;
+function compareSpans(a: DecodedSemanticSpan, b: DecodedSemanticSpan): number {
+    return a.line - b.line || a.startChar - b.startChar || a.length - b.length;
 }
 
-function normalizeBaseLineIntervals(spans: readonly DecodedSemanticSpan[]): LineInterval[] {
-    const sorted = [...spans]
-        .filter((s) => s.length > 0 && s.startChar >= 0)
-        .sort((a, b) => a.startChar - b.startChar || a.length - b.length);
-    const out: LineInterval[] = [];
-    for (const span of sorted) {
-        const start = span.startChar;
-        const end = span.startChar + span.length;
-        const prev = out[out.length - 1];
-        if (!prev) {
-            out.push({ start, end, tokenType: span.tokenType, modifiers: [...span.modifiers] });
-            continue;
-        }
-        if (start < prev.end) {
-            // Clip any overlapping upstream token safely to preserve strict non-overlap invariant
-            if (end <= prev.end) {
-                continue;
-            }
-            out.push({ start: prev.end, end, tokenType: span.tokenType, modifiers: [...span.modifiers] });
-        } else {
-            out.push({ start, end, tokenType: span.tokenType, modifiers: [...span.modifiers] });
-        }
-    }
-    return out;
+function ordered<T extends DecodedSemanticSpan>(spans: readonly T[]): readonly T[] {
+    return spans.some((span, i) => i > 0 && compareSpans(spans[i - 1], span) > 0)
+        ? [...spans].sort(compareSpans)
+        : spans;
 }
 
-function applyOverlayInterval(intervals: LineInterval[], token: FrappeSemanticSpan): LineInterval[] {
-    const fStart = token.startChar;
-    const fEnd = token.startChar + token.length;
-    const next: LineInterval[] = [];
-    let mergedModifiers: string[] = [...token.modifiers];
-
-    for (const existing of intervals) {
-        if (existing.end <= fStart || existing.start >= fEnd) {
-            next.push(existing);
-            continue;
-        }
-        if (existing.start === fStart && existing.end === fEnd) {
-            // Exact span match: keep existing modifiers (e.g. Pylance declaration/async) + Frappe modifiers
-            mergedModifiers = unionModifiers(existing.modifiers, token.modifiers);
-            continue;
-        }
-        if (existing.start < fStart) {
-            next.push({
-                start: existing.start,
-                end: fStart,
-                tokenType: existing.tokenType,
-                modifiers: [...existing.modifiers],
-            });
-        }
-        if (existing.end > fEnd) {
-            next.push({
-                start: fEnd,
-                end: existing.end,
-                tokenType: existing.tokenType,
-                modifiers: [...existing.modifiers],
-            });
-        }
-    }
-
-    next.push({
-        start: fStart,
-        end: fEnd,
-        tokenType: token.tokenType,
-        modifiers: mergedModifiers,
-    });
-    next.sort((a, b) => a.start - b.start);
-    return next;
-}
-
-function applyAugmentInterval(intervals: LineInterval[], token: FrappeSemanticSpan): LineInterval[] {
-    const fStart = token.startChar;
-    const fEnd = token.startChar + token.length;
-    const next: LineInterval[] = [];
-    let cursor = fStart;
-
-    for (const existing of intervals) {
-        if (existing.end <= fStart || existing.start >= fEnd) {
-            next.push(existing);
-            continue;
-        }
-        if (existing.start < fStart) {
-            next.push({
-                start: existing.start,
-                end: fStart,
-                tokenType: existing.tokenType,
-                modifiers: [...existing.modifiers],
-            });
-        }
-        const overlapStart = Math.max(existing.start, fStart);
-        const overlapEnd = Math.min(existing.end, fEnd);
-        if (overlapStart > cursor) {
-            // Fill uncovered gap inside [fStart, fEnd) with Frappe's fallback token type
-            next.push({
-                start: cursor,
-                end: overlapStart,
-                tokenType: token.tokenType,
-                modifiers: [...token.modifiers],
-            });
-        }
-        // Preserve upstream tokenType (e.g. Pylance's `function`) and union Frappe modifiers on top
-        next.push({
-            start: overlapStart,
-            end: overlapEnd,
-            tokenType: existing.tokenType,
-            modifiers: unionModifiers(existing.modifiers, token.modifiers),
-        });
-        cursor = Math.max(cursor, overlapEnd);
-
-        if (existing.end > fEnd) {
-            next.push({
-                start: fEnd,
-                end: existing.end,
-                tokenType: existing.tokenType,
-                modifiers: [...existing.modifiers],
-            });
-        }
-    }
-
-    if (cursor < fEnd) {
-        next.push({
-            start: cursor,
-            end: fEnd,
-            tokenType: token.tokenType,
-            modifiers: [...token.modifiers],
-        });
-    }
-
-    next.sort((a, b) => a.start - b.start);
-    return next;
-}
-
-function applyFallbackInterval(intervals: LineInterval[], token: FrappeSemanticSpan): LineInterval[] {
-    const fStart = token.startChar;
-    const fEnd = token.startChar + token.length;
-    for (const existing of intervals) {
-        if (existing.start < fEnd && existing.end > fStart) {
-            return intervals;
-        }
-    }
-    const next = [
-        ...intervals,
-        {
-            start: fStart,
-            end: fEnd,
-            tokenType: token.tokenType,
-            modifiers: [...token.modifiers],
-        },
-    ];
-    next.sort((a, b) => a.start - b.start);
-    return next;
-}
-
-/**
- * Safely merge Frappe semantic tokens on top of upstream base tokens (Pylance / TSServer).
- * Guarantees strictly sorted, single-line, non-overlapping spans.
- */
+/** Keep a stack of the unconsumed intervals. Once a prefix is final it is never scanned again. */
 export function mergeSemanticTokenSpans(
     baseSpans: readonly DecodedSemanticSpan[],
     frappeSpans: readonly FrappeSemanticSpan[],
 ): DecodedSemanticSpan[] {
-    if (baseSpans.length === 0 && frappeSpans.length === 0) {
-        return [];
-    }
-
-    const baseByLine = new Map<number, DecodedSemanticSpan[]>();
-    const frappeByLine = new Map<number, FrappeSemanticSpan[]>();
-    const lineSet = new Set<number>();
-
-    for (const sp of baseSpans) {
-        if (sp.line < 0 || sp.startChar < 0 || sp.length <= 0) {
+    const pending: DecodedSemanticSpan[] = [];
+    for (const span of ordered(baseSpans)) {
+        if (span.line < 0 || span.startChar < 0 || span.length <= 0) {
             continue;
         }
-        lineSet.add(sp.line);
-        const list = baseByLine.get(sp.line);
-        if (list) {
-            list.push(sp);
-        } else {
-            baseByLine.set(sp.line, [sp]);
+        const prev = pending[pending.length - 1];
+        const start = prev?.line === span.line ? Math.max(span.startChar, prev.startChar + prev.length) : span.startChar;
+        const length = span.startChar + span.length - start;
+        if (length > 0) {
+            pending.push(start === span.startChar ? span : { ...span, startChar: start, length });
         }
     }
-
-    for (const sp of frappeSpans) {
-        if (sp.line < 0 || sp.startChar < 0 || sp.length <= 0) {
+    if (!frappeSpans.length) {
+        return pending;
+    }
+    pending.reverse();
+    const result: DecodedSemanticSpan[] = [];
+    for (const token of ordered(frappeSpans)) {
+        const { line, startChar, length, tokenType, mergeMode } = token;
+        if (line < 0 || startChar < 0 || length <= 0) {
             continue;
         }
-        lineSet.add(sp.line);
-        const list = frappeByLine.get(sp.line);
-        if (list) {
-            list.push(sp);
-        } else {
-            frappeByLine.set(sp.line, [sp]);
+        const end = startChar + length;
+        let next = pending[pending.length - 1];
+        while (next && (next.line < line || (next.line === line && next.startChar + next.length <= startChar))) {
+            result.push(next);
+            pending.pop();
+            next = pending[pending.length - 1];
         }
-    }
-
-    const sortedLines = Array.from(lineSet).sort((a, b) => a - b);
-    const merged: DecodedSemanticSpan[] = [];
-
-    for (const line of sortedLines) {
-        let intervals = normalizeBaseLineIntervals(baseByLine.get(line) ?? []);
-        const overlays = frappeByLine.get(line);
-        if (overlays) {
-            const sortedOverlays = [...overlays].sort((a, b) => a.startChar - b.startChar || a.length - b.length);
-            for (const token of sortedOverlays) {
-                if (token.mergeMode === 'augment') {
-                    intervals = applyAugmentInterval(intervals, token);
-                } else if (token.mergeMode === 'fallback') {
-                    intervals = applyFallbackInterval(intervals, token);
-                } else {
-                    intervals = applyOverlayInterval(intervals, token);
+        let modifiers = token.modifiers;
+        if (!next || next.line !== line || next.startChar >= end) {
+            pending.push({ line, startChar, length, tokenType, modifiers });
+            continue;
+        }
+        if (mergeMode === 'fallback') {
+            continue;
+        }
+        const pieces: DecodedSemanticSpan[] = [];
+        let cursor = startChar;
+        while (next && next.line === line && next.startChar < end) {
+            pending.pop();
+            const right = next.startChar + next.length;
+            if (next.startChar < startChar) {
+                result.push({ ...next, length: startChar - next.startChar });
+            }
+            if (mergeMode === 'augment') {
+                if (cursor < next.startChar) {
+                    pieces.push({ line, startChar: cursor, length: next.startChar - cursor, tokenType, modifiers });
                 }
+                const left = Math.max(startChar, next.startChar);
+                cursor = Math.min(end, right);
+                pieces.push({ ...next, startChar: left, length: cursor - left, modifiers: unionModifiers(next.modifiers, modifiers) });
+            } else if (next.startChar === startChar && right === end) {
+                modifiers = unionModifiers(next.modifiers, modifiers);
             }
+            if (right > end) {
+                pending.push({ ...next, startChar: end, length: right - end });
+                break;
+            }
+            next = pending[pending.length - 1];
         }
-        for (const iv of intervals) {
-            if (iv.end > iv.start) {
-                merged.push({
-                    line,
-                    startChar: iv.start,
-                    length: iv.end - iv.start,
-                    tokenType: iv.tokenType,
-                    modifiers: iv.modifiers,
-                });
-            }
+        if (cursor < end) {
+            pending.push({ line, startChar: cursor, length: end - cursor, tokenType, modifiers });
+        }
+        for (let i = pieces.length - 1; i >= 0; i--) {
+            pending.push(pieces[i]);
         }
     }
-
-    return merged;
+    while (pending.length) {
+        result.push(pending.pop()!);
+    }
+    return result;
 }
+
+const legendIndexes = new WeakMap<SemanticTokensLegendLike, { types: Map<string, number>; modifiers: Map<string, number> }>();
 
 /**
  * Encode sorted, non-overlapping spans into LSP / VS Code delta-encoded Uint32Array.
@@ -517,16 +358,16 @@ export function encodeSemanticTokens(
         return new Uint32Array(0);
     }
 
-    const typeIndex = new Map<string, number>();
-    for (let i = 0; i < legend.tokenTypes.length; i++) {
-        typeIndex.set(legend.tokenTypes[i], i);
+    let index = legendIndexes.get(legend);
+    if (!index) {
+        index = {
+            types: new Map(legend.tokenTypes.map((name, i) => [name, i])),
+            modifiers: new Map(legend.tokenModifiers.slice(0, 32).map((name, i) => [name, i])),
+        };
+        legendIndexes.set(legend, index);
     }
-    const modIndex = new Map<string, number>();
-    for (let i = 0; i < legend.tokenModifiers.length && i < 32; i++) {
-        modIndex.set(legend.tokenModifiers[i], i);
-    }
-
-    const encoded: number[] = [];
+    const encoded = new Uint32Array(spans.length * 5);
+    let offset = 0;
     let prevLine = 0;
     let prevChar = 0;
 
@@ -537,14 +378,14 @@ export function encodeSemanticTokens(
         if (span.line === prevLine && span.startChar < prevChar) {
             continue;
         }
-        const tIdx = typeIndex.get(span.tokenType);
+        const tIdx = index.types.get(span.tokenType);
         if (tIdx === undefined) {
             continue;
         }
 
         let modMask = 0;
         for (const mod of span.modifiers) {
-            const bit = modIndex.get(mod);
+            const bit = index.modifiers.get(mod);
             if (bit !== undefined && bit < 32) {
                 modMask = (modMask | ((1 << bit) >>> 0)) >>> 0;
             }
@@ -552,12 +393,16 @@ export function encodeSemanticTokens(
 
         const deltaLine = span.line - prevLine;
         const deltaStart = deltaLine === 0 ? span.startChar - prevChar : span.startChar;
-        encoded.push(deltaLine, deltaStart, span.length, tIdx, modMask);
+        encoded[offset++] = deltaLine;
+        encoded[offset++] = deltaStart;
+        encoded[offset++] = span.length;
+        encoded[offset++] = tIdx;
+        encoded[offset++] = modMask;
         prevLine = span.line;
         prevChar = span.startChar;
     }
 
-    return new Uint32Array(encoded);
+    return offset === encoded.length ? encoded : encoded.subarray(0, offset);
 }
 
 export type ProviderRegistrationDecision = 'keep_active' | 'ensure_registered' | 'yield_to_upstream' | 'unregister';

@@ -32,13 +32,47 @@ interface SerializedModule {
     reports: SerializedReport[];
 }
 
+interface SerializedHookCallSite {
+    module: string;
+    symbol?: string | null;
+    filePath: string;
+    line: number;
+    accessKind: string;
+    doctypes: string[];
+    defaultRaw?: string | null;
+    inferredType?: string | null;
+}
+
+interface SerializedHookUsage {
+    appName: string;
+    appKind: 'installed' | 'custom';
+    filePath: string;
+    line: number;
+    doctypes: string[];
+    targets: string[];
+}
+
+interface SerializedHook {
+    name: string;
+    appName: string;
+    appKind: 'installed' | 'custom';
+    inferredType?: string | null;
+    doctypes: string[];
+    callSites: SerializedHookCallSite[];
+    installedUsages: SerializedHookUsage[];
+    customUsages: SerializedHookUsage[];
+}
+
 interface SerializedApp {
     name: string;
     version: string;
     path: string;
+    appKind: 'installed' | 'custom';
     modules: SerializedModule[];
+    hooks: SerializedHook[];
     docTypeCount: number;
     reportCount: number;
+    hookCount: number;
 }
 
 interface AppsWebviewPayload {
@@ -71,6 +105,8 @@ export class FrappeAppsWebviewProvider implements vscode.WebviewViewProvider, vs
             async (message: {
                 type?: string;
                 dirPath?: string;
+                filePath?: string;
+                line?: number;
                 extensions?: string[];
                 text?: string;
                 doctype?: string;
@@ -88,6 +124,11 @@ export class FrappeAppsWebviewProvider implements vscode.WebviewViewProvider, vs
                 }
                 if (message.type === 'openGraph' && typeof message.doctype === 'string' && message.doctype) {
                     await vscode.commands.executeCommand('frappe-vscode.showDocTypeGraph', message.doctype);
+                    return;
+                }
+                if (message.type === 'openFileAtLine' && typeof message.filePath === 'string' && message.filePath) {
+                    const lineNum = typeof message.line === 'number' ? message.line : 1;
+                    await vscode.commands.executeCommand('frappe-vscode.openFileAtLine', message.filePath, lineNum);
                     return;
                 }
                 if (message.type === 'openPath' && typeof message.dirPath === 'string') {
@@ -220,13 +261,58 @@ export class FrappeAppsWebviewProvider implements vscode.WebviewViewProvider, vs
             });
         }
 
+        const hooks: SerializedHook[] = [];
+        const rawHooks = app.Hooks ?? {};
+        for (const hookName in rawHooks) {
+            const hk = rawHooks[hookName];
+            if (!hk) {
+                continue;
+            }
+            hooks.push({
+                name: hk.Name,
+                appName: hk.AppName,
+                appKind: hk.AppKind === 'installed' ? 'installed' : 'custom',
+                inferredType: hk.InferredType ?? null,
+                doctypes: Array.isArray(hk.DocTypes) ? hk.DocTypes : [],
+                callSites: (hk.CallSites ?? []).map((s) => ({
+                    module: s.Module,
+                    symbol: s.Symbol ?? null,
+                    filePath: s.FilePath,
+                    line: s.Line,
+                    accessKind: s.AccessKind,
+                    doctypes: Array.isArray(s.DocTypes) ? s.DocTypes : [],
+                    defaultRaw: s.DefaultRaw ?? null,
+                    inferredType: s.InferredType ?? null,
+                })),
+                installedUsages: (hk.InstalledUsages ?? []).map((u) => ({
+                    appName: u.AppName,
+                    appKind: 'installed' as const,
+                    filePath: u.FilePath,
+                    line: u.Line,
+                    doctypes: Array.isArray(u.DocTypes) ? u.DocTypes : [],
+                    targets: Array.isArray(u.Targets) ? u.Targets : [],
+                })),
+                customUsages: (hk.CustomUsages ?? []).map((u) => ({
+                    appName: u.AppName,
+                    appKind: 'custom' as const,
+                    filePath: u.FilePath,
+                    line: u.Line,
+                    doctypes: Array.isArray(u.DocTypes) ? u.DocTypes : [],
+                    targets: Array.isArray(u.Targets) ? u.Targets : [],
+                })),
+            });
+        }
+
         return {
             name: app.Name,
             version: app.Version,
             path: app.Path,
+            appKind: app.AppKind === 'installed' ? 'installed' : 'custom',
             modules,
+            hooks,
             docTypeCount,
             reportCount,
+            hookCount: hooks.length,
         };
     }
 
@@ -456,9 +542,26 @@ export class FrappeAppsWebviewProvider implements vscode.WebviewViewProvider, vs
   .icon-mod { color: var(--vscode-symbolIcon-namespaceForeground, var(--vscode-charts-yellow, #cca700)); }
   .icon-dt { color: var(--vscode-symbolIcon-structForeground, var(--vscode-charts-blue, #4fc1ff)); }
   .icon-rpt { color: var(--vscode-charts-purple, #b180d7); }
+  .icon-hook { color: var(--vscode-charts-orange, #d18616); }
   .icon-field { color: var(--vscode-symbolIcon-fieldForeground, var(--vscode-descriptionForeground)); }
   .icon-link { color: var(--vscode-charts-green, #3fb950); }
   .icon-table { color: var(--vscode-charts-orange, #d18616); }
+  .app-kind-badge {
+    font-size: 10px;
+    line-height: 14px;
+    padding: 0 4px;
+    border-radius: 3px;
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+  .app-kind-installed {
+    background: var(--vscode-badge-background, rgba(128, 128, 128, 0.18));
+    color: var(--vscode-descriptionForeground);
+  }
+  .app-kind-custom {
+    background: rgba(63, 185, 80, 0.18);
+    color: var(--vscode-charts-green, #3fb950);
+  }
   .title {
     overflow: hidden;
     text-overflow: ellipsis;
@@ -547,7 +650,7 @@ export class FrappeAppsWebviewProvider implements vscode.WebviewViewProvider, vs
         id="search-input"
         class="search-input"
         type="text"
-        placeholder="Filter DocTypes, reports, modules..."
+        placeholder="Filter DocTypes, reports, hooks, modules..."
         aria-label="Filter Frappe apps"
       />
       <button id="clear-search" class="clear-btn" title="Clear filter (Esc)" hidden>
@@ -561,6 +664,7 @@ export class FrappeAppsWebviewProvider implements vscode.WebviewViewProvider, vs
         <button class="tab-btn active" data-filter="all">All</button>
         <button class="tab-btn" data-filter="doctype">DocTypes</button>
         <button class="tab-btn" data-filter="report">Reports</button>
+        <button class="tab-btn" data-filter="hook">Hooks</button>
       </div>
       <span class="bar-right">
         <span id="summary-text">-</span>
@@ -591,6 +695,8 @@ export class FrappeAppsWebviewProvider implements vscode.WebviewViewProvider, vs
   const expandedApps = new Set(Array.isArray(savedUiState.expandedApps) ? savedUiState.expandedApps : []);
   const expandedModules = new Set(Array.isArray(savedUiState.expandedModules) ? savedUiState.expandedModules : []);
   const expandedDocTypes = new Set(Array.isArray(savedUiState.expandedDocTypes) ? savedUiState.expandedDocTypes : []);
+  const expandedHookGroups = new Set(Array.isArray(savedUiState.expandedHookGroups) ? savedUiState.expandedHookGroups : []);
+  const expandedHooks = new Set(Array.isArray(savedUiState.expandedHooks) ? savedUiState.expandedHooks : []);
   if (typeof savedUiState.searchQuery === 'string') {
     searchInput.value = savedUiState.searchQuery;
   }
@@ -606,6 +712,8 @@ export class FrappeAppsWebviewProvider implements vscode.WebviewViewProvider, vs
       expandedApps: Array.from(expandedApps),
       expandedModules: Array.from(expandedModules),
       expandedDocTypes: Array.from(expandedDocTypes),
+      expandedHookGroups: Array.from(expandedHookGroups),
+      expandedHooks: Array.from(expandedHooks),
     });
   }
 
@@ -615,6 +723,7 @@ export class FrappeAppsWebviewProvider implements vscode.WebviewViewProvider, vs
     mod: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M1.8 4.2h4.2l1.3 1.4h6.9v6.6H1.8z" stroke-linejoin="round"/></svg>',
     dt: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2.2" y="2.2" width="11.6" height="11.6" rx="1.6"/><path d="M2.2 6h11.6M6.5 6v7.8"/></svg>',
     rpt: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2.5 13.5h11M4.5 11V7.5M8 11V4.5M11.5 11V6" stroke-linecap="round"/></svg>',
+    hook: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M9.5 2.5a2 2 0 100 4 2 2 0 000-4zM9.5 6.5v3.8a3.2 3.2 0 01-6.4 0V9.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M3.1 9.2l1.4-1.2M3.1 9.2l-1.4-1.2" stroke-linecap="round"/></svg>',
     field: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2.5" y="4.5" width="11" height="7" rx="1.4"/><path d="M5 8h6" stroke-linecap="round"/></svg>',
     link: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M6.5 9.5l3-3M5.3 7.2L4 8.5a2.3 2.3 0 003.3 3.3l1.3-1.3M10.7 8.8L12 7.5a2.3 2.3 0 00-3.3-3.3L7.4 5.5" stroke-linecap="round"/></svg>',
     table: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="3" width="12" height="10" rx="1.4"/><path d="M2 6.5h12M6 6.5V13M10 6.5V13"/></svg>',
@@ -631,6 +740,10 @@ export class FrappeAppsWebviewProvider implements vscode.WebviewViewProvider, vs
 
   function postOpen(dirPath, extensions) {
     vscode.postMessage({ type: 'openPath', dirPath, extensions });
+  }
+
+  function postOpenFileAtLine(filePath, line) {
+    vscode.postMessage({ type: 'openFileAtLine', filePath, line });
   }
 
   function postCopy(text, btn) {
@@ -902,12 +1015,227 @@ export class FrappeAppsWebviewProvider implements vscode.WebviewViewProvider, vs
     return row;
   }
 
+  function renderHookDetailRow(key, label, meta, badgeText, badgeCls, tooltip, onActivate) {
+    const row = document.createElement('div');
+    row.className = 'row field-row';
+    row.title = tooltip;
+    const left = document.createElement('span');
+    left.className = 'row-left';
+    const spacer = document.createElement('span');
+    spacer.className = 'chevron';
+    const titleEl = document.createElement('span');
+    titleEl.className = 'title';
+    titleEl.textContent = label;
+    left.append(spacer, makeSvgSpan('node-icon icon-hook', SVGS.hook), titleEl);
+    if (badgeText) {
+      const badge = document.createElement('span');
+      badge.className = 'app-kind-badge ' + (badgeCls || 'app-kind-installed');
+      badge.textContent = badgeText;
+      left.appendChild(badge);
+    }
+    const right = document.createElement('span');
+    right.className = 'row-right';
+    if (meta) {
+      const metaEl = document.createElement('span');
+      metaEl.className = 'meta-text';
+      metaEl.textContent = meta;
+      right.appendChild(metaEl);
+    }
+    row.append(left, right);
+    row.addEventListener('click', () => {
+      selectedKey = key;
+      onActivate?.();
+    });
+    attachNavRow(row, key, onActivate, null, null);
+    return row;
+  }
+
+  function renderHookNode(appName, hook, query, showAppContext) {
+    const key = appName + '::hook::' + hook.name;
+    const isOpen = expandedHooks.has(key);
+    const hasDetails =
+      hook.callSites.length > 0 ||
+      hook.doctypes.length > 0 ||
+      hook.installedUsages.length > 0 ||
+      hook.customUsages.length > 0;
+    const primarySite = hook.callSites[0];
+
+    const wrapper = document.createElement('div');
+    const row = document.createElement('div');
+    row.className = 'row';
+    const tipParts = [hook.name + ' (' + hook.appKind + ')'];
+    if (hook.doctypes.length > 0) {
+      tipParts.push('DocTypes: ' + hook.doctypes.slice(0, 6).join(', '));
+    }
+    if (primarySite) {
+      tipParts.push('Source: ' + primarySite.filePath + ':' + primarySite.line);
+    }
+    row.title = tipParts.join('\\n');
+
+    const toggleExpand = (forceOpen) => {
+      if (!hasDetails) {
+        return;
+      }
+      const next = forceOpen !== undefined ? forceOpen : !isOpen;
+      if (next) {
+        expandedHooks.add(key);
+      } else {
+        expandedHooks.delete(key);
+      }
+      render();
+      contentEl.querySelector('[data-key="' + CSS.escape(key) + '"]')?.focus();
+    };
+
+    const left = document.createElement('span');
+    left.className = 'row-left';
+    const chev = makeSvgSpan('chevron' + (isOpen ? ' open' : ''), hasDetails ? SVGS.chevron : '');
+    if (hasDetails) {
+      chev.title = 'Expand hook locations & usages';
+      chev.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        toggleExpand();
+      });
+    }
+    left.append(chev, makeSvgSpan('node-icon icon-hook', SVGS.hook), makeHighlightedText(hook.name, query));
+    if (showAppContext) {
+      const ctx = document.createElement('span');
+      ctx.className = 'sub-ctx';
+      ctx.textContent = appName + ' (' + hook.appKind + ')';
+      left.appendChild(ctx);
+    }
+    if (hook.customUsages.length > 0) {
+      const cBadge = document.createElement('span');
+      cBadge.className = 'app-kind-badge app-kind-custom';
+      cBadge.textContent = 'Custom ' + hook.customUsages.length;
+      cBadge.title = 'Used in custom app hooks.py';
+      left.appendChild(cBadge);
+    }
+    if (hook.installedUsages.length > 0) {
+      const iBadge = document.createElement('span');
+      iBadge.className = 'app-kind-badge app-kind-installed';
+      iBadge.textContent = 'Installed ' + hook.installedUsages.length;
+      iBadge.title = 'Used in installed app hooks.py';
+      left.appendChild(iBadge);
+    }
+
+    const right = document.createElement('span');
+    right.className = 'row-right';
+    const actions = document.createElement('span');
+    actions.className = 'hover-actions';
+    actions.appendChild(iconBtn(SVGS.copy, 'Copy hook name', (b) => postCopy(hook.name, b)));
+    const count = document.createElement('span');
+    count.className = 'meta-text';
+    count.textContent = hook.inferredType ? hook.inferredType + ' · ' + hook.callSites.length : String(hook.callSites.length);
+    right.append(actions, count);
+
+    row.append(left, right);
+    const openPrimary = () => {
+      if (primarySite) {
+        postOpenFileAtLine(primarySite.filePath, primarySite.line);
+      } else {
+        toggleExpand();
+      }
+    };
+    row.addEventListener('click', () => {
+      selectedKey = key;
+      openPrimary();
+    });
+    attachNavRow(
+      row,
+      key,
+      openPrimary,
+      () => { if (isOpen) { toggleExpand(false); } },
+      () => { if (!isOpen) { toggleExpand(true); } },
+    );
+    wrapper.appendChild(row);
+
+    if (isOpen && hasDetails) {
+      const kids = document.createElement('div');
+      kids.className = 'tree-children';
+      for (const dtName of hook.doctypes) {
+        const dtKey = key + '::dt::' + dtName;
+        kids.appendChild(
+          renderHookDetailRow(
+            dtKey,
+            dtName,
+            'DocType',
+            'DT',
+            'app-kind-installed',
+            'Open DocType Relationship Graph for ' + dtName,
+            () => postGraph(dtName),
+          ),
+        );
+      }
+      hook.callSites.forEach((site, idx) => {
+        const sKey = key + '::site::' + idx;
+        const label = (site.symbol ? site.symbol + ' ' : site.module + ' ') + ':' + site.line;
+        const badge = site.accessKind !== 'direct' ? site.accessKind : hook.appKind;
+        const badgeCls = hook.appKind === 'custom' ? 'app-kind-custom' : 'app-kind-installed';
+        kids.appendChild(
+          renderHookDetailRow(
+            sKey,
+            label,
+            'get_hooks',
+            badge,
+            badgeCls,
+            site.filePath + ':' + site.line + ' (' + site.accessKind + ')',
+            () => postOpenFileAtLine(site.filePath, site.line),
+          ),
+        );
+      });
+      hook.installedUsages.forEach((u, idx) => {
+        const uKey = key + '::iu::' + idx;
+        const label = u.appName + '/hooks.py:' + u.line;
+        kids.appendChild(
+          renderHookDetailRow(
+            uKey,
+            label,
+            u.doctypes.length > 0 ? u.doctypes.slice(0, 2).join(', ') : 'hooks.py',
+            'Installed',
+            'app-kind-installed',
+            u.filePath + ':' + u.line,
+            () => postOpenFileAtLine(u.filePath, u.line),
+          ),
+        );
+      });
+      hook.customUsages.forEach((u, idx) => {
+        const uKey = key + '::cu::' + idx;
+        const label = u.appName + '/hooks.py:' + u.line;
+        kids.appendChild(
+          renderHookDetailRow(
+            uKey,
+            label,
+            u.doctypes.length > 0 ? u.doctypes.slice(0, 2).join(', ') : 'hooks.py',
+            'Custom',
+            'app-kind-custom',
+            u.filePath + ':' + u.line,
+            () => postOpenFileAtLine(u.filePath, u.line),
+          ),
+        );
+      });
+      wrapper.appendChild(kids);
+    }
+    return wrapper;
+  }
+
   function renderSearchMatches(query) {
     const q = query.trim().toLowerCase();
     const matches = [];
     const MAX_RESULTS = 80;
 
     for (const app of state.apps) {
+      if (activeFilter === 'all' || activeFilter === 'hook') {
+        for (const hk of app.hooks) {
+          const dtMatch = hk.doctypes.some((d) => d.toLowerCase().includes(q));
+          const symMatch = hk.callSites.some((s) => (s.symbol || '').toLowerCase().includes(q) || s.module.toLowerCase().includes(q));
+          if (hk.name.toLowerCase().includes(q) || dtMatch || symMatch) {
+            matches.push({ kind: 'hook', appName: app.name, modName: '', item: hk });
+            if (matches.length >= MAX_RESULTS) { break; }
+          }
+        }
+      }
+      if (matches.length >= MAX_RESULTS) { break; }
+      if (activeFilter === 'hook') { continue; }
       for (const mod of app.modules) {
         const modMatch = mod.name.toLowerCase().includes(q);
         if (activeFilter !== 'report') {
@@ -942,7 +1270,9 @@ export class FrappeAppsWebviewProvider implements vscode.WebviewViewProvider, vs
 
     const frag = document.createDocumentFragment();
     for (const m of matches) {
-      if (m.kind === 'dt') {
+      if (m.kind === 'hook') {
+        frag.appendChild(renderHookNode(m.appName, m.item, query.trim(), true));
+      } else if (m.kind === 'dt') {
         frag.appendChild(renderDocTypeNode(m.appName, m.modName, m.item, query.trim(), true));
       } else {
         frag.appendChild(renderReportRow(m.appName, m.modName, m.item, query.trim(), true));
@@ -976,10 +1306,13 @@ export class FrappeAppsWebviewProvider implements vscode.WebviewViewProvider, vs
 
     const totalDocTypes = state.apps.reduce((acc, a) => acc + a.docTypeCount, 0);
     const totalReports = state.apps.reduce((acc, a) => acc + a.reportCount, 0);
+    const totalHooks = state.apps.reduce((acc, a) => acc + a.hookCount, 0);
     summaryEl.textContent =
       activeFilter === 'report'
         ? state.apps.length + ' app · ' + totalReports + ' rpt'
-        : state.apps.length + ' app · ' + totalDocTypes + ' DT';
+        : activeFilter === 'hook'
+          ? state.apps.length + ' app · ' + totalHooks + ' hook'
+          : state.apps.length + ' app · ' + totalDocTypes + ' DT';
 
     if (state.apps.length === 0) {
       const empty = document.createElement('div');
@@ -996,6 +1329,9 @@ export class FrappeAppsWebviewProvider implements vscode.WebviewViewProvider, vs
 
     const frag = document.createDocumentFragment();
     for (const app of state.apps) {
+      if (activeFilter === 'hook' && app.hooks.length === 0) {
+        continue;
+      }
       const appKey = 'app::' + app.name;
       const isAppOpen = expandedApps.has(app.name);
       const appWrap = document.createElement('div');
@@ -1013,7 +1349,7 @@ export class FrappeAppsWebviewProvider implements vscode.WebviewViewProvider, vs
 
       const appRow = document.createElement('div');
       appRow.className = 'row app-row';
-      appRow.title = app.path;
+      appRow.title = app.path + ' (' + app.appKind + ')';
 
       const left = document.createElement('span');
       left.className = 'row-left';
@@ -1028,6 +1364,10 @@ export class FrappeAppsWebviewProvider implements vscode.WebviewViewProvider, vs
         ver.textContent = 'v' + app.version;
         left.appendChild(ver);
       }
+      const kindBadge = document.createElement('span');
+      kindBadge.className = 'app-kind-badge ' + (app.appKind === 'custom' ? 'app-kind-custom' : 'app-kind-installed');
+      kindBadge.textContent = app.appKind === 'custom' ? 'Custom' : 'Installed';
+      left.appendChild(kindBadge);
 
       const right = document.createElement('span');
       right.className = 'row-right';
@@ -1036,7 +1376,10 @@ export class FrappeAppsWebviewProvider implements vscode.WebviewViewProvider, vs
       actions.appendChild(iconBtn(SVGS.copy, 'Copy app name', (b) => postCopy(app.name, b)));
       const rightCount = document.createElement('span');
       rightCount.className = 'meta-text';
-      rightCount.textContent = app.modules.length + ' mod · ' + app.docTypeCount;
+      rightCount.textContent =
+        activeFilter === 'hook'
+          ? app.hookCount + ' hook'
+          : app.modules.length + ' mod · ' + app.docTypeCount + (app.hookCount > 0 ? ' · ' + app.hookCount + ' hk' : '');
       right.append(actions, rightCount);
 
       appRow.append(left, right);
@@ -1056,76 +1399,135 @@ export class FrappeAppsWebviewProvider implements vscode.WebviewViewProvider, vs
       if (isAppOpen) {
         const children = document.createElement('div');
         children.className = 'tree-children';
-        for (const mod of app.modules) {
-          if (activeFilter === 'doctype' && mod.docTypes.length === 0) { continue; }
-          if (activeFilter === 'report' && mod.reports.length === 0) { continue; }
+        if (activeFilter !== 'hook') {
+          for (const mod of app.modules) {
+            if (activeFilter === 'doctype' && mod.docTypes.length === 0) { continue; }
+            if (activeFilter === 'report' && mod.reports.length === 0) { continue; }
 
-          const modKey = app.name + '::' + mod.name;
-          const isModOpen = expandedModules.has(modKey);
+            const modKey = app.name + '::' + mod.name;
+            const isModOpen = expandedModules.has(modKey);
 
-          const toggleMod = (forceOpen) => {
-            const next = forceOpen !== undefined ? forceOpen : !isModOpen;
-            if (next) {
-              expandedModules.add(modKey);
-            } else {
-              expandedModules.delete(modKey);
-            }
-            render();
-            contentEl.querySelector('[data-key="' + CSS.escape(modKey) + '"]')?.focus();
-          };
-
-          const modRow = document.createElement('div');
-          modRow.className = 'row mod-row';
-
-          const mLeft = document.createElement('span');
-          mLeft.className = 'row-left';
-          const mChev = makeSvgSpan('chevron' + (isModOpen ? ' open' : ''), SVGS.chevron);
-          const mTitle = document.createElement('span');
-          mTitle.className = 'title';
-          mTitle.textContent = mod.name;
-          mLeft.append(mChev, makeSvgSpan('node-icon icon-mod', SVGS.mod), mTitle);
-
-          const mRight = document.createElement('span');
-          mRight.className = 'row-right';
-          const mActions = document.createElement('span');
-          mActions.className = 'hover-actions';
-          mActions.appendChild(iconBtn(SVGS.copy, 'Copy module name', (b) => postCopy(mod.name, b)));
-          const mCount = document.createElement('span');
-          mCount.className = 'meta-text';
-          const parts = [];
-          if (mod.docTypes.length > 0 && activeFilter !== 'report') { parts.push(mod.docTypes.length + ' DT'); }
-          if (mod.reports.length > 0 && activeFilter !== 'doctype') { parts.push(mod.reports.length + ' rpt'); }
-          mCount.textContent = parts.join(' · ');
-          mRight.append(mActions, mCount);
-
-          modRow.append(mLeft, mRight);
-          modRow.addEventListener('click', () => {
-            selectedKey = modKey;
-            toggleMod();
-          });
-          attachNavRow(
-            modRow,
-            modKey,
-            () => toggleMod(),
-            () => { if (isModOpen) { toggleMod(false); } },
-            () => { if (!isModOpen) { toggleMod(true); } },
-          );
-          children.appendChild(modRow);
-
-          if (isModOpen) {
-            const modKids = document.createElement('div');
-            modKids.className = 'tree-children';
-            if (activeFilter !== 'report') {
-              for (const dt of mod.docTypes) {
-                modKids.appendChild(renderDocTypeNode(app.name, mod.name, dt, '', false));
+            const toggleMod = (forceOpen) => {
+              const next = forceOpen !== undefined ? forceOpen : !isModOpen;
+              if (next) {
+                expandedModules.add(modKey);
+              } else {
+                expandedModules.delete(modKey);
               }
-            }
-            if (activeFilter !== 'doctype') {
-              for (const rep of mod.reports) {
-                modKids.appendChild(renderReportRow(app.name, mod.name, rep, '', false));
+              render();
+              contentEl.querySelector('[data-key="' + CSS.escape(modKey) + '"]')?.focus();
+            };
+
+            const modRow = document.createElement('div');
+            modRow.className = 'row mod-row';
+
+            const mLeft = document.createElement('span');
+            mLeft.className = 'row-left';
+            const mChev = makeSvgSpan('chevron' + (isModOpen ? ' open' : ''), SVGS.chevron);
+            const mTitle = document.createElement('span');
+            mTitle.className = 'title';
+            mTitle.textContent = mod.name;
+            mLeft.append(mChev, makeSvgSpan('node-icon icon-mod', SVGS.mod), mTitle);
+
+            const mRight = document.createElement('span');
+            mRight.className = 'row-right';
+            const mActions = document.createElement('span');
+            mActions.className = 'hover-actions';
+            mActions.appendChild(iconBtn(SVGS.copy, 'Copy module name', (b) => postCopy(mod.name, b)));
+            const mCount = document.createElement('span');
+            mCount.className = 'meta-text';
+            const parts = [];
+            if (mod.docTypes.length > 0 && activeFilter !== 'report') { parts.push(mod.docTypes.length + ' DT'); }
+            if (mod.reports.length > 0 && activeFilter !== 'doctype') { parts.push(mod.reports.length + ' rpt'); }
+            mCount.textContent = parts.join(' · ');
+            mRight.append(mActions, mCount);
+
+            modRow.append(mLeft, mRight);
+            modRow.addEventListener('click', () => {
+              selectedKey = modKey;
+              toggleMod();
+            });
+            attachNavRow(
+              modRow,
+              modKey,
+              () => toggleMod(),
+              () => { if (isModOpen) { toggleMod(false); } },
+              () => { if (!isModOpen) { toggleMod(true); } },
+            );
+            children.appendChild(modRow);
+
+            if (isModOpen) {
+              const modKids = document.createElement('div');
+              modKids.className = 'tree-children';
+              if (activeFilter !== 'report') {
+                for (const dt of mod.docTypes) {
+                  modKids.appendChild(renderDocTypeNode(app.name, mod.name, dt, '', false));
+                }
               }
+              if (activeFilter !== 'doctype') {
+                for (const rep of mod.reports) {
+                  modKids.appendChild(renderReportRow(app.name, mod.name, rep, '', false));
+                }
+              }
+              children.appendChild(modKids);
             }
-            children.appendChild(modKids);
+          }
+        }
+
+        if ((activeFilter === 'all' || activeFilter === 'hook') && app.hooks.length > 0) {
+          if (activeFilter === 'hook') {
+            for (const hk of app.hooks) {
+              children.appendChild(renderHookNode(app.name, hk, '', false));
+            }
+          } else {
+            const hgKey = app.name + '::hooks_group';
+            const isHgOpen = expandedHookGroups.has(hgKey);
+            const toggleHg = (forceOpen) => {
+              const next = forceOpen !== undefined ? forceOpen : !isHgOpen;
+              if (next) {
+                expandedHookGroups.add(hgKey);
+              } else {
+                expandedHookGroups.delete(hgKey);
+              }
+              render();
+              contentEl.querySelector('[data-key="' + CSS.escape(hgKey) + '"]')?.focus();
+            };
+            const hgRow = document.createElement('div');
+            hgRow.className = 'row mod-row';
+            const hLeft = document.createElement('span');
+            hLeft.className = 'row-left';
+            const hChev = makeSvgSpan('chevron' + (isHgOpen ? ' open' : ''), SVGS.chevron);
+            const hTitle = document.createElement('span');
+            hTitle.className = 'title';
+            hTitle.textContent = 'Hooks';
+            hLeft.append(hChev, makeSvgSpan('node-icon icon-hook', SVGS.hook), hTitle);
+            const hRight = document.createElement('span');
+            hRight.className = 'row-right';
+            const hCount = document.createElement('span');
+            hCount.className = 'meta-text';
+            hCount.textContent = app.hookCount + ' hk';
+            hRight.appendChild(hCount);
+            hgRow.append(hLeft, hRight);
+            hgRow.addEventListener('click', () => {
+              selectedKey = hgKey;
+              toggleHg();
+            });
+            attachNavRow(
+              hgRow,
+              hgKey,
+              () => toggleHg(),
+              () => { if (isHgOpen) { toggleHg(false); } },
+              () => { if (!isHgOpen) { toggleHg(true); } },
+            );
+            children.appendChild(hgRow);
+            if (isHgOpen) {
+              const hgKids = document.createElement('div');
+              hgKids.className = 'tree-children';
+              for (const hk of app.hooks) {
+                hgKids.appendChild(renderHookNode(app.name, hk, '', false));
+              }
+              children.appendChild(hgKids);
+            }
           }
         }
         appWrap.appendChild(children);
@@ -1165,6 +1567,8 @@ export class FrappeAppsWebviewProvider implements vscode.WebviewViewProvider, vs
     expandedApps.clear();
     expandedModules.clear();
     expandedDocTypes.clear();
+    expandedHookGroups.clear();
+    expandedHooks.clear();
     render();
   });
 

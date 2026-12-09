@@ -466,7 +466,7 @@ class TestBenchEngine(unittest.TestCase):
 
             engine = FrappeEngine(storage_dir=str(storage))
             try:
-                self.assertEqual(CACHE_SCHEMA_VERSION, 3)
+                self.assertEqual(CACHE_SCHEMA_VERSION, 5)
                 engine.initialize([str(bench)])
                 self.assertEqual(engine.get_available_sites(), ["site1.local", "site2.local"])
                 self.assertIn("my_app.patches.v1_0.init_data", engine.parse_patches_txt("my_app"))

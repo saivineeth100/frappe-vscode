@@ -3,22 +3,34 @@
 from __future__ import annotations
 
 import re
-from typing import List, Tuple, Union
+from typing import TYPE_CHECKING, List, Tuple, Union
 
 from lsprotocol import types as lsptypes
 from lsprotocol.types import Position
 from pygls.workspace.text_document import TextDocument
 
-from frappe_engine import CursorCallContext, extract_call_at_position
+from frappe_engine import CompletionGroup, CursorCallContext, extract_call_at_position
 from frappe_vscode.frappe_parser import FrappeParser
 from frappe_vscode.handlers.base_function_suggestion_handler import (
     FunctionSuggestionsHandler,
 )
 from frappe_vscode.models.function_details import FunctionArgument, FunctionDetails
 
+if TYPE_CHECKING:
+    from frappe_engine import FrappeEngine, VersionedRegistry
+
 
 class FunctionCallRouter:
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        engine: "FrappeEngine | None" = None,
+        group_handlers: dict[CompletionGroup, FunctionSuggestionsHandler] | None = None,
+    ) -> None:
+        self._engine = engine
+        self._group_handlers: dict[CompletionGroup, FunctionSuggestionsHandler] = dict(
+            group_handlers or {}
+        )
         self._handlers: List[
             Tuple[Union[str, re.Pattern], FunctionSuggestionsHandler]
         ] = []
@@ -36,6 +48,10 @@ class FunctionCallRouter:
             elif isinstance(pattern, re.Pattern):
                 if pattern.match(function_name):
                     return handler
+        if self._engine is not None and self._group_handlers:
+            spec = self._engine.get_registry().py_methods.get(function_name)
+            if spec is not None:
+                return self._group_handlers.get(spec.completion_group)
         return None
 
     def handle(
@@ -58,8 +74,11 @@ def FrappeSuggestionHelper(
     try:
         from frappe_vscode import ROUTER
 
+        reg = frappe_parser.engine.get_registry()
         py_ver = frappe_parser.engine.get_snapshot().discovery.python_version
-        function_details = getFunctionDetails(position, text_document, py_version=py_ver)
+        function_details = getFunctionDetails(
+            position, text_document, py_version=py_ver, registry=reg
+        )
         return ROUTER.handle(function_details, position)
     except Exception:  # pylint: disable=broad-except
         return []
@@ -68,16 +87,16 @@ def FrappeSuggestionHelper(
 def getFunctionDetails(
     position: Position,
     text_document: TextDocument,
-    recover: bool = True,  # kept for signature compatibility; parso is natively error-tolerant
     *,
     py_version: tuple[int, int] = (3, 12),
+    registry: "VersionedRegistry | None" = None,
 ) -> FunctionDetails | None:
-    _ = recover
     ctx: CursorCallContext | None = extract_call_at_position(
         text_document.source,
         position.line + 1,
         position.character,
         py_version=py_version,
+        registry=registry,
     )
     if ctx is None:
         return None

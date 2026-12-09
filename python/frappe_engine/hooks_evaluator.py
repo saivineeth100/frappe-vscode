@@ -15,12 +15,8 @@ from .models import (
     OpaqueHookValue,
     OverrideChain,
 )
-from .parso_analyzer import get_parso_grammar
-from .registry import (
-    FRAPPE_HOOK_SPECS,
-    KNOWN_HOOK_NAMES,
-    TRACKED_HOOK_NAMES as _TRACKED_HOOK_NAMES,
-)
+from .python_source import python_source
+from .registry import DEFAULT_REGISTRY, VersionedRegistry
 from .security import FileTooLargeError, SensitivePathError
 
 if TYPE_CHECKING:
@@ -41,9 +37,16 @@ class _OpaqueExpr(Exception):
 
 
 class _HooksEvaluator:
-    def __init__(self, app_name: str, file_path: str, app_version: str | None) -> None:
+    def __init__(
+        self,
+        app_name: str,
+        file_path: str,
+        app_version: str | None,
+        registry: VersionedRegistry | None = None,
+    ) -> None:
         self.app_name = app_name
         self.file_path = file_path
+        self.registry = registry or DEFAULT_REGISTRY
         self.env: dict[str, Any] = {}
         if app_version is not None:
             self.env["__version__"] = app_version
@@ -66,34 +69,47 @@ class _HooksEvaluator:
             )
         )
 
-    def evaluate_module(self, tree: Any, *, include_all_known: bool = False) -> dict[str, Any]:
+    def evaluate_module(
+        self,
+        tree: Any,
+        *,
+        include_all_known: bool = False,
+        include_all: bool = False,
+    ) -> dict[str, Any]:
         for stmt in getattr(tree, "children", []):
             try:
                 self._eval_stmt(stmt, depth=0)
             except (_BudgetExceeded, _OpaqueExpr):
                 continue
-        allowed = KNOWN_HOOK_NAMES if include_all_known else _TRACKED_HOOK_NAMES
+        if include_all:
+            return {k: v for k, v in self.env.items() if not k.startswith("_")}
+        allowed = (
+            self.registry.known_hook_names
+            if include_all_known
+            else self.registry.tracked_hook_names
+        )
         return {k: v for k, v in self.env.items() if k in allowed}
 
     def _find_assigned_hooks(self, node: parso.tree.NodeOrLeaf) -> set[str]:
         found: set[str] = set()
+        tracked = self.registry.tracked_hook_names
         ntype = getattr(node, "type", None)
         if ntype == "expr_stmt":
             ch = getattr(node, "children", [])
             if len(ch) >= 3:
                 lhs = ch[0]
-                if lhs.type == "name" and lhs.value in _TRACKED_HOOK_NAMES:
+                if lhs.type == "name" and lhs.value in tracked:
                     found.add(lhs.value)
                 elif lhs.type == "atom_expr":
                     lhs_ch = getattr(lhs, "children", [])
-                    if lhs_ch and lhs_ch[0].type == "name" and lhs_ch[0].value in _TRACKED_HOOK_NAMES:
+                    if lhs_ch and lhs_ch[0].type == "name" and lhs_ch[0].value in tracked:
                         found.add(lhs_ch[0].value)
         elif ntype == "atom_expr":
             ch = getattr(node, "children", [])
             if (
                 len(ch) >= 3
                 and ch[0].type == "name"
-                and ch[0].value in _TRACKED_HOOK_NAMES
+                and ch[0].value in tracked
                 and getattr(ch[1], "type", None) == "trailer"
                 and len(getattr(ch[1], "children", [])) >= 2
                 and ch[1].children[1].value in ("update", "append", "extend", "setdefault")
@@ -417,12 +433,20 @@ def evaluate_hooks_text(
     app_version: str | None = None,
     py_version: tuple[int, int] = (3, 12),
     include_all_known: bool = False,
+    include_all: bool = False,
+    registry: VersionedRegistry | None = None,
 ) -> tuple[dict[str, Any], list[OpaqueHookValue]]:
     """Statically evaluate a single hooks.py source string with parso."""
-    grammar = get_parso_grammar(py_version)
-    tree = grammar.parse(code, error_recovery=True)
-    evaluator = _HooksEvaluator(app_name=app_name, file_path=file_path, app_version=app_version)
-    hooks_dict = evaluator.evaluate_module(tree, include_all_known=include_all_known)
+    tree = python_source(code, py_version).tree
+    evaluator = _HooksEvaluator(
+        app_name=app_name,
+        file_path=file_path,
+        app_version=app_version,
+        registry=registry,
+    )
+    hooks_dict = evaluator.evaluate_module(
+        tree, include_all_known=include_all_known, include_all=include_all
+    )
     return hooks_dict, evaluator.opaque_hooks
 
 
@@ -452,8 +476,11 @@ def extract_hooks_cursor_context(
     source: str,
     line_1based: int,
     col_0based: int,
+    *,
+    registry: VersionedRegistry | None = None,
 ) -> HooksCursorContext | None:
     """Determine Frappe hooks.py completion context at *(line_1based, col_0based)*."""
+    reg = registry or DEFAULT_REGISTRY
     lines = source.splitlines(keepends=True)
     if not (1 <= line_1based <= max(1, len(lines))):
         return None
@@ -653,7 +680,7 @@ def extract_hooks_cursor_context(
     if not stmt_lhs:
         return None
 
-    hook_spec = FRAPPE_HOOK_SPECS.get(stmt_lhs)
+    hook_spec = reg.hooks.get(stmt_lhs)
     if hook_spec is None:
         return None
 
@@ -872,6 +899,7 @@ def evaluate_bench_hooks(engine: "FrappeEngine") -> MergedHooks:
     """Evaluate all installed apps' hooks.py files in sites/apps.txt precedence order."""
     snapshot = engine.get_snapshot()
     disc = snapshot.discovery
+    reg = engine.get_registry()
     merged = MergedHooks()
 
     for app_name in disc.app_order:
@@ -891,6 +919,7 @@ def evaluate_bench_hooks(engine: "FrappeEngine") -> MergedHooks:
             file_path=hooks_path,
             app_version=app_info.version,
             py_version=disc.python_version,
+            registry=reg,
         )
         merged.opaque_hooks.extend(opaques)
 

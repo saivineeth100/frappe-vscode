@@ -10,12 +10,15 @@ from collections.abc import Sequence
 
 import lsprotocol.types as lsp
 
-from frappe_engine import BenchSnapshot, FrappeEngine, SchemaMerger
+from frappe_engine import BenchSnapshot, FrappeEngine, SchemaMerger, classify_app_kind
 from frappe_engine.registry import LAYOUT_FIELD_TYPES as _LAYOUT_FIELD_TYPES
 from frappe_vscode.models.frappe_app import (
     FrappeApp,
     FrappeDocType,
     FrappeDocTypeField,
+    FrappeHook,
+    FrappeHookCallSite,
+    FrappeHookUsage,
     FrappeModule,
     FrappeReport,
 )
@@ -60,6 +63,7 @@ class FrappeParser:
         self.BenchLocation = None
         self._last_dto_revision: int = -1
         self._last_cust_revision: int = -1
+        self._last_hooks_revision: int = -1
         self._merger = SchemaMerger(self.engine)
 
     def sync_from_snapshot(self, snapshot: BenchSnapshot | None = None) -> None:
@@ -67,6 +71,7 @@ class FrappeParser:
         if (
             snap.dto_revision == self._last_dto_revision
             and snap.customization_revision == self._last_cust_revision
+            and snap.hooks_revision == self._last_hooks_revision
             and self.BenchLocation == snap.discovery.bench_root
         ):
             return
@@ -79,7 +84,8 @@ class FrappeParser:
         doctype_names: OrderedDict[str, str] = OrderedDict()
 
         for app_name, app_info in snap.apps.items():
-            dto_app = FrappeApp(app_name, app_info.version, app_info.path)
+            app_kind = classify_app_kind(app_name, snap.discovery)
+            dto_app = FrappeApp(app_name, app_info.version, app_info.path, app_kind=app_kind)
             for mod_name, mod_info in app_info.modules.items():
                 dto_mod = FrappeModule(mod_name, app_name, mod_info.path)
                 for dt_name, dt_schema in mod_info.doctypes.items():
@@ -124,17 +130,82 @@ class FrappeParser:
             dto_app.Modules = get_ordered_dict(dto_app.Modules)
             apps[app_name] = dto_app
 
+        traced_hooks = self.engine.get_traced_hooks()
+        for hname, info in sorted(traced_hooks.items()):
+            installed_usages = [
+                FrappeHookUsage(
+                    hook_name=hname,
+                    app_name=u.app_name,
+                    app_kind=u.app_kind,
+                    file_path=u.file_path,
+                    line=u.line,
+                    doctypes=list(u.doctypes),
+                    targets=list(u.targets),
+                )
+                for u in info.installed_usages
+            ]
+            custom_usages = [
+                FrappeHookUsage(
+                    hook_name=hname,
+                    app_name=u.app_name,
+                    app_kind=u.app_kind,
+                    file_path=u.file_path,
+                    line=u.line,
+                    doctypes=list(u.doctypes),
+                    targets=list(u.targets),
+                )
+                for u in info.custom_usages
+            ]
+            sites_by_app: dict[str, list[FrappeHookCallSite]] = {}
+            for s in info.call_sites:
+                sites_by_app.setdefault(s.app_name, []).append(
+                    FrappeHookCallSite(
+                        hook_name=hname,
+                        app_name=s.app_name,
+                        app_kind=s.app_kind,
+                        module=s.module,
+                        symbol=s.symbol,
+                        file_path=s.file_path,
+                        line=s.line,
+                        access_kind=s.access_kind,
+                        doctypes=list(s.doctypes),
+                        default_raw=s.default_raw,
+                        inferred_type=s.inferred_type,
+                    )
+                )
+            for owner_app, app_sites in sites_by_app.items():
+                dto_app = apps.get(owner_app)
+                if dto_app is None:
+                    continue
+                dto_hook = FrappeHook(
+                    name=hname,
+                    app_name=owner_app,
+                    app_kind=dto_app.AppKind,
+                    inferred_type=info.inferred_type,
+                    doctypes=list(info.doctypes),
+                )
+                dto_hook.CallSites = app_sites
+                dto_hook.InstalledUsages = list(installed_usages)
+                dto_hook.CustomUsages = list(custom_usages)
+                dto_app.Hooks[hname] = dto_hook
+
+        for dto_app in apps.values():
+            dto_app.Hooks = get_ordered_dict(dto_app.Hooks)
+
         self.FrappeApps = apps
         self.FrappeDocTypes = all_doctypes
         self.FrappeDocTypeNames = get_ordered_dict(doctype_names)
         self._last_dto_revision = snap.dto_revision
         self._last_cust_revision = snap.customization_revision
+        self._last_hooks_revision = snap.hooks_revision
 
     async def initialize(
         self,
         benchLocation: str | None,
         LSP_SERVER,
         workspace_roots: Sequence[str] = (),
+        *,
+        configured_frappe_version: str | None = None,
     ) -> BenchSnapshot:
         start_time = time.perf_counter()
         self.BenchLocation = benchLocation
@@ -161,6 +232,7 @@ class FrappeParser:
             roots,
             benchLocation,
             _progress,
+            configured_frappe_version=configured_frappe_version,
         )
         self.sync_from_snapshot(snapshot)
 
@@ -181,6 +253,7 @@ class FrappeParser:
                     "defaultSite": disc.default_site,
                     "availableSites": self.engine.get_available_sites(),
                     "pythonVersion": f"{disc.python_version[0]}.{disc.python_version[1]}",
+                    "resolvedRegistryVersion": self.engine.get_registry().resolved_major,
                     "apps": [
                         {
                             "name": name,

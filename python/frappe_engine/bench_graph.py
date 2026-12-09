@@ -18,7 +18,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import replace
 from typing import Any
 
-import parso
+from .python_source import PythonSource, python_source
 
 from .models import (
     CACHE_SCHEMA_VERSION,
@@ -27,15 +27,24 @@ from .models import (
     BenchSnapshot,
     DocTypeField,
     DocTypeSchema,
+    HookRegistrationUsage,
     LiveBuffer,
     ModuleInfo,
     PythonSymbolNode,
     PythonTreeNode,
     ReportInfo,
+    TracedHookCallSite,
+    TracedHookInfo,
     WhitelistedApiInfo,
     scrub,
 )
-from .registry import KNOWN_HOOK_NAMES, LAYOUT_FIELD_TYPES
+from .registry import (
+    DEFAULT_REGISTRY,
+    HookShape,
+    LAYOUT_FIELD_TYPES,
+    VersionedRegistry,
+    get_registry,
+)
 from .security import (
     FileTooLargeError,
     SensitivePathError,
@@ -44,6 +53,124 @@ from .security import (
     normalize_path,
     safe_read_text,
 )
+
+CORE_APPS = frozenset({"frappe", "erpnext", "hrms"})
+
+
+def classify_app_kind(
+    app_name: str, discovery: BenchDiscovery
+) -> Literal["installed", "custom"]:
+    """Classify an app as 'installed' (core/external) vs 'custom' (workspace app)."""
+    if app_name in CORE_APPS:
+        return "installed"
+    app_path = discovery.app_paths.get(app_name)
+    if not app_path:
+        return "custom"
+    norm_app = normalize_path(app_path)
+    norm_ws = [normalize_path(w) for w in discovery.workspace_roots if w]
+
+    def _is_in_ws(path_str: str) -> bool:
+        for ws in norm_ws:
+            try:
+                if os.path.commonpath([path_str, ws]) == ws:
+                    return True
+            except ValueError:
+                continue
+        return False
+
+    if discovery.mode == "single_app":
+        return "custom" if _is_in_ws(norm_app) else "installed"
+
+    if discovery.mode == "bench" and discovery.bench_root:
+        norm_bench = normalize_path(discovery.bench_root)
+        bench_is_ws = any(
+            ws == norm_bench or (os.path.commonpath([norm_bench, ws]) == ws if norm_ws else False)
+            for ws in norm_ws
+        )
+        if not bench_is_ws and norm_ws:
+            return "custom" if _is_in_ws(norm_app) else "installed"
+
+    return "custom"
+
+
+def _flatten_hook_targets(val: Any, limit: int = 15) -> list[str]:
+    out: list[str] = []
+
+    def _walk(item: Any) -> None:
+        if len(out) >= limit:
+            return
+        if isinstance(item, str):
+            if item not in out:
+                out.append(item)
+        elif isinstance(item, (list, tuple)):
+            for sub in item:
+                _walk(sub)
+        elif isinstance(item, dict):
+            for sub in item.values():
+                _walk(sub)
+
+    _walk(val)
+    return out
+
+
+def _summarize_hooks_py_text(
+    code: str,
+    fpath: str,
+    app_name: str,
+    app_version: str | None,
+    py_ver: tuple[int, int],
+    registry: VersionedRegistry | None = None,
+) -> list[dict[str, Any]]:
+    from .hooks_evaluator import _find_hook_line, evaluate_hooks_text
+
+    reg = registry or DEFAULT_REGISTRY
+    hooks_dict, _ = evaluate_hooks_text(
+        code,
+        app_name=app_name,
+        file_path=fpath,
+        app_version=app_version,
+        py_version=py_ver,
+        include_all=True,
+        registry=reg,
+    )
+    usages: list[dict[str, Any]] = []
+    for hook_name, val in hooks_dict.items():
+        if hook_name.startswith("_"):
+            continue
+        spec = reg.hooks.get(hook_name)
+        shape = spec.shape if spec is not None else None
+        doctypes: list[str] = []
+        targets: list[str] = []
+
+        if shape in (HookShape.DOC_EVENTS, HookShape.DOCTYPE_CLASS_MAP, HookShape.DOCTYPE_CALLABLE_MAP, HookShape.DOCTYPE_ASSET_MAP) and isinstance(val, dict):
+            doctypes = [str(k) for k in val.keys() if isinstance(k, str) and k != "*"]
+            targets = _flatten_hook_targets(val)
+        elif shape == HookShape.FIXTURES and isinstance(val, list):
+            for item in val:
+                if isinstance(item, str) and item not in doctypes:
+                    doctypes.append(item)
+                elif isinstance(item, dict):
+                    dt_val = item.get("dt") or item.get("doctype")
+                    if isinstance(dt_val, str) and dt_val not in doctypes:
+                        doctypes.append(dt_val)
+        elif shape == HookShape.DOCTYPE_LIST and isinstance(val, (list, tuple)):
+            doctypes = [str(x) for x in val if isinstance(x, str) and x != "*"]
+        elif isinstance(val, dict):
+            doctypes = [str(k) for k in val.keys() if isinstance(k, str) and k != "*"]
+            targets = _flatten_hook_targets(val)
+        else:
+            targets = _flatten_hook_targets(val)
+
+        usages.append(
+            {
+                "h": hook_name,
+                "l": _find_hook_line(code, hook_name),
+                "dts": doctypes[:20],
+                "t": targets[:15],
+            }
+        )
+    return usages
+
 
 IGNORED_DIRS = frozenset(
     {
@@ -85,7 +212,7 @@ def _extract_version_from_init(init_path: pathlib.Path, roots: Sequence[str]) ->
         text = safe_read_text(init_path, roots, max_bytes=256_000)
     except (OSError, SensitivePathError, FileTooLargeError):
         return None
-    tree = parso.parse(text)
+    tree = python_source(text).tree
     for node in tree.children:
         if node.type != "simple_stmt":
             continue
@@ -722,8 +849,11 @@ class FrappeEngine:
         self._storage_dir = storage_dir or os.environ.get("FRAPPE_VSCODE_STORAGE_DIR") or _default_storage_dir()
         self._cache: CacheStore | None = None
         self._buffers: dict[str, LiveBuffer] = {}
+        self._python_sources: dict[str, PythonSource] = {}
         self._workspace_roots: tuple[str, ...] = ()
         self._configured_bench_path: str | None = None
+        self._configured_frappe_version: str | None = None
+        self._registry_override: VersionedRegistry | None = None
         self._last_refresh_ts: float = 0.0
         self._dto_rev: int = 0
         self._cust_rev: int = 0
@@ -749,7 +879,7 @@ class FrappeEngine:
             doctype_lookup=OrderedDict(),
         )
 
-    def _allowed_roots(self, discovery: BenchDiscovery | None = None) -> tuple[str, ...]:
+    def allowed_roots(self, discovery: BenchDiscovery | None = None) -> tuple[str, ...]:
         disc = discovery or self._snapshot.discovery
         roots: list[str] = list(disc.workspace_roots)
         if disc.bench_root:
@@ -773,11 +903,22 @@ class FrappeEngine:
         workspace_roots: Sequence[str],
         configured_bench_path: str | None = None,
         progress_cb: Callable[[str], None] | None = None,
+        *,
+        configured_frappe_version: str | None = None,
     ) -> BenchSnapshot:
         with self._lock:
             self._workspace_roots = tuple(workspace_roots)
             self._configured_bench_path = configured_bench_path
+            if configured_frappe_version is not None:
+                clean_ver = configured_frappe_version.strip()
+                self._configured_frappe_version = (
+                    None if not clean_ver or clean_ver.lower() == "auto" else clean_ver
+                )
             discovery = discover_bench(workspace_roots, configured_bench_path)
+            if self._configured_frappe_version is not None:
+                discovery = replace(
+                    discovery, configured_frappe_version=self._configured_frappe_version
+                )
             if discovery.mode == "none":
                 if self._snapshot.discovery != discovery:
                     self._dto_rev += 1
@@ -802,7 +943,7 @@ class FrappeEngine:
 
             cache = self._open_cache(discovery)
             cached_rows = cache.load_all_files()
-            allowed_roots = self._allowed_roots(discovery)
+            allowed_roots = self.allowed_roots(discovery)
 
             disk_entries: dict[str, tuple[str, str, int, int, str]] = {}
             module_lookups: dict[str, dict[str, str]] = {}
@@ -954,6 +1095,16 @@ class FrappeEngine:
             paths_map = app_paths if app_paths is not None else self._snapshot.discovery.app_paths
             rel_path = self._infer_app_relative_path(fpath, app_name, paths_map)
             return {"module": module_name, "rel_path": rel_path}
+        if fkind == "hooks":
+            disc = self._snapshot.discovery
+            ver = py_version if py_version is not None else disc.python_version
+            app_ver = disc.app_versions.get(app_name)
+            try:
+                text = safe_read_text(fpath, allowed_roots)
+                usages = _summarize_hooks_py_text(text, fpath, app_name, app_ver, ver)
+                return {"module": module_name, "hook_usages": usages}
+            except (OSError, SensitivePathError, FileTooLargeError):
+                return {"module": module_name, "hook_usages": []}
         return {"module": module_name}
 
     @staticmethod
@@ -1036,17 +1187,30 @@ class FrappeEngine:
         discovery: BenchDiscovery,
         file_index: dict[str, tuple[str, str]],
         file_payloads: dict[str, dict[str, Any]],
+        *,
+        allowed_roots: tuple[str, ...] = (),
+        doctypes: dict[str, DocTypeSchema] | None = None,
     ) -> tuple[
         dict[str, PythonTreeNode],
         dict[str, PythonTreeNode],
         frozenset[str],
+        dict[str, TracedHookInfo],
         dict[str, tuple[str, ...]],
     ]:
-        """Build full Python package/module/symbol tree, discovered hooks, and JS assets."""
+        """Build full Python package/module/symbol tree, traced hooks, and JS assets."""
+        from .parso_analyzer import extract_wrapper_hook_calls
+
         python_tree: dict[str, PythonTreeNode] = OrderedDict()
         python_modules: dict[str, PythonTreeNode] = {}
-        discovered_hooks: set[str] = set()
         assets_by_app: dict[str, list[str]] = {}
+        app_rank = {name: idx for idx, name in enumerate(discovery.app_order)}
+        app_kinds = {
+            name: classify_app_kind(name, discovery) for name in discovery.app_order
+        }
+
+        wrapper_map: dict[str, tuple[int, str]] = {}
+        raw_call_sites: list[tuple[int, TracedHookCallSite]] = []
+        raw_usages_by_hook: dict[str, list[tuple[int, HookRegistrationUsage]]] = {}
 
         for app_name in discovery.app_order:
             root_node = PythonTreeNode(
@@ -1068,16 +1232,83 @@ class FrappeEngine:
                     assets_by_app.setdefault(app_name, []).append(rel)
                 continue
 
-            if fkind != "python":
+            if fkind == "hooks":
+                akind = app_kinds.get(app_name, classify_app_kind(app_name, discovery))
+                rank = app_rank.get(app_name, 9999)
+                for u in payload.get("hook_usages") or ():
+                    if not isinstance(u, dict) or not u.get("h"):
+                        continue
+                    hname = str(u["h"])
+                    raw_usages_by_hook.setdefault(hname, []).append(
+                        (
+                            rank,
+                            HookRegistrationUsage(
+                                hook_name=hname,
+                                app_name=app_name,
+                                app_kind=akind,
+                                file_path=fpath,
+                                line=int(u.get("l") or 1),
+                                doctypes=tuple(str(d) for d in (u.get("dts") or ()) if d),
+                                targets=tuple(str(t) for t in (u.get("t") or ()) if t),
+                            ),
+                        )
+                    )
                 continue
 
-            for hname in payload.get("hooks") or ():
-                if isinstance(hname, str) and hname:
-                    discovered_hooks.add(hname)
+            if fkind != "python":
+                continue
 
             mod_dotted = payload.get("mod") or cls._infer_dotted_module(
                 fpath, discovery.app_paths
             )
+            akind = app_kinds.get(app_name, classify_app_kind(app_name, discovery))
+            rank = app_rank.get(app_name, 9999)
+
+            for w in payload.get("hook_wrappers") or ():
+                if isinstance(w, dict) and w.get("q") and mod_dotted:
+                    w_dotted = f"{mod_dotted}.{w['q']}"
+                    wrapper_map[w_dotted] = (int(w.get("i") or 0), str(w.get("p") or ""))
+
+            for h_item in payload.get("hooks") or ():
+                if isinstance(h_item, str) and h_item:
+                    raw_call_sites.append(
+                        (
+                            rank,
+                            TracedHookCallSite(
+                                hook_name=h_item,
+                                app_name=app_name,
+                                app_kind=akind,
+                                module=mod_dotted or app_name,
+                                symbol=None,
+                                file_path=fpath,
+                                line=1,
+                                col=0,
+                            ),
+                        )
+                    )
+                elif isinstance(h_item, dict) and h_item.get("h"):
+                    raw_call_sites.append(
+                        (
+                            rank,
+                            TracedHookCallSite(
+                                hook_name=str(h_item["h"]),
+                                app_name=app_name,
+                                app_kind=akind,
+                                module=mod_dotted or app_name,
+                                symbol=h_item.get("sym"),
+                                file_path=fpath,
+                                line=int(h_item.get("l") or 1),
+                                col=int(h_item.get("c") or 0),
+                                access_kind=str(h_item.get("k") or "direct"),
+                                doctypes=tuple(str(d) for d in (h_item.get("dts") or ()) if d),
+                                default_raw=h_item.get("def"),
+                                inferred_type=h_item.get("typ"),
+                                app_name_arg=h_item.get("app"),
+                                call_expr=str(h_item.get("expr") or ""),
+                            ),
+                        )
+                    )
+
             if not mod_dotted:
                 continue
 
@@ -1120,6 +1351,59 @@ class FrappeEngine:
             if symbols:
                 cur.symbols.update(symbols)
 
+        # Cross-file wrapper call resolution pass (only on files referencing wrapper names)
+        if wrapper_map and allowed_roots:
+            wrapper_leaf_names = {w.rsplit(".", 1)[-1] for w in wrapper_map.keys()}
+            existing_keys = {
+                (s.hook_name, s.file_path, s.line, s.col) for _, s in raw_call_sites
+            }
+            for fpath, (app_name, fkind) in sorted(file_index.items()):
+                if fkind != "python":
+                    continue
+                try:
+                    text = safe_read_text(fpath, allowed_roots)
+                except (OSError, SensitivePathError, FileTooLargeError):
+                    continue
+                if not any(leaf in text for leaf in wrapper_leaf_names):
+                    continue
+                mod_dotted = (file_payloads.get(fpath) or {}).get("mod") or cls._infer_dotted_module(
+                    fpath, discovery.app_paths
+                )
+                akind = app_kinds.get(app_name, classify_app_kind(app_name, discovery))
+                rank = app_rank.get(app_name, 9999)
+                for hc in extract_wrapper_hook_calls(
+                    text, fpath, wrapper_map, discovery.python_version
+                ):
+                    ek = (hc.hook_name, fpath, hc.line, hc.col)
+                    if ek in existing_keys:
+                        continue
+                    existing_keys.add(ek)
+                    raw_call_sites.append(
+                        (
+                            rank,
+                            TracedHookCallSite(
+                                hook_name=hc.hook_name,
+                                app_name=app_name,
+                                app_kind=akind,
+                                module=mod_dotted or app_name,
+                                symbol=hc.symbol,
+                                file_path=fpath,
+                                line=hc.line,
+                                col=hc.col,
+                                access_kind=hc.access_kind,
+                                doctypes=hc.doctypes,
+                                default_raw=hc.default_raw,
+                                inferred_type=hc.inferred_type,
+                                app_name_arg=hc.app_name_arg,
+                                call_expr=hc.call_expr,
+                            ),
+                        )
+                    )
+
+        traced_hooks = cls._assemble_traced_hooks(
+            raw_call_sites, raw_usages_by_hook, doctypes=doctypes
+        )
+
         def _sort_tree(node: PythonTreeNode) -> None:
             node.children = OrderedDict(sorted(node.children.items()))
             for child in node.children.values():
@@ -1135,9 +1419,78 @@ class FrappeEngine:
         return (
             python_tree,
             python_modules,
-            frozenset(discovered_hooks),
+            frozenset(traced_hooks.keys()),
+            traced_hooks,
             app_assets,
         )
+
+    @staticmethod
+    def _assemble_traced_hooks(
+        raw_call_sites: list[tuple[int, TracedHookCallSite]],
+        raw_usages_by_hook: dict[str, list[tuple[int, HookRegistrationUsage]]],
+        *,
+        doctypes: dict[str, DocTypeSchema] | None = None,
+    ) -> dict[str, TracedHookInfo]:
+        by_hook: dict[str, list[tuple[int, TracedHookCallSite]]] = {}
+        for rank, site in raw_call_sites:
+            by_hook.setdefault(site.hook_name, []).append((rank, site))
+
+        dt_lookup = {k.lower().strip(): k for k in (doctypes or {}).keys()}
+        traced: dict[str, TracedHookInfo] = {}
+
+        for hname in sorted(by_hook.keys()):
+            sites_sorted = [
+                s
+                for _, s in sorted(
+                    by_hook[hname],
+                    key=lambda item: (item[0], item[1].file_path, item[1].line, item[1].col),
+                )
+            ]
+            installed_sites = tuple(s for s in sites_sorted if s.app_kind == "installed")
+            custom_sites = tuple(s for s in sites_sorted if s.app_kind == "custom")
+
+            usages_sorted = [
+                u
+                for _, u in sorted(
+                    raw_usages_by_hook.get(hname, ()),
+                    key=lambda item: (item[0], item[1].file_path, item[1].line),
+                )
+            ]
+            installed_usages = tuple(u for u in usages_sorted if u.app_kind == "installed")
+            custom_usages = tuple(u for u in usages_sorted if u.app_kind == "custom")
+
+            inferred_type = next(
+                (s.inferred_type for s in sites_sorted if s.inferred_type), None
+            )
+            dt_names: list[str] = []
+            for s in sites_sorted:
+                for dt in s.doctypes:
+                    canon = dt_lookup.get(dt.lower().strip(), dt) if dt_lookup else dt
+                    if dt_lookup and dt.lower().strip() not in dt_lookup:
+                        continue
+                    if canon not in dt_names:
+                        dt_names.append(canon)
+            for u in usages_sorted:
+                for dt in u.doctypes:
+                    if dt_lookup:
+                        if dt.lower().strip() not in dt_lookup:
+                            continue
+                        canon = dt_lookup[dt.lower().strip()]
+                    else:
+                        canon = dt
+                    if canon not in dt_names:
+                        dt_names.append(canon)
+
+            traced[hname] = TracedHookInfo(
+                name=hname,
+                inferred_type=inferred_type,
+                doctypes=tuple(dt_names),
+                installed_call_sites=installed_sites,
+                custom_call_sites=custom_sites,
+                installed_usages=installed_usages,
+                custom_usages=custom_usages,
+            )
+        return traced
 
     def _build_snapshot(
         self,
@@ -1205,8 +1558,14 @@ class FrappeEngine:
         doctype_lookup = OrderedDict(
             sorted((name.lower().strip(), name) for name in doctypes.keys())
         )
-        python_tree, python_modules, discovered_hooks, app_assets = (
-            self._build_python_tree_and_assets(discovery, file_index, file_payloads)
+        python_tree, python_modules, discovered_hooks, traced_hooks, app_assets = (
+            self._build_python_tree_and_assets(
+                discovery,
+                file_index,
+                file_payloads,
+                allowed_roots=self.allowed_roots(discovery),
+                doctypes=doctypes,
+            )
         )
         return BenchSnapshot(
             discovery=discovery,
@@ -1218,6 +1577,7 @@ class FrappeEngine:
             python_tree=python_tree,
             python_modules=python_modules,
             discovered_hooks=discovered_hooks,
+            traced_hooks=traced_hooks,
             app_assets=app_assets,
             dto_revision=self._dto_rev,
             customization_revision=self._cust_rev,
@@ -1343,6 +1703,7 @@ class FrappeEngine:
                 python_tree=snapshot.python_tree,
                 python_modules=snapshot.python_modules,
                 discovered_hooks=snapshot.discovered_hooks,
+                traced_hooks=snapshot.traced_hooks,
                 app_assets=snapshot.app_assets,
                 dto_revision=self._dto_rev if bump_dto else snapshot.dto_revision,
                 customization_revision=snapshot.customization_revision,
@@ -1405,6 +1766,7 @@ class FrappeEngine:
             python_tree=snapshot.python_tree,
             python_modules=snapshot.python_modules,
             discovered_hooks=snapshot.discovered_hooks,
+            traced_hooks=snapshot.traced_hooks,
             app_assets=snapshot.app_assets,
             dto_revision=self._dto_rev,
             customization_revision=snapshot.customization_revision,
@@ -1433,7 +1795,7 @@ class FrappeEngine:
             if self._cache is None or disc.mode == "none":
                 return self._snapshot
 
-            allowed_roots = self._allowed_roots(disc)
+            allowed_roots = self.allowed_roots(disc)
             snap = self._snapshot
             upserts: list[tuple[str, str, str, int, int, str]] = []
             deleted: list[str] = []
@@ -1549,6 +1911,8 @@ class FrappeEngine:
                 old_app, old_kind = old_meta
                 if old_kind in ("python", "js"):
                     tree_or_assets_changed = True
+                if old_kind == "python" and (old_payload.get("hooks") or old_payload.get("hook_wrappers")):
+                    hooks_changed = True
                 if old_kind == "doctype_json":
                     dto_changed = True
                     old_name = old_payload.get("name")
@@ -1599,6 +1963,8 @@ class FrappeEngine:
                     hooks_changed = True
                 elif fkind in ("python", "js"):
                     tree_or_assets_changed = True
+                    if fkind == "python" and (payload.get("hooks") or payload.get("hook_wrappers")):
+                        hooks_changed = True
 
             if dto_changed:
                 self._dto_rev += 1
@@ -1612,14 +1978,21 @@ class FrappeEngine:
             if hooks_changed:
                 self._hooks_rev += 1
 
-            if tree_or_assets_changed:
-                python_tree, python_modules, discovered_hooks, app_assets = (
-                    self._build_python_tree_and_assets(disc, file_index, file_payloads)
+            if tree_or_assets_changed or hooks_changed:
+                python_tree, python_modules, discovered_hooks, traced_hooks, app_assets = (
+                    self._build_python_tree_and_assets(
+                        disc,
+                        file_index,
+                        file_payloads,
+                        allowed_roots=allowed_roots,
+                        doctypes=doctypes,
+                    )
                 )
             else:
                 python_tree = snap.python_tree
                 python_modules = snap.python_modules
                 discovered_hooks = snap.discovered_hooks
+                traced_hooks = snap.traced_hooks
                 app_assets = snap.app_assets
 
             new_snap = BenchSnapshot(
@@ -1632,6 +2005,7 @@ class FrappeEngine:
                 python_tree=python_tree,
                 python_modules=python_modules,
                 discovered_hooks=discovered_hooks,
+                traced_hooks=traced_hooks,
                 app_assets=app_assets,
                 dto_revision=self._dto_rev,
                 customization_revision=self._cust_rev,
@@ -1665,6 +2039,10 @@ class FrappeEngine:
     ) -> None:
         with self._lock:
             norm = normalize_path(path_or_uri)
+            if language_id == "python" or norm.lower().endswith(".py"):
+                self._python_sources[norm] = python_source(text, self._snapshot.discovery.python_version)
+            else:
+                self._python_sources.pop(norm, None)
             self._buffers[norm] = LiveBuffer(
                 path=norm,
                 uri=path_or_uri,
@@ -1701,6 +2079,7 @@ class FrappeEngine:
     def remove_buffer(self, path_or_uri: str) -> None:
         with self._lock:
             norm = normalize_path(path_or_uri)
+            self._python_sources.pop(norm, None)
             removed = self._buffers.pop(norm, None)
             if removed is None:
                 return
@@ -1715,7 +2094,7 @@ class FrappeEngine:
             if fkind == "doctype_json":
                 if os.path.isfile(norm):
                     try:
-                        text = safe_read_text(norm, self._allowed_roots())
+                        text = safe_read_text(norm, self.allowed_roots())
                         new_snap, _ = self._with_doctype_overlay(
                             self._snapshot, norm, text, bump_dto=True
                         )
@@ -1750,7 +2129,7 @@ class FrappeEngine:
 
     def get_text(self, path: str) -> tuple[str, str]:
         with self._lock:
-            allowed = self._allowed_roots()
+            allowed = self.allowed_roots()
             resolved = assert_path_allowed(path, allowed)
             buf = self._buffers.get(resolved)
             if buf is not None:
@@ -1783,6 +2162,7 @@ class FrappeEngine:
 
     def close(self) -> None:
         with self._lock:
+            self._python_sources.clear()
             if self._cache is not None:
                 self._cache.close()
                 self._cache = None
@@ -1893,13 +2273,30 @@ class FrappeEngine:
             for call in analysis.frappe_calls
             if call.doctype_arg or call.filter_field_targets
         ]
-        hook_names = sorted(
+        hooks_payload = [
             {
-                call.hook_arg
-                for call in analysis.frappe_calls
-                if call.hook_arg
+                "h": hc.hook_name,
+                "l": hc.line,
+                "c": hc.col,
+                "k": hc.access_kind,
+                "sym": hc.symbol,
+                "dts": list(hc.doctypes),
+                "def": hc.default_raw,
+                "typ": hc.inferred_type,
+                "app": hc.app_name_arg,
+                "expr": hc.call_expr,
             }
-        )
+            for hc in analysis.hook_calls
+        ]
+        wrappers_payload = [
+            {
+                "q": hw.qualname,
+                "i": hw.param_index,
+                "p": hw.param_name,
+                "l": hw.line,
+            }
+            for hw in analysis.hook_wrappers
+        ]
         has_exec = any(fn.name == "execute" for fn in analysis.functions)
         return {
             "app": app_name,
@@ -1908,14 +2305,107 @@ class FrappeEngine:
             "cls": cls_list,
             "wl": wl,
             "calls": dt_calls,
-            "hooks": hook_names,
+            "hooks": hooks_payload,
+            "hook_wrappers": wrappers_payload,
             "has_exec": has_exec,
         }
 
+    def get_traced_hooks(self) -> dict[str, TracedHookInfo]:
+        """Return traced hooks across the bench, overlaying live unsaved .py/hooks.py buffers."""
+        with self._lock:
+            snap = self._snapshot
+            buffers = dict(self._buffers)
+
+        if not buffers:
+            return snap.traced_hooks
+
+        relevant_overrides: dict[str, tuple[str, str, dict[str, Any]]] = {}
+        for norm_path, buf in buffers.items():
+            app_name, fkind = self._classify_buffer_path(norm_path, snap)
+            if app_name is None or fkind not in ("python", "hooks"):
+                continue
+            if fkind == "python":
+                summary = self._summarize_python_text(
+                    buf.text,
+                    norm_path,
+                    app_name,
+                    snap.discovery.app_paths,
+                    snap.discovery.python_version,
+                )
+                relevant_overrides[norm_path] = (app_name, fkind, summary)
+            elif fkind == "hooks":
+                usages = _summarize_hooks_py_text(
+                    buf.text,
+                    norm_path,
+                    app_name,
+                    snap.discovery.app_versions.get(app_name),
+                    snap.discovery.python_version,
+                )
+                relevant_overrides[norm_path] = (app_name, fkind, {"hook_usages": usages})
+
+        if not relevant_overrides:
+            return snap.traced_hooks
+
+        merged_file_index = dict(snap.file_index)
+        merged_payloads = dict(snap.file_payloads)
+        for p, (app_name, fkind, payload) in relevant_overrides.items():
+            merged_file_index[p] = (app_name, fkind)
+            merged_payloads[p] = payload
+
+        _, _, _, traced, _ = self._build_python_tree_and_assets(
+            snap.discovery,
+            merged_file_index,
+            merged_payloads,
+            allowed_roots=self.allowed_roots(snap.discovery),
+            doctypes=snap.doctypes,
+        )
+        return traced
+
+    def get_hook_info(self, hook_name: str) -> TracedHookInfo | None:
+        """Return traced hook details for *hook_name*, if discovered."""
+        return self.get_traced_hooks().get(hook_name)
+
+    def set_frappe_version(self, version: str | None) -> None:
+        """Override the target Frappe version used to resolve the API & hooks registry."""
+        with self._lock:
+            clean = (version or "").strip()
+            self._configured_frappe_version = (
+                None if not clean or clean.lower() == "auto" else clean
+            )
+            self._snapshot = replace(
+                self._snapshot,
+                discovery=replace(
+                    self._snapshot.discovery,
+                    configured_frappe_version=self._configured_frappe_version,
+                ),
+            )
+
+    def set_registry_override(self, registry: VersionedRegistry | None) -> None:
+        """Override the resolved registry directly (primarily for testing custom deltas)."""
+        with self._lock:
+            self._registry_override = registry
+
+    def get_frappe_version(self) -> str | None:
+        """Return configured Frappe version override or auto-detected ``frappe`` app version."""
+        with self._lock:
+            if self._configured_frappe_version:
+                return self._configured_frappe_version
+            disc = self._snapshot.discovery
+            if disc.configured_frappe_version:
+                return disc.configured_frappe_version
+            return disc.app_versions.get("frappe")
+
+    def get_registry(self) -> VersionedRegistry:
+        """Return the resolved :class:`VersionedRegistry` for the active bench's Frappe version."""
+        with self._lock:
+            if self._registry_override is not None:
+                return self._registry_override
+        return get_registry(self.get_frappe_version())
+
     def get_known_hook_names(self) -> frozenset[str]:
         """Return built-in Frappe hook names unioned with hooks discovered via frappe.get_hooks()."""
-        snap = self.get_snapshot()
-        return KNOWN_HOOK_NAMES | snap.discovered_hooks
+        traced = self.get_traced_hooks()
+        return self.get_registry().known_hook_names | frozenset(traced.keys())
 
     def get_python_tree(self) -> dict[str, PythonTreeNode]:
         """Return the hierarchical Python package/module/symbol tree for the bench."""
@@ -2234,7 +2724,7 @@ class FrappeEngine:
                 disc = snap.discovery
                 cache = self._cache
                 file_stats = dict(self._file_stats)
-                allowed_roots = self._allowed_roots(disc)
+                allowed_roots = self.allowed_roots(disc)
             if cache is None or disc.mode == "none":
                 self._py_index_mem = {}
                 self._py_index_ready = True

@@ -13,16 +13,11 @@ from .dep_inspector import DepInspector
 from .hooks_evaluator import evaluate_bench_hooks, evaluate_hooks_text
 from .js_analyzer import analyze_js
 from .models import DiagnosticItem, MergedHooks
-from .parso_analyzer import analyze_python, get_parso_grammar
+from .parso_analyzer import analyze_python
+from .python_source import python_source
 from .registry import (
     CHILD_DOC_FIELDS,
-    DOC_EVENT_NAMES,
-    ENQUEUE_FRAMEWORK_KWARGS as _ENQUEUE_FRAMEWORK_KWARGS,
-    FRAPPE_HOOK_SPECS,
-    FRAPPE_METHOD_SPECS,
-    JS_CALLABLE_CALLEES,
-    LIFECYCLE_METHOD_NAMES,
-    SCHEDULER_EVENT_NAMES,
+    HookShape,
     STANDARD_DOC_FIELDS,
     TREE_DOC_FIELDS,
 )
@@ -67,17 +62,9 @@ class FrappeValidator:
             self._hooks = evaluate_bench_hooks(self.engine)
         return self._hooks
 
-    def _allowed_roots(self) -> tuple[str, ...]:
-        disc = self.engine.get_snapshot().discovery
-        roots = list(disc.workspace_roots)
-        if disc.bench_root:
-            roots.append(disc.bench_root)
-        roots.extend(disc.app_paths.values())
-        return tuple(dict.fromkeys(roots))
-
     def validate_file(self, file_path: str) -> list[DiagnosticItem]:
         """Validate a workspace file (reading live editor buffer first, gated by security.py)."""
-        allowed = self._allowed_roots()
+        allowed = self.engine.allowed_roots()
         if is_sensitive_path(file_path, allowed):
             return [
                 DiagnosticItem(
@@ -250,7 +237,8 @@ class FrappeValidator:
         diagnostics: list[DiagnosticItem],
     ) -> None:
         _ = doctype_context
-        analysis = analyze_js(code, file_path=file_path)
+        reg = self.engine.get_registry()
+        analysis = analyze_js(code, file_path=file_path, registry=reg)
         for err in analysis.syntax_errors:
             diagnostics.append(
                 DiagnosticItem(
@@ -267,23 +255,23 @@ class FrappeValidator:
 
         snap = self.engine.get_snapshot()
         has_doctypes = bool(snap.doctypes)
-        for reg in analysis.form_handlers:
-            if has_doctypes and self.engine.get_doctype(reg.doctype) is None:
+        for reg_form in analysis.form_handlers:
+            if has_doctypes and self.engine.get_doctype(reg_form.doctype) is None:
                 diagnostics.append(
                     DiagnosticItem(
                         rule_id="FRAPPE_UNKNOWN_DOCTYPE",
                         severity="error",
                         file=file_path,
-                        line=reg.line,
-                        col=reg.col,
-                        end_line=reg.end_line,
-                        end_col=reg.end_col,
-                        message=f"DocType '{reg.doctype}' was not found in the indexed bench.",
+                        line=reg_form.line,
+                        col=reg_form.col,
+                        end_line=reg_form.end_line,
+                        end_col=reg_form.end_col,
+                        message=f"DocType '{reg_form.doctype}' was not found in the indexed bench.",
                     )
                 )
 
-        frappe_ver = _major_version(snap.discovery.app_versions.get("frappe"))
-        if frappe_ver is None or frappe_ver >= 14:
+        frappe_ver = _major_version(self.engine.get_frappe_version())
+        if reg.flags.get("deprecate_cur_frm", True) and (frappe_ver is None or frappe_ver >= 14):
             for line, col in analysis.cur_frm_usages:
                 diagnostics.append(
                     DiagnosticItem(
@@ -300,9 +288,77 @@ class FrappeValidator:
                 )
 
         for call in analysis.calls:
-            if call.callee in JS_CALLABLE_CALLEES and call.callable_arg:
+            removed_js = reg.removed_js_methods.get(call.callee)
+            if removed_js is not None:
+                diagnostics.append(
+                    DiagnosticItem(
+                        rule_id="FRAPPE_UNAVAILABLE_IN_VERSION",
+                        severity="warning",
+                        file=file_path,
+                        line=call.line,
+                        col=call.col,
+                        end_line=call.end_line,
+                        end_col=call.end_col,
+                        message=removed_js.format_message(f"`{call.callee}`", reg.resolved_major),
+                        suggested_fix=(
+                            f"Use `{removed_js.replaced_by}` instead."
+                            if removed_js.replaced_by
+                            else None
+                        ),
+                    )
+                )
+                continue
+
+            js_spec = reg.js_methods.get(call.callee)
+            if js_spec is not None and js_spec.deprecation is not None:
+                diagnostics.append(
+                    DiagnosticItem(
+                        rule_id="FRAPPE_DEPRECATED_API",
+                        severity="warning",
+                        file=file_path,
+                        line=call.line,
+                        col=call.col,
+                        end_line=call.end_line,
+                        end_col=call.end_col,
+                        message=js_spec.deprecation.format_message(f"`{call.callee}`"),
+                        suggested_fix=(
+                            f"Use `{js_spec.deprecation.replaced_by}` instead."
+                            if js_spec.deprecation.replaced_by
+                            else None
+                        ),
+                    )
+                )
+
+            if (
+                js_spec is not None
+                and js_spec.is_single_doctype_only()
+                and call.doctype_arg
+                and has_doctypes
+            ):
+                dt_obj = self.engine.get_doctype(call.doctype_arg)
+                if dt_obj is not None and not dt_obj.issingle:
+                    diagnostics.append(
+                        DiagnosticItem(
+                            rule_id="FRAPPE_NON_SINGLE_DOCTYPE",
+                            severity="error",
+                            file=file_path,
+                            line=call.line,
+                            col=call.col,
+                            end_line=call.end_line,
+                            end_col=call.end_col,
+                            message=(
+                                f"DocType '{call.doctype_arg}' is not a Single DocType; "
+                                f"`{call.callee}` only supports Single DocTypes."
+                            ),
+                        )
+                    )
+
+            if call.callee in reg.js_callable_callees and call.callable_arg:
                 self._validate_callable_call(
-                    call, file_path, diagnostics, require_whitelist=True
+                    call,
+                    file_path,
+                    diagnostics,
+                    require_whitelist=bool(js_spec.require_whitelist if js_spec else True),
                 )
 
     def _validate_callable_call(
@@ -367,7 +423,8 @@ class FrappeValidator:
         ]
         if not required:
             return
-        spec = FRAPPE_METHOD_SPECS.get(call.callee)
+        reg = self.engine.get_registry()
+        spec = reg.py_methods.get(call.callee)
         ignored_kwargs = spec.framework_kwargs if spec is not None else set()
         passed = set(call.passed_kwarg_names) - set(ignored_kwargs)
         missing = [name for name in required if name not in passed]
@@ -428,8 +485,9 @@ class FrappeValidator:
         diagnostics: list[DiagnosticItem],
     ) -> None:
         snap = self.engine.get_snapshot()
+        reg = self.engine.get_registry()
         analysis = analyze_python(
-            code, file_path=file_path, py_version=snap.discovery.python_version
+            code, file_path=file_path, py_version=snap.discovery.python_version, registry=reg
         )
         for err in analysis.syntax_errors:
             diagnostics.append(
@@ -447,7 +505,72 @@ class FrappeValidator:
 
         has_doctypes = bool(snap.doctypes)
         for call in analysis.frappe_calls:
-            spec = FRAPPE_METHOD_SPECS.get(call.callee)
+            removed_py = reg.removed_py_methods.get(call.callee)
+            if removed_py is not None:
+                diagnostics.append(
+                    DiagnosticItem(
+                        rule_id="FRAPPE_UNAVAILABLE_IN_VERSION",
+                        severity="warning",
+                        file=file_path,
+                        line=call.line,
+                        col=call.col,
+                        end_line=call.end_line,
+                        end_col=call.end_col,
+                        message=removed_py.format_message(f"`{call.callee}`", reg.resolved_major),
+                        suggested_fix=(
+                            f"Use `{removed_py.replaced_by}` instead."
+                            if removed_py.replaced_by
+                            else None
+                        ),
+                    )
+                )
+                continue
+
+            spec = reg.py_methods.get(call.callee)
+            if spec is not None and spec.deprecation is not None:
+                diagnostics.append(
+                    DiagnosticItem(
+                        rule_id="FRAPPE_DEPRECATED_API",
+                        severity="warning",
+                        file=file_path,
+                        line=call.line,
+                        col=call.col,
+                        end_line=call.end_line,
+                        end_col=call.end_col,
+                        message=spec.deprecation.format_message(f"`{call.callee}`"),
+                        suggested_fix=(
+                            f"Use `{spec.deprecation.replaced_by}` instead."
+                            if spec.deprecation.replaced_by
+                            else None
+                        ),
+                    )
+                )
+
+            if spec is not None and spec.deprecated_kwargs and call.raw_kwargs:
+                dep_kw_map = spec.deprecated_kwargs_map()
+                for kw_name in call.raw_kwargs:
+                    dep_kw = dep_kw_map.get(kw_name)
+                    if dep_kw is not None:
+                        diagnostics.append(
+                            DiagnosticItem(
+                                rule_id="FRAPPE_DEPRECATED_KWARG",
+                                severity="warning",
+                                file=file_path,
+                                line=call.line,
+                                col=call.col,
+                                end_line=call.end_line,
+                                end_col=call.end_col,
+                                message=dep_kw.format_message(
+                                    f"Keyword argument `{kw_name}` on `{call.callee}`"
+                                ),
+                                suggested_fix=(
+                                    f"Replace `{kw_name}=` with `{dep_kw.replaced_by}=`."
+                                    if dep_kw.replaced_by
+                                    else None
+                                ),
+                            )
+                        )
+
             if call.sql_arg_is_unsafe:
                 diagnostics.append(
                     DiagnosticItem(
@@ -489,7 +612,8 @@ class FrappeValidator:
 
             target_dt = call.doctype_arg or doctype_context
             if call.doctype_arg and not call.doctype_is_dynamic and has_doctypes:
-                if self.engine.get_doctype(call.doctype_arg) is None:
+                dt_obj = self.engine.get_doctype(call.doctype_arg)
+                if dt_obj is None:
                     diagnostics.append(
                         DiagnosticItem(
                             rule_id="FRAPPE_UNKNOWN_DOCTYPE",
@@ -503,6 +627,22 @@ class FrappeValidator:
                         )
                     )
                     continue
+                if spec is not None and spec.is_single_doctype_only() and not dt_obj.issingle:
+                    diagnostics.append(
+                        DiagnosticItem(
+                            rule_id="FRAPPE_NON_SINGLE_DOCTYPE",
+                            severity="error",
+                            file=file_path,
+                            line=call.line,
+                            col=call.col,
+                            end_line=call.end_line,
+                            end_col=call.end_col,
+                            message=(
+                                f"DocType '{call.doctype_arg}' is not a Single DocType; "
+                                f"`{call.callee}` only supports Single DocTypes."
+                            ),
+                        )
+                    )
 
             if target_dt and has_doctypes and self.engine.get_doctype(target_dt) is not None:
                 for field_arg in call.field_args:
@@ -551,7 +691,7 @@ class FrappeValidator:
             for fn in cls.methods:
                 if not fn.calls_db_commit:
                     continue
-                is_lifecycle = is_doc_subclass and fn.name in LIFECYCLE_METHOD_NAMES
+                is_lifecycle = is_doc_subclass and fn.name in reg.lifecycle_method_names
                 is_hooked = bool(
                     mod_dotted_prefix and f"{mod_dotted_prefix}.{cls.name}.{fn.name}" in doc_event_targets
                 )
@@ -662,6 +802,7 @@ class FrappeValidator:
         self, code: str, file_path: str, diagnostics: list[DiagnosticItem]
     ) -> None:
         snap = self.engine.get_snapshot()
+        reg = self.engine.get_registry()
         app_name: str | None = None
         app_path: str | None = None
         app_version = None
@@ -685,6 +826,7 @@ class FrappeValidator:
             app_version=app_version,
             py_version=snap.discovery.python_version,
             include_all_known=True,
+            registry=reg,
         )
 
         lines = code.splitlines()
@@ -698,8 +840,7 @@ class FrappeValidator:
             return 1
 
         # 1. Validate top-level assigned hook names against known + bench-discovered hooks
-        grammar = get_parso_grammar(snap.discovery.python_version)
-        tree = grammar.parse(code, error_recovery=True)
+        tree = python_source(code, snap.discovery.python_version).tree
         top_assignments: list[tuple[str, int, int, int]] = []
         referenced_names: set[str] = set()
 
@@ -734,7 +875,53 @@ class FrappeValidator:
 
         known_hooks = self.engine.get_known_hook_names()
         seen_unknown: set[str] = set()
+        seen_hook_diags: set[str] = set()
         for var_name, ln, col, end_col in top_assignments:
+            removed_hook = reg.removed_hooks.get(var_name)
+            if removed_hook is not None and var_name not in seen_hook_diags:
+                seen_hook_diags.add(var_name)
+                diagnostics.append(
+                    DiagnosticItem(
+                        rule_id="FRAPPE_UNAVAILABLE_IN_VERSION",
+                        severity="warning",
+                        file=file_path,
+                        line=ln,
+                        col=col,
+                        end_line=ln,
+                        end_col=end_col,
+                        message=removed_hook.format_message(f"Hook `{var_name}`", reg.resolved_major),
+                        suggested_fix=(
+                            f"Use `{removed_hook.replaced_by}` instead."
+                            if removed_hook.replaced_by
+                            else None
+                        ),
+                    )
+                )
+                continue
+            hook_spec_top = reg.hooks.get(var_name)
+            if (
+                hook_spec_top is not None
+                and hook_spec_top.deprecation is not None
+                and var_name not in seen_hook_diags
+            ):
+                seen_hook_diags.add(var_name)
+                diagnostics.append(
+                    DiagnosticItem(
+                        rule_id="FRAPPE_DEPRECATED_HOOK",
+                        severity="warning",
+                        file=file_path,
+                        line=ln,
+                        col=col,
+                        end_line=ln,
+                        end_col=end_col,
+                        message=hook_spec_top.deprecation.format_message(f"Hook `{var_name}`"),
+                        suggested_fix=(
+                            f"Use `{hook_spec_top.deprecation.replaced_by}` instead."
+                            if hook_spec_top.deprecation.replaced_by
+                            else None
+                        ),
+                    )
+                )
             if (
                 var_name in known_hooks
                 or var_name.startswith("_")
@@ -784,49 +971,96 @@ class FrappeValidator:
             return []
 
         for hook_name, value in hooks_dict.items():
-            spec = FRAPPE_HOOK_SPECS.get(hook_name)
+            spec = reg.hooks.get(hook_name)
             if spec is None:
                 continue
             shape = spec.shape
 
-            if shape == "doc_events" and isinstance(value, dict):
+            if shape == HookShape.DOC_EVENTS and isinstance(value, dict):
                 for dt_key, ev_map in value.items():
                     if isinstance(dt_key, str) and dt_key != "*":
                         hook_doctypes.append(dt_key)
                     if isinstance(ev_map, dict):
                         for ev_name, targets in ev_map.items():
-                            if isinstance(ev_name, str) and ev_name not in DOC_EVENT_NAMES:
-                                ln = _line_for(ev_name)
-                                close = difflib.get_close_matches(
-                                    ev_name, sorted(DOC_EVENT_NAMES), n=1, cutoff=0.6
-                                )
-                                diagnostics.append(
-                                    DiagnosticItem(
-                                        rule_id="FRAPPE_UNKNOWN_DOC_EVENT",
-                                        severity="error",
-                                        file=file_path,
-                                        line=ln,
-                                        col=0,
-                                        end_line=ln,
-                                        end_col=len(lines[ln - 1]) if 0 <= ln - 1 < len(lines) else 80,
-                                        message=(
-                                            f"Unknown `doc_events` lifecycle event `{ev_name}`."
-                                            + (f" Did you mean `{close[0]}`?" if close else "")
-                                        ),
-                                        suggested_fix=f"Use `{close[0]}`." if close else None,
+                            if isinstance(ev_name, str):
+                                removed_ev = reg.removed_doc_events.get(ev_name)
+                                if removed_ev is not None:
+                                    ln = _line_for(ev_name)
+                                    diagnostics.append(
+                                        DiagnosticItem(
+                                            rule_id="FRAPPE_UNAVAILABLE_IN_VERSION",
+                                            severity="warning",
+                                            file=file_path,
+                                            line=ln,
+                                            col=0,
+                                            end_line=ln,
+                                            end_col=len(lines[ln - 1]) if 0 <= ln - 1 < len(lines) else 80,
+                                            message=removed_ev.format_message(
+                                                f"`doc_events` lifecycle event `{ev_name}`",
+                                                reg.resolved_major,
+                                            ),
+                                            suggested_fix=(
+                                                f"Use `{removed_ev.replaced_by}` instead."
+                                                if removed_ev.replaced_by
+                                                else None
+                                            ),
+                                        )
                                     )
-                                )
+                                elif ev_name not in reg.doc_event_names:
+                                    ln = _line_for(ev_name)
+                                    close = difflib.get_close_matches(
+                                        ev_name, sorted(reg.doc_event_names), n=1, cutoff=0.6
+                                    )
+                                    diagnostics.append(
+                                        DiagnosticItem(
+                                            rule_id="FRAPPE_UNKNOWN_DOC_EVENT",
+                                            severity="error",
+                                            file=file_path,
+                                            line=ln,
+                                            col=0,
+                                            end_line=ln,
+                                            end_col=len(lines[ln - 1]) if 0 <= ln - 1 < len(lines) else 80,
+                                            message=(
+                                                f"Unknown `doc_events` lifecycle event `{ev_name}`."
+                                                + (f" Did you mean `{close[0]}`?" if close else "")
+                                            ),
+                                            suggested_fix=f"Use `{close[0]}`." if close else None,
+                                        )
+                                    )
+                                else:
+                                    ev_spec = reg.doc_events.get(ev_name)
+                                    if ev_spec is not None and ev_spec.deprecation is not None:
+                                        ln = _line_for(ev_name)
+                                        diagnostics.append(
+                                            DiagnosticItem(
+                                                rule_id="FRAPPE_DEPRECATED_HOOK",
+                                                severity="warning",
+                                                file=file_path,
+                                                line=ln,
+                                                col=0,
+                                                end_line=ln,
+                                                end_col=len(lines[ln - 1]) if 0 <= ln - 1 < len(lines) else 80,
+                                                message=ev_spec.deprecation.format_message(
+                                                    f"`doc_events` lifecycle event `{ev_name}`"
+                                                ),
+                                                suggested_fix=(
+                                                    f"Use `{ev_spec.deprecation.replaced_by}` instead."
+                                                    if ev_spec.deprecation.replaced_by
+                                                    else None
+                                                ),
+                                            )
+                                        )
                             for t in _iter_str_values(targets):
                                 dotted_targets.append((t, "any"))
 
-            elif shape == "doctype_class_map" and isinstance(value, dict):
+            elif shape == HookShape.DOCTYPE_CLASS_MAP and isinstance(value, dict):
                 for dt_key, targets in value.items():
                     if isinstance(dt_key, str) and dt_key != "*":
                         hook_doctypes.append(dt_key)
                     for t in _iter_str_values(targets):
                         dotted_targets.append((t, "class"))
 
-            elif shape == "whitelisted_override_map" and isinstance(value, dict):
+            elif shape == HookShape.WHITELISTED_OVERRIDE_MAP and isinstance(value, dict):
                 for orig_method, replacement in value.items():
                     if isinstance(orig_method, str):
                         orig_root = orig_method.split(".", 1)[0]
@@ -835,43 +1069,67 @@ class FrappeValidator:
                     for t in _iter_str_values(replacement):
                         dotted_targets.append((t, "any"))
 
-            elif shape == "doctype_callable_map" and isinstance(value, dict):
+            elif shape == HookShape.DOCTYPE_CALLABLE_MAP and isinstance(value, dict):
                 for dt_key, targets in value.items():
                     if isinstance(dt_key, str) and dt_key != "*":
                         hook_doctypes.append(dt_key)
                     for t in _iter_str_values(targets):
                         dotted_targets.append((t, "any"))
 
-            elif shape == "doctype_asset_map" and isinstance(value, dict):
+            elif shape == HookShape.DOCTYPE_ASSET_MAP and isinstance(value, dict):
                 for dt_key, targets in value.items():
                     if isinstance(dt_key, str) and dt_key != "*":
                         hook_doctypes.append(dt_key)
                     for t in _iter_str_values(targets):
                         asset_targets.append(t)
 
-            elif shape == "scheduler_events" and isinstance(value, dict):
+            elif shape == HookShape.SCHEDULER_EVENTS and isinstance(value, dict):
                 for freq, targets in value.items():
-                    if isinstance(freq, str) and freq not in SCHEDULER_EVENT_NAMES:
-                        ln = _line_for(freq)
-                        close = difflib.get_close_matches(
-                            freq, sorted(SCHEDULER_EVENT_NAMES), n=1, cutoff=0.55
-                        )
-                        diagnostics.append(
-                            DiagnosticItem(
-                                rule_id="FRAPPE_UNKNOWN_SCHEDULER_EVENT",
-                                severity="error",
-                                file=file_path,
-                                line=ln,
-                                col=0,
-                                end_line=ln,
-                                end_col=len(lines[ln - 1]) if 0 <= ln - 1 < len(lines) else 80,
-                                message=(
-                                    f"Unknown `scheduler_events` frequency `{freq}`."
-                                    + (f" Did you mean `{close[0]}`?" if close else "")
-                                ),
-                                suggested_fix=f"Use `{close[0]}`." if close else None,
+                    if isinstance(freq, str):
+                        removed_freq = reg.removed_scheduler_events.get(freq)
+                        if removed_freq is not None:
+                            ln = _line_for(freq)
+                            diagnostics.append(
+                                DiagnosticItem(
+                                    rule_id="FRAPPE_UNAVAILABLE_IN_VERSION",
+                                    severity="warning",
+                                    file=file_path,
+                                    line=ln,
+                                    col=0,
+                                    end_line=ln,
+                                    end_col=len(lines[ln - 1]) if 0 <= ln - 1 < len(lines) else 80,
+                                    message=removed_freq.format_message(
+                                        f"`scheduler_events` frequency `{freq}`",
+                                        reg.resolved_major,
+                                    ),
+                                    suggested_fix=(
+                                        f"Use `{removed_freq.replaced_by}` instead."
+                                        if removed_freq.replaced_by
+                                        else None
+                                    ),
+                                )
                             )
-                        )
+                        elif freq not in reg.scheduler_event_names:
+                            ln = _line_for(freq)
+                            close = difflib.get_close_matches(
+                                freq, sorted(reg.scheduler_event_names), n=1, cutoff=0.55
+                            )
+                            diagnostics.append(
+                                DiagnosticItem(
+                                    rule_id="FRAPPE_UNKNOWN_SCHEDULER_EVENT",
+                                    severity="error",
+                                    file=file_path,
+                                    line=ln,
+                                    col=0,
+                                    end_line=ln,
+                                    end_col=len(lines[ln - 1]) if 0 <= ln - 1 < len(lines) else 80,
+                                    message=(
+                                        f"Unknown `scheduler_events` frequency `{freq}`."
+                                        + (f" Did you mean `{close[0]}`?" if close else "")
+                                    ),
+                                    suggested_fix=f"Use `{close[0]}`." if close else None,
+                                )
+                            )
                     if isinstance(targets, dict):
                         for sub in targets.values():
                             for t in _iter_str_values(sub):
@@ -880,11 +1138,11 @@ class FrappeValidator:
                         for t in _iter_str_values(targets):
                             dotted_targets.append((t, "any"))
 
-            elif shape == "callable":
+            elif shape == HookShape.CALLABLE:
                 for t in _iter_str_values(value):
                     dotted_targets.append((t, "any"))
 
-            elif shape == "doctype_list" and isinstance(value, (list, tuple)):
+            elif shape == HookShape.DOCTYPE_LIST and isinstance(value, (list, tuple)):
                 for item in value:
                     if isinstance(item, str) and item != "*":
                         hook_doctypes.append(item)

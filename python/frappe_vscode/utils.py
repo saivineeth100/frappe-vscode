@@ -9,15 +9,30 @@ from lsprotocol.types import CompletionItem, CompletionItemLabelDetails, Positio
 
 
 
-def get_doc_type_suggestions(frappe_parser: FrappeParser, query_string, within_string):
-    matched_doctypes = frappe_parser.searchDocTypes(query_string)
+def get_doc_type_suggestions(
+    frappe_parser: FrappeParser,
+    query_string,
+    within_string,
+    *,
+    single_only: bool = False,
+):
+    if single_only:
+        snap = frappe_parser.engine.get_snapshot()
+        q = (query_string or "").lower().strip()
+        matched_doctypes = [
+            name
+            for name, schema in snap.doctypes.items()
+            if schema.issingle and (not q or q in name.lower())
+        ][:20]
+    else:
+        matched_doctypes = frappe_parser.searchDocTypes(query_string)
 
     CompletionItems = [
         item
         for i in matched_doctypes
         if (item := GetDocTypeCompletion(i, frappe_parser, within_string)) is not None
     ]
-    is_complete = len(matched_doctypes) < 10
+    is_complete = len(matched_doctypes) < (20 if single_only else 10)
     completion_list = lsptypes.CompletionList(not is_complete, CompletionItems)
     return completion_list
 

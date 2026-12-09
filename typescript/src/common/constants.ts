@@ -8,6 +8,7 @@ import { ToolDefinition } from './types';
 export interface FrappeSettings {
     benchPath: string;
     benchExecutable: string;
+    frappeVersion: string;
     // eslint-disable-next-line @typescript-eslint/naming-convention
     'mcp.enabled': boolean;
     // eslint-disable-next-line @typescript-eslint/naming-convention
@@ -34,6 +35,7 @@ export const TOOL_CONFIG: ToolDefinition<FrappeSettings> = {
     settingsDefaults: {
         benchPath: '',
         benchExecutable: '',
+        frappeVersion: 'auto',
         // eslint-disable-next-line @typescript-eslint/naming-convention
         'mcp.enabled': true,
         // eslint-disable-next-line @typescript-eslint/naming-convention
@@ -48,6 +50,7 @@ export const TOOL_CONFIG: ToolDefinition<FrappeSettings> = {
         'path',
         'interpreter',
         'benchPath',
+        'frappeVersion',
         'importStrategy',
         'showNotifications',
         'mcp.enabled',

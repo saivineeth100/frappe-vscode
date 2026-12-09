@@ -28,17 +28,55 @@ export class FrappeReport {
         this.Path = path;
     }
 }
+export interface FrappeHookCallSite {
+    HookName: string;
+    AppName: string;
+    AppKind: 'installed' | 'custom';
+    Module: string;
+    Symbol?: string | null;
+    FilePath: string;
+    Line: number;
+    AccessKind: string;
+    DocTypes: string[];
+    DefaultRaw?: string | null;
+    InferredType?: string | null;
+}
+
+export interface FrappeHookUsage {
+    HookName: string;
+    AppName: string;
+    AppKind: 'installed' | 'custom';
+    FilePath: string;
+    Line: number;
+    DocTypes: string[];
+    Targets: string[];
+}
+
+export interface FrappeHook {
+    Name: string;
+    AppName: string;
+    AppKind: 'installed' | 'custom';
+    InferredType?: string | null;
+    DocTypes: string[];
+    CallSites: FrappeHookCallSite[];
+    InstalledUsages: FrappeHookUsage[];
+    CustomUsages: FrappeHookUsage[];
+}
+
 export class FrappeApp {
     Name: string;
     Version: string;
     Path: string;
+    AppKind?: 'installed' | 'custom';
     Modules: { [key: string]: FrappeModule };
+    Hooks?: { [key: string]: FrappeHook };
 
     constructor(name: string, version: string, path: string) {
         this.Name = name;
         this.Version = version;
         this.Path = path;
         this.Modules = {};
+        this.Hooks = {};
     }
 }
 

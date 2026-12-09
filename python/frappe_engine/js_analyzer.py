@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 import re
 
 from .models import (
@@ -11,19 +12,14 @@ from .models import (
     JSFormRegistration,
     SyntaxErrorInfo,
 )
-from .registry import (
-    JS_CALLABLE_CALLEES,
-    JS_DOCTYPE_CALLEES,
-    JS_FRM_FIELD_CALLEES as _FRM_FIELD_CALLEES,
-    JS_TRACKED_CALLS,
-)
+from .registry import ArgRole, DEFAULT_REGISTRY, VersionedRegistry
 
 
 @dataclass(frozen=True)
 class JSCursorContext:
     """Cursor context inside a Frappe JS client script."""
 
-    kind: str  # "form_doctype" | "handler_key" | "frm_field" | "frm_doc_attr" | "call_method" | "db_doctype" | "db_field"
+    kind: str  # "form_doctype" | "handler_key" | "frm_field" | "frm_table_field" | "docfield_property" | "frm_doc_attr" | "call_method" | "db_doctype" | "db_single_doctype" | "db_field"
     doctype: str | None
     prefix: str
     within_string: bool
@@ -256,173 +252,312 @@ def _tokenize_js(code: str) -> tuple[list[_Tok], list[SyntaxErrorInfo]]:
     return tokens, errors
 
 
-def analyze_js(code: str, file_path: str = "<memory>") -> JSFileAnalysis:
-    """Scan a Frappe client script without executing JS or failing on syntax errors."""
-    tokens, errors = _tokenize_js(code)
-    analysis = JSFileAnalysis(file_path=file_path, syntax_errors=errors)
+@dataclass(frozen=True)
+class JSReference:
+    token: _Tok
+    role: str
+    doctype: str | None = None
+    table: str | None = None
 
-    idx = 0
-    total = len(tokens)
-    while idx < total:
-        tok = tokens[idx]
 
-        if tok.kind == "ident" and tok.value == "cur_frm":
-            analysis.cur_frm_usages.append((tok.line, tok.col))
+class JSScan:
+    """One token stream and delimiter index for diagnostics, completion and colors."""
 
-        # Match dotted identifier chains followed by '('
-        if tok.kind == "ident":
-            chain = [tok.value]
-            cur = idx
-            while (
-                cur + 2 < total
-                and tokens[cur + 1].kind == "punct"
-                and tokens[cur + 1].value == "."
-                and tokens[cur + 2].kind == "ident"
-            ):
-                chain.append(tokens[cur + 2].value)
-                cur += 2
+    def __init__(
+        self,
+        code: str,
+        file_path: str,
+        registry: VersionedRegistry | None = None,
+    ):
+        self.registry = registry or DEFAULT_REGISTRY
+        self.tokens, errors = _tokenize_js(code)
+        self.analysis = JSFileAnalysis(file_path=file_path, syntax_errors=errors)
+        self.references: list[JSReference] = []
+        self.pairs: dict[int, int] = {}
+        self._values: dict[int, int] = {}
+        self._forms: dict[int, str] = {}
+        self._parameters: dict[int, dict[str, str | None]] = {}
+        self.call_contexts: list[tuple[int, int, str, str | None]] = []
+        stack = []
+        for i, token in enumerate(self.tokens):
+            if token.kind != "punct":
+                continue
+            if token.value in ("(", "[", "{"):
+                stack.append(i)
+            elif token.value in (")", "]", "}") and stack:
+                start = stack.pop()
+                self.pairs[start] = i
+                self.pairs[i] = start
+        self._scan()
 
-            dotted = ".".join(chain)
-            if (
-                cur + 1 < total
-                and tokens[cur + 1].kind == "punct"
-                and tokens[cur + 1].value == "("
-                and dotted in JS_TRACKED_CALLS
-            ):
-                open_idx = cur + 1
-                first_str: str | None = None
-                if open_idx + 1 < total and tokens[open_idx + 1].kind == "string":
-                    first_str = tokens[open_idx + 1].value
+    def punct(self, i: int, value: str) -> bool:
+        return (0 <= i < len(self.tokens) and self.tokens[i].kind == "punct"
+                and self.tokens[i].value == value)
 
-                # Find matching ')' or EOF
-                depth = 0
-                end_tok = tokens[open_idx]
-                is_incomplete = True
-                scan = open_idx
-                while scan < total:
-                    t = tokens[scan]
-                    end_tok = t
-                    if t.kind == "punct":
-                        if t.value == "(":
-                            depth += 1
-                        elif t.value == ")":
-                            depth -= 1
-                            if depth == 0:
-                                is_incomplete = False
-                                break
-                    scan += 1
+    def items(self, start: int):
+        """Top-level argument/property starts. Skip entire nested expressions."""
+        end = self.pairs.get(start, len(self.tokens))
+        i = start + 1
+        first = True
+        while i < end:
+            if self.punct(i, ","):
+                first = True
+            else:
+                if first:
+                    yield i
+                    first = False
+                if self.tokens[i].kind == "punct" and self.tokens[i].value in ("(", "[", "{"):
+                    i = self.pairs.get(i, end)
+            i += 1
 
-                callable_arg: str | None = None
-                passed_kwargs: list[str] = []
-                field_args: list[str] = []
+    def _chain(self, i: int):
+        parts = [self.tokens[i].value]
+        while (i + 2 < len(self.tokens) and self.punct(i + 1, ".")
+               and self.tokens[i + 2].kind == "ident"):
+            parts.append(self.tokens[i + 2].value)
+            i += 2
+        return parts, i + 1
 
-                if dotted in JS_CALLABLE_CALLEES:
-                    if first_str:
-                        callable_arg = first_str
-                    else:
-                        # Look for { method: "...", args: { k: v } }
-                        inner_s = open_idx + 1
-                        while inner_s < scan:
-                            tk = tokens[inner_s]
-                            if (
-                                tk.kind in ("ident", "string")
-                                and tk.value == "method"
-                                and inner_s + 2 < scan
-                                and tokens[inner_s + 1].kind == "punct"
-                                and tokens[inner_s + 1].value == ":"
-                                and tokens[inner_s + 2].kind == "string"
-                            ):
-                                callable_arg = tokens[inner_s + 2].value
-                            elif (
-                                tk.kind in ("ident", "string")
-                                and tk.value == "args"
-                                and inner_s + 2 < scan
-                                and tokens[inner_s + 1].kind == "punct"
-                                and tokens[inner_s + 1].value == ":"
-                                and tokens[inner_s + 2].kind == "punct"
-                                and tokens[inner_s + 2].value == "{"
-                            ):
-                                b_depth = 0
-                                k_scan = inner_s + 2
-                                while k_scan < scan:
-                                    kt = tokens[k_scan]
-                                    if kt.kind == "punct" and kt.value == "{":
-                                        b_depth += 1
-                                    elif kt.kind == "punct" and kt.value == "}":
-                                        b_depth -= 1
-                                        if b_depth == 0:
-                                            break
-                                    elif (
-                                        b_depth == 1
-                                        and kt.kind in ("ident", "string")
-                                        and k_scan + 1 < scan
-                                        and tokens[k_scan + 1].kind == "punct"
-                                        and tokens[k_scan + 1].value == ":"
-                                    ):
-                                        passed_kwargs.append(kt.value)
-                                    k_scan += 1
-                            inner_s += 1
+    def _scan(self):
+        envs: list[dict[str, str | int | None]] = [{}]
+        forms: list[str | None] = [None]
+        def lookup(name):
+            for scope in reversed(envs):
+                if name in scope:
+                    return scope[name]
+            return name if name == "frappe" else None
 
-                if dotted in _FRM_FIELD_CALLEES and first_str:
-                    field_args.append(first_str)
+        def path(parts):
+            root = lookup(parts[0])
+            return ".".join([root, *parts[1:]]) if isinstance(root, str) else None
 
-                if dotted == "frappe.ui.form.on" and first_str:
-                    body_start_line, body_start_col = 0, 0
-                    body_end_line, body_end_col = end_tok.end_line, end_tok.end_col
-                    b_scan = open_idx + 1
-                    b_depth = 0
-                    while b_scan <= scan and b_scan < total:
-                        bt = tokens[b_scan]
-                        if bt.kind == "punct" and bt.value == "{":
-                            if b_depth == 0:
-                                body_start_line, body_start_col = bt.line, bt.col
-                            b_depth += 1
-                        elif bt.kind == "punct" and bt.value == "}":
-                            if b_depth > 0:
-                                b_depth -= 1
-                                if b_depth == 0:
-                                    body_end_line, body_end_col = bt.end_line, bt.end_col
-                                    break
-                        b_scan += 1
-                    analysis.form_handlers.append(
-                        JSFormRegistration(
-                            doctype=first_str,
+        def value(i):
+            if i >= len(self.tokens):
+                return None
+            token = self.tokens[i]
+            if token.kind == "string" or self.punct(i, "[") or self.punct(i, "{"):
+                end = self.pairs.get(i, i) + 1
+                result = i
+            elif token.kind == "ident":
+                parts, end = self._chain(i)
+                result = lookup(parts[0]) if len(parts) == 1 else path(parts)
+            else:
+                return None
+            if end < len(self.tokens) and self.tokens[end].line == self.tokens[end-1].end_line:
+                if not any(self.punct(end, sep) for sep in (";", ",", ")", "]", "}")):
+                    return None
+            return result
+
+        for i, tok in enumerate(self.tokens):
+            if self.punct(i, "{"):
+                envs.append(self._parameters.get(i, {}))
+                forms.append(self._forms.get(i, forms[-1]))
+                continue
+            if self.punct(i, "}") and len(envs) > 1:
+                envs.pop()
+                forms.pop()
+                continue
+            if tok.kind != "ident" or self.punct(i - 1, "."):
+                continue
+            if tok.value == "cur_frm":
+                self.analysis.cur_frm_usages.append((tok.line, tok.col))
+            if self.punct(i + 1, "=") and not (self.punct(i + 2, "=") or self.punct(i + 2, ">")):
+                dest = envs[-1]
+                if i and self.tokens[i-1].value not in ("var", "let", "const"):
+                    dest = next((e for e in reversed(envs) if tok.value in e), dest)
+                dest[tok.value] = value(i + 2) if dest is envs[-1] else None
+                continue
+            bound = lookup(tok.value)
+            if isinstance(bound, int):
+                self._values[i] = bound
+            parts, after = self._chain(i)
+            name = path(parts)
+            if name and forms[-1] and name.startswith(("frm.doc.", "frm.fields_dict.")):
+                self.references.append(JSReference(self.tokens[min(i + 4, after - 1)], "field", forms[-1]))
+            if not self.punct(after, "("):
+                continue
+            end = self.pairs.get(after, len(self.tokens))
+            if self.punct(end + 1, "{") and tok.value not in ("if", "for", "while", "switch"):
+                params = self._parameters.setdefault(end + 1, {})
+                for arg in self.items(after):
+                    params.setdefault(self.tokens[arg].value, None)
+            reg = self.registry
+            spec = reg.js_methods.get(name) if name else None
+            if spec is None:
+                if name and name in reg.removed_js_methods:
+                    last = self.tokens[min(end, len(self.tokens) - 1)]
+                    self.analysis.calls.append(
+                        FrappeCallSite(
+                            callee=name,
+                            file_path=self.analysis.file_path,
                             line=tok.line,
                             col=tok.col,
-                            end_line=end_tok.end_line,
-                            end_col=end_tok.end_col,
-                            body_start_line=body_start_line,
-                            body_start_col=body_start_col,
-                            body_end_line=body_end_line,
-                            body_end_col=body_end_col,
+                            end_line=last.end_line,
+                            end_col=last.end_col,
+                            is_incomplete=end == len(self.tokens),
                         )
                     )
+                continue
+            if not spec.track_call_sites:
+                continue
+            if spec.doctype_from_enclosing_form and not forms[-1]:
+                continue
+            # Resolve references in arguments now, before visiting nested callbacks.
+            args = list(self.items(after))
+            def resolve(index):
+                if index is None:
+                    return None
+                if index in self._values:
+                    return self._values[index]
+                if self.tokens[index].kind == "ident":
+                    ref = lookup(self.tokens[index].value)
+                    if isinstance(ref, int):
+                        return ref
+                return index
 
-                analysis.calls.append(
-                    FrappeCallSite(
-                        callee=dotted,
-                        file_path=file_path,
-                        line=tok.line,
-                        col=tok.col,
-                        end_line=end_tok.end_line,
-                        end_col=end_tok.end_col,
-                        doctype_arg=first_str
-                        if dotted in JS_DOCTYPE_CALLEES
-                        else None,
-                        doctype_is_dynamic=(
-                            dotted in JS_DOCTYPE_CALLEES
-                            and first_str is None
-                        ),
-                        field_args=tuple(dict.fromkeys(field_args)),
-                        is_incomplete=is_incomplete,
-                        callable_arg=callable_arg,
-                        passed_kwarg_names=tuple(dict.fromkeys(passed_kwargs)),
-                    )
-                )
+            def arg(n):
+                return resolve(args[n]) if n is not None and n < len(args) else None
 
-        idx += 1
+            def string(index):
+                if index is not None and index < len(self.tokens) and self.tokens[index].kind == "string":
+                    return self.tokens[index]
+                return None
 
-    return analysis
+            def props(index):
+                if index is None or not self.punct(index, "{"):
+                    return {}
+                return {self.tokens[k].value: (k, resolve(k + 2))
+                        for k in self.items(index) if self.punct(k + 1, ":") and k + 2 < len(self.tokens)}
+
+            def prop(index, key):
+                return props(index).get(key, (None, None))[1]
+
+            dt_token = None
+            if spec.doctype_from_dict_prop:
+                dt_token = string(prop(arg(0), spec.doctype_from_dict_prop))
+            else:
+                for js_arg in spec.args:
+                    if js_arg.role in (ArgRole.DOCTYPE, ArgRole.SINGLE_DOCTYPE):
+                        raw_dt_idx = prop(arg(js_arg.pos), js_arg.object_prop) if js_arg.object_prop else arg(js_arg.pos)
+                        dt_token = string(raw_dt_idx)
+                        break
+            dt = dt_token.value if dt_token else None
+            if dt_token:
+                self.references.append(JSReference(dt_token, "doctype"))
+            if spec.doctype_from_enclosing_form:
+                dt = forms[-1]
+            if spec.supports_cdt_arg and arg(0) is not None and self.tokens[arg(0)].value == "cdt":
+                dt = forms[-1]
+            last = self.tokens[min(end, len(self.tokens)-1)]
+            method = None
+            kwargs = ()
+            fields = []
+            def field(index, table=None):
+                if index is not None and dt:
+                    item = self.tokens[index]
+                    if item.kind in ("ident", "string"):
+                        self.references.append(JSReference(item, "field", dt, table))
+                        fields.append(item.value)
+
+            def field_list(index, table=None):
+                if index is None:
+                    return
+                if self.punct(index, "{"):
+                    for key, (k, _) in props(index).items():
+                        if key != "doctype":
+                            field(k, table)
+                elif self.punct(index, "["):
+                    for k in self.items(index):
+                        if string(resolve(k)):
+                            field(resolve(k), table)
+                elif string(index):
+                    field(index, table)
+
+            if spec.is_form_registration and dt:
+                body = arg(1)
+                if body is not None and self.punct(body, "{"):
+                    b_start = self.tokens[body]
+                    b_end = self.tokens[self.pairs[body]] if body in self.pairs else last
+                    self._forms[body] = dt
+                    for k in self.items(body):
+                        if self.tokens[k].value == "async" and k + 1 < len(self.tokens) and not self.punct(k+1, "("):
+                            k += 1
+                        if not (self.punct(k+1, "(") or self.punct(k+1, ":")):
+                            continue
+                        self.references.append(JSReference(self.tokens[k], "handler", dt))
+                        opening = k+1 if self.punct(k+1, "(") else k+2
+                        while opening < len(self.tokens) and self.tokens[opening].value in ("async", "function"):
+                            opening += 1
+                        if self.punct(opening, "(") and opening in self.pairs:
+                            block = self.pairs[opening]+1
+                            if self.punct(block, "=") and self.punct(block+1, ">"):
+                                block += 2
+                            params = list(self.items(opening))
+                            if self.punct(block, "{") and params:
+                                self._parameters[block] = {self.tokens[params[0]].value: "frm"}
+                    self.analysis.form_handlers.append(JSFormRegistration(
+                        dt, tok.line, tok.col, last.end_line, last.end_col,
+                        b_start.line, b_start.col, b_end.end_line, b_end.end_col))
+            else:
+                for js_arg in spec.args:
+                    if js_arg.role == ArgRole.CALLABLE:
+                        cand = string(arg(js_arg.pos))
+                        if cand is None and js_arg.object_prop:
+                            cand = string(prop(arg(js_arg.pos), js_arg.object_prop))
+                        if cand is not None:
+                            method = cand
+                            self.references.append(
+                                JSReference(method, "method" if name == "frm.call" else "rpc", dt)
+                            )
+                    elif js_arg.role == ArgRole.CALLABLE_ARGS:
+                        target = prop(arg(js_arg.pos), js_arg.object_prop) if js_arg.object_prop else arg(js_arg.pos)
+                        if target is not None:
+                            kwargs = tuple(props(target))
+                    elif js_arg.role in (ArgRole.FIELD, ArgRole.FIELDS, ArgRole.TABLE_FIELD, ArgRole.FIELD_VALUE_MAP):
+                        target = prop(arg(js_arg.pos), js_arg.object_prop) if js_arg.object_prop else arg(js_arg.pos)
+                        field_list(target)
+                    elif js_arg.role == ArgRole.CHILD_ROW_DICT:
+                        table_tok = string(arg(js_arg.table_arg_pos)) if js_arg.table_arg_pos is not None else None
+                        if table_tok is not None:
+                            field_list(arg(js_arg.pos), table_tok.value)
+                    elif js_arg.role == ArgRole.FILTERS:
+                        target = prop(arg(js_arg.pos), js_arg.object_prop) if js_arg.object_prop else arg(js_arg.pos)
+                        if target is not None and self.punct(target, "{"):
+                            field_list(target)
+
+            self.call_contexts.append((after, end, name, dt))
+            self.analysis.calls.append(FrappeCallSite(
+                callee=name, file_path=self.analysis.file_path, line=tok.line, col=tok.col,
+                end_line=last.end_line, end_col=last.end_col, doctype_arg=dt,
+                doctype_is_dynamic=spec.has_doctype_role() and not dt,
+                field_args=tuple(dict.fromkeys(fields)), is_incomplete=end == len(self.tokens),
+                callable_arg=method.value if method else None, passed_kwarg_names=kwargs))
+
+
+@lru_cache(maxsize=8)
+def _cached_scan(code: str, file_path: str) -> JSScan:
+    return JSScan(code, file_path)
+
+
+def scan_js(
+    code: str,
+    file_path: str = "<memory>",
+    *,
+    registry: VersionedRegistry | None = None,
+) -> JSScan:
+    reg = registry or DEFAULT_REGISTRY
+    if reg is not DEFAULT_REGISTRY:
+        return JSScan(code, file_path, registry=reg)
+    return _cached_scan(code, file_path) if len(code) <= 100_000 else JSScan(code, file_path)
+
+
+def analyze_js(
+    code: str,
+    file_path: str = "<memory>",
+    *,
+    registry: VersionedRegistry | None = None,
+) -> JSFileAnalysis:
+    return scan_js(code, file_path, registry=registry).analysis
 
 
 _JS_FORM_ON_CTX_RE = re.compile(r'frappe\.ui\.form\.on\(\s*(["\'])([^"\'\n]*)$')
@@ -460,9 +595,14 @@ def _find_enclosing_form_doctype(
 
 
 def extract_js_cursor_context(
-    code: str, line_1based: int, col_0based: int
+    code: str,
+    line_1based: int,
+    col_0based: int,
+    *,
+    registry: VersionedRegistry | None = None,
 ) -> JSCursorContext | None:
     """Determine Frappe client-script completion context at *(line_1based, col_0based)*."""
+    reg = registry or DEFAULT_REGISTRY
     lines = code.splitlines(keepends=True)
     if not (1 <= line_1based <= max(1, len(lines))):
         return None
@@ -472,6 +612,43 @@ def extract_js_cursor_context(
     upto = "".join(upto_lines)
     cur_before = cur_line[:col_0based]
 
+    scan = scan_js(code, registry=reg)
+    analysis = scan.analysis
+    cursor = (line_1based, col_0based)
+    for opening, end, name, dt in reversed(scan.call_contexts):
+        left = scan.tokens[opening]
+        if (left.line, left.col) >= cursor:
+            continue
+        if end < len(scan.tokens) and (scan.tokens[end].line, scan.tokens[end].col) < cursor:
+            continue
+        m = re.search(r"""["']([^"']*)$""", cur_before)
+        if not m:
+            break
+        arg_no = sum((scan.tokens[k].line, scan.tokens[k].col) <= cursor for k in scan.items(opening))
+        spec = reg.js_methods.get(name)
+        if spec is None:
+            break
+        arg_pos = max(0, arg_no - 1)
+        matching_args = [a for a in spec.args if a.pos == arg_pos]
+        if spec.is_form_registration and arg_pos == 0:
+            return JSCursorContext("form_doctype", None, m[1], True)
+        for js_arg in matching_args:
+            if js_arg.role == ArgRole.SINGLE_DOCTYPE:
+                return JSCursorContext("db_single_doctype", None, m[1], True)
+            if js_arg.role == ArgRole.DOCTYPE:
+                return JSCursorContext("db_doctype", None, m[1], True)
+            if js_arg.role == ArgRole.CALLABLE and (re.search(r"""(?:method\s*:|\()\s*["'][^"']*$""", cur_before)):
+                return JSCursorContext("call_method", dt, m[1], True)
+            if js_arg.role == ArgRole.DOCFIELD_PROPERTY and dt:
+                return JSCursorContext("docfield_property", dt, m[1], True)
+            if js_arg.role == ArgRole.TABLE_FIELD and dt:
+                return JSCursorContext("frm_table_field", dt, m[1], True)
+            if js_arg.role in (ArgRole.FIELD, ArgRole.FIELDS, ArgRole.FIELD_VALUE_MAP) and dt:
+                if spec.doctype_from_enclosing_form:
+                    return JSCursorContext("frm_field", dt, m[1], True)
+                return JSCursorContext("db_field", dt, m[1], True)
+        break
+
     # 1. frappe.ui.form.on("...
     m = _JS_FORM_ON_CTX_RE.search(cur_before)
     if m:
@@ -480,12 +657,10 @@ def extract_js_cursor_context(
     # 2. frappe.call / frm.call method completion
     m = _JS_CALL_METHOD_PROP_RE.search(upto[-600:])
     if m:
-        analysis = analyze_js(code)
         dt = _find_enclosing_form_doctype(analysis, line_1based, col_0based)
         return JSCursorContext("call_method", dt, m.group(2), True)
     m = _JS_FRM_CALL_STR_RE.search(cur_before)
     if m:
-        analysis = analyze_js(code)
         dt = _find_enclosing_form_doctype(analysis, line_1based, col_0based)
         return JSCursorContext("call_method", dt, m.group(2), True)
 
@@ -497,7 +672,6 @@ def extract_js_cursor_context(
     if m:
         return JSCursorContext("db_field", m.group(2), m.group(4), True)
 
-    analysis = analyze_js(code)
     enclosing_dt = _find_enclosing_form_doctype(analysis, line_1based, col_0based)
     if enclosing_dt is None:
         return None
@@ -519,10 +693,12 @@ def extract_js_cursor_context(
         b_start = (reg.body_start_line, reg.body_start_col)
         b_end = (reg.body_end_line, reg.body_end_col)
         if b_start <= (line_1based, col_0based) <= b_end:
-            tokens, _ = _tokenize_js(upto)
+            tokens = scan.tokens
             depth = 0
             in_body = False
             for t in tokens:
+                if (t.line, t.col) >= cursor:
+                    break
                 if (t.line, t.col) == b_start:
                     in_body = True
                     depth = 1

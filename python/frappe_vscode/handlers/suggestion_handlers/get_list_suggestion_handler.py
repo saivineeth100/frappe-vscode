@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-import ast
-
 from lsprotocol import types as lsptypes
 
 from frappe_engine import CursorCallContext, SchemaMerger
 from frappe_engine.registry import (
-    FRAPPE_METHOD_SPECS,
-    KWARG_COMPLETION_META as KeywordArgs,
+    ArgRole,
     LAYOUT_FIELD_TYPES as _LAYOUT_FIELD_TYPES,
+    PERMISSION_TYPES,
+    QUEUE_NAMES,
 )
 from frappe_vscode.frappe_parser import FrappeParser
 from frappe_vscode.handlers.base_function_suggestion_handler import (
@@ -28,49 +27,102 @@ class GetListSuggestionHandler(FunctionSuggestionsHandler):
     def handle(self, function_details: FunctionDetails, position: lsptypes.Position):
         frappe_parser = self.frappe_parser
         ctx: CursorCallContext | None = getattr(function_details, "cursor_context", None)
+        if ctx is None:
+            return None
 
-        if ctx is not None:
-            spec = FRAPPE_METHOD_SPECS.get(ctx.callee)
-            role = (
-                spec.role_at_cursor(
-                    ctx.arg_index,
-                    ctx.active_kwarg,
-                    in_fields_list=ctx.in_fields_list,
-                )
-                if spec is not None
-                else None
+        reg = frappe_parser.engine.get_registry()
+        spec = reg.py_methods.get(ctx.callee)
+        role = (
+            spec.role_at_cursor(
+                ctx.arg_index,
+                ctx.active_kwarg,
+                in_fields_list=ctx.in_fields_list,
             )
-            if role == "doctype":
-                return get_doc_type_suggestions(
-                    frappe_parser, ctx.prefix, ctx.within_string
-                )
-            if role in ("field", "fields"):
-                return self._suggest_fields(
+            if spec is not None
+            else None
+        )
+        kw_items: list[lsptypes.CompletionItem] = []
+        if (
+            ctx.arg_index >= 2
+            and ctx.active_kwarg is None
+            and not ctx.within_string
+            and not ctx.in_fields_list
+            and spec is not None
+        ):
+            kw_meta = reg.kwarg_completion_meta
+            dep_map = spec.deprecated_kwargs_map()
+            k_suggestions = [
+                k for k in spec.kwargs if k in kw_meta and k.startswith(ctx.prefix)
+            ]
+            kw_items = [
+                self.get_kwarg_completion_item(k, kw_meta=kw_meta, deprecation=dep_map.get(k))
+                for k in k_suggestions
+            ]
+
+        def _with_kwargs(result: lsptypes.CompletionList | None) -> lsptypes.CompletionList | None:
+            if not kw_items:
+                return result
+            if result is None:
+                return lsptypes.CompletionList(True, kw_items)
+            return lsptypes.CompletionList(result.is_incomplete, [*result.items, *kw_items])
+
+        if role == ArgRole.SINGLE_DOCTYPE:
+            return get_doc_type_suggestions(
+                frappe_parser, ctx.prefix, ctx.within_string, single_only=True
+            )
+        if role == ArgRole.DOCTYPE:
+            return get_doc_type_suggestions(
+                frappe_parser, ctx.prefix, ctx.within_string
+            )
+        if role in (ArgRole.FIELD, ArgRole.FIELDS, ArgRole.FIELD_VALUE_MAP):
+            return _with_kwargs(
+                self._suggest_fields(
                     ctx.doctype_arg,
                     ctx.prefix,
                     ctx.within_string,
                     ctx.existing_fields,
                 )
-            if ctx.arg_index >= 2 and ctx.active_kwarg is None and not ctx.within_string:
-                allowed = spec.kwargs if spec is not None else ()
-                k_suggestions = [
-                    k for k in allowed if k in KeywordArgs and k.startswith(ctx.prefix)
-                ]
-                return lsptypes.CompletionList(
-                    True,
-                    [self.get_kwarg_completion_item(k) for k in k_suggestions],
-                )
-            return None
-
-        # Fallback for legacy AST callers
-        selected_index = function_details.current_argument_index
-        args = function_details.args
-        if selected_index == 1 and 1 in args:
-            current_arg = args[1]
-            within_string = isinstance(current_arg.arg_value, ast.Constant)
-            return get_doc_type_suggestions(
-                frappe_parser, current_arg.string_value or "", within_string
             )
+        if role == ArgRole.TABLE_FIELD:
+            return _with_kwargs(
+                self._suggest_fields(
+                    ctx.doctype_arg,
+                    ctx.prefix,
+                    ctx.within_string,
+                    ctx.existing_fields,
+                    table_only=True,
+                )
+            )
+        if role == ArgRole.PERMISSION_TYPE:
+            q = (ctx.prefix or "").lower()
+            items = [
+                lsptypes.CompletionItem(
+                    str(pt),
+                    kind=lsptypes.CompletionItemKind.EnumMember,
+                    detail="Frappe permission type",
+                    insert_text=str(pt) if ctx.within_string else f'"{pt}"',
+                    sort_text="0",
+                )
+                for pt in PERMISSION_TYPES
+                if not q or str(pt).startswith(q)
+            ]
+            return _with_kwargs(lsptypes.CompletionList(False, items))
+        if role == ArgRole.QUEUE:
+            q = (ctx.prefix or "").lower()
+            items = [
+                lsptypes.CompletionItem(
+                    str(qn),
+                    kind=lsptypes.CompletionItemKind.EnumMember,
+                    detail="Frappe background job queue",
+                    insert_text=str(qn) if ctx.within_string else f'"{qn}"',
+                    sort_text="0",
+                )
+                for qn in QUEUE_NAMES
+                if not q or str(qn).startswith(q)
+            ]
+            return _with_kwargs(lsptypes.CompletionList(False, items))
+        if kw_items:
+            return lsptypes.CompletionList(True, kw_items)
         return None
 
     def _suggest_fields(
@@ -79,6 +131,8 @@ class GetListSuggestionHandler(FunctionSuggestionsHandler):
         search_query: str,
         within_string: bool,
         existing_fields: tuple[str, ...],
+        *,
+        table_only: bool = False,
     ) -> lsptypes.CompletionList | None:
         if not doc_type_name:
             return None
@@ -92,6 +146,7 @@ class GetListSuggestionHandler(FunctionSuggestionsHandler):
             fname: fobj
             for fname, fobj in eff.fields.items()
             if fobj.fieldtype not in _LAYOUT_FIELD_TYPES
+            and (not table_only or fobj.fieldtype in ("Table", "Table MultiSelect"))
         }
         existing_set = set(existing_fields)
         completion_items: list[lsptypes.CompletionItem] = []
@@ -141,8 +196,8 @@ class GetListSuggestionHandler(FunctionSuggestionsHandler):
                         return lsptypes.CompletionList(True, completion_items)
                 return lsptypes.CompletionList(False, completion_items)
 
-        all_field_names = list(schema_fields.keys()) + get_default_doc_fields(
-            istable=eff.istable
+        all_field_names = list(schema_fields.keys()) + (
+            [] if table_only else get_default_doc_fields(istable=eff.istable)
         )
         q = (search_query or "").lower()
 
@@ -187,22 +242,38 @@ class GetListSuggestionHandler(FunctionSuggestionsHandler):
 
         return lsptypes.CompletionList(False, completion_items)
 
-    def get_kwarg_completion_item(self, key: str) -> lsptypes.CompletionItem:
-        kw_arg: dict = KeywordArgs[key]
+    def get_kwarg_completion_item(
+        self,
+        key: str,
+        *,
+        kw_meta=None,
+        deprecation=None,
+    ) -> lsptypes.CompletionItem:
+        meta_map = kw_meta if kw_meta is not None else self.frappe_parser.engine.get_registry().kwarg_completion_meta
+        kw_arg: dict = meta_map.get(key, {})
         completion_suffix = kw_arg.get("completion_suffix", None)
         insert_text = (
             f"{key}" if completion_suffix is None else f"{key}={completion_suffix}"
         )
         is_suffix_template = kw_arg.get("is_suffix_template", False)
+        detail = "[frappe-vscode] keyword Arg"
+        tags = None
+        documentation = None
+        if deprecation is not None:
+            detail += f" (deprecated since v{deprecation.since})"
+            tags = [lsptypes.CompletionItemTag.Deprecated]
+            documentation = deprecation.format_message(f"Keyword argument `{key}`")
 
         return lsptypes.CompletionItem(
             key,
-            detail="[frappe-vscode] keyword Arg",
+            detail=detail,
+            documentation=documentation,
+            tags=tags,
             insert_text=insert_text,
             insert_text_format=(
                 lsptypes.InsertTextFormat.Snippet
                 if is_suffix_template
                 else lsptypes.InsertTextFormat.PlainText
             ),
-            sort_text="0",
+            sort_text="1" if deprecation is not None else "0",
         )

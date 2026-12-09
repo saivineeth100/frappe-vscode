@@ -18,7 +18,6 @@ from .models import (
     scrub,
 )
 from .parso_analyzer import analyze_python
-from .registry import LIFECYCLE_METHOD_NAMES
 from .security import FileTooLargeError, SensitivePathError, normalize_path
 
 if TYPE_CHECKING:
@@ -124,7 +123,7 @@ class SchemaMerger:
         self._custom_fields_by_dt: dict[str, list[tuple[str, dict[str, Any]]]] = {}
         self._prop_setters_by_dt: dict[str, list[tuple[str, dict[str, Any]]]] = {}
         self._eff_cache_revs: tuple[int, int, int, int] | None = None
-        self._eff_cache: dict[tuple[str, bool], EffectiveDocType | None] = {}
+        self._eff_cache: dict[tuple[str, bool, bool], EffectiveDocType | None] = {}
         self.dep_inspector = dep_inspector or DepInspector(engine)
 
     def _get_hooks(self) -> MergedHooks:
@@ -199,20 +198,14 @@ class SchemaMerger:
         )
 
     def _extract_controller_methods(self, py_path: str) -> list[dict[str, Any]]:
-        if not py_path or not os.path.isfile(py_path):
-            # Still allow live unsaved buffer even if not on disk yet
-            try:
-                text, _ = self.engine.get_text(py_path)
-            except (OSError, SensitivePathError, FileTooLargeError):
-                return []
-        else:
-            try:
-                text, _ = self.engine.get_text(py_path)
-            except (OSError, SensitivePathError, FileTooLargeError):
-                return []
+        try:
+            text, _ = self.engine.get_text(py_path)
+        except (OSError, SensitivePathError, FileTooLargeError):
+            return []
 
         py_ver = self.engine.get_snapshot().discovery.python_version
-        analysis = analyze_python(text, file_path=py_path, py_version=py_ver)
+        reg = self.engine.get_registry()
+        analysis = analyze_python(text, file_path=py_path, py_version=py_ver, registry=reg)
         methods: list[dict[str, Any]] = []
         for cls in analysis.classes:
             for fn in cls.methods:
@@ -221,7 +214,7 @@ class SchemaMerger:
                         "name": fn.name,
                         "class": cls.name,
                         "line": fn.line,
-                        "lifecycle": fn.name in LIFECYCLE_METHOD_NAMES,
+                        "lifecycle": fn.name in reg.lifecycle_method_names,
                         "whitelisted": fn.is_whitelisted,
                         "allow_guest": fn.allow_guest,
                         "params": [p.name for p in fn.params],
@@ -234,6 +227,7 @@ class SchemaMerger:
         doctype_name: str,
         *,
         include_child_tables: bool = True,
+        include_behavior: bool = True,
         _visited: set[str] | None = None,
     ) -> EffectiveDocType | None:
         base = self.engine.get_doctype(doctype_name)
@@ -251,7 +245,7 @@ class SchemaMerger:
             self._eff_cache.clear()
             self._eff_cache_revs = rev_key
 
-        cache_key = (base.name, include_child_tables)
+        cache_key = (base.name, include_child_tables, include_behavior)
         if _visited is None and cache_key in self._eff_cache:
             return self._eff_cache[cache_key]
 
@@ -344,10 +338,15 @@ class SchemaMerger:
                     child_dt = fobj.options.strip()
                     if child_dt and child_dt not in visited:
                         child_eff = self.get_effective_doctype(
-                            child_dt, include_child_tables=False, _visited=visited
+                            child_dt, include_child_tables=False, include_behavior=include_behavior, _visited=visited
                         )
                         if child_eff is not None:
                             effective.child_tables[fname] = child_eff
+
+        if not include_behavior:
+            if _visited is None:
+                self._eff_cache[cache_key] = effective
+            return effective
 
         # Behavioral surface: DocType controller + hooks overrides
         controller_py = os.path.join(base.dir_path, f"{scrub(base.name)}.py")

@@ -19,15 +19,10 @@ if BUNDLED_LIBS_DIR.is_dir() and str(BUNDLED_LIBS_DIR) not in sys.path:
 import lsprotocol.types as lsp  # pylint: disable=import-error,wrong-import-position
 
 from frappe_engine import (  # pylint: disable=import-error,wrong-import-position
-    CALLABLE_TAKING_CALLS,
-    DOC_RETURNING_CALLS,
-    DOCTYPE_TAKING_CALLS,
-    FRAPPE_HOOK_SPECS,
-    FRAPPE_METHOD_SPECS,
+    DEFAULT_REGISTRY,
     FrappeEngine,
     FrappeSemanticTokenizer,
     FrappeValidator,
-    TRACKED_FRAPPE_CALLS,
     analyze_python,
     extract_hooks_cursor_context,
 )
@@ -130,13 +125,18 @@ class TestRegistryPythonTreeAndHooks(unittest.TestCase):
     """Verify single-source registry, snapshot Python tree, and hooks completions/validation."""
 
     def test_registry_method_specs_drive_analyzer_validator_router_and_tokens(self) -> None:
-        # Derived sets stay strictly consistent with FRAPPE_METHOD_SPECS
-        self.assertEqual(TRACKED_FRAPPE_CALLS, frozenset(FRAPPE_METHOD_SPECS.keys()))
-        self.assertIn("frappe.db.get_single_value", DOCTYPE_TAKING_CALLS)
-        self.assertIn("frappe.get_doc", DOC_RETURNING_CALLS)
-        self.assertNotIn("frappe.db.get_value", DOC_RETURNING_CALLS)
-        self.assertEqual(CALLABLE_TAKING_CALLS, frozenset({"frappe.call", "frappe.enqueue"}))
-        self.assertIn("doc_events", FRAPPE_HOOK_SPECS)
+        # Derived sets stay strictly consistent with DEFAULT_REGISTRY.py_methods
+        reg = DEFAULT_REGISTRY
+        self.assertEqual(reg.tracked_frappe_calls, frozenset(reg.py_methods.keys()))
+        self.assertIn("frappe.db.get_single_value", reg.doctype_taking_calls)
+        self.assertIn("frappe.get_doc", reg.doc_returning_calls)
+        self.assertNotIn("frappe.db.get_value", reg.doc_returning_calls)
+        self.assertTrue(
+            {"frappe.call", "frappe.enqueue", "frappe.utils.background_jobs.enqueue"}.issubset(
+                reg.callable_taking_calls
+            )
+        )
+        self.assertIn("doc_events", reg.hooks)
 
         # Router derived from registry routes exact methods and rejects unknown ones
         self.assertIsNotNone(ROUTER.get_handler("frappe.db.get_single_value"))
@@ -458,6 +458,223 @@ class TestRegistryPythonTreeAndHooks(unittest.TestCase):
                 lsp_server.FRAPPE_PARSER.engine = orig_engine
                 lsp_server.FRAPPE_PARSER.sync_from_snapshot()
                 engine.close()
+
+    def test_trace_direct_and_indirect_get_hooks_doctypes_and_app_differentiation(self) -> None:
+        from frappe_engine import classify_app_kind
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _write(root / "Procfile", "web: bench serve\n")
+            _write(root / "sites" / "apps.txt", "frappe\npayments\nmy_app\n")
+            _write(root / "apps" / "frappe" / "frappe" / "modules.txt", "Core\n")
+            _write(
+                root / "apps" / "frappe" / "frappe" / "core" / "doctype" / "sales_invoice" / "sales_invoice.json",
+                json.dumps(
+                    {
+                        "name": "Sales Invoice",
+                        "module": "Core",
+                        "fields": [{"fieldname": "customer", "fieldtype": "Data"}],
+                    }
+                ),
+            )
+            _write(
+                root / "apps" / "frappe" / "frappe" / "hooks.py",
+                'app_name = "frappe"\n'
+                'installed_only_hook = ["core_val"]\n'
+                'shared_dt_hook = {"Sales Invoice": "frappe.core.fn"}\n',
+            )
+            _write(
+                root / "apps" / "frappe" / "frappe" / "core" / "hook_reader.py",
+                "\n".join(
+                    [
+                        "import frappe",
+                        "from frappe import get_hooks as gh",
+                        "",
+                        'CONST_HOOK = "const_hook"',
+                        "",
+                        "def get_custom_hook(hook_name):",
+                        "    return frappe.get_hooks(hook_name)",
+                        "",
+                        "def read_all():",
+                        '    a = frappe.get_hooks("direct_hook", default=[])',
+                        '    b = gh("aliased_hook")',
+                        '    c = frappe.get_hooks().get("chained_get_hook", {})',
+                        '    d = frappe.get_hooks()["subscript_hook"]',
+                        '    e = "membership_hook" in frappe.get_hooks()',
+                        "    hooks_dict = frappe.get_hooks()",
+                        '    f = hooks_dict.get("var_alias_get_hook")',
+                        '    g = hooks_dict["var_alias_sub_hook"]',
+                        '    dt_val = frappe.get_hooks("shared_dt_hook").get("Sales Invoice")',
+                        '    for h in ("loop_hook_one", "loop_hook_two"):',
+                        "        frappe.get_hooks(h)",
+                        '    local_w = get_custom_hook("local_wrapper_hook")',
+                        '    const_v = frappe.get_hooks(CONST_HOOK)',
+                        '    inst_v = frappe.get_hooks("installed_only_hook")',
+                        "    return (a, b, c, d, e, f, g, dt_val, local_w, const_v, inst_v)",
+                        "",
+                        "class HookConsumer:",
+                        "    def __init__(self):",
+                        "        self.hooks = frappe.get_hooks()",
+                        "",
+                        "    def run(self):",
+                        '        return self.hooks.get("self_hooks_attr_hook")',
+                        "",
+                        "def read_from_module():",
+                        '    hm = frappe.get_module("frappe.hooks")',
+                        '    return getattr(hm, "getattr_hooks_mod_hook", None)',
+                    ]
+                ),
+            )
+            _write(root / "apps" / "payments" / "payments" / "__init__.py", "")
+            _write(
+                root / "apps" / "payments" / "payments" / "hooks.py",
+                'app_name = "payments"\nshared_dt_hook = {"Sales Invoice": "payments.fn"}\n',
+            )
+            _write(
+                root / "apps" / "my_app" / "my_app" / "hooks.py",
+                'app_name = "my_app"\n'
+                'shared_dt_hook = {"Sales Invoice": "my_app.fn"}\n'
+                'custom_only_hook = "my_app.custom.run"\n',
+            )
+            _write(
+                root / "apps" / "my_app" / "my_app" / "custom.py",
+                "\n".join(
+                    [
+                        "from frappe.core.hook_reader import get_custom_hook",
+                        "import frappe",
+                        "",
+                        "def execute_custom():",
+                        '    x = get_custom_hook("cross_module_wrapper_hook")',
+                        '    y = frappe.get_hooks("custom_only_hook", default={})',
+                        "    return x, y",
+                    ]
+                ),
+            )
+
+            # 1. Workspace = bench root -> frappe is installed, my_app is custom
+            engine = FrappeEngine(storage_dir=str(root / ".cache"))
+            try:
+                snap = engine.initialize([str(root)], configured_bench_path=str(root))
+                self.assertEqual(classify_app_kind("frappe", snap.discovery), "installed")
+                self.assertEqual(classify_app_kind("my_app", snap.discovery), "custom")
+
+                traced = engine.get_traced_hooks()
+                for expected in (
+                    "direct_hook",
+                    "aliased_hook",
+                    "chained_get_hook",
+                    "subscript_hook",
+                    "membership_hook",
+                    "var_alias_get_hook",
+                    "var_alias_sub_hook",
+                    "shared_dt_hook",
+                    "loop_hook_one",
+                    "loop_hook_two",
+                    "local_wrapper_hook",
+                    "const_hook",
+                    "self_hooks_attr_hook",
+                    "getattr_hooks_mod_hook",
+                    "cross_module_wrapper_hook",
+                    "custom_only_hook",
+                    "installed_only_hook",
+                ):
+                    self.assertIn(expected, traced, f"Missing traced hook: {expected}")
+
+                self.assertEqual(traced["direct_hook"].inferred_type, "list")
+                self.assertEqual(traced["chained_get_hook"].inferred_type, "dict")
+                self.assertEqual(traced["chained_get_hook"].call_sites[0].access_kind, "chained_get")
+                self.assertEqual(traced["subscript_hook"].call_sites[0].access_kind, "subscript")
+                self.assertEqual(traced["membership_hook"].call_sites[0].access_kind, "membership")
+                self.assertEqual(traced["var_alias_get_hook"].call_sites[0].access_kind, "var_alias")
+                self.assertEqual(traced["loop_hook_one"].call_sites[0].access_kind, "loop")
+                self.assertEqual(traced["getattr_hooks_mod_hook"].call_sites[0].access_kind, "getattr")
+                self.assertEqual(traced["cross_module_wrapper_hook"].call_sites[0].access_kind, "wrapper")
+                self.assertEqual(traced["cross_module_wrapper_hook"].call_sites[0].app_kind, "custom")
+
+                # DocType extraction + Installed vs Custom usage separation
+                shared_info = traced["shared_dt_hook"]
+                self.assertIn("Sales Invoice", shared_info.doctypes)
+                self.assertEqual(len(shared_info.installed_call_sites), 1)
+                self.assertEqual(shared_info.installed_call_sites[0].app_name, "frappe")
+                self.assertEqual(len(shared_info.installed_usages), 1)
+                self.assertEqual(shared_info.installed_usages[0].app_name, "frappe")
+                self.assertEqual(len(shared_info.custom_usages), 2)
+                self.assertEqual({u.app_name for u in shared_info.custom_usages}, {"payments", "my_app"})
+
+                # Live buffer overlay surfaces new get_hooks immediately
+                custom_py = root / "apps" / "my_app" / "my_app" / "custom.py"
+                engine.set_buffer(
+                    str(custom_py),
+                    'import frappe\ndef live_fn():\n    return frappe.get_hooks("live_unsaved_hook")\n',
+                    "python",
+                    version=2,
+                )
+                self.assertIn("live_unsaved_hook", engine.get_traced_hooks())
+                engine.remove_buffer(str(custom_py))
+                self.assertNotIn("live_unsaved_hook", engine.get_traced_hooks())
+
+                # LSP completions, hover, definition, and frappe/get_data include traced hooks
+                import lsp_server  # pylint: disable=import-error
+
+                orig_engine = lsp_server.FRAPPE_PARSER.engine
+                try:
+                    lsp_server.FRAPPE_PARSER.engine = engine
+                    lsp_server.FRAPPE_PARSER._last_hooks_revision = -1
+                    lsp_server.FRAPPE_PARSER.sync_from_snapshot()
+
+                    apps_data = lsp_server.FRAPPE_PARSER.FrappeApps
+                    self.assertIn("shared_dt_hook", apps_data["frappe"].Hooks)
+                    self.assertIn("custom_only_hook", apps_data["my_app"].Hooks)
+                    self.assertEqual(apps_data["frappe"].AppKind, "installed")
+                    self.assertEqual(apps_data["my_app"].AppKind, "custom")
+
+                    hooks_uri = (root / "apps" / "my_app" / "my_app" / "hooks.py").as_uri()
+                    hooks_doc = lsp_server._DocSnapshot(
+                        uri=hooks_uri,
+                        source='shared_dt_hook = {"Sales Invoice": "my_app.fn"}\n',
+                        language_id="python",
+                    )
+                    hover_res = lsp_server._compute_hover(
+                        lsp.HoverParams(
+                            text_document=lsp.TextDocumentIdentifier(uri=hooks_uri),
+                            position=lsp.Position(line=0, character=4),
+                        ),
+                        hooks_doc,
+                    )
+                    self.assertIsNotNone(hover_res)
+                    assert hover_res is not None
+                    self.assertIn("Installed Apps", hover_res.contents.value)
+                    self.assertIn("Custom Apps", hover_res.contents.value)
+                    self.assertIn("Sales Invoice", hover_res.contents.value)
+
+                    def_res = lsp_server._compute_definition(
+                        lsp.DefinitionParams(
+                            text_document=lsp.TextDocumentIdentifier(uri=hooks_uri),
+                            position=lsp.Position(line=0, character=4),
+                        ),
+                        hooks_doc,
+                    )
+                    self.assertIsNotNone(def_res)
+                    assert def_res is not None
+                    self.assertIn("hook_reader.py", def_res.uri)
+                finally:
+                    lsp_server.FRAPPE_PARSER.engine = orig_engine
+                    lsp_server.FRAPPE_PARSER._last_hooks_revision = -1
+                    lsp_server.FRAPPE_PARSER.sync_from_snapshot()
+            finally:
+                engine.close()
+
+            # 2. Narrower workspace = apps/my_app -> payments in bench is classified as "installed"
+            narrow_engine = FrappeEngine(storage_dir=str(root / ".cache_narrow"))
+            try:
+                narrow_snap = narrow_engine.initialize(
+                    [str(root / "apps" / "my_app")], configured_bench_path=str(root)
+                )
+                self.assertEqual(classify_app_kind("frappe", narrow_snap.discovery), "installed")
+                self.assertEqual(classify_app_kind("payments", narrow_snap.discovery), "installed")
+                self.assertEqual(classify_app_kind("my_app", narrow_snap.discovery), "custom")
+            finally:
+                narrow_engine.close()
 
 
 if __name__ == "__main__":

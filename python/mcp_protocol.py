@@ -878,6 +878,12 @@ class McpProtocolRouter:
                 "description": "Ordered cross-app doc_events, overrides, fixtures, scheduler_events, and opaque hook pointers.",
                 "mimeType": "application/json",
             },
+            {
+                "uri": "frappe://hooks/traced",
+                "name": "Traced frappe.get_hooks Calls",
+                "description": "AST-traced frappe.get_hooks() call sites, associated DocTypes, and installed vs custom app usages.",
+                "mimeType": "application/json",
+            },
         ]
 
     def read_resource(self, uri: str) -> dict[str, Any]:
@@ -962,6 +968,71 @@ class McpProtocolRouter:
                     }
                     for o in hooks.opaque_hooks
                 ],
+            }
+            text, _ = _cap_json_text(payload)
+            return {
+                "contents": [
+                    {"uri": uri, "mimeType": "application/json", "text": text}
+                ]
+            }
+
+        if uri == "frappe://hooks/traced":
+            traced = self.engine.get_traced_hooks()
+            payload = {
+                "hook_count": len(traced),
+                "hooks": {
+                    hname: {
+                        "inferred_type": info.inferred_type,
+                        "doctypes": list(info.doctypes),
+                        "installed_call_sites": [
+                            {
+                                "app": s.app_name,
+                                "module": s.module,
+                                "symbol": s.symbol,
+                                "file": s.file_path,
+                                "line": s.line,
+                                "access_kind": s.access_kind,
+                                "doctypes": list(s.doctypes),
+                                "default": s.default_raw,
+                            }
+                            for s in info.installed_call_sites
+                        ],
+                        "custom_call_sites": [
+                            {
+                                "app": s.app_name,
+                                "module": s.module,
+                                "symbol": s.symbol,
+                                "file": s.file_path,
+                                "line": s.line,
+                                "access_kind": s.access_kind,
+                                "doctypes": list(s.doctypes),
+                                "default": s.default_raw,
+                            }
+                            for s in info.custom_call_sites
+                        ],
+                        "installed_usages": [
+                            {
+                                "app": u.app_name,
+                                "file": u.file_path,
+                                "line": u.line,
+                                "doctypes": list(u.doctypes),
+                                "targets": list(u.targets),
+                            }
+                            for u in info.installed_usages
+                        ],
+                        "custom_usages": [
+                            {
+                                "app": u.app_name,
+                                "file": u.file_path,
+                                "line": u.line,
+                                "doctypes": list(u.doctypes),
+                                "targets": list(u.targets),
+                            }
+                            for u in info.custom_usages
+                        ],
+                    }
+                    for hname, info in traced.items()
+                },
             }
             text, _ = _cap_json_text(payload)
             return {

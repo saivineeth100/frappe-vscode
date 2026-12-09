@@ -182,7 +182,7 @@ class TestMcpServerAndBenchBridge(unittest.TestCase):
                 _, _, raw_res = _http_req(
                     port, "POST", body={"jsonrpc": "2.0", "id": 3, "method": "resources/list"}, headers=sess_headers
                 )
-                self.assertEqual(len(json.loads(raw_res)["result"]["resources"]), 2)
+                self.assertEqual(len(json.loads(raw_res)["result"]["resources"]), 3)
 
                 _, _, raw_prompts = _http_req(
                     port, "POST", body={"jsonrpc": "2.0", "id": 4, "method": "prompts/list"}, headers=sess_headers
@@ -254,6 +254,20 @@ class TestMcpServerAndBenchBridge(unittest.TestCase):
                 )
                 ov_data = json.loads(json.loads(raw_ov)["result"]["contents"][0]["text"])
                 self.assertEqual(ov_data["default_site"], "site1.local")
+
+                _, _, raw_traced = _http_req(
+                    port,
+                    "POST",
+                    body={
+                        "jsonrpc": "2.0",
+                        "id": 88,
+                        "method": "resources/read",
+                        "params": {"uri": "frappe://hooks/traced"},
+                    },
+                    headers=sess_headers,
+                )
+                traced_data = json.loads(json.loads(raw_traced)["result"]["contents"][0]["text"])
+                self.assertIn("hooks", traced_data)
 
                 # DELETE /mcp terminates session -> 204; subsequent request -> 404
                 status, _, _ = _http_req(port, "DELETE", headers=sess_headers)

@@ -147,6 +147,12 @@
                     "scope": "resource",
                     "type": "string"
                 },
+                "frappe-vscode.frappeVersion": {
+                    "default": "auto",
+                    "description": "Target Frappe Framework version for the API and hooks registry (e.g., `auto`, `16`, `15`). When set to `auto`, the version is detected from the installed `frappe` app.",
+                    "scope": "resource",
+                    "type": "string"
+                },
                 "frappe-vscode.benchExecutable": {
                     "default": "",
                     "description": "Optional path to the `bench` CLI executable used by Test Explorer and bench task commands.",

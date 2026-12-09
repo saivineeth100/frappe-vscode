@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import ast
-
 from lsprotocol import types as lsptypes
 
 from frappe_engine import CursorCallContext
+from frappe_engine.registry import ArgRole
 from frappe_vscode.handlers.base_function_suggestion_handler import (
     FunctionSuggestionsHandler,
 )
@@ -18,19 +17,21 @@ class QueryBuilderDocTypeSuggestionHandler(FunctionSuggestionsHandler):
     def handle(self, function_details: FunctionDetails, position: lsptypes.Position):
         _ = position
         ctx: CursorCallContext | None = getattr(function_details, "cursor_context", None)
-        if ctx is not None:
-            if ctx.arg_index == 1:
-                return get_doc_type_suggestions(
-                    self.frappe_parser, ctx.prefix, ctx.within_string
-                )
+        if ctx is None:
             return None
-
-        selected_index = function_details.current_argument_index
-        args = function_details.args
-        if selected_index == 1 and 1 in args:
-            current_arg = args[1]
-            within_string = isinstance(current_arg.arg_value, ast.Constant)
+        reg = self.frappe_parser.engine.get_registry()
+        spec = reg.py_methods.get(ctx.callee)
+        role = (
+            spec.role_at_cursor(ctx.arg_index, ctx.active_kwarg)
+            if spec is not None
+            else None
+        )
+        if role == ArgRole.SINGLE_DOCTYPE:
             return get_doc_type_suggestions(
-                self.frappe_parser, current_arg.string_value or "", within_string
+                self.frappe_parser, ctx.prefix, ctx.within_string, single_only=True
+            )
+        if role == ArgRole.DOCTYPE or (spec is None and ctx.arg_index == 1):
+            return get_doc_type_suggestions(
+                self.frappe_parser, ctx.prefix, ctx.within_string
             )
         return None

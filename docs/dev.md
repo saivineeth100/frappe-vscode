@@ -26,7 +26,8 @@ flowchart LR
 | --- | --- |
 | `typescript/src/` | TypeScript extension host code (`extension.ts`, `tree_view_helper.ts`, `commands/`, `common/`, `models/`, `views/`) |
 | `typescript/tsconfig.json` / `typescript/eslint.config.mjs` | Strict TypeScript and ESLint 10 flat configuration |
-| `python/` | Python LSP server (`lsp_server.py`, `_debug_server.py`, `frappe_vscode/`, `lsp_common/`) |
+| `python/` | Python LSP server (`lsp_server.py`, `_debug_server.py`, `frappe_engine/`, `frappe_vscode/`, `lsp_common/`) |
+| `python/frappe_engine/registry/` | Modular version-aware API, hooks, and lifecycle registry (see [docs/registry.md](registry.md)) |
 | `python/tests/` | Python test suite (`pytest` / `unittest`) |
 | `python/pyproject.toml` | Python tooling config (`black`, `isort`, `pytest`) |
 | `python/requirements.in` / `python/requirements.txt` | Top-level and pinned runtime Python dependencies bundled into `bundled/libs/` |
@@ -203,6 +204,7 @@ Launch configurations are defined in [.vscode/launch.json](../.vscode/launch.jso
 | Setting | Type | Default | Scope | Description |
 | --- | --- | --- | --- | --- |
 | `frappe-vscode.benchPath` | `string` | `""` | `resource` | Absolute path to the Frappe Bench. When empty, the extension runs `bench find`. |
+| `frappe-vscode.frappeVersion` | `string` | `"auto"` | `resource` | Target Frappe Framework version for the API & hooks registry (`"auto"`, `"16"`, `"15"`, etc.). When `"auto"`, detects from the installed `frappe` app. |
 | `frappe-vscode.interpreter` | `string[]` | `[]` | `resource` | Path (and optional args) to the Python executable used to run `lsp_server.py`. Overrides `ms-python.python`. |
 | `frappe-vscode.importStrategy` | `"useBundled" \| "fromEnvironment"` | `"useBundled"` | `window` | Whether to load `pygls`/`lsprotocol` from `bundled/libs` first (`useBundled`) or prefer packages installed in the Python environment (`fromEnvironment`). |
 | `frappe-vscode.path` | `string[]` | `[]` | `resource` | Path to a custom `frappe-vscode` executable instead of running via Python. |

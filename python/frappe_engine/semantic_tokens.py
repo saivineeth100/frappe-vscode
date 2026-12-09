@@ -7,31 +7,32 @@ Pylance (Python) and TypeScript/JavaScript language-server semantic tokens.
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 import parso.tree
 
 from .dep_inspector import DepInspector
-from .js_analyzer import _tokenize_js, analyze_js
+from .js_analyzer import scan_js
 from .parso_analyzer import (
     _extract_decorators,
     _extract_list_elements,
     _extract_trailer_args,
-    _record_import_node,
-    _resolve_dotted_name,
+    call_parts,
+    dict_entries,
+    doctype_node,
+    document_type,
+    filter_nodes,
+    string_nodes,
     _safe_string_literal,
-    get_parso_grammar,
 )
+from .python_source import dotted_head, python_source
 from .registry import (
+    ArgRole,
     CHILD_DOC_FIELDS,
-    DOC_EVENT_NAMES,
-    FRAPPE_HOOK_SPECS,
-    FRAPPE_METHOD_SPECS,
-    JS_FRM_FIELD_CALLEES,
-    JS_LIFECYCLE_HOOK_NAMES,
+    HookShape,
     LAYOUT_FIELD_TYPES,
-    SCHEDULER_EVENT_NAMES,
     STANDARD_DOC_FIELDS,
     TREE_DOC_FIELDS,
 )
@@ -128,101 +129,10 @@ def _string_leaf_inner_span(
     return span[0], span[1], span[2], decoded
 
 
-def _iter_string_leaves(node: parso.tree.NodeOrLeaf | None) -> list[parso.tree.NodeOrLeaf]:
-    """Collect single-line string literal leaves inside a string/list/tuple/set/dict-key node."""
-    if node is None:
-        return []
-    if node.type == "string":
-        return [node]
-    out: list[parso.tree.NodeOrLeaf] = []
-    if node.type == "atom":
-        for ch in getattr(node, "children", []):
-            out.extend(_iter_string_leaves(ch))
-    elif node.type == "testlist_comp":
-        for ch in getattr(node, "children", []):
-            if ch.type == "string":
-                out.append(ch)
-    elif node.type == "dictorsetmaker":
-        children = getattr(node, "children", [])
-        i = 0
-        while i < len(children):
-            ch = children[i]
-            if ch.type == "operator" and ch.value == ":":
-                i += 2  # skip dict value expression; keep keys only
-                continue
-            if ch.type == "string":
-                out.append(ch)
-            i += 1
-    return out
-
-
-def _iter_filter_field_nodes(
-    node: parso.tree.NodeOrLeaf | None,
-) -> list[tuple[parso.tree.NodeOrLeaf | None, parso.tree.NodeOrLeaf]]:
-    """Extract (doctype_node_or_None, field_string_node) pairs from Frappe filter structures."""
-    if node is None or node.type != "atom":
-        return []
-    ch = getattr(node, "children", [])
-    if len(ch) < 3:
-        return []
-    opener = getattr(ch[0], "value", None)
-    if opener == "{":
-        return [(None, key_node) for key_node in _iter_string_leaves(ch[1])]
-    if opener not in ("[", "("):
-        return []
-
-    elems = _extract_list_elements(node)
-    if not elems:
-        return []
-
-    if any(
-        e.type == "atom" and getattr(getattr(e, "children", [None])[0], "value", None) in ("[", "(")
-        for e in elems
-    ):
-        out: list[tuple[parso.tree.NodeOrLeaf | None, parso.tree.NodeOrLeaf]] = []
-        for elem in elems:
-            out.extend(_iter_filter_field_nodes(elem))
-        return out
-
-    if len(elems) == 4 and elems[0].type == "string" and elems[1].type == "string":
-        return [(elems[0], elems[1])]
-    if len(elems) >= 2 and elems[0].type == "string":
-        return [(None, elems[0])]
-    return []
-
-
-def _extract_dict_entries(
-    node: parso.tree.NodeOrLeaf | None,
-) -> list[tuple[parso.tree.NodeOrLeaf, parso.tree.NodeOrLeaf]]:
-    """Return (key_node, value_node) pairs from a Python dict literal atom."""
-    if node is None or node.type != "atom":
-        return []
-    ch = getattr(node, "children", [])
-    if len(ch) < 3 or getattr(ch[0], "value", None) != "{":
-        return []
-    inner = ch[1]
-    children = getattr(inner, "children", []) if inner.type == "dictorsetmaker" else []
-    entries: list[tuple[parso.tree.NodeOrLeaf, parso.tree.NodeOrLeaf]] = []
-    i = 0
-    while i + 2 < len(children):
-        if children[i + 1].type == "operator" and children[i + 1].value == ":":
-            entries.append((children[i], children[i + 2]))
-            i += 3
-            if i < len(children) and children[i].type == "operator" and children[i].value == ",":
-                i += 1
-            continue
-        i += 1
-    return entries
-
-
-def _extract_list_or_single_strings(node: parso.tree.NodeOrLeaf | None) -> list[parso.tree.NodeOrLeaf]:
-    if node is None:
-        return []
-    if node.type == "string":
-        return [node]
-    if node.type == "atom":
-        return [el for el in _extract_list_elements(node) if el.type == "string"]
-    return []
+def _modifiers(whitelisted: bool, guest: bool) -> tuple[str, ...]:
+    if not whitelisted:
+        return ()
+    return ("frappeWhitelisted", "frappeGuest") if guest else ("frappeWhitelisted",)
 
 
 class FrappeSemanticTokenizer:
@@ -239,29 +149,19 @@ class FrappeSemanticTokenizer:
         self.schema_merger = schema_merger or SchemaMerger(
             engine, dep_inspector=self.dep_inspector
         )
-        self._eff_cache: dict[str, Any] = {}
-        self._whitelisted_map: dict[str, Any] | None = None
+        self._symbols: dict[str, dict[str, Any]] = {}
 
-    def _allowed_roots(self) -> tuple[str, ...]:
-        disc = self.engine.get_snapshot().discovery
-        roots = list(disc.workspace_roots)
-        if disc.bench_root:
-            roots.append(disc.bench_root)
-        roots.extend(disc.app_paths.values())
-        return tuple(dict.fromkeys(roots))
+    def _get_effective_doctype(self, doctype: str):
+        return self.schema_merger.get_effective_doctype(
+            doctype, include_child_tables=False, include_behavior=False
+        )
 
-    def _get_effective_doctype(self, doctype: str) -> Any:
-        if doctype not in self._eff_cache:
-            self._eff_cache[doctype] = self.schema_merger.get_effective_doctype(
-                doctype, include_child_tables=False
-            )
-        return self._eff_cache[doctype]
-
-    def _get_whitelisted_map(self) -> dict[str, Any]:
-        if self._whitelisted_map is None:
-            endpoints = self.engine.get_whitelisted_apis()
-            self._whitelisted_map = {ep.dotted_path: ep for ep in endpoints}
-        return self._whitelisted_map
+    def _child_doctype(self, doctype: str, field: str) -> str | None:
+        eff = self._get_effective_doctype(doctype)
+        child = eff.fields.get(field) if eff else None
+        if child and child.fieldtype in ("Table", "Table MultiSelect") and child.options:
+            return child.options
+        return None
 
     def _classify_field(self, doctype: str, fieldname: str) -> tuple[bool, bool]:
         """Return (is_valid_field, is_custom_field) for *fieldname* on *doctype*."""
@@ -279,25 +179,18 @@ class FrappeSemanticTokenizer:
             return True, False
         return False, False
 
-    def _classify_endpoint(self, dotted_path: str) -> tuple[bool, tuple[str, ...]]:
-        """Return (is_valid_endpoint, modifiers) for a dotted Python path."""
-        if "." not in dotted_path:
+    def _classify_endpoint(self, dotted_path: str, *, want_class: bool = False,
+                           require_whitelist: bool = False) -> tuple[bool, tuple[str, ...]]:
+        if "." not in dotted_path or not all(part.isidentifier() for part in dotted_path.split(".")):
             return False, ()
-        wl = self._get_whitelisted_map().get(dotted_path)
-        if wl is not None:
-            mods: list[str] = ["frappeWhitelisted"]
-            if getattr(wl, "allow_guest", False):
-                mods.append("frappeGuest")
-            return True, tuple(mods)
-        resolved = self.dep_inspector.resolve_symbol(dotted_path)
-        if resolved and resolved.get("found"):
-            mods = []
-            if resolved.get("is_whitelisted"):
-                mods.append("frappeWhitelisted")
-                if resolved.get("allow_guest"):
-                    mods.append("frappeGuest")
-            return True, tuple(mods)
-        return False, ()
+        if dotted_path not in self._symbols:
+            self._symbols[dotted_path] = self.dep_inspector.resolve_symbol(dotted_path)
+        symbol = self._symbols[dotted_path]
+        kinds = ("class",) if want_class else ("function", "method")
+        if not symbol.get("found") or symbol.get("kind") not in kinds:
+            return False, ()
+        mods = _modifiers(symbol.get("is_whitelisted", False), symbol.get("allow_guest", False))
+        return bool(mods or not require_whitelist), mods
 
     def tokenize_file(
         self,
@@ -310,9 +203,9 @@ class FrappeSemanticTokenizer:
         snap = self.engine.get_snapshot()
         if snap.discovery.mode == "none":
             return []
-        
+
         if file_path and not file_path.startswith("<"):
-            allowed = self._allowed_roots()
+            allowed = self.engine.allowed_roots(snap.discovery)
             if is_sensitive_path(file_path, allowed):
                 return []
 
@@ -323,11 +216,15 @@ class FrappeSemanticTokenizer:
             except (OSError, SensitivePathError, FileTooLargeError):
                 return []
 
+        if len(code) > 2_000_000 or (len(code) > 500_000 and len(code.encode("utf-8")) > 2_000_000):
+            return []
         lang = (language_id or "").lower()
         lower_path = (file_path or "").lower()
         if lang == "python" or (not lang and lower_path.endswith(".py")):
             return self.tokenize_python(code, file_path=file_path)
-        if lang in ("javascript", "javascriptreact") or (not lang and lower_path.endswith(".js")):
+        if lang in ("javascript", "javascriptreact") or (not lang and lower_path.endswith((".js", ".jsx"))):
+            if len(code) > 100_000 or (len(code) > 50_000 and _py_col_to_utf16(code, len(code)) > 100_000):
+                return []
             return self.tokenize_js(code, file_path=file_path)
         return []
 
@@ -336,72 +233,68 @@ class FrappeSemanticTokenizer:
         if not code:
             return []
         snap = self.engine.get_snapshot()
+        reg = self.engine.get_registry()
         py_ver = snap.discovery.python_version
-        grammar = get_parso_grammar(py_ver)
-        tree = grammar.parse(code, error_recovery=True)
+        self._symbols.clear()
+        source = python_source(code, py_ver)
+        tree, bindings = source.tree, source.bindings
         lines = code.splitlines()
-
-        imports: dict[str, str] = {}
         spans: list[SemanticTokenSpan] = []
         is_hooks_file = os.path.basename(file_path).lower() == "hooks.py"
 
-        def _emit_doctype_node(node: parso.tree.NodeOrLeaf | None) -> str | None:
-            info = _string_leaf_inner_span(node, lines)
-            if info is None:
-                return None
-            line_0, start_u16, length_u16, dt_name = info
-            if self._get_effective_doctype(dt_name) is not None:
-                spans.append(
-                    SemanticTokenSpan(
-                        line=line_0,
-                        start_char=start_u16,
-                        length=length_u16,
-                        token_type="frappeDocType",
-                        merge_mode="overlay",
-                    )
-                )
-                return dt_name
+        def emit(span, kind: str, modifiers=(), mode: MergeMode = "overlay"):
+            if span:
+                spans.append(SemanticTokenSpan(*span[:3], kind, modifiers, mode))
+
+        def literal(node):
+            return _string_leaf_inner_span(bindings.value(node), lines)
+
+        def _emit_doctype_node(node):
+            info = literal(node)
+            if info and self.engine.get_doctype(info[3]) is not None:
+                emit(info, "frappeDocType")
+                return info[3]
             return None
 
-        def _emit_field_node(doctype: str, node: parso.tree.NodeOrLeaf | None) -> None:
-            info = _string_leaf_inner_span(node, lines)
-            if info is None:
-                return
-            line_0, start_u16, length_u16, fname = info
-            is_valid, is_custom = self._classify_field(doctype, fname)
-            if is_valid:
-                spans.append(
-                    SemanticTokenSpan(
-                        line=line_0,
-                        start_char=start_u16,
-                        length=length_u16,
-                        token_type="frappeField",
-                        modifiers=("frappeCustom",) if is_custom else (),
-                        merge_mode="overlay",
-                    )
-                )
+        def field_at(doctype, name, span):
+            valid, custom = self._classify_field(doctype, name)
+            if valid:
+                emit(span, "frappeField", ("frappeCustom",) if custom else ())
 
-        def _emit_endpoint_node(
-            node: parso.tree.NodeOrLeaf | None,
-            *,
-            token_type: str = "frappeEndpoint",
-        ) -> None:
-            info = _string_leaf_inner_span(node, lines)
-            if info is None:
+        def _emit_field_node(doctype, node, *, expression=False):
+            info = literal(node)
+            if not info:
                 return
-            line_0, start_u16, length_u16, dotted = info
-            ok, mods = self._classify_endpoint(dotted)
-            if ok:
-                spans.append(
-                    SemanticTokenSpan(
-                        line=line_0,
-                        start_char=start_u16,
-                        length=length_u16,
-                        token_type=token_type,
-                        modifiers=mods,
-                        merge_mode="overlay",
-                    )
-                )
+            line, start, size, name = info
+            if not expression or name.isidentifier():
+                field_at(doctype, name, info)
+                return
+            # Only map simple source-aligned identifiers, never SQL expressions or escapes.
+            if _py_col_to_utf16(name, len(name)) != size:
+                return
+            for match in re.finditer(r"(?:^|,)\s*(\w+)(?:\.(\w+))?(?:\s+(?:asc|desc|as\s+\w+))?\s*(?=,|$)", name, re.I):
+                target = doctype
+                for group in (1, 2):
+                    part = match.group(group)
+                    if not part or not target:
+                        break
+                    field_at(target, part, (line, start + _py_col_to_utf16(name, match.start(group)),
+                                            _py_col_to_utf16(part, len(part))))
+                    target = self._child_doctype(target, part)
+
+        def _emit_endpoint_node(node, *, token_type="frappeEndpoint", require_whitelist=False):
+            info = literal(node)
+            if info:
+                ok, mods = self._classify_endpoint(info[3], want_class=token_type == "class",
+                                                   require_whitelist=require_whitelist)
+                if ok:
+                    emit(info, token_type, mods)
+
+        def strings(node):
+            return string_nodes(node, bindings)
+
+        def entries(node):
+            return dict_entries(bindings.value(node))
 
         def _handle_hooks_assignment(stmt: parso.tree.NodeOrLeaf) -> None:
             children = getattr(stmt, "children", [])
@@ -409,16 +302,16 @@ class FrappeSemanticTokenizer:
                 return
             hook_name = children[0].value
             rhs = children[2]
-            hook_spec = FRAPPE_HOOK_SPECS.get(hook_name)
+            hook_spec = reg.hooks.get(hook_name)
             if hook_spec is None:
                 return
             shape = hook_spec.shape
-            if shape == "doc_events":
-                for k_node, v_node in _extract_dict_entries(rhs):
+            if shape == HookShape.DOC_EVENTS:
+                for k_node, v_node in entries(rhs):
                     _emit_doctype_node(k_node)
-                    for ev_node, target_val in _extract_dict_entries(v_node):
+                    for ev_node, target_val in entries(v_node):
                         ev_info = _string_leaf_inner_span(ev_node, lines)
-                        if ev_info is not None and ev_info[3] in DOC_EVENT_NAMES:
+                        if ev_info is not None and ev_info[3] in reg.doc_event_names:
                             spans.append(
                                 SemanticTokenSpan(
                                     line=ev_info[0],
@@ -428,28 +321,29 @@ class FrappeSemanticTokenizer:
                                     merge_mode="overlay",
                                 )
                             )
-                        for target_str in _extract_list_or_single_strings(target_val):
+                        for target_str in strings(target_val):
                             _emit_endpoint_node(target_str)
-            elif shape == "doctype_class_map":
-                for k_node, v_node in _extract_dict_entries(rhs):
+            elif shape == HookShape.DOCTYPE_CLASS_MAP:
+                for k_node, v_node in entries(rhs):
                     _emit_doctype_node(k_node)
-                    _emit_endpoint_node(v_node, token_type="class")
-            elif shape == "doctype_callable_map":
-                for k_node, v_node in _extract_dict_entries(rhs):
+                    for target in strings(v_node):
+                        _emit_endpoint_node(target, token_type="class")
+            elif shape == HookShape.DOCTYPE_CALLABLE_MAP:
+                for k_node, v_node in entries(rhs):
                     _emit_doctype_node(k_node)
-                    for target_str in _extract_list_or_single_strings(v_node):
+                    for target_str in strings(v_node):
                         _emit_endpoint_node(target_str)
-            elif shape == "doctype_asset_map":
-                for k_node, _v_node in _extract_dict_entries(rhs):
+            elif shape == HookShape.DOCTYPE_ASSET_MAP:
+                for k_node, _v_node in entries(rhs):
                     _emit_doctype_node(k_node)
-            elif shape == "whitelisted_override_map":
-                for k_node, v_node in _extract_dict_entries(rhs):
+            elif shape == HookShape.WHITELISTED_OVERRIDE_MAP:
+                for k_node, v_node in entries(rhs):
                     _emit_endpoint_node(k_node)
                     _emit_endpoint_node(v_node)
-            elif shape == "scheduler_events":
-                for freq_node, targets_node in _extract_dict_entries(rhs):
+            elif shape == HookShape.SCHEDULER_EVENTS:
+                for freq_node, targets_node in entries(rhs):
                     freq_info = _string_leaf_inner_span(freq_node, lines)
-                    if freq_info is not None and freq_info[3] in SCHEDULER_EVENT_NAMES:
+                    if freq_info is not None and freq_info[3] in reg.scheduler_event_names:
                         spans.append(
                             SemanticTokenSpan(
                                 line=freq_info[0],
@@ -460,84 +354,139 @@ class FrappeSemanticTokenizer:
                             )
                         )
                     if freq_info is not None and freq_info[3] == "cron":
-                        for _cron_k, cron_val in _extract_dict_entries(targets_node):
-                            for target_str in _extract_list_or_single_strings(cron_val):
+                        for _cron_k, cron_val in entries(targets_node):
+                            for target_str in strings(cron_val):
                                 _emit_endpoint_node(target_str)
                     else:
-                        for target_str in _extract_list_or_single_strings(targets_node):
+                        for target_str in strings(targets_node):
                             _emit_endpoint_node(target_str)
-            elif shape == "callable":
-                for target_str in _extract_list_or_single_strings(rhs):
+            elif shape == HookShape.CALLABLE:
+                for target_str in strings(rhs):
                     _emit_endpoint_node(target_str)
-            elif shape == "doctype_list":
-                for dt_node in _extract_list_or_single_strings(rhs):
+            elif shape == HookShape.FIXTURES:
+                for item in _extract_list_elements(bindings.value(rhs)):
+                    item = bindings.value(item)
+                    dt = _emit_doctype_node(item)
+                    pairs = entries(item)
+                    for key, val in pairs:
+                        if _safe_string_literal(key) in ("dt", "doctype"):
+                            dt = _emit_doctype_node(val)
+                    if dt:
+                        for key, val in pairs:
+                            if _safe_string_literal(key) == "filters":
+                                for _, field in filter_nodes(val, bindings):
+                                    _emit_field_node(dt, field)
+            elif shape == HookShape.DOCTYPE_LIST:
+                for dt_node in strings(rhs):
                     _emit_doctype_node(dt_node)
 
-        def _handle_call(atom_expr: parso.tree.NodeOrLeaf) -> None:
-            children = getattr(atom_expr, "children", [])
-            if len(children) < 2 or children[0].type != "name":
-                return
-            name_parts = [children[0].value]
-            call_trailer = None
-            for ch in children[1:]:
-                if ch.type == "trailer" and getattr(ch, "children", None):
-                    first_tok = getattr(ch.children[0], "value", None)
-                    if first_tok == "." and len(ch.children) >= 2 and ch.children[1].type == "name":
-                        name_parts.append(ch.children[1].value)
-                        continue
-                    if first_tok == "(":
-                        call_trailer = ch
-                        break
-                break
-            if call_trailer is None:
-                return
-            canonical = _resolve_dotted_name(name_parts, imports)
-            spec = FRAPPE_METHOD_SPECS.get(canonical)
+        controller_dt = None
+        if "class " in code and not file_path.startswith("<"):
+            from .models import scrub
+            from .security import normalize_path
+            path = normalize_path(file_path)
+            meta = snap.file_index.get(path)
+            base = os.path.splitext(os.path.basename(path))[0]
+            candidate = self.engine.get_doctype(base.replace("_", " "))
+            if candidate and normalize_path(os.path.join(candidate.dir_path, scrub(candidate.name) + ".py")) == path:
+                controller_dt = candidate.name
+            elif meta and "self." in code:
+                matches = self.schema_merger.get_controller_doctype_map().get(path, [])
+                if len(matches) == 1:
+                    controller_dt = matches[0]
+
+        def receiver_type(head):
+            value = bindings.value(head)
+            if getattr(value, "type", None) == "param" and value.name.value == "self":
+                return controller_dt
+            if getattr(value, "type", None) == "for_stmt":
+                iterable = value.children[3]
+                parsed = dotted_head(iterable)
+                if parsed and len(parsed[0]) == 2 and not parsed[1]:
+                    parent = receiver_type(iterable.children[0])
+                    return self._child_doctype(parent, parsed[0][1]) if parent else None
+                return document_type(iterable, bindings, registry=reg)
+            return document_type(value, bindings, registry=reg)
+
+        def _handle_call(expr):
+            call = call_parts(expr, bindings)
+            spec = reg.py_methods.get(call[0]) if call else None
             if spec is None:
+                parsed = dotted_head(expr)
+                if not parsed or len(parsed[0]) < 2:
+                    return
+                dt = receiver_type(expr.children[0])
+                if not dt:
+                    return
+                attr = expr.children[1].children[1]
+                if not call or len(parsed[0]) > 2:
+                    field_at(dt, attr.value, _to_utf16_span(lines, *attr.start_pos, attr.end_pos[1]))
+                else:
+                    doc_spec = reg.doc_methods.get(attr.value)
+                    if doc_spec is not None and doc_spec.args:
+                        pos_args, kw_args, _ = _extract_trailer_args(call[1])
+                        table_field_name: str | None = None
+                        for d_arg in doc_spec.args:
+                            node = d_arg.resolve_node(pos_args, kw_args)
+                            if node is None:
+                                continue
+                            if d_arg.role in (ArgRole.FIELD, ArgRole.FIELDS, ArgRole.TABLE_FIELD, ArgRole.FIELD_VALUE_MAP):
+                                if d_arg.role == ArgRole.TABLE_FIELD:
+                                    table_field_name = _safe_string_literal(bindings.value(node))
+                                for field in strings(node):
+                                    _emit_field_node(dt, field)
+                            elif d_arg.role == ArgRole.CHILD_ROW_DICT and table_field_name:
+                                child = self._child_doctype(dt, table_field_name)
+                                if child:
+                                    for key, _ in entries(node):
+                                        _emit_field_node(child, key)
+                            elif d_arg.role == ArgRole.FILTERS:
+                                for override, field in filter_nodes(node, bindings):
+                                    target = _emit_doctype_node(override) if override else dt
+                                    if target:
+                                        _emit_field_node(target, field)
                 return
-            pos_args, kwargs, _ = _extract_trailer_args(call_trailer)
-
-            if spec.has_role("callable"):
-                target_node = spec.resolve_role_node("callable", pos_args, kwargs)
-                _emit_endpoint_node(target_node)
-
-            if not spec.has_role("doctype"):
+            pos, kwargs, _ = _extract_trailer_args(call[1])
+            if spec.has_role(ArgRole.CALLABLE):
+                _emit_endpoint_node(spec.resolve_role_node(ArgRole.CALLABLE, pos, kwargs),
+                                    require_whitelist=spec.require_whitelist)
+            if spec.has_role(ArgRole.HOOK_NAME):
+                info = literal(spec.resolve_role_node(ArgRole.HOOK_NAME, pos, kwargs))
+                if info and (info[3] in reg.hooks or info[3] in snap.discovered_hooks):
+                    emit(info, "frappeHook")
+            if not spec.has_doctype_role():
                 return
-
-            dt_node = spec.resolve_role_node("doctype", pos_args, kwargs)
-            dt_name = _emit_doctype_node(dt_node)
-            if not dt_name:
+            dt = _emit_doctype_node(doctype_node(spec, pos, kwargs, bindings))
+            if not dt:
                 return
-
-            for arg_spec in spec.args:
-                if arg_spec.role in ("field", "fields"):
-                    field_node = arg_spec.resolve_node(pos_args, kwargs)
-                    for fnode in _iter_string_leaves(field_node):
-                        _emit_field_node(dt_name, fnode)
-                elif arg_spec.role == "filters":
-                    filter_node = arg_spec.resolve_node(pos_args, kwargs)
-                    if filter_node is not None and filter_node.type == "atom":
-                        for dt_ov_node, fnode in _iter_filter_field_nodes(filter_node):
-                            target_dt = (
-                                _emit_doctype_node(dt_ov_node)
-                                if dt_ov_node is not None
-                                else dt_name
-                            )
-                            if target_dt:
-                                _emit_field_node(target_dt, fnode)
+            if spec.allows_dict_doc:
+                for key, _ in entries(spec.resolve_role_node(ArgRole.DOCTYPE, pos, kwargs)):
+                    if _safe_string_literal(key) != "doctype":
+                        _emit_field_node(dt, key)
+            for arg in spec.args:
+                node = arg.resolve_node(pos, kwargs)
+                if arg.role in (ArgRole.FIELD, ArgRole.FIELDS, ArgRole.ORDER, ArgRole.TABLE_FIELD, ArgRole.FIELD_VALUE_MAP):
+                    for field in strings(node):
+                        _emit_field_node(dt, field, expression=arg.role in (ArgRole.FIELDS, ArgRole.ORDER))
+                elif arg.role == ArgRole.FILTERS:
+                    for override, field in filter_nodes(node, bindings):
+                        target = _emit_doctype_node(override) if override else dt
+                        if target:
+                            _emit_field_node(target, field)
 
         def _visit(node: parso.tree.NodeOrLeaf, *, is_module_level: bool = True) -> None:
             ntype = node.type
             if ntype in ("import_name", "import_from"):
-                _record_import_node(node, imports)
                 return
             if is_hooks_file and is_module_level and ntype == "expr_stmt":
                 _handle_hooks_assignment(node)
             if ntype == "atom_expr":
                 _handle_call(node)
             if ntype == "funcdef":
-                _, is_wl, allow_guest = _extract_decorators(node, imports)
+                _, is_wl, allow_guest = _extract_decorators(node, bindings)
                 name_leaf = getattr(node, "name", None)
+                if controller_dt and name_leaf and name_leaf.value in reg.lifecycle_method_names and node.parent.parent.type == "classdef":
+                    emit(_to_utf16_span(lines, *name_leaf.start_pos, name_leaf.end_pos[1]), "frappeHook")
                 if is_wl and name_leaf is not None and name_leaf.start_pos[0] == name_leaf.end_pos[0]:
                     span = _to_utf16_span(
                         lines,
@@ -567,259 +516,74 @@ class FrappeSemanticTokenizer:
         return _dedupe_and_sort(spans)
 
     def tokenize_js(self, code: str, file_path: str = "<memory>") -> list[SemanticTokenSpan]:
-        """Extract Frappe semantic token spans from JavaScript client scripts."""
-        if not code:
-            return []
+        """Classify references from the same scanner used for completion and validation."""
+        self._symbols.clear()
+        reg = self.engine.get_registry()
         lines = code.splitlines()
-        tokens, _ = _tokenize_js(code)
-        analysis = analyze_js(code, file_path=file_path)
-        spans: list[SemanticTokenSpan] = []
-
-        def _string_tok_span(tok: Any) -> tuple[int, int, int] | None:
-            if tok.kind != "string" or tok.line != tok.end_line:
-                return None
-            line_idx = tok.line - 1
-            if not (0 <= line_idx < len(lines)):
-                return None
-            line_text = lines[line_idx]
-            if tok.col >= len(line_text) or line_text[tok.col] not in ("'", '"'):
-                return None
-            # Single-line quoted string: exclude opening and closing quotes
-            inner_start = tok.col + 1
-            inner_end = tok.end_col - 1 if tok.end_col <= len(line_text) and line_text[tok.end_col - 1] == line_text[tok.col] else tok.end_col
-            return _to_utf16_span(lines, tok.line, inner_start, inner_end)
-
-        def _emit_js_doctype(tok: Any) -> str | None:
-            span = _string_tok_span(tok)
-            if span is None:
-                return None
-            if self._get_effective_doctype(tok.value) is not None:
-                spans.append(
-                    SemanticTokenSpan(
-                        line=span[0],
-                        start_char=span[1],
-                        length=span[2],
-                        token_type="frappeDocType",
-                        merge_mode="overlay",
-                    )
-                )
-                return tok.value
-            return None
-
-        def _emit_js_field(doctype: str, tok: Any) -> None:
-            span = _string_tok_span(tok)
-            if span is None:
-                return
-            is_valid, is_custom = self._classify_field(doctype, tok.value)
-            if is_valid:
-                spans.append(
-                    SemanticTokenSpan(
-                        line=span[0],
-                        start_char=span[1],
-                        length=span[2],
-                        token_type="frappeField",
-                        modifiers=("frappeCustom",) if is_custom else (),
-                        merge_mode="overlay",
-                    )
-                )
-
-        def _emit_js_endpoint(tok: Any, enclosing_dt: str | None) -> None:
-            span = _string_tok_span(tok)
-            if span is None:
-                return
-            if "." in tok.value:
-                ok, mods = self._classify_endpoint(tok.value)
-                if ok:
-                    spans.append(
-                        SemanticTokenSpan(
-                            line=span[0],
-                            start_char=span[1],
-                            length=span[2],
-                            token_type="frappeEndpoint",
-                            modifiers=mods,
-                            merge_mode="overlay",
-                        )
-                    )
-                return
-            if enclosing_dt:
-                eff = self._get_effective_doctype(enclosing_dt)
-                if eff is not None:
-                    for m in eff.controller_methods:
-                        if m.get("name") == tok.value:
-                            mods_list: list[str] = []
-                            if m.get("whitelisted"):
-                                mods_list.append("frappeWhitelisted")
-                                if m.get("allow_guest"):
-                                    mods_list.append("frappeGuest")
-                            spans.append(
-                                SemanticTokenSpan(
-                                    line=span[0],
-                                    start_char=span[1],
-                                    length=span[2],
-                                    token_type="frappeEndpoint",
-                                    modifiers=tuple(mods_list),
-                                    merge_mode="overlay",
-                                )
-                            )
-                            return
-
-        def _enclosing_doctype(line_1based: int, col_0based: int) -> str | None:
-            pos = (line_1based, col_0based)
-            best = None
-            for reg in analysis.form_handlers:
-                if (reg.line, reg.col) <= pos <= (reg.end_line, reg.end_col):
-                    best = reg.doctype
-            if best:
-                return best
-            if len(analysis.form_handlers) == 1:
-                return analysis.form_handlers[0].doctype
-            return None
-
-        total = len(tokens)
-        idx = 0
-        while idx < total:
-            tok = tokens[idx]
-            if tok.kind == "ident":
-                chain = [tok.value]
-                cur = idx
-                while (
-                    cur + 2 < total
-                    and tokens[cur + 1].kind == "punct"
-                    and tokens[cur + 1].value == "."
-                    and tokens[cur + 2].kind == "ident"
-                ):
-                    chain.append(tokens[cur + 2].value)
-                    cur += 2
-                dotted = ".".join(chain)
-                if cur + 1 < total and tokens[cur + 1].kind == "punct" and tokens[cur + 1].value == "(":
-                    open_idx = cur + 1
-                    depth = 0
-                    scan = open_idx
-                    while scan < total:
-                        if tokens[scan].kind == "punct":
-                            if tokens[scan].value == "(":
-                                depth += 1
-                            elif tokens[scan].value == ")":
-                                depth -= 1
-                                if depth == 0:
-                                    break
-                        scan += 1
-
-                    if dotted == "frappe.ui.form.on":
-                        if open_idx + 1 < scan and tokens[open_idx + 1].kind == "string":
-                            dt_name = _emit_js_doctype(tokens[open_idx + 1])
-                            if dt_name:
-                                # Highlight top-level handler keys in the { ... } body
-                                b_depth = 0
-                                k = open_idx + 2
-                                while k < scan:
-                                    tk = tokens[k]
-                                    if tk.kind == "punct" and tk.value == "{":
-                                        b_depth += 1
-                                    elif tk.kind == "punct" and tk.value == "}":
-                                        b_depth = max(0, b_depth - 1)
-                                    elif b_depth == 1 and tk.kind == "ident":
-                                        nxt = tokens[k + 1] if k + 1 < scan else None
-                                        prev = tokens[k - 1] if k > 0 else None
-                                        is_obj_key = (
-                                            prev is not None
-                                            and prev.kind == "punct"
-                                            and prev.value in ("{", ",")
-                                            and nxt is not None
-                                            and nxt.kind == "punct"
-                                            and nxt.value in ("(", ":")
-                                        )
-                                        if is_obj_key:
-                                            key_span = _to_utf16_span(lines, tk.line, tk.col, tk.end_col)
-                                            if key_span is not None:
-                                                if tk.value in JS_LIFECYCLE_HOOK_NAMES:
-                                                    spans.append(
-                                                        SemanticTokenSpan(
-                                                            line=key_span[0],
-                                                            start_char=key_span[1],
-                                                            length=key_span[2],
-                                                            token_type="frappeHook",
-                                                            merge_mode="overlay",
-                                                        )
-                                                    )
-                                                else:
-                                                    is_valid, is_custom = self._classify_field(dt_name, tk.value)
-                                                    if is_valid:
-                                                        spans.append(
-                                                            SemanticTokenSpan(
-                                                                line=key_span[0],
-                                                                start_char=key_span[1],
-                                                                length=key_span[2],
-                                                                token_type="frappeField",
-                                                                modifiers=("frappeCustom",) if is_custom else (),
-                                                                merge_mode="overlay",
-                                                            )
-                                                        )
-                                    k += 1
-                    elif dotted in ("frappe.db.get_value", "frappe.db.set_value"):
-                        if open_idx + 1 < scan and tokens[open_idx + 1].kind == "string":
-                            dt_name = _emit_js_doctype(tokens[open_idx + 1])
-                            if dt_name:
-                                # Find 3rd top-level argument inside (...)
-                                arg_idx = 0
-                                nested = 0
-                                arg_start = open_idx + 1
-                                for s_i in range(open_idx + 1, scan):
-                                    st = tokens[s_i]
-                                    if st.kind == "punct":
-                                        if st.value in ("(", "[", "{"):
-                                            nested += 1
-                                        elif st.value in (")", "]", "}"):
-                                            nested = max(0, nested - 1)
-                                        elif st.value == "," and nested == 0:
-                                            arg_idx += 1
-                                            arg_start = s_i + 1
-                                            if arg_idx == 2:
-                                                break
-                                if arg_idx == 2 and arg_start < scan:
-                                    if tokens[arg_start].kind == "string":
-                                        _emit_js_field(dt_name, tokens[arg_start])
-                                    elif tokens[arg_start].kind == "punct" and tokens[arg_start].value == "[":
-                                        arr_i = arg_start + 1
-                                        while arr_i < scan and not (
-                                            tokens[arr_i].kind == "punct" and tokens[arr_i].value == "]"
-                                        ):
-                                            if tokens[arr_i].kind == "string":
-                                                _emit_js_field(dt_name, tokens[arr_i])
-                                            arr_i += 1
-                    elif dotted in JS_FRM_FIELD_CALLEES:
-                        enclosing_dt = _enclosing_doctype(tok.line, tok.col)
-                        if enclosing_dt and open_idx + 1 < scan and tokens[open_idx + 1].kind == "string":
-                            _emit_js_field(enclosing_dt, tokens[open_idx + 1])
-                    elif dotted in ("frappe.call", "frm.call"):
-                        enclosing_dt = _enclosing_doctype(tok.line, tok.col)
-                        if open_idx + 1 < scan and tokens[open_idx + 1].kind == "string":
-                            _emit_js_endpoint(tokens[open_idx + 1], enclosing_dt)
-                        else:
-                            for s_i in range(open_idx + 1, scan - 2):
-                                if (
-                                    tokens[s_i].kind in ("ident", "string")
-                                    and tokens[s_i].value == "method"
-                                    and tokens[s_i + 1].kind == "punct"
-                                    and tokens[s_i + 1].value == ":"
-                                    and tokens[s_i + 2].kind == "string"
-                                ):
-                                    _emit_js_endpoint(tokens[s_i + 2], enclosing_dt)
-                                    break
-            idx += 1
-
+        spans = []
+        scan = scan_js(code, file_path, registry=reg)
+        for ref in scan.references:
+            tok, dt = ref.token, ref.doctype
+            if tok.line != tok.end_line or not 1 <= tok.line <= len(lines):
+                continue
+            start, end = tok.col, tok.end_col
+            if tok.kind == "string":
+                line = lines[tok.line - 1]
+                if end > len(line) or end - start < 2 or line[start] not in ("'", '"') or line[start] != line[end-1]:
+                    continue
+                start += 1
+                end -= 1
+            span = _to_utf16_span(lines, tok.line, start, end)
+            if not span:
+                continue
+            name = tok.value
+            mods = ()
+            if ref.role == "doctype":
+                if not self.engine.get_doctype(name):
+                    continue
+                kind = "frappeDocType"
+            elif ref.role in ("method", "rpc"):
+                if ref.role == "method" and dt and "." not in name:
+                    eff = self.schema_merger.get_effective_doctype(dt, include_child_tables=False)
+                    if not eff:
+                        continue
+                    method = next((m for m in [*reversed(eff.override_methods), *eff.controller_methods]
+                                   if m["name"] == name), None)
+                    if not method or not method.get("whitelisted"):
+                        continue
+                    mods = _modifiers(True, method.get("allow_guest", False))
+                else:
+                    found, mods = self._classify_endpoint(name, require_whitelist=True)
+                    if not found:
+                        continue
+                kind = "frappeEndpoint"
+            elif dt and self.engine.get_doctype(dt):
+                if ref.role == "handler" and name in reg.js_lifecycle_hook_names:
+                    kind = "frappeHook"
+                else:
+                    target = self._child_doctype(dt, ref.table) if ref.table else dt
+                    if not target:
+                        continue
+                    valid, custom = self._classify_field(target, name)
+                    if not valid:
+                        if ref.role != "handler":
+                            continue
+                        match = re.fullmatch(r"(?:before_(\w+)_remove|(\w+)_(?:add|remove|move|on_form_rendered))", name)
+                        if not match:
+                            continue
+                        field = match[1] or match[2]
+                        parents = {reg.doctype for reg in scan.analysis.form_handlers}
+                        if not any(self._child_doctype(parent, field) == dt for parent in parents):
+                            continue
+                        kind = "frappeHook"
+                    else:
+                        kind = "frappeField"
+                        mods = ("frappeCustom",) if custom else ()
+            else:
+                continue
+            spans.append(SemanticTokenSpan(*span, kind, mods))
         return _dedupe_and_sort(spans)
 
 
 def _dedupe_and_sort(spans: list[SemanticTokenSpan]) -> list[SemanticTokenSpan]:
-    seen: set[tuple[int, int, int, str, tuple[str, ...], str]] = set()
-    unique: list[SemanticTokenSpan] = []
-    for sp in spans:
-        if sp.length <= 0 or sp.line < 0 or sp.start_char < 0:
-            continue
-        key = (sp.line, sp.start_char, sp.length, sp.token_type, sp.modifiers, sp.merge_mode)
-        if key not in seen:
-            seen.add(key)
-            unique.append(sp)
-    unique.sort(key=lambda s: (s.line, s.start_char, s.length))
-    return unique
+    return sorted(dict.fromkeys(spans), key=lambda sp: (sp.line, sp.start_char, sp.length))

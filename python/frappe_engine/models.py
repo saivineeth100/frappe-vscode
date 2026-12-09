@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field, fields
 from typing import Any, Literal
 
-CACHE_SCHEMA_VERSION = 4
+CACHE_SCHEMA_VERSION = 5
 
 
 def scrub(txt: str) -> str:
@@ -27,6 +27,7 @@ class BenchDiscovery:
     app_order: tuple[str, ...]
     app_paths: dict[str, str] = field(default_factory=dict)
     app_versions: dict[str, str | None] = field(default_factory=dict)
+    configured_frappe_version: str | None = None
 
 
 @dataclass
