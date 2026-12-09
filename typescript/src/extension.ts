@@ -510,13 +510,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                             FRAPPE_VSCODE_STORAGE_DIR: storageDir,
                         }),
                         configureClient: ({ client, registerDisposable }) => {
-                            treeViewHelper?.attachClient(client, registerDisposable);
+                            treeViewHelper?.attachClient(client, registerDisposable, () => {
+                                semanticTokensManager?.refresh();
+                            });
                             semanticTokensManager?.attachClient(client);
-                            registerDisposable(
-                                client.onNotification('frappe/parser_initialized', () => {
-                                    semanticTokensManager?.refresh();
-                                }),
-                            );
                             registerDisposable(
                                 client.onNotification(
                                     'frappe/benchDetected',

@@ -11,15 +11,11 @@ from .models import (
     JSFormRegistration,
     SyntaxErrorInfo,
 )
-
-_FRM_FIELD_CALLEES = frozenset(
-    {
-        "frm.set_value",
-        "frm.set_df_property",
-        "frm.toggle_display",
-        "frm.toggle_reqd",
-        "frm.set_query",
-    }
+from .registry import (
+    JS_CALLABLE_CALLEES,
+    JS_DOCTYPE_CALLEES,
+    JS_FRM_FIELD_CALLEES as _FRM_FIELD_CALLEES,
+    JS_TRACKED_CALLS,
 )
 
 
@@ -291,19 +287,7 @@ def analyze_js(code: str, file_path: str = "<memory>") -> JSFileAnalysis:
                 cur + 1 < total
                 and tokens[cur + 1].kind == "punct"
                 and tokens[cur + 1].value == "("
-                and dotted
-                in (
-                    "frappe.ui.form.on",
-                    "frappe.call",
-                    "frm.call",
-                    "frappe.db.get_value",
-                    "frappe.db.set_value",
-                    "frm.set_value",
-                    "frm.set_df_property",
-                    "frm.toggle_display",
-                    "frm.toggle_reqd",
-                    "frm.set_query",
-                )
+                and dotted in JS_TRACKED_CALLS
             ):
                 open_idx = cur + 1
                 first_str: str | None = None
@@ -332,7 +316,7 @@ def analyze_js(code: str, file_path: str = "<memory>") -> JSFileAnalysis:
                 passed_kwargs: list[str] = []
                 field_args: list[str] = []
 
-                if dotted in ("frappe.call", "frm.call"):
+                if dotted in JS_CALLABLE_CALLEES:
                     if first_str:
                         callable_arg = first_str
                     else:
@@ -423,10 +407,10 @@ def analyze_js(code: str, file_path: str = "<memory>") -> JSFileAnalysis:
                         end_line=end_tok.end_line,
                         end_col=end_tok.end_col,
                         doctype_arg=first_str
-                        if dotted in ("frappe.ui.form.on", "frappe.db.get_value", "frappe.db.set_value")
+                        if dotted in JS_DOCTYPE_CALLEES
                         else None,
                         doctype_is_dynamic=(
-                            dotted in ("frappe.ui.form.on", "frappe.db.get_value", "frappe.db.set_value")
+                            dotted in JS_DOCTYPE_CALLEES
                             and first_str is None
                         ),
                         field_args=tuple(dict.fromkeys(field_args)),

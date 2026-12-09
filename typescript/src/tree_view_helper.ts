@@ -171,6 +171,7 @@ export class TreeViewHelper {
     attachClient(
         client: FrappeLanguageClient | undefined,
         registerDisposable?: (disposable: vscode.Disposable) => void,
+        onParserInitialized?: () => void,
     ) {
         this.client = client;
         this._cachedApps = undefined;
@@ -187,9 +188,10 @@ export class TreeViewHelper {
         const progressDisposable = client.onNotification('frappe/parser_progress', (params: IParserStatusPayload) =>
             this.handleProgress(params),
         );
-        const initDisposable = client.onNotification('frappe/parser_initialized', (params: IParserStatusPayload) =>
-            this.handleInitializer(params),
-        );
+        const initDisposable = client.onNotification('frappe/parser_initialized', (params: IParserStatusPayload) => {
+            this.handleInitializer(params);
+            onParserInitialized?.();
+        });
         registerDisposable?.(progressDisposable);
         registerDisposable?.(initDisposable);
     }
@@ -207,6 +209,9 @@ export class TreeViewHelper {
     }
 
     handleProgress(params?: IParserStatusPayload) {
+        if (this.serverInitialized) {
+            return;
+        }
         const message = params?.message || 'Loading Frappe apps...';
         this.loadingMessage = message;
         if (this.statusBarItem) {

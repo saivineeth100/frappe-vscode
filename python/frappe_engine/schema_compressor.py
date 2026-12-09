@@ -5,8 +5,7 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from .models import DocTypeField, EffectiveDocType
-
-_LAYOUT_TYPES = frozenset({"Section Break", "Column Break", "Tab Break", "Fold"})
+from .registry import LAYOUT_FIELD_TYPES as _LAYOUT_TYPES
 
 
 def _compress_field(field: DocTypeField) -> dict[str, Any]:

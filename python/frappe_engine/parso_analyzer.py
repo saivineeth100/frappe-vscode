@@ -18,32 +18,10 @@ from .models import (
     PythonFileAnalysis,
     SyntaxErrorInfo,
 )
-
-TRACKED_FRAPPE_CALLS = frozenset(
-    {
-        "frappe.get_doc",
-        "frappe.new_doc",
-        "frappe.get_cached_doc",
-        "frappe.get_cached_value",
-        "frappe.get_last_doc",
-        "frappe.delete_doc",
-        "frappe.rename_doc",
-        "frappe.db.get_value",
-        "frappe.db.get_single_value",
-        "frappe.db.set_value",
-        "frappe.db.exists",
-        "frappe.db.count",
-        "frappe.db.delete",
-        "frappe.get_all",
-        "frappe.get_list",
-        "frappe.db.get_all",
-        "frappe.db.get_list",
-        "frappe.qb.DocType",
-        "frappe.call",
-        "frappe.enqueue",
-        "frappe.db.sql",
-        "frappe.db.commit",
-    }
+from .registry import (
+    DOC_RETURNING_CALLS,
+    FRAPPE_METHOD_SPECS,
+    TRACKED_FRAPPE_CALLS,
 )
 
 
@@ -431,6 +409,24 @@ def analyze_python(
                     lit if ok else None,
                 )
 
+    def _resolve_string_or_const(node: Any) -> tuple[str | None, bool]:
+        """Resolve a string literal or local string constant; return (value, is_dynamic)."""
+        lit = _safe_string_literal(node)
+        if lit is not None:
+            return lit, False
+        if getattr(node, "type", None) == "name":
+            resolved_var = next(
+                (
+                    scope[node.value]
+                    for scope in reversed(local_const_scopes)
+                    if node.value in scope
+                ),
+                None,
+            )
+            if resolved_var is not None:
+                return resolved_var, False
+        return None, True
+
     def _record_frappe_call(
         canonical: str,
         start_pos: tuple[int, int],
@@ -441,14 +437,16 @@ def analyze_python(
         active_func: FunctionSymbol | None,
         in_loop: bool = False,
     ) -> None:
-        if canonical == "frappe.db.commit" and active_func is not None:
-            active_func.calls_db_commit.append(start_pos[0])
-        if canonical not in TRACKED_FRAPPE_CALLS:
+        spec = FRAPPE_METHOD_SPECS.get(canonical)
+        if spec is None:
             return
+        if spec.is_commit and active_func is not None:
+            active_func.calls_db_commit.append(start_pos[0])
 
         doctype_arg: str | None = None
         doctype_is_dynamic = False
         callable_arg: str | None = None
+        hook_arg: str | None = None
         field_args: list[str] = []
         filter_field_targets: list[tuple[str | None, str]] = []
         sql_unsafe = False
@@ -456,69 +454,49 @@ def analyze_python(
         is_dict_doc = False
         passed_kwarg_names: list[str] = list(kwargs.keys())
 
-        if canonical == "frappe.db.sql":
-            sql_node = kwargs.get("query") or (pos_args[0] if pos_args else None)
-            if sql_node is not None:
-                sql_raw = sql_node.get_code().strip()
-                sql_unsafe = _is_unsafe_sql_node(sql_node)
-        elif canonical in ("frappe.call", "frappe.enqueue"):
-            target_node = kwargs.get("method") or (pos_args[0] if pos_args else None)
-            if target_node is not None:
-                lit_callable = _safe_string_literal(target_node)
-                if lit_callable is not None:
-                    callable_arg = lit_callable
-                elif target_node.type == "name":
-                    callable_arg = next(
-                        (scope[target_node.value] for scope in reversed(local_const_scopes) if target_node.value in scope),
-                        None,
-                    )
-            args_node = kwargs.get("args")
-            if args_node is not None and args_node.type == "atom":
-                ch_a = getattr(args_node, "children", [])
-                if ch_a and getattr(ch_a[0], "value", None) == "{" and len(ch_a) >= 3:
-                    for key_item in _collect_string_items(ch_a[1]):
-                        if key_item not in passed_kwarg_names:
-                            passed_kwarg_names.append(key_item)
-        elif canonical != "frappe.db.commit":
-            dt_node = kwargs.get("doctype") or (pos_args[0] if pos_args else None)
-            if dt_node is not None:
+        for arg_spec in spec.args:
+            node = arg_spec.resolve_node(pos_args, kwargs)
+            if node is None:
+                if arg_spec.role == "doctype" and spec.allows_dict_doc and not pos_args:
+                    is_dict_doc = True
+                continue
+
+            if arg_spec.role == "sql_query":
+                sql_raw = node.get_code().strip()
+                sql_unsafe = _is_unsafe_sql_node(node)
+            elif arg_spec.role == "callable":
+                resolved_callable, _ = _resolve_string_or_const(node)
+                if resolved_callable is not None:
+                    callable_arg = resolved_callable
+            elif arg_spec.role == "callable_args":
+                if node.type == "atom":
+                    ch_a = getattr(node, "children", [])
+                    if ch_a and getattr(ch_a[0], "value", None) == "{" and len(ch_a) >= 3:
+                        for key_item in _collect_string_items(ch_a[1]):
+                            if key_item not in passed_kwarg_names:
+                                passed_kwarg_names.append(key_item)
+            elif arg_spec.role == "hook_name":
+                resolved_hook, _ = _resolve_string_or_const(node)
+                if resolved_hook is not None:
+                    hook_arg = resolved_hook
+            elif arg_spec.role == "doctype":
                 if (
-                    dt_node.type == "atom"
-                    and getattr(dt_node, "children", None)
-                    and getattr(dt_node.children[0], "value", None) == "{"
+                    spec.allows_dict_doc
+                    and node.type == "atom"
+                    and getattr(node, "children", None)
+                    and getattr(node.children[0], "value", None) == "{"
                 ):
                     is_dict_doc = True
-                lit_dt = _safe_string_literal(dt_node)
-                if lit_dt is not None:
-                    doctype_arg = lit_dt
-                elif dt_node.type == "name":
-                    resolved_var = next(
-                        (scope[dt_node.value] for scope in reversed(local_const_scopes) if dt_node.value in scope),
-                        None,
-                    )
-                    if resolved_var is not None:
-                        doctype_arg = resolved_var
-                    else:
-                        doctype_is_dynamic = True
-                else:
+                resolved_dt, is_dyn = _resolve_string_or_const(node)
+                if resolved_dt is not None:
+                    doctype_arg = resolved_dt
+                elif is_dyn:
                     doctype_is_dynamic = True
-            elif canonical == "frappe.get_doc" and not pos_args:
-                is_dict_doc = True
-
-            if "fields" in kwargs:
-                field_args.extend(_collect_string_items(kwargs["fields"]))
-            if "filters" in kwargs and kwargs["filters"].type == "atom":
-                for dt_override, fname in _collect_filter_fields(kwargs["filters"]):
-                    filter_field_targets.append((dt_override, fname))
-                    if dt_override is None:
-                        field_args.append(fname)
-            if canonical in ("frappe.db.get_value", "frappe.db.set_value", "frappe.get_cached_value"):
-                if "fieldname" in kwargs:
-                    field_args.extend(_collect_string_items(kwargs["fieldname"]))
-                elif len(pos_args) >= 3:
-                    field_args.extend(_collect_string_items(pos_args[2]))
-                if len(pos_args) >= 2 and pos_args[1].type == "atom":
-                    for dt_override, fname in _collect_filter_fields(pos_args[1]):
+            elif arg_spec.role in ("field", "fields"):
+                field_args.extend(_collect_string_items(node))
+            elif arg_spec.role == "filters":
+                if node.type == "atom":
+                    for dt_override, fname in _collect_filter_fields(node):
                         filter_field_targets.append((dt_override, fname))
                         if dt_override is None:
                             field_args.append(fname)
@@ -544,6 +522,7 @@ def analyze_python(
                 is_dict_doc=is_dict_doc,
                 passed_kwarg_names=tuple(dict.fromkeys(passed_kwarg_names)),
                 positional_count=len(pos_args),
+                hook_arg=hook_arg,
             )
         )
 
@@ -859,7 +838,13 @@ def extract_call_at_position(
 
     callee = best_callee
     pos_args, kwargs = best_pos_args, best_kwargs
-    doctype_arg = _safe_string_literal(kwargs.get("doctype") or (pos_args[0] if pos_args else None))
+    callee_spec = FRAPPE_METHOD_SPECS.get(callee)
+    dt_node = (
+        callee_spec.resolve_role_node("doctype", pos_args, kwargs)
+        if callee_spec is not None and callee_spec.has_role("doctype")
+        else (kwargs.get("doctype") or (pos_args[0] if pos_args else None))
+    )
+    doctype_arg = _safe_string_literal(dt_node)
 
     # Scan characters from '(' up to cursor offset cleanly
     source_lines = source.splitlines(keepends=True)
@@ -916,9 +901,13 @@ def extract_call_at_position(
         elif ch == "[":
             bracket_depth += 1
             buf_str = "".join(token_buf).strip()
-            if re.search(r"(?:fields|fieldname)\s*=\s*$", buf_str) or (
-                callee in ("frappe.db.get_value", "frappe.db.set_value", "frappe.get_cached_value")
-                and arg_index == 3
+            cursor_role = (
+                callee_spec.role_at_cursor(arg_index, active_kwarg)
+                if callee_spec is not None
+                else None
+            )
+            if re.search(r"(?:fields|fieldname|field)\s*=\s*$", buf_str) or (
+                cursor_role in ("field", "fields")
                 and active_kwarg is None
                 and brace_depth == 0
                 and paren_depth == 0
@@ -943,9 +932,17 @@ def extract_call_at_position(
     prefix = "".join(token_buf).strip()
     existing_fields: tuple[str, ...] = ()
     if in_fields_list:
-        field_node = kwargs.get("fields") or kwargs.get("fieldname") or (
-            pos_args[2] if len(pos_args) >= 3 else None
-        )
+        field_node = None
+        if callee_spec is not None:
+            field_node = callee_spec.resolve_role_node(
+                "fields", pos_args, kwargs
+            ) or callee_spec.resolve_role_node("field", pos_args, kwargs)
+        if field_node is None:
+            field_node = (
+                kwargs.get("fields")
+                or kwargs.get("fieldname")
+                or (pos_args[2] if len(pos_args) >= 3 else None)
+            )
         if field_node is not None:
             existing_fields = tuple(_collect_string_items(field_node))
         if active_kwarg is None and "fields" in kwargs:
@@ -987,15 +984,11 @@ def _extract_dotted_call_doctype(rhs_node: Any, imports: dict[str, str]) -> str 
     if call_trailer is None:
         return None
     canonical = _resolve_dotted_name(name_parts, imports)
-    if canonical not in (
-        "frappe.get_doc",
-        "frappe.new_doc",
-        "frappe.get_cached_doc",
-        "frappe.get_last_doc",
-    ):
+    if canonical not in DOC_RETURNING_CALLS:
         return None
+    spec = FRAPPE_METHOD_SPECS[canonical]
     pos_args, kwargs, _ = _extract_trailer_args(call_trailer)
-    dt_node = kwargs.get("doctype") or (pos_args[0] if pos_args else None)
+    dt_node = spec.resolve_role_node("doctype", pos_args, kwargs)
     return _safe_string_literal(dt_node)
 
 

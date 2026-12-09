@@ -7,51 +7,17 @@ import ast
 from lsprotocol import types as lsptypes
 
 from frappe_engine import CursorCallContext, SchemaMerger
+from frappe_engine.registry import (
+    FRAPPE_METHOD_SPECS,
+    KWARG_COMPLETION_META as KeywordArgs,
+    LAYOUT_FIELD_TYPES as _LAYOUT_FIELD_TYPES,
+)
 from frappe_vscode.frappe_parser import FrappeParser
 from frappe_vscode.handlers.base_function_suggestion_handler import (
     FunctionSuggestionsHandler,
 )
 from frappe_vscode.models.function_details import FunctionDetails
 from frappe_vscode.utils import get_default_doc_fields, get_doc_type_suggestions
-
-_LAYOUT_FIELD_TYPES = frozenset({"Section Break", "Tab Break", "Column Break", "Fold"})
-
-_LIST_KWARGS = (
-    "fields",
-    "filters",
-    "or_filters",
-    "docstatus",
-    "group_by",
-    "order_by",
-    "limit_start",
-    "limit_page_length",
-    "as_list",
-    "debug",
-    "ignore_permissions",
-    "user",
-    "with_comment_count",
-    "join",
-    "distinct",
-    "start",
-    "page_length",
-    "limit",
-    "ignore_ifnull",
-    "pluck",
-    "parent_doctype",
-)
-
-METHOD_KWARGS: dict[str, tuple[str, ...]] = {
-    "frappe.get_list": _LIST_KWARGS,
-    "frappe.get_all": _LIST_KWARGS,
-    "frappe.db.get_list": _LIST_KWARGS,
-    "frappe.db.get_all": _LIST_KWARGS,
-    "frappe.db.get_value": ("doctype", "filters", "fieldname", "as_dict", "debug", "order_by", "cache", "for_update", "pluck", "parent"),
-    "frappe.get_cached_value": ("doctype", "filters", "fieldname", "as_dict"),
-    "frappe.db.get_single_value": ("doctype", "fieldname", "cached"),
-    "frappe.db.set_value": ("doctype", "dn", "field", "val", "update_modified", "debug"),
-    "frappe.db.exists": ("dt", "dn", "cache"),
-    "frappe.db.count": ("dt", "filters", "debug", "cache", "distinct"),
-}
 
 
 class GetListSuggestionHandler(FunctionSuggestionsHandler):
@@ -64,26 +30,21 @@ class GetListSuggestionHandler(FunctionSuggestionsHandler):
         ctx: CursorCallContext | None = getattr(function_details, "cursor_context", None)
 
         if ctx is not None:
-            if ctx.active_kwarg in ("doctype", "dt") or (
-                ctx.arg_index == 1 and ctx.active_kwarg is None
-            ):
+            spec = FRAPPE_METHOD_SPECS.get(ctx.callee)
+            role = (
+                spec.role_at_cursor(
+                    ctx.arg_index,
+                    ctx.active_kwarg,
+                    in_fields_list=ctx.in_fields_list,
+                )
+                if spec is not None
+                else None
+            )
+            if role == "doctype":
                 return get_doc_type_suggestions(
                     frappe_parser, ctx.prefix, ctx.within_string
                 )
-            if (
-                ctx.in_fields_list
-                or ctx.active_kwarg == "fieldname"
-                or (
-                    ctx.callee in ("frappe.db.get_value", "frappe.db.set_value", "frappe.get_cached_value")
-                    and ctx.arg_index == 3
-                    and ctx.active_kwarg is None
-                )
-                or (
-                    ctx.callee == "frappe.db.get_single_value"
-                    and ctx.arg_index == 2
-                    and ctx.active_kwarg is None
-                )
-            ):
+            if role in ("field", "fields"):
                 return self._suggest_fields(
                     ctx.doctype_arg,
                     ctx.prefix,
@@ -91,7 +52,7 @@ class GetListSuggestionHandler(FunctionSuggestionsHandler):
                     ctx.existing_fields,
                 )
             if ctx.arg_index >= 2 and ctx.active_kwarg is None and not ctx.within_string:
-                allowed = METHOD_KWARGS.get(ctx.callee, _LIST_KWARGS)
+                allowed = spec.kwargs if spec is not None else ()
                 k_suggestions = [
                     k for k in allowed if k in KeywordArgs and k.startswith(ctx.prefix)
                 ]
@@ -245,41 +206,3 @@ class GetListSuggestionHandler(FunctionSuggestionsHandler):
             ),
             sort_text="0",
         )
-
-
-KeywordArgs = {
-    "fields": {"completion_suffix": "[$0]", "is_suffix_template": True},
-    "filters": {"completion_suffix": "[$0]", "is_suffix_template": True},
-    "or_filters": {"completion_suffix": "[$0]", "is_suffix_template": True},
-    "docstatus": {},
-    "group_by": {},
-    "order_by": {},
-    "limit_start": {},
-    "limit_page_length": {},
-    "as_list": {},
-    "as_dict": {},
-    "with_childnames": {},
-    "debug": {},
-    "ignore_permissions": {},
-    "user": {},
-    "with_comment_count": {},
-    "join": {},
-    "distinct": {},
-    "start": {},
-    "page_length": {},
-    "limit": {},
-    "ignore_ifnull": {},
-    "pluck": {},
-    "parent_doctype": {},
-    "doctype": {},
-    "dt": {},
-    "dn": {},
-    "field": {},
-    "val": {},
-    "fieldname": {},
-    "cached": {},
-    "cache": {},
-    "for_update": {},
-    "update_modified": {},
-    "parent": {},
-}

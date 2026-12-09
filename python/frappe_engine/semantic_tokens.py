@@ -15,7 +15,6 @@ import parso.tree
 from .dep_inspector import DepInspector
 from .js_analyzer import _tokenize_js, analyze_js
 from .parso_analyzer import (
-    TRACKED_FRAPPE_CALLS,
     _extract_decorators,
     _extract_list_elements,
     _extract_trailer_args,
@@ -24,78 +23,25 @@ from .parso_analyzer import (
     _safe_string_literal,
     get_parso_grammar,
 )
-from .schema_merger import LIFECYCLE_METHOD_NAMES, SchemaMerger
+from .registry import (
+    CHILD_DOC_FIELDS,
+    DOC_EVENT_NAMES,
+    FRAPPE_HOOK_SPECS,
+    FRAPPE_METHOD_SPECS,
+    JS_FRM_FIELD_CALLEES,
+    JS_LIFECYCLE_HOOK_NAMES,
+    LAYOUT_FIELD_TYPES,
+    SCHEDULER_EVENT_NAMES,
+    STANDARD_DOC_FIELDS,
+    TREE_DOC_FIELDS,
+)
+from .schema_merger import SchemaMerger
 from .security import FileTooLargeError, SensitivePathError, is_sensitive_path
-from .validator import CHILD_DOC_FIELDS, STANDARD_DOC_FIELDS, TREE_DOC_FIELDS
 
 if TYPE_CHECKING:
     from .bench_graph import FrappeEngine
 
 MergeMode = Literal["overlay", "augment", "fallback"]
-
-_DOCTYPE_TAKING_CALLS = frozenset(
-    {
-        "frappe.get_doc",
-        "frappe.new_doc",
-        "frappe.get_cached_doc",
-        "frappe.get_cached_value",
-        "frappe.get_last_doc",
-        "frappe.delete_doc",
-        "frappe.rename_doc",
-        "frappe.db.get_value",
-        "frappe.db.get_single_value",
-        "frappe.db.set_value",
-        "frappe.db.exists",
-        "frappe.db.count",
-        "frappe.db.delete",
-        "frappe.get_all",
-        "frappe.get_list",
-        "frappe.db.get_all",
-        "frappe.db.get_list",
-        "frappe.qb.DocType",
-    }
-)
-
-_HOOK_DOCTYPE_MAP_KEYS = frozenset(
-    {
-        "doc_events",
-        "override_doctype_class",
-        "doctype_js",
-        "doctype_list_js",
-        "doctype_tree_js",
-        "doctype_calendar_js",
-        "permission_query_conditions",
-        "has_permission",
-    }
-)
-
-_JS_LIFECYCLE_HOOKS = frozenset(
-    {
-        "setup",
-        "onload",
-        "onload_post_render",
-        "refresh",
-        "validate",
-        "before_save",
-        "after_save",
-        "before_submit",
-        "on_submit",
-        "before_cancel",
-        "after_cancel",
-    }
-)
-
-_JS_FRM_FIELD_CALLEES = frozenset(
-    {
-        "frm.set_value",
-        "frm.set_df_property",
-        "frm.toggle_display",
-        "frm.toggle_reqd",
-        "frm.set_query",
-    }
-)
-
-_LAYOUT_FIELD_TYPES = frozenset({"Section Break", "Tab Break", "Column Break", "Fold"})
 
 
 @dataclass(frozen=True)
@@ -323,7 +269,7 @@ class FrappeSemanticTokenizer:
         if eff is None:
             return False, False
         fobj = eff.fields.get(fieldname)
-        if fobj is not None and fobj.fieldtype not in _LAYOUT_FIELD_TYPES:
+        if fobj is not None and fobj.fieldtype not in LAYOUT_FIELD_TYPES:
             return True, bool(fobj.is_custom)
         if fieldname in STANDARD_DOC_FIELDS:
             return True, False
@@ -463,32 +409,69 @@ class FrappeSemanticTokenizer:
                 return
             hook_name = children[0].value
             rhs = children[2]
-            if hook_name in _HOOK_DOCTYPE_MAP_KEYS:
+            hook_spec = FRAPPE_HOOK_SPECS.get(hook_name)
+            if hook_spec is None:
+                return
+            shape = hook_spec.shape
+            if shape == "doc_events":
                 for k_node, v_node in _extract_dict_entries(rhs):
                     _emit_doctype_node(k_node)
-                    if hook_name == "doc_events":
-                        for ev_node, target_val in _extract_dict_entries(v_node):
-                            ev_info = _string_leaf_inner_span(ev_node, lines)
-                            if ev_info is not None and ev_info[3] in LIFECYCLE_METHOD_NAMES:
-                                spans.append(
-                                    SemanticTokenSpan(
-                                        line=ev_info[0],
-                                        start_char=ev_info[1],
-                                        length=ev_info[2],
-                                        token_type="frappeHook",
-                                        merge_mode="overlay",
-                                    )
+                    for ev_node, target_val in _extract_dict_entries(v_node):
+                        ev_info = _string_leaf_inner_span(ev_node, lines)
+                        if ev_info is not None and ev_info[3] in DOC_EVENT_NAMES:
+                            spans.append(
+                                SemanticTokenSpan(
+                                    line=ev_info[0],
+                                    start_char=ev_info[1],
+                                    length=ev_info[2],
+                                    token_type="frappeHook",
+                                    merge_mode="overlay",
                                 )
-                            for target_str in _extract_list_or_single_strings(target_val):
-                                _emit_endpoint_node(target_str)
-                    elif hook_name == "override_doctype_class":
-                        _emit_endpoint_node(v_node, token_type="class")
-                    elif hook_name in ("permission_query_conditions", "has_permission"):
-                        _emit_endpoint_node(v_node)
-            elif hook_name == "override_whitelisted_methods":
+                            )
+                        for target_str in _extract_list_or_single_strings(target_val):
+                            _emit_endpoint_node(target_str)
+            elif shape == "doctype_class_map":
+                for k_node, v_node in _extract_dict_entries(rhs):
+                    _emit_doctype_node(k_node)
+                    _emit_endpoint_node(v_node, token_type="class")
+            elif shape == "doctype_callable_map":
+                for k_node, v_node in _extract_dict_entries(rhs):
+                    _emit_doctype_node(k_node)
+                    for target_str in _extract_list_or_single_strings(v_node):
+                        _emit_endpoint_node(target_str)
+            elif shape == "doctype_asset_map":
+                for k_node, _v_node in _extract_dict_entries(rhs):
+                    _emit_doctype_node(k_node)
+            elif shape == "whitelisted_override_map":
                 for k_node, v_node in _extract_dict_entries(rhs):
                     _emit_endpoint_node(k_node)
                     _emit_endpoint_node(v_node)
+            elif shape == "scheduler_events":
+                for freq_node, targets_node in _extract_dict_entries(rhs):
+                    freq_info = _string_leaf_inner_span(freq_node, lines)
+                    if freq_info is not None and freq_info[3] in SCHEDULER_EVENT_NAMES:
+                        spans.append(
+                            SemanticTokenSpan(
+                                line=freq_info[0],
+                                start_char=freq_info[1],
+                                length=freq_info[2],
+                                token_type="frappeHook",
+                                merge_mode="overlay",
+                            )
+                        )
+                    if freq_info is not None and freq_info[3] == "cron":
+                        for _cron_k, cron_val in _extract_dict_entries(targets_node):
+                            for target_str in _extract_list_or_single_strings(cron_val):
+                                _emit_endpoint_node(target_str)
+                    else:
+                        for target_str in _extract_list_or_single_strings(targets_node):
+                            _emit_endpoint_node(target_str)
+            elif shape == "callable":
+                for target_str in _extract_list_or_single_strings(rhs):
+                    _emit_endpoint_node(target_str)
+            elif shape == "doctype_list":
+                for dt_node in _extract_list_or_single_strings(rhs):
+                    _emit_doctype_node(dt_node)
 
         def _handle_call(atom_expr: parso.tree.NodeOrLeaf) -> None:
             children = getattr(atom_expr, "children", [])
@@ -509,49 +492,39 @@ class FrappeSemanticTokenizer:
             if call_trailer is None:
                 return
             canonical = _resolve_dotted_name(name_parts, imports)
-            if canonical not in TRACKED_FRAPPE_CALLS:
+            spec = FRAPPE_METHOD_SPECS.get(canonical)
+            if spec is None:
                 return
             pos_args, kwargs, _ = _extract_trailer_args(call_trailer)
 
-            if canonical in ("frappe.call", "frappe.enqueue"):
-                target_node = kwargs.get("method") or (pos_args[0] if pos_args else None)
+            if spec.has_role("callable"):
+                target_node = spec.resolve_role_node("callable", pos_args, kwargs)
                 _emit_endpoint_node(target_node)
+
+            if not spec.has_role("doctype"):
                 return
 
-            if canonical not in _DOCTYPE_TAKING_CALLS:
-                return
-
-            dt_node = kwargs.get("doctype") or (pos_args[0] if pos_args else None)
+            dt_node = spec.resolve_role_node("doctype", pos_args, kwargs)
             dt_name = _emit_doctype_node(dt_node)
             if not dt_name:
                 return
 
-            if "fields" in kwargs:
-                for fnode in _iter_string_leaves(kwargs["fields"]):
-                    _emit_field_node(dt_name, fnode)
-
-            if "filters" in kwargs:
-                for dt_ov_node, fnode in _iter_filter_field_nodes(kwargs["filters"]):
-                    target_dt = _emit_doctype_node(dt_ov_node) if dt_ov_node is not None else dt_name
-                    if target_dt:
-                        _emit_field_node(target_dt, fnode)
-
-            if canonical == "frappe.db.get_single_value":
-                field_node = kwargs.get("field") or (pos_args[1] if len(pos_args) >= 2 else None)
-                for fnode in _iter_string_leaves(field_node):
-                    _emit_field_node(dt_name, fnode)
-            elif canonical in ("frappe.db.get_value", "frappe.db.set_value", "frappe.get_cached_value"):
-                if "fieldname" in kwargs:
-                    for fnode in _iter_string_leaves(kwargs["fieldname"]):
+            for arg_spec in spec.args:
+                if arg_spec.role in ("field", "fields"):
+                    field_node = arg_spec.resolve_node(pos_args, kwargs)
+                    for fnode in _iter_string_leaves(field_node):
                         _emit_field_node(dt_name, fnode)
-                elif len(pos_args) >= 3:
-                    for fnode in _iter_string_leaves(pos_args[2]):
-                        _emit_field_node(dt_name, fnode)
-                if len(pos_args) >= 2 and pos_args[1].type == "atom":
-                    for dt_ov_node, fnode in _iter_filter_field_nodes(pos_args[1]):
-                        target_dt = _emit_doctype_node(dt_ov_node) if dt_ov_node is not None else dt_name
-                        if target_dt:
-                            _emit_field_node(target_dt, fnode)
+                elif arg_spec.role == "filters":
+                    filter_node = arg_spec.resolve_node(pos_args, kwargs)
+                    if filter_node is not None and filter_node.type == "atom":
+                        for dt_ov_node, fnode in _iter_filter_field_nodes(filter_node):
+                            target_dt = (
+                                _emit_doctype_node(dt_ov_node)
+                                if dt_ov_node is not None
+                                else dt_name
+                            )
+                            if target_dt:
+                                _emit_field_node(target_dt, fnode)
 
         def _visit(node: parso.tree.NodeOrLeaf, *, is_module_level: bool = True) -> None:
             ntype = node.type
@@ -759,7 +732,7 @@ class FrappeSemanticTokenizer:
                                         if is_obj_key:
                                             key_span = _to_utf16_span(lines, tk.line, tk.col, tk.end_col)
                                             if key_span is not None:
-                                                if tk.value in _JS_LIFECYCLE_HOOKS:
+                                                if tk.value in JS_LIFECYCLE_HOOK_NAMES:
                                                     spans.append(
                                                         SemanticTokenSpan(
                                                             line=key_span[0],
@@ -814,7 +787,7 @@ class FrappeSemanticTokenizer:
                                             if tokens[arr_i].kind == "string":
                                                 _emit_js_field(dt_name, tokens[arr_i])
                                             arr_i += 1
-                    elif dotted in _JS_FRM_FIELD_CALLEES:
+                    elif dotted in JS_FRM_FIELD_CALLEES:
                         enclosing_dt = _enclosing_doctype(tok.line, tok.col)
                         if enclosing_dt and open_idx + 1 < scan and tokens[open_idx + 1].kind == "string":
                             _emit_js_field(enclosing_dt, tokens[open_idx + 1])

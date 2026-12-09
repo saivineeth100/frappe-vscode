@@ -53,20 +53,18 @@ def GetDocTypeCompletion(
     return item
 
 
+from frappe_engine.registry import (
+    BASE_DOC_FIELDS as _REG_BASE_DOC_FIELDS,
+    CHILD_DOC_FIELDS as _REG_CHILD_DOC_FIELDS,
+)
+
+
 def get_default_doc_fields(istable: bool = False) -> list[str]:
-    fields = copy.deepcopy(BASE_DOC_FIELDS)
+    fields = list(BASE_DOC_FIELDS)
     if istable:
         fields.extend(CHILD_DOC_FIELDS)
     return fields
 
 
-BASE_DOC_FIELDS = [
-    "name",
-    "owner",
-    "creation",
-    "modified",
-    "modified_by",
-    "docstatus",
-    "idx",
-]
-CHILD_DOC_FIELDS = ["parent", "parentfield", "parenttype"]
+BASE_DOC_FIELDS = list(_REG_BASE_DOC_FIELDS)
+CHILD_DOC_FIELDS = list(sorted(_REG_CHILD_DOC_FIELDS))

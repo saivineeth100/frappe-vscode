@@ -11,6 +11,7 @@ from collections.abc import Sequence
 import lsprotocol.types as lsp
 
 from frappe_engine import BenchSnapshot, FrappeEngine, SchemaMerger
+from frappe_engine.registry import LAYOUT_FIELD_TYPES as _LAYOUT_FIELD_TYPES
 from frappe_vscode.models.frappe_app import (
     FrappeApp,
     FrappeDocType,
@@ -18,8 +19,6 @@ from frappe_vscode.models.frappe_app import (
     FrappeModule,
     FrappeReport,
 )
-
-_LAYOUT_FIELD_TYPES = frozenset({"Section Break", "Tab Break", "Column Break"})
 
 
 def _log(

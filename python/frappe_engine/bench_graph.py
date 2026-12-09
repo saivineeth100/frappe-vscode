@@ -29,10 +29,13 @@ from .models import (
     DocTypeSchema,
     LiveBuffer,
     ModuleInfo,
+    PythonSymbolNode,
+    PythonTreeNode,
     ReportInfo,
     WhitelistedApiInfo,
     scrub,
 )
+from .registry import KNOWN_HOOK_NAMES, LAYOUT_FIELD_TYPES
 from .security import (
     FileTooLargeError,
     SensitivePathError,
@@ -837,7 +840,13 @@ class FrappeEngine:
                         pass
 
                 payload = self._parse_file_payload(
-                    fpath, app_name, fkind, mod_name, allowed_roots
+                    fpath,
+                    app_name,
+                    fkind,
+                    mod_name,
+                    allowed_roots,
+                    app_paths=discovery.app_paths,
+                    py_version=discovery.python_version,
                 )
                 payload_json = json.dumps(payload, separators=(",", ":"))
                 upserts.append((fpath, app_name, fkind, mtime_ns, fsize, payload_json))
@@ -898,6 +907,9 @@ class FrappeEngine:
         fkind: str,
         module_name: str,
         allowed_roots: Sequence[str],
+        *,
+        app_paths: dict[str, str] | None = None,
+        py_version: tuple[int, int] | None = None,
     ) -> dict[str, Any]:
         if fkind == "doctype_json":
             try:
@@ -925,7 +937,207 @@ class FrappeEngine:
                 return rep.to_dict() if rep else {}
             except (OSError, SensitivePathError, FileTooLargeError):
                 return {}
+        if fkind == "python":
+            disc = self._snapshot.discovery
+            paths_map = app_paths if app_paths is not None else disc.app_paths
+            ver = py_version if py_version is not None else disc.python_version
+            try:
+                text = safe_read_text(fpath, allowed_roots)
+                summary = self._summarize_python_text(
+                    text, fpath, app_name, paths_map, ver
+                )
+                summary["module"] = module_name
+                return summary
+            except (OSError, SensitivePathError, FileTooLargeError):
+                return {"module": module_name}
+        if fkind == "js":
+            paths_map = app_paths if app_paths is not None else self._snapshot.discovery.app_paths
+            rel_path = self._infer_app_relative_path(fpath, app_name, paths_map)
+            return {"module": module_name, "rel_path": rel_path}
         return {"module": module_name}
+
+    @staticmethod
+    def _infer_app_relative_path(
+        file_path: str, app_name: str, app_paths: dict[str, str]
+    ) -> str | None:
+        app_root_str = app_paths.get(app_name)
+        if not app_root_str:
+            return None
+        app_pkg = pathlib.Path(normalize_path(app_root_str)) / app_name
+        try:
+            rel = pathlib.Path(normalize_path(file_path)).relative_to(app_pkg)
+            return rel.as_posix()
+        except ValueError:
+            return None
+
+    @staticmethod
+    def _symbols_from_py_summary(
+        fpath: str, app_name: str, summary: dict[str, Any]
+    ) -> dict[str, PythonSymbolNode]:
+        mod_dotted = summary.get("mod") or ""
+        symbols: dict[str, PythonSymbolNode] = OrderedDict()
+        for fn in summary.get("fns") or []:
+            fname = str(fn.get("n") or "")
+            if not fname:
+                continue
+            dotted = f"{mod_dotted}.{fname}" if mod_dotted else fname
+            symbols[fname] = PythonSymbolNode(
+                name=fname,
+                qualname=str(fn.get("q") or fname),
+                dotted_path=dotted,
+                kind="function",
+                app_name=app_name,
+                file_path=fpath,
+                line=int(fn.get("l") or 1),
+                params=tuple(fn.get("p") or ()),
+                is_whitelisted=bool(fn.get("wl")),
+                allow_guest=bool(fn.get("g")),
+                docstring=fn.get("doc"),
+            )
+        for cls in summary.get("cls") or []:
+            cname = str(cls.get("n") or "")
+            if not cname:
+                continue
+            cdotted = f"{mod_dotted}.{cname}" if mod_dotted else cname
+            symbols[cname] = PythonSymbolNode(
+                name=cname,
+                qualname=cname,
+                dotted_path=cdotted,
+                kind="class",
+                app_name=app_name,
+                file_path=fpath,
+                line=int(cls.get("l") or 1),
+                bases=tuple(cls.get("b") or ()),
+            )
+            for meth in cls.get("m") or []:
+                mname = str(meth.get("n") or "")
+                if not mname:
+                    continue
+                mqual = f"{cname}.{mname}"
+                mdotted = f"{cdotted}.{mname}"
+                symbols[mqual] = PythonSymbolNode(
+                    name=mname,
+                    qualname=mqual,
+                    dotted_path=mdotted,
+                    kind="method",
+                    app_name=app_name,
+                    file_path=fpath,
+                    line=int(meth.get("l") or 1),
+                    params=tuple(meth.get("p") or ()),
+                    is_whitelisted=bool(meth.get("wl")),
+                    allow_guest=bool(meth.get("g")),
+                    docstring=meth.get("doc"),
+                )
+        return symbols
+
+    @classmethod
+    def _build_python_tree_and_assets(
+        cls,
+        discovery: BenchDiscovery,
+        file_index: dict[str, tuple[str, str]],
+        file_payloads: dict[str, dict[str, Any]],
+    ) -> tuple[
+        dict[str, PythonTreeNode],
+        dict[str, PythonTreeNode],
+        frozenset[str],
+        dict[str, tuple[str, ...]],
+    ]:
+        """Build full Python package/module/symbol tree, discovered hooks, and JS assets."""
+        python_tree: dict[str, PythonTreeNode] = OrderedDict()
+        python_modules: dict[str, PythonTreeNode] = {}
+        discovered_hooks: set[str] = set()
+        assets_by_app: dict[str, list[str]] = {}
+
+        for app_name in discovery.app_order:
+            root_node = PythonTreeNode(
+                name=app_name,
+                dotted_path=app_name,
+                kind="package",
+                app_name=app_name,
+            )
+            python_tree[app_name] = root_node
+            python_modules[app_name] = root_node
+
+        for fpath, (app_name, fkind) in sorted(file_index.items()):
+            payload = file_payloads.get(fpath) or {}
+            if fkind == "js":
+                rel = payload.get("rel_path") or cls._infer_app_relative_path(
+                    fpath, app_name, discovery.app_paths
+                )
+                if isinstance(rel, str) and rel:
+                    assets_by_app.setdefault(app_name, []).append(rel)
+                continue
+
+            if fkind != "python":
+                continue
+
+            for hname in payload.get("hooks") or ():
+                if isinstance(hname, str) and hname:
+                    discovered_hooks.add(hname)
+
+            mod_dotted = payload.get("mod") or cls._infer_dotted_module(
+                fpath, discovery.app_paths
+            )
+            if not mod_dotted:
+                continue
+
+            parts = mod_dotted.split(".")
+            if not parts:
+                continue
+            is_init = os.path.basename(fpath).lower() == "__init__.py"
+
+            top_name = parts[0]
+            cur = python_tree.get(top_name)
+            if cur is None:
+                cur = PythonTreeNode(
+                    name=top_name,
+                    dotted_path=top_name,
+                    kind="package",
+                    app_name=app_name,
+                )
+                python_tree[top_name] = cur
+                python_modules[top_name] = cur
+
+            for idx, seg in enumerate(parts[1:], start=1):
+                seg_dotted = ".".join(parts[: idx + 1])
+                is_last = idx == len(parts) - 1
+                child = cur.children.get(seg)
+                if child is None:
+                    child = PythonTreeNode(
+                        name=seg,
+                        dotted_path=seg_dotted,
+                        kind="package" if (not is_last or is_init) else "module",
+                        app_name=app_name,
+                    )
+                    cur.children[seg] = child
+                    python_modules[seg_dotted] = child
+                elif not is_last or is_init:
+                    child.kind = "package"
+                cur = child
+
+            cur.file_path = fpath
+            symbols = cls._symbols_from_py_summary(fpath, app_name, payload)
+            if symbols:
+                cur.symbols.update(symbols)
+
+        def _sort_tree(node: PythonTreeNode) -> None:
+            node.children = OrderedDict(sorted(node.children.items()))
+            for child in node.children.values():
+                _sort_tree(child)
+
+        for root_node in python_tree.values():
+            _sort_tree(root_node)
+
+        app_assets = {
+            app_name: tuple(sorted(set(rels)))
+            for app_name, rels in assets_by_app.items()
+        }
+        return (
+            python_tree,
+            python_modules,
+            frozenset(discovered_hooks),
+            app_assets,
+        )
 
     def _build_snapshot(
         self,
@@ -993,6 +1205,9 @@ class FrappeEngine:
         doctype_lookup = OrderedDict(
             sorted((name.lower().strip(), name) for name in doctypes.keys())
         )
+        python_tree, python_modules, discovered_hooks, app_assets = (
+            self._build_python_tree_and_assets(discovery, file_index, file_payloads)
+        )
         return BenchSnapshot(
             discovery=discovery,
             apps=apps,
@@ -1000,6 +1215,10 @@ class FrappeEngine:
             doctype_lookup=doctype_lookup,
             file_index=file_index,
             file_payloads=file_payloads,
+            python_tree=python_tree,
+            python_modules=python_modules,
+            discovered_hooks=discovered_hooks,
+            app_assets=app_assets,
             dto_revision=self._dto_rev,
             customization_revision=self._cust_rev,
             hooks_revision=self._hooks_rev,
@@ -1121,6 +1340,10 @@ class FrappeEngine:
                 doctype_lookup=doctype_lookup,
                 file_index=file_index,
                 file_payloads=file_payloads,
+                python_tree=snapshot.python_tree,
+                python_modules=snapshot.python_modules,
+                discovered_hooks=snapshot.discovered_hooks,
+                app_assets=snapshot.app_assets,
                 dto_revision=self._dto_rev if bump_dto else snapshot.dto_revision,
                 customization_revision=snapshot.customization_revision,
                 hooks_revision=snapshot.hooks_revision,
@@ -1179,6 +1402,10 @@ class FrappeEngine:
             doctype_lookup=doctype_lookup,
             file_index=file_index,
             file_payloads=file_payloads,
+            python_tree=snapshot.python_tree,
+            python_modules=snapshot.python_modules,
+            discovered_hooks=snapshot.discovered_hooks,
+            app_assets=snapshot.app_assets,
             dto_revision=self._dto_rev,
             customization_revision=snapshot.customization_revision,
             hooks_revision=snapshot.hooks_revision,
@@ -1254,7 +1481,13 @@ class FrappeEngine:
                     continue
 
                 payload = self._parse_file_payload(
-                    p, matched_app, fkind, mod_name, allowed_roots
+                    p,
+                    matched_app,
+                    fkind,
+                    mod_name,
+                    allowed_roots,
+                    app_paths=disc.app_paths,
+                    py_version=disc.python_version,
                 )
                 payload_json = json.dumps(payload, separators=(",", ":"))
                 upserts.append((p, matched_app, fkind, st.st_mtime_ns, st.st_size, payload_json))
@@ -1275,6 +1508,7 @@ class FrappeEngine:
             dto_changed = False
             cust_changed = False
             hooks_changed = False
+            tree_or_assets_changed = False
 
             def _ensure_mod_mutable(app_nm: str, mod_nm: str) -> tuple[AppInfo, ModuleInfo] | None:
                 app_obj = apps.get(app_nm)
@@ -1307,12 +1541,14 @@ class FrappeEngine:
                 return new_app, mod_obj
 
             def _remove_old_entry(fpath: str) -> None:
-                nonlocal dto_changed, cust_changed, hooks_changed
+                nonlocal dto_changed, cust_changed, hooks_changed, tree_or_assets_changed
                 old_meta = file_index.pop(fpath, None)
                 old_payload = file_payloads.pop(fpath, None) or {}
                 if old_meta is None:
                     return
                 old_app, old_kind = old_meta
+                if old_kind in ("python", "js"):
+                    tree_or_assets_changed = True
                 if old_kind == "doctype_json":
                     dto_changed = True
                     old_name = old_payload.get("name")
@@ -1361,6 +1597,8 @@ class FrappeEngine:
                     cust_changed = True
                 elif fkind == "hooks":
                     hooks_changed = True
+                elif fkind in ("python", "js"):
+                    tree_or_assets_changed = True
 
             if dto_changed:
                 self._dto_rev += 1
@@ -1374,6 +1612,16 @@ class FrappeEngine:
             if hooks_changed:
                 self._hooks_rev += 1
 
+            if tree_or_assets_changed:
+                python_tree, python_modules, discovered_hooks, app_assets = (
+                    self._build_python_tree_and_assets(disc, file_index, file_payloads)
+                )
+            else:
+                python_tree = snap.python_tree
+                python_modules = snap.python_modules
+                discovered_hooks = snap.discovered_hooks
+                app_assets = snap.app_assets
+
             new_snap = BenchSnapshot(
                 discovery=disc,
                 apps=apps,
@@ -1381,6 +1629,10 @@ class FrappeEngine:
                 doctype_lookup=doctype_lookup,
                 file_index=file_index,
                 file_payloads=file_payloads,
+                python_tree=python_tree,
+                python_modules=python_modules,
+                discovered_hooks=discovered_hooks,
+                app_assets=app_assets,
                 dto_revision=self._dto_rev,
                 customization_revision=self._cust_rev,
                 hooks_revision=self._hooks_rev,
@@ -1567,6 +1819,51 @@ class FrappeEngine:
 
         analysis = analyze_python(code, file_path=fpath, py_version=py_ver)
         mod_dotted = cls._infer_dotted_module(fpath, app_paths)
+
+        def _pack_params(params: Sequence[Any]) -> list[dict[str, Any]]:
+            return [
+                {
+                    "n": p.name,
+                    "a": p.annotation,
+                    "df": p.default,
+                    "k": p.kind,
+                }
+                for p in params
+            ]
+
+        fns: list[dict[str, Any]] = [
+            {
+                "n": fn.name,
+                "q": fn.qualname,
+                "l": fn.line,
+                "wl": bool(fn.is_whitelisted),
+                "g": bool(fn.allow_guest),
+                "p": _pack_params(fn.params),
+                "doc": fn.docstring,
+            }
+            for fn in analysis.functions
+        ]
+        cls_list: list[dict[str, Any]] = [
+            {
+                "n": c.name,
+                "l": c.line,
+                "b": list(c.bases),
+                "m": [
+                    {
+                        "n": m.name,
+                        "q": m.qualname,
+                        "l": m.line,
+                        "wl": bool(m.is_whitelisted),
+                        "g": bool(m.allow_guest),
+                        "p": _pack_params(m.params),
+                        "doc": m.docstring,
+                    }
+                    for m in c.methods
+                ],
+            }
+            for c in analysis.classes
+        ]
+
         wl: list[dict[str, Any]] = []
         all_funcs = list(analysis.functions) + [
             m for c in analysis.classes for m in c.methods
@@ -1581,15 +1878,7 @@ class FrappeEngine:
                     "q": fn.qualname,
                     "l": fn.line,
                     "g": bool(fn.allow_guest),
-                    "p": [
-                        {
-                            "n": p.name,
-                            "a": p.annotation,
-                            "df": p.default,
-                            "k": p.kind,
-                        }
-                        for p in fn.params
-                    ],
+                    "p": _pack_params(fn.params),
                     "doc": fn.docstring,
                 }
             )
@@ -1604,14 +1893,298 @@ class FrappeEngine:
             for call in analysis.frappe_calls
             if call.doctype_arg or call.filter_field_targets
         ]
+        hook_names = sorted(
+            {
+                call.hook_arg
+                for call in analysis.frappe_calls
+                if call.hook_arg
+            }
+        )
         has_exec = any(fn.name == "execute" for fn in analysis.functions)
         return {
             "app": app_name,
             "mod": mod_dotted,
+            "fns": fns,
+            "cls": cls_list,
             "wl": wl,
             "calls": dt_calls,
+            "hooks": hook_names,
             "has_exec": has_exec,
         }
+
+    def get_known_hook_names(self) -> frozenset[str]:
+        """Return built-in Frappe hook names unioned with hooks discovered via frappe.get_hooks()."""
+        snap = self.get_snapshot()
+        return KNOWN_HOOK_NAMES | snap.discovered_hooks
+
+    def get_python_tree(self) -> dict[str, PythonTreeNode]:
+        """Return the hierarchical Python package/module/symbol tree for the bench."""
+        return self.get_snapshot().python_tree
+
+    def get_python_module(self, dotted_path: str) -> PythonTreeNode | None:
+        """Look up a Python package or module node by dotted path (overlaying live buffers)."""
+        clean = dotted_path.strip()
+        if not clean:
+            return None
+        with self._lock:
+            snap = self._snapshot
+            buffers = dict(self._buffers)
+
+        node = snap.python_modules.get(clean)
+        # Overlay live unsaved .py buffer if it maps to *clean*
+        for norm_path, buf in buffers.items():
+            app_name, fkind = self._classify_buffer_path(norm_path, snap)
+            if app_name is None or fkind != "python":
+                continue
+            mod_dotted = self._infer_dotted_module(norm_path, snap.discovery.app_paths)
+            if mod_dotted != clean:
+                continue
+            summary = self._summarize_python_text(
+                buf.text,
+                norm_path,
+                app_name,
+                snap.discovery.app_paths,
+                snap.discovery.python_version,
+            )
+            symbols = self._symbols_from_py_summary(norm_path, app_name, summary)
+            return PythonTreeNode(
+                name=clean.rsplit(".", 1)[-1],
+                dotted_path=clean,
+                kind=node.kind if node is not None else "module",
+                app_name=app_name,
+                file_path=norm_path,
+                children=dict(node.children) if node is not None else {},
+                symbols=symbols,
+            )
+        return node
+
+    def complete_python_path(
+        self,
+        prefix: str = "",
+        *,
+        target_kind: str = "any",
+        max_count: int = 50,
+    ) -> list[dict[str, Any]]:
+        """Return Python packages, modules, functions, classes, or methods matching *prefix*.
+
+        *target_kind*: ``"any"`` | ``"callable"`` | ``"class"`` | ``"whitelisted"``.
+        """
+        with self._lock:
+            snap = self._snapshot
+            buffers = dict(self._buffers)
+
+        # Overlay unsaved live .py buffers into an ephemeral module lookup copy if needed
+        live_module_overrides: dict[str, PythonTreeNode] = {}
+        for norm_path, buf in buffers.items():
+            app_name, fkind = self._classify_buffer_path(norm_path, snap)
+            if app_name is None or fkind != "python":
+                continue
+            mod_dotted = self._infer_dotted_module(norm_path, snap.discovery.app_paths)
+            if not mod_dotted:
+                continue
+            summary = self._summarize_python_text(
+                buf.text,
+                norm_path,
+                app_name,
+                snap.discovery.app_paths,
+                snap.discovery.python_version,
+            )
+            existing = snap.python_modules.get(mod_dotted)
+            live_module_overrides[mod_dotted] = PythonTreeNode(
+                name=mod_dotted.rsplit(".", 1)[-1],
+                dotted_path=mod_dotted,
+                kind=existing.kind if existing is not None else "module",
+                app_name=app_name,
+                file_path=norm_path,
+                children=dict(existing.children) if existing is not None else {},
+                symbols=self._symbols_from_py_summary(norm_path, app_name, summary),
+            )
+
+        def _get_mod(mod_path: str) -> PythonTreeNode | None:
+            return live_module_overrides.get(mod_path) or snap.python_modules.get(mod_path)
+
+        def _symbol_matches_target(sym: PythonSymbolNode, *, allow_methods: bool) -> bool:
+            if sym.kind == "method" and not allow_methods:
+                return False
+            if target_kind == "class":
+                return sym.kind == "class"
+            if target_kind == "callable":
+                return sym.kind in ("function", "method")
+            if target_kind == "whitelisted":
+                return sym.kind in ("function", "method") and sym.is_whitelisted
+            return True
+
+        def _pack_node(node: PythonTreeNode) -> dict[str, Any]:
+            return {
+                "name": node.name,
+                "dotted_path": node.dotted_path,
+                "kind": node.kind,
+                "app_name": node.app_name,
+                "file_path": node.file_path,
+                "line": 1,
+                "params": (),
+                "bases": (),
+                "is_whitelisted": False,
+                "allow_guest": False,
+                "docstring": None,
+            }
+
+        def _pack_sym(sym: PythonSymbolNode) -> dict[str, Any]:
+            return {
+                "name": sym.name,
+                "dotted_path": sym.dotted_path,
+                "kind": sym.kind,
+                "app_name": sym.app_name,
+                "file_path": sym.file_path,
+                "line": sym.line,
+                "params": sym.params,
+                "bases": sym.bases,
+                "is_whitelisted": sym.is_whitelisted,
+                "allow_guest": sym.allow_guest,
+                "docstring": sym.docstring,
+            }
+
+        clean = (prefix or "").strip()
+        results: list[dict[str, Any]] = []
+
+        if "." not in clean:
+            q = clean.lower()
+            # Top-level app packages (custom apps first, then core apps)
+            core_apps = {"frappe", "erpnext", "hrms"}
+            root_names = sorted(
+                snap.python_tree.keys(),
+                key=lambda n: (1 if n in core_apps else 0, n),
+            )
+            for app_pkg in root_names:
+                if not q or app_pkg.lower().startswith(q) or q in app_pkg.lower():
+                    results.append(_pack_node(snap.python_tree[app_pkg]))
+            # If user typed a non-empty fragment matching symbols directly, append matching symbols
+            if q and len(results) < max_count:
+                seen_paths = {r["dotted_path"] for r in results}
+                for mod_dotted in sorted(set(snap.python_modules.keys()) | set(live_module_overrides.keys())):
+                    mod_node = _get_mod(mod_dotted)
+                    if mod_node is None:
+                        continue
+                    for sym in mod_node.symbols.values():
+                        if not _symbol_matches_target(sym, allow_methods=(target_kind == "whitelisted")):
+                            continue
+                        if sym.dotted_path in seen_paths:
+                            continue
+                        if q in sym.name.lower() or q in sym.dotted_path.lower():
+                            seen_paths.add(sym.dotted_path)
+                            results.append(_pack_sym(sym))
+                            if len(results) >= max_count:
+                                return results[:max_count]
+            return results[:max_count]
+
+        parent_path, partial = clean.rsplit(".", 1)
+        partial_lower = partial.lower()
+
+        def _match_seg(seg_name: str) -> int:
+            # 0 = prefix match, 1 = substring match, -1 = no match
+            low = seg_name.lower()
+            if not partial_lower or low.startswith(partial_lower):
+                return 0
+            if partial_lower in low:
+                return 1
+            return -1
+
+        mod_node = _get_mod(parent_path)
+        if mod_node is not None:
+            prefix_hits: list[dict[str, Any]] = []
+            contains_hits: list[dict[str, Any]] = []
+
+            # Collect symbols in this module
+            for qual_key, sym in mod_node.symbols.items():
+                if "." in qual_key:
+                    continue  # class methods are suggested when drilling into `<module>.<Class>.`
+                # For callable/whitelisted targets, still include classes that have matching methods
+                include_cls_for_drilldown = (
+                    sym.kind == "class"
+                    and target_kind in ("callable", "whitelisted")
+                    and any(
+                        m_key.startswith(f"{sym.name}.")
+                        and _symbol_matches_target(m_sym, allow_methods=True)
+                        for m_key, m_sym in mod_node.symbols.items()
+                    )
+                )
+                if not (_symbol_matches_target(sym, allow_methods=False) or include_cls_for_drilldown):
+                    continue
+                rank = _match_seg(sym.name)
+                if rank == 0:
+                    prefix_hits.append(_pack_sym(sym))
+                elif rank == 1:
+                    contains_hits.append(_pack_sym(sym))
+
+            # Collect child subpackages/submodules (including unsaved live buffer modules under parent_path)
+            child_nodes: dict[str, PythonTreeNode] = dict(mod_node.children)
+            parent_prefix = f"{parent_path}."
+            for live_mod_path, live_node in live_module_overrides.items():
+                if live_mod_path.startswith(parent_prefix):
+                    rem = live_mod_path[len(parent_prefix) :]
+                    first_seg = rem.split(".", 1)[0]
+                    if first_seg and first_seg not in child_nodes:
+                        child_nodes[first_seg] = PythonTreeNode(
+                            name=first_seg,
+                            dotted_path=f"{parent_path}.{first_seg}",
+                            kind="package" if "." in rem else "module",
+                            app_name=live_node.app_name,
+                            file_path=None if "." in rem else live_node.file_path,
+                        )
+
+            for child_name in sorted(child_nodes.keys()):
+                child = child_nodes[child_name]
+                rank = _match_seg(child.name)
+                if rank == 0:
+                    prefix_hits.append(_pack_node(child))
+                elif rank == 1:
+                    contains_hits.append(_pack_node(child))
+
+            return (prefix_hits + contains_hits)[:max_count]
+
+        # Otherwise check if parent_path refers to a class (`module.Class`) to suggest its methods
+        if "." in parent_path:
+            mod_part, cls_part = parent_path.rsplit(".", 1)
+            owner_mod = _get_mod(mod_part)
+            if owner_mod is not None and cls_part in owner_mod.symbols:
+                cls_sym = owner_mod.symbols[cls_part]
+                if cls_sym.kind == "class":
+                    prefix_hits = []
+                    contains_hits = []
+                    method_prefix = f"{cls_part}."
+                    for qual_key, sym in owner_mod.symbols.items():
+                        if not qual_key.startswith(method_prefix):
+                            continue
+                        if not _symbol_matches_target(sym, allow_methods=True):
+                            continue
+                        rank = _match_seg(sym.name)
+                        if rank == 0:
+                            prefix_hits.append(_pack_sym(sym))
+                        elif rank == 1:
+                            contains_hits.append(_pack_sym(sym))
+                    return (prefix_hits + contains_hits)[:max_count]
+
+        return []
+
+    def search_app_assets(
+        self,
+        app_name: str | None = None,
+        prefix: str = "",
+        *,
+        max_count: int = 50,
+    ) -> list[str]:
+        """Return app-relative JS asset paths matching *prefix*."""
+        snap = self.get_snapshot()
+        q = (prefix or "").strip().lower()
+        candidates: list[str] = []
+        if app_name and app_name in snap.app_assets:
+            candidates = list(snap.app_assets[app_name])
+        else:
+            for app in snap.discovery.app_order:
+                candidates.extend(snap.app_assets.get(app, ()))
+        prefix_hits = [p for p in candidates if not q or p.lower().startswith(q)]
+        contains_hits = [p for p in candidates if q and not p.lower().startswith(q) and q in p.lower()]
+        return (prefix_hits + contains_hits)[:max_count]
 
     def _reconcile_py_index_incremental(
         self,
@@ -1702,13 +2275,21 @@ class FrappeEngine:
                     except ValueError:
                         pass
 
-                try:
-                    text = safe_read_text(fpath, allowed_roots)
-                except (OSError, SensitivePathError, FileTooLargeError):
-                    continue
-                summary = self._summarize_python_text(
-                    text, fpath, app_name, disc.app_paths, disc.python_version
-                )
+                existing_payload = snap.file_payloads.get(fpath)
+                if (
+                    isinstance(existing_payload, dict)
+                    and "wl" in existing_payload
+                    and "calls" in existing_payload
+                ):
+                    summary = existing_payload
+                else:
+                    try:
+                        text = safe_read_text(fpath, allowed_roots)
+                    except (OSError, SensitivePathError, FileTooLargeError):
+                        continue
+                    summary = self._summarize_python_text(
+                        text, fpath, app_name, disc.app_paths, disc.python_version
+                    )
                 summary_json = json.dumps(summary, separators=(",", ":"))
                 upserts.append((fpath, app_name, mtime_ns, fsize, summary_json))
                 mem[fpath] = (app_name, mtime_ns, fsize, summary)
@@ -1928,7 +2509,7 @@ class FrappeEngine:
                 "is_submittable": eff.is_submittable,
                 "is_tree": eff.is_tree,
                 "field_count": len(
-                    [f for f in eff.fields.values() if f.fieldtype not in ("Section Break", "Column Break", "Tab Break", "Fold")]
+                    [f for f in eff.fields.values() if f.fieldtype not in LAYOUT_FIELD_TYPES]
                 ),
             },
             "outgoing": outgoing,
@@ -2208,7 +2789,7 @@ class FrappeEngine:
         permlevels: dict[int, list[str]] = {}
         user_perm_links: list[dict[str, Any]] = []
         for fobj in eff.fields.values():
-            if fobj.fieldtype in ("Section Break", "Column Break", "Tab Break", "Fold"):
+            if fobj.fieldtype in LAYOUT_FIELD_TYPES:
                 continue
             if fobj.permlevel:
                 permlevels.setdefault(fobj.permlevel, []).append(fobj.fieldname)

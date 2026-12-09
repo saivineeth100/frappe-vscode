@@ -18,32 +18,11 @@ from .models import (
     scrub,
 )
 from .parso_analyzer import analyze_python
+from .registry import LIFECYCLE_METHOD_NAMES
 from .security import FileTooLargeError, SensitivePathError, normalize_path
 
 if TYPE_CHECKING:
     from .bench_graph import FrappeEngine
-
-LIFECYCLE_METHOD_NAMES = frozenset(
-    {
-        "before_insert",
-        "after_insert",
-        "before_naming",
-        "autoname",
-        "before_validate",
-        "validate",
-        "before_save",
-        "on_update",
-        "on_change",
-        "before_submit",
-        "on_submit",
-        "before_cancel",
-        "on_cancel",
-        "on_trash",
-        "after_delete",
-        "before_rename",
-        "after_rename",
-    }
-)
 
 _BOOL_FIELD_PROPS = frozenset(
     {"reqd", "unique", "read_only", "hidden", "in_list_view", "in_standard_filter"}

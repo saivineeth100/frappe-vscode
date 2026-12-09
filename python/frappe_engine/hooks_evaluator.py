@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import ast
-from typing import TYPE_CHECKING, Any
+from dataclasses import dataclass
+import re
+from typing import TYPE_CHECKING, Any, Literal
 
 import parso.tree
 
@@ -14,6 +16,11 @@ from .models import (
     OverrideChain,
 )
 from .parso_analyzer import get_parso_grammar
+from .registry import (
+    FRAPPE_HOOK_SPECS,
+    KNOWN_HOOK_NAMES,
+    TRACKED_HOOK_NAMES as _TRACKED_HOOK_NAMES,
+)
 from .security import FileTooLargeError, SensitivePathError
 
 if TYPE_CHECKING:
@@ -23,22 +30,6 @@ MAX_EVAL_DEPTH = 16
 MAX_EVAL_STEPS = 5000
 
 _OPAQUE_SENTINEL = object()
-
-_TRACKED_HOOK_NAMES = frozenset(
-    {
-        "doc_events",
-        "override_doctype_class",
-        "override_whitelisted_methods",
-        "doctype_js",
-        "doctype_list_js",
-        "doctype_tree_js",
-        "doctype_calendar_js",
-        "fixtures",
-        "scheduler_events",
-        "permission_query_conditions",
-        "has_permission",
-    }
-)
 
 
 class _BudgetExceeded(Exception):
@@ -75,13 +66,14 @@ class _HooksEvaluator:
             )
         )
 
-    def evaluate_module(self, tree: Any) -> dict[str, Any]:
+    def evaluate_module(self, tree: Any, *, include_all_known: bool = False) -> dict[str, Any]:
         for stmt in getattr(tree, "children", []):
             try:
                 self._eval_stmt(stmt, depth=0)
             except (_BudgetExceeded, _OpaqueExpr):
                 continue
-        return {k: v for k, v in self.env.items() if k in _TRACKED_HOOK_NAMES}
+        allowed = KNOWN_HOOK_NAMES if include_all_known else _TRACKED_HOOK_NAMES
+        return {k: v for k, v in self.env.items() if k in allowed}
 
     def _find_assigned_hooks(self, node: parso.tree.NodeOrLeaf) -> set[str]:
         found: set[str] = set()
@@ -424,13 +416,418 @@ def evaluate_hooks_text(
     *,
     app_version: str | None = None,
     py_version: tuple[int, int] = (3, 12),
+    include_all_known: bool = False,
 ) -> tuple[dict[str, Any], list[OpaqueHookValue]]:
     """Statically evaluate a single hooks.py source string with parso."""
     grammar = get_parso_grammar(py_version)
     tree = grammar.parse(code, error_recovery=True)
     evaluator = _HooksEvaluator(app_name=app_name, file_path=file_path, app_version=app_version)
-    hooks_dict = evaluator.evaluate_module(tree)
+    hooks_dict = evaluator.evaluate_module(tree, include_all_known=include_all_known)
     return hooks_dict, evaluator.opaque_hooks
+
+
+@dataclass(frozen=True)
+class HooksCursorContext:
+    """Cursor context inside a Frappe hooks.py file for error-tolerant LSP completions."""
+
+    kind: Literal[
+        "hook_name",
+        "doctype",
+        "doc_event",
+        "scheduler_event",
+        "python_target",
+        "asset_path",
+    ]
+    hook_name: str | None
+    prefix: str
+    within_string: bool
+    target_kind: Literal["any", "callable", "class", "whitelisted"] = "any"
+    allow_wildcard: bool = False
+
+
+_TOP_IDENT_RE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)?$")
+
+
+def extract_hooks_cursor_context(
+    source: str,
+    line_1based: int,
+    col_0based: int,
+) -> HooksCursorContext | None:
+    """Determine Frappe hooks.py completion context at *(line_1based, col_0based)*."""
+    lines = source.splitlines(keepends=True)
+    if not (1 <= line_1based <= max(1, len(lines))):
+        return None
+    cur_line = lines[line_1based - 1] if line_1based - 1 < len(lines) else ""
+    upto = "".join(lines[: line_1based - 1]) + cur_line[:col_0based]
+
+    # Linear Python-aware structural scan up to the cursor (handles unclosed quotes/containers)
+    in_quote: str | None = None
+    in_comment = False
+    escaped = False
+    n = len(upto)
+    i = 0
+
+    # Stack entries: [kind ("dict"|"list"|"paren"), in_value (bool), current_key (str|None)]
+    stack: list[list[Any]] = []
+    # Current top-level statement state
+    stmt_lhs: str | None = None
+    stmt_has_eq = False
+    stmt_bracket_keys: list[str] = []
+    stmt_in_lhs_bracket = False
+    last_string_val: str | None = None
+    cur_string_buf: list[str] = []
+    cur_ident_buf: list[str] = []
+
+    def _flush_ident() -> None:
+        nonlocal stmt_lhs
+        if not cur_ident_buf:
+            return
+        ident = "".join(cur_ident_buf)
+        cur_ident_buf.clear()
+        if not stack and not stmt_has_eq and stmt_lhs is None:
+            stmt_lhs = ident
+
+    while i < n:
+        ch = upto[i]
+        if in_comment:
+            if ch == "\n":
+                in_comment = False
+                if not stack:
+                    stmt_lhs = None
+                    stmt_has_eq = False
+                    stmt_bracket_keys.clear()
+                    stmt_in_lhs_bracket = False
+                    last_string_val = None
+            i += 1
+            continue
+
+        if in_quote is not None:
+            if escaped:
+                cur_string_buf.append(ch)
+                escaped = False
+                i += 1
+                continue
+            if ch == "\\":
+                escaped = True
+                cur_string_buf.append(ch)
+                i += 1
+                continue
+            if len(in_quote) == 3 and upto[i : i + 3] == in_quote:
+                last_string_val = "".join(cur_string_buf)
+                cur_string_buf.clear()
+                in_quote = None
+                i += 3
+                continue
+            if len(in_quote) == 1 and ch == in_quote:
+                last_string_val = "".join(cur_string_buf)
+                cur_string_buf.clear()
+                in_quote = None
+                i += 1
+                continue
+            cur_string_buf.append(ch)
+            i += 1
+            continue
+
+        if ch == "#":
+            _flush_ident()
+            in_comment = True
+            i += 1
+            continue
+
+        if ch in ('"', "'"):
+            _flush_ident()
+            if upto[i : i + 3] in ('"""', "'''"):
+                in_quote = upto[i : i + 3]
+                cur_string_buf.clear()
+                i += 3
+                continue
+            in_quote = ch
+            cur_string_buf.clear()
+            i += 1
+            continue
+
+        if ch.isalnum() or ch == "_":
+            cur_ident_buf.append(ch)
+            i += 1
+            continue
+
+        _flush_ident()
+
+        if ch == "\n":
+            if not stack:
+                stmt_lhs = None
+                stmt_has_eq = False
+                stmt_bracket_keys.clear()
+                stmt_in_lhs_bracket = False
+                last_string_val = None
+            i += 1
+            continue
+
+        if ch == ";" and not stack:
+            stmt_lhs = None
+            stmt_has_eq = False
+            stmt_bracket_keys.clear()
+            stmt_in_lhs_bracket = False
+            last_string_val = None
+            i += 1
+            continue
+
+        if ch == "=" and not stack and not stmt_has_eq:
+            # Avoid matching ==
+            if i + 1 < n and upto[i + 1] == "=":
+                i += 2
+                continue
+            stmt_has_eq = True
+            last_string_val = None
+            i += 1
+            continue
+
+        if ch == "{":
+            stack.append(["dict", False, None])
+            last_string_val = None
+            i += 1
+            continue
+
+        if ch == "[":
+            if not stack and not stmt_has_eq and stmt_lhs is not None:
+                stmt_in_lhs_bracket = True
+                stack.append(["lhs_subscript", False, None])
+            else:
+                stack.append(["list", False, None])
+            last_string_val = None
+            i += 1
+            continue
+
+        if ch == "(":
+            stack.append(["paren", False, None])
+            last_string_val = None
+            i += 1
+            continue
+
+        if ch in ("}", "]", ")"):
+            if stack:
+                popped = stack.pop()
+                if popped[0] == "lhs_subscript":
+                    stmt_in_lhs_bracket = False
+                    if last_string_val is not None:
+                        stmt_bracket_keys.append(last_string_val)
+            last_string_val = None
+            i += 1
+            continue
+
+        if ch == ":" and stack and stack[-1][0] == "dict":
+            stack[-1][1] = True
+            stack[-1][2] = last_string_val
+            last_string_val = None
+            i += 1
+            continue
+
+        if ch == "," and stack and stack[-1][0] == "dict":
+            stack[-1][1] = False
+            stack[-1][2] = None
+            last_string_val = None
+            i += 1
+            continue
+
+        i += 1
+
+    if in_comment:
+        return None
+
+    within_string = in_quote is not None
+    prefix = "".join(cur_string_buf) if within_string else "".join(cur_ident_buf)
+
+    # Case 1: Top-level hook name at start of statement (outside containers & before '=')
+    if not stack and not stmt_has_eq and not within_string:
+        before_on_line = cur_line[:col_0based]
+        m = _TOP_IDENT_RE.match(before_on_line)
+        if m:
+            return HooksCursorContext(
+                kind="hook_name",
+                hook_name=None,
+                prefix=m.group(1) or "",
+                within_string=False,
+            )
+        return None
+
+    if not stmt_lhs:
+        return None
+
+    hook_spec = FRAPPE_HOOK_SPECS.get(stmt_lhs)
+    if hook_spec is None:
+        return None
+
+    # Handle subscript assignment LHS: doc_events["Sal|"] = ... or doc_events["Sales Invoice"]["val|"] = ...
+    if stmt_in_lhs_bracket:
+        depth = len(stmt_bracket_keys)
+        if hook_spec.shape == "doc_events":
+            if depth == 0:
+                return HooksCursorContext("doctype", stmt_lhs, prefix, within_string, allow_wildcard=True)
+            if depth == 1:
+                return HooksCursorContext("doc_event", stmt_lhs, prefix, within_string)
+        elif hook_spec.shape in ("doctype_class_map", "doctype_callable_map", "doctype_asset_map"):
+            if depth == 0:
+                return HooksCursorContext("doctype", stmt_lhs, prefix, within_string)
+        elif hook_spec.shape == "whitelisted_override_map" and depth == 0:
+            return HooksCursorContext("python_target", stmt_lhs, prefix, within_string, target_kind="whitelisted")
+        elif hook_spec.shape == "scheduler_events" and depth == 0:
+            return HooksCursorContext("scheduler_event", stmt_lhs, prefix, within_string)
+        return None
+
+    if not stmt_has_eq:
+        return None
+
+    # Construct effective container stack including any subscript keys from LHS (e.g. doc_events["Sales Invoice"] = {...})
+    effective_stack: list[list[Any]] = [
+        ["dict", True, k] for k in stmt_bracket_keys
+    ] + stack
+    shape = hook_spec.shape
+
+    if shape == "doc_events":
+        if len(effective_stack) == 1 and effective_stack[0][0] == "dict" and not effective_stack[0][1]:
+            return HooksCursorContext("doctype", stmt_lhs, prefix, within_string, allow_wildcard=True)
+        if (
+            len(effective_stack) == 2
+            and effective_stack[0][0] == "dict"
+            and effective_stack[0][1]
+            and effective_stack[1][0] == "dict"
+            and not effective_stack[1][1]
+        ):
+            return HooksCursorContext("doc_event", stmt_lhs, prefix, within_string)
+        if (
+            len(effective_stack) >= 2
+            and effective_stack[0][0] == "dict"
+            and effective_stack[0][1]
+            and effective_stack[1][0] == "dict"
+            and effective_stack[1][1]
+        ):
+            if len(effective_stack) == 2 or (len(effective_stack) == 3 and effective_stack[2][0] == "list"):
+                return HooksCursorContext(
+                    "python_target", stmt_lhs, prefix, within_string, target_kind="callable"
+                )
+        return None
+
+    if shape == "doctype_class_map":
+        if len(effective_stack) == 1 and effective_stack[0][0] == "dict":
+            if not effective_stack[0][1]:
+                return HooksCursorContext("doctype", stmt_lhs, prefix, within_string)
+            return HooksCursorContext(
+                "python_target", stmt_lhs, prefix, within_string, target_kind="class"
+            )
+        if (
+            len(effective_stack) == 2
+            and effective_stack[0][0] == "dict"
+            and effective_stack[0][1]
+            and effective_stack[1][0] == "list"
+        ):
+            return HooksCursorContext(
+                "python_target", stmt_lhs, prefix, within_string, target_kind="class"
+            )
+        return None
+
+    if shape == "whitelisted_override_map":
+        if len(effective_stack) == 1 and effective_stack[0][0] == "dict":
+            if not effective_stack[0][1]:
+                return HooksCursorContext(
+                    "python_target", stmt_lhs, prefix, within_string, target_kind="whitelisted"
+                )
+            return HooksCursorContext(
+                "python_target", stmt_lhs, prefix, within_string, target_kind="callable"
+            )
+        return None
+
+    if shape == "doctype_callable_map":
+        if len(effective_stack) == 1 and effective_stack[0][0] == "dict":
+            if not effective_stack[0][1]:
+                return HooksCursorContext("doctype", stmt_lhs, prefix, within_string)
+            return HooksCursorContext(
+                "python_target", stmt_lhs, prefix, within_string, target_kind="callable"
+            )
+        if (
+            len(effective_stack) == 2
+            and effective_stack[0][0] == "dict"
+            and effective_stack[0][1]
+            and effective_stack[1][0] == "list"
+        ):
+            return HooksCursorContext(
+                "python_target", stmt_lhs, prefix, within_string, target_kind="callable"
+            )
+        return None
+
+    if shape == "doctype_asset_map":
+        if len(effective_stack) == 1 and effective_stack[0][0] == "dict":
+            if not effective_stack[0][1]:
+                return HooksCursorContext("doctype", stmt_lhs, prefix, within_string)
+            return HooksCursorContext("asset_path", stmt_lhs, prefix, within_string)
+        if (
+            len(effective_stack) == 2
+            and effective_stack[0][0] == "dict"
+            and effective_stack[0][1]
+            and effective_stack[1][0] == "list"
+        ):
+            return HooksCursorContext("asset_path", stmt_lhs, prefix, within_string)
+        return None
+
+    if shape == "scheduler_events":
+        if len(effective_stack) == 1 and effective_stack[0][0] == "dict":
+            if not effective_stack[0][1]:
+                return HooksCursorContext("scheduler_event", stmt_lhs, prefix, within_string)
+            if effective_stack[0][2] != "cron":
+                return HooksCursorContext(
+                    "python_target", stmt_lhs, prefix, within_string, target_kind="callable"
+                )
+            return None
+        if (
+            len(effective_stack) == 2
+            and effective_stack[0][0] == "dict"
+            and effective_stack[0][1]
+            and effective_stack[0][2] != "cron"
+            and effective_stack[1][0] == "list"
+        ):
+            return HooksCursorContext(
+                "python_target", stmt_lhs, prefix, within_string, target_kind="callable"
+            )
+        if (
+            len(effective_stack) >= 2
+            and effective_stack[0][0] == "dict"
+            and effective_stack[0][1]
+            and effective_stack[0][2] == "cron"
+            and effective_stack[1][0] == "dict"
+            and effective_stack[1][1]
+        ):
+            if len(effective_stack) == 2 or (len(effective_stack) == 3 and effective_stack[2][0] == "list"):
+                return HooksCursorContext(
+                    "python_target", stmt_lhs, prefix, within_string, target_kind="callable"
+                )
+        return None
+
+    if shape == "fixtures":
+        if len(effective_stack) == 1 and effective_stack[0][0] == "list" and within_string:
+            return HooksCursorContext("doctype", stmt_lhs, prefix, within_string)
+        if (
+            len(effective_stack) == 2
+            and effective_stack[0][0] == "list"
+            and effective_stack[1][0] == "dict"
+            and effective_stack[1][1]
+            and effective_stack[1][2] in ("dt", "doctype")
+        ):
+            return HooksCursorContext("doctype", stmt_lhs, prefix, within_string)
+        return None
+
+    if shape == "callable":
+        if not effective_stack or (len(effective_stack) == 1 and effective_stack[0][0] == "list"):
+            if within_string:
+                return HooksCursorContext(
+                    "python_target", stmt_lhs, prefix, within_string, target_kind="callable"
+                )
+        return None
+
+    if shape == "doctype_list":
+        if len(effective_stack) == 1 and effective_stack[0][0] == "list" and within_string:
+            return HooksCursorContext("doctype", stmt_lhs, prefix, within_string)
+        return None
+
+    return None
 
 
 def _normalize_targets(val: Any) -> list[str]:

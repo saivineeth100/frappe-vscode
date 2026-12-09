@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field, fields
 from typing import Any, Literal
 
-CACHE_SCHEMA_VERSION = 2
+CACHE_SCHEMA_VERSION = 4
 
 
 def scrub(txt: str) -> str:
@@ -179,6 +179,37 @@ class LiveBuffer:
     version: int | None = None
 
 
+@dataclass(frozen=True)
+class PythonSymbolNode:
+    """Indexed Python function, class, or method inside the bench Python tree."""
+
+    name: str
+    qualname: str
+    dotted_path: str
+    kind: Literal["function", "class", "method"]
+    app_name: str
+    file_path: str
+    line: int
+    params: tuple[dict[str, Any], ...] = ()
+    bases: tuple[str, ...] = ()
+    is_whitelisted: bool = False
+    allow_guest: bool = False
+    docstring: str | None = None
+
+
+@dataclass
+class PythonTreeNode:
+    """Hierarchical node in the bench Python package/module/symbol tree."""
+
+    name: str
+    dotted_path: str
+    kind: Literal["package", "module"]
+    app_name: str
+    file_path: str | None = None
+    children: dict[str, "PythonTreeNode"] = field(default_factory=dict)
+    symbols: dict[str, PythonSymbolNode] = field(default_factory=dict)
+
+
 @dataclass
 class BenchSnapshot:
     """Immutable-by-convention bench snapshot swapped atomically on updates."""
@@ -189,6 +220,11 @@ class BenchSnapshot:
     doctype_lookup: dict[str, str]
     file_index: dict[str, tuple[str, str]] = field(default_factory=dict)
     file_payloads: dict[str, dict[str, Any]] = field(default_factory=dict)
+    python_tree: dict[str, PythonTreeNode] = field(default_factory=dict)
+    python_modules: dict[str, PythonTreeNode] = field(default_factory=dict)
+    discovered_hooks: frozenset[str] = field(default_factory=frozenset)
+    traced_hooks: dict[str, "TracedHookInfo"] = field(default_factory=dict)
+    app_assets: dict[str, tuple[str, ...]] = field(default_factory=dict)
     dto_revision: int = 0
     customization_revision: int = 0
     hooks_revision: int = 0
@@ -281,6 +317,120 @@ class FrappeCallSite:
     is_dict_doc: bool = False
     passed_kwarg_names: tuple[str, ...] = ()
     positional_count: int = 0
+    hook_arg: str | None = None
+
+
+@dataclass(frozen=True)
+class HookCallSite:
+    """Direct or indirect frappe.get_hooks() call site extracted from Python CST."""
+
+    hook_name: str
+    file_path: str
+    line: int
+    col: int
+    end_line: int
+    end_col: int
+    access_kind: Literal[
+        "direct",
+        "chained_get",
+        "subscript",
+        "membership",
+        "var_alias",
+        "loop",
+        "wrapper",
+        "app_hooks",
+        "getattr",
+    ] = "direct"
+    symbol: str | None = None
+    doctypes: tuple[str, ...] = ()
+    default_raw: str | None = None
+    inferred_type: str | None = None
+    app_name_arg: str | None = None
+    call_expr: str = ""
+
+
+@dataclass(frozen=True)
+class HookWrapperSpec:
+    """Function forwarding one parameter into frappe.get_hooks()."""
+
+    qualname: str
+    param_index: int
+    param_name: str
+    line: int
+
+
+@dataclass(frozen=True)
+class TracedHookCallSite:
+    """Bench-indexed frappe.get_hooks() call site with app classification."""
+
+    hook_name: str
+    app_name: str
+    app_kind: Literal["installed", "custom"]
+    module: str
+    symbol: str | None
+    file_path: str
+    line: int
+    col: int
+    access_kind: str = "direct"
+    doctypes: tuple[str, ...] = ()
+    default_raw: str | None = None
+    inferred_type: str | None = None
+    app_name_arg: str | None = None
+    call_expr: str = ""
+
+
+@dataclass(frozen=True)
+class HookRegistrationUsage:
+    """Single hooks.py registration/usage of a hook in an installed or custom app."""
+
+    hook_name: str
+    app_name: str
+    app_kind: Literal["installed", "custom"]
+    file_path: str
+    line: int
+    doctypes: tuple[str, ...] = ()
+    targets: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class TracedHookInfo:
+    """Aggregated hook trace across get_hooks() call sites and hooks.py registrations."""
+
+    name: str
+    inferred_type: str | None = None
+    doctypes: tuple[str, ...] = ()
+    installed_call_sites: tuple[TracedHookCallSite, ...] = ()
+    custom_call_sites: tuple[TracedHookCallSite, ...] = ()
+    installed_usages: tuple[HookRegistrationUsage, ...] = ()
+    custom_usages: tuple[HookRegistrationUsage, ...] = ()
+
+    @property
+    def call_sites(self) -> tuple[TracedHookCallSite, ...]:
+        return self.installed_call_sites + self.custom_call_sites
+
+    @property
+    def usages(self) -> tuple[HookRegistrationUsage, ...]:
+        return self.installed_usages + self.custom_usages
+
+    @property
+    def installed_apps(self) -> tuple[str, ...]:
+        seen = dict.fromkeys(
+            [s.app_name for s in self.installed_call_sites]
+            + [u.app_name for u in self.installed_usages]
+        )
+        return tuple(seen.keys())
+
+    @property
+    def custom_apps(self) -> tuple[str, ...]:
+        seen = dict.fromkeys(
+            [s.app_name for s in self.custom_call_sites]
+            + [u.app_name for u in self.custom_usages]
+        )
+        return tuple(seen.keys())
+
+    @property
+    def apps(self) -> tuple[str, ...]:
+        return tuple(dict.fromkeys([*self.installed_apps, *self.custom_apps]))
 
 
 @dataclass
@@ -294,6 +444,8 @@ class PythonFileAnalysis:
     functions: list[FunctionSymbol] = field(default_factory=list)
     module_vars: dict[str, tuple[int, str, Any]] = field(default_factory=dict)
     frappe_calls: list[FrappeCallSite] = field(default_factory=list)
+    hook_calls: list[HookCallSite] = field(default_factory=list)
+    hook_wrappers: list[HookWrapperSpec] = field(default_factory=list)
 
 
 @dataclass(frozen=True)

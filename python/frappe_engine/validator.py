@@ -2,61 +2,40 @@
 
 from __future__ import annotations
 
+import difflib
 import json
 import os
 import pathlib
 import re
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from .dep_inspector import DepInspector
 from .hooks_evaluator import evaluate_bench_hooks, evaluate_hooks_text
 from .js_analyzer import analyze_js
 from .models import DiagnosticItem, MergedHooks
-from .parso_analyzer import analyze_python
-from .schema_merger import LIFECYCLE_METHOD_NAMES, SchemaMerger
+from .parso_analyzer import analyze_python, get_parso_grammar
+from .registry import (
+    CHILD_DOC_FIELDS,
+    DOC_EVENT_NAMES,
+    ENQUEUE_FRAMEWORK_KWARGS as _ENQUEUE_FRAMEWORK_KWARGS,
+    FRAPPE_HOOK_SPECS,
+    FRAPPE_METHOD_SPECS,
+    JS_CALLABLE_CALLEES,
+    LIFECYCLE_METHOD_NAMES,
+    SCHEDULER_EVENT_NAMES,
+    STANDARD_DOC_FIELDS,
+    TREE_DOC_FIELDS,
+)
+from .schema_merger import SchemaMerger
 from .security import FileTooLargeError, SensitivePathError, is_sensitive_path, normalize_path
 
 if TYPE_CHECKING:
     from .bench_graph import FrappeEngine
 
-STANDARD_DOC_FIELDS = frozenset(
-    {
-        "name",
-        "owner",
-        "creation",
-        "modified",
-        "modified_by",
-        "docstatus",
-        "idx",
-        "_user_tags",
-        "_comments",
-        "_assign",
-        "_liked_by",
-    }
-)
-CHILD_DOC_FIELDS = frozenset({"parent", "parentfield", "parenttype"})
-TREE_DOC_FIELDS = frozenset({"lft", "rgt", "old_parent"})
-
 _SQL_EXPR_HINT_RE = re.compile(r"[()*]|(\s+as\s+)", re.IGNORECASE)
 _TAB_PREFIX_RE = re.compile(r"^`?tab[^`]+`?\.")
 _DOTTED_PATH_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+$")
 _FRAPPE_IGNORE_RE = re.compile(r"(?:#|//)\s*frappe-ignore:\s*([A-Za-z0-9_,\s-]+)")
-_ENQUEUE_FRAMEWORK_KWARGS = frozenset(
-    {
-        "method",
-        "queue",
-        "timeout",
-        "is_async",
-        "now",
-        "job_name",
-        "job_id",
-        "at_front",
-        "enqueue_after_commit",
-        "deduplicate",
-        "on_success",
-        "on_failure",
-    }
-)
 
 
 def _major_version(version_str: str | None) -> int | None:
@@ -321,7 +300,7 @@ class FrappeValidator:
                 )
 
         for call in analysis.calls:
-            if call.callee in ("frappe.call", "frm.call") and call.callable_arg:
+            if call.callee in JS_CALLABLE_CALLEES and call.callable_arg:
                 self._validate_callable_call(
                     call, file_path, diagnostics, require_whitelist=True
                 )
@@ -388,9 +367,9 @@ class FrappeValidator:
         ]
         if not required:
             return
-        passed = set(call.passed_kwarg_names) - (
-            _ENQUEUE_FRAMEWORK_KWARGS if call.callee == "frappe.enqueue" else set()
-        )
+        spec = FRAPPE_METHOD_SPECS.get(call.callee)
+        ignored_kwargs = spec.framework_kwargs if spec is not None else set()
+        passed = set(call.passed_kwarg_names) - set(ignored_kwargs)
         missing = [name for name in required if name not in passed]
         if missing:
             diagnostics.append(
@@ -468,7 +447,8 @@ class FrappeValidator:
 
         has_doctypes = bool(snap.doctypes)
         for call in analysis.frappe_calls:
-            if call.callee == "frappe.db.sql" and call.sql_arg_is_unsafe:
+            spec = FRAPPE_METHOD_SPECS.get(call.callee)
+            if call.sql_arg_is_unsafe:
                 diagnostics.append(
                     DiagnosticItem(
                         rule_id="FRAPPE_UNSAFE_SQL",
@@ -488,11 +468,11 @@ class FrappeValidator:
                     call,
                     file_path,
                     diagnostics,
-                    require_whitelist=(call.callee == "frappe.call"),
+                    require_whitelist=bool(spec and spec.require_whitelist),
                 )
                 continue
 
-            if call.callee == "frappe.get_doc" and call.in_loop and not call.is_dict_doc:
+            if spec is not None and spec.n_plus_one_in_loop and call.in_loop and not call.is_dict_doc:
                 diagnostics.append(
                     DiagnosticItem(
                         rule_id="FRAPPE_N_PLUS_ONE",
@@ -682,24 +662,29 @@ class FrappeValidator:
         self, code: str, file_path: str, diagnostics: list[DiagnosticItem]
     ) -> None:
         snap = self.engine.get_snapshot()
-        app_name = "custom_app"
+        app_name: str | None = None
+        app_path: str | None = None
         app_version = None
-        norm = normalize_path(file_path)
-        for cand_name, cand_path in snap.discovery.app_paths.items():
-            try:
-                if os.path.commonpath([norm, cand_path]) == cand_path:
-                    app_name = cand_name
-                    app_version = snap.discovery.app_versions.get(cand_name)
-                    break
-            except ValueError:
-                continue
+        if not file_path.startswith("<"):
+            norm = normalize_path(file_path)
+            for cand_name, cand_path in snap.discovery.app_paths.items():
+                try:
+                    if os.path.commonpath([norm, cand_path]) == cand_path:
+                        app_name = cand_name
+                        app_path = cand_path
+                        app_version = snap.discovery.app_versions.get(cand_name)
+                        break
+                except ValueError:
+                    continue
 
+        eval_app_name = app_name or "custom_app"
         hooks_dict, opaques = evaluate_hooks_text(
             code,
-            app_name=app_name,
+            app_name=eval_app_name,
             file_path=file_path,
             app_version=app_version,
             py_version=snap.discovery.python_version,
+            include_all_known=True,
         )
 
         lines = code.splitlines()
@@ -712,6 +697,71 @@ class FrappeValidator:
                     return idx
             return 1
 
+        # 1. Validate top-level assigned hook names against known + bench-discovered hooks
+        grammar = get_parso_grammar(snap.discovery.python_version)
+        tree = grammar.parse(code, error_recovery=True)
+        top_assignments: list[tuple[str, int, int, int]] = []
+        referenced_names: set[str] = set()
+
+        def _collect_refs(node: Any) -> None:
+            if getattr(node, "type", None) == "name":
+                referenced_names.add(node.value)
+                return
+            for ch in getattr(node, "children", []):
+                _collect_refs(ch)
+
+        for stmt in getattr(tree, "children", []):
+            ntype = getattr(stmt, "type", None)
+            if ntype == "simple_stmt":
+                for sub in getattr(stmt, "children", []):
+                    if getattr(sub, "type", None) == "expr_stmt":
+                        ch = getattr(sub, "children", [])
+                        if (
+                            len(ch) >= 3
+                            and getattr(ch[0], "type", None) == "name"
+                            and getattr(ch[1], "value", None) in ("=", "+=")
+                        ):
+                            lhs = ch[0]
+                            top_assignments.append(
+                                (lhs.value, lhs.start_pos[0], lhs.start_pos[1], lhs.end_pos[1])
+                            )
+                            for rhs_part in ch[2:]:
+                                _collect_refs(rhs_part)
+                            continue
+                    _collect_refs(sub)
+            elif ntype not in ("import_name", "import_from", "newline", "endmarker"):
+                _collect_refs(stmt)
+
+        known_hooks = self.engine.get_known_hook_names()
+        seen_unknown: set[str] = set()
+        for var_name, ln, col, end_col in top_assignments:
+            if (
+                var_name in known_hooks
+                or var_name.startswith("_")
+                or var_name in referenced_names
+                or var_name in seen_unknown
+            ):
+                continue
+            seen_unknown.add(var_name)
+            close = difflib.get_close_matches(var_name, sorted(known_hooks), n=1, cutoff=0.6)
+            fix = f"Did you mean `{close[0]}`?" if close else None
+            diagnostics.append(
+                DiagnosticItem(
+                    rule_id="FRAPPE_UNKNOWN_HOOK",
+                    severity="warning",
+                    file=file_path,
+                    line=ln,
+                    col=col,
+                    end_line=ln,
+                    end_col=end_col,
+                    message=(
+                        f"Unknown Frappe hook `{var_name}` in hooks.py; Frappe does not recognize this hook."
+                        + (f" Did you mean `{close[0]}`?" if close else "")
+                    ),
+                    suggested_fix=fix,
+                )
+            )
+
         has_doctypes = bool(snap.doctypes)
         doctype_key_severity: Literal["error", "info"] | None = None
         if has_doctypes:
@@ -723,46 +773,121 @@ class FrappeValidator:
                 doctype_key_severity = "info"
 
         hook_doctypes: list[str] = []
-        dotted_targets: list[str] = []
-        doc_events = hooks_dict.get("doc_events")
-        if isinstance(doc_events, dict):
-            for dt_key, ev_map in doc_events.items():
-                if isinstance(dt_key, str) and dt_key != "*":
-                    hook_doctypes.append(dt_key)
-                if isinstance(ev_map, dict):
-                    for val in ev_map.values():
-                        if isinstance(val, str):
-                            dotted_targets.append(val)
-                        elif isinstance(val, list):
-                            dotted_targets.extend(v for v in val if isinstance(v, str))
+        dotted_targets: list[tuple[str, Literal["any", "class"]]] = []
+        asset_targets: list[str] = []
 
-        for key in ("override_doctype_class", "override_whitelisted_methods"):
-            mapping = hooks_dict.get(key)
-            if isinstance(mapping, dict):
-                if key == "override_doctype_class":
-                    hook_doctypes.extend(k for k in mapping.keys() if isinstance(k, str) and k != "*")
-                dotted_targets.extend(v for v in mapping.values() if isinstance(v, str))
+        def _iter_str_values(val: Any) -> list[str]:
+            if isinstance(val, str):
+                return [val]
+            if isinstance(val, (list, tuple)):
+                return [v for v in val if isinstance(v, str)]
+            return []
 
-        for key in ("permission_query_conditions", "has_permission"):
-            mapping = hooks_dict.get(key)
-            if isinstance(mapping, dict):
-                hook_doctypes.extend(k for k in mapping.keys() if isinstance(k, str) and k != "*")
-                dotted_targets.extend(v for v in mapping.values() if isinstance(v, str))
+        for hook_name, value in hooks_dict.items():
+            spec = FRAPPE_HOOK_SPECS.get(hook_name)
+            if spec is None:
+                continue
+            shape = spec.shape
 
-        for key in ("doctype_js", "doctype_list_js", "doctype_tree_js", "doctype_calendar_js"):
-            mapping = hooks_dict.get(key)
-            if isinstance(mapping, dict):
-                hook_doctypes.extend(k for k in mapping.keys() if isinstance(k, str) and k != "*")
+            if shape == "doc_events" and isinstance(value, dict):
+                for dt_key, ev_map in value.items():
+                    if isinstance(dt_key, str) and dt_key != "*":
+                        hook_doctypes.append(dt_key)
+                    if isinstance(ev_map, dict):
+                        for ev_name, targets in ev_map.items():
+                            if isinstance(ev_name, str) and ev_name not in DOC_EVENT_NAMES:
+                                ln = _line_for(ev_name)
+                                close = difflib.get_close_matches(
+                                    ev_name, sorted(DOC_EVENT_NAMES), n=1, cutoff=0.6
+                                )
+                                diagnostics.append(
+                                    DiagnosticItem(
+                                        rule_id="FRAPPE_UNKNOWN_DOC_EVENT",
+                                        severity="error",
+                                        file=file_path,
+                                        line=ln,
+                                        col=0,
+                                        end_line=ln,
+                                        end_col=len(lines[ln - 1]) if 0 <= ln - 1 < len(lines) else 80,
+                                        message=(
+                                            f"Unknown `doc_events` lifecycle event `{ev_name}`."
+                                            + (f" Did you mean `{close[0]}`?" if close else "")
+                                        ),
+                                        suggested_fix=f"Use `{close[0]}`." if close else None,
+                                    )
+                                )
+                            for t in _iter_str_values(targets):
+                                dotted_targets.append((t, "any"))
 
-        sched = hooks_dict.get("scheduler_events")
-        if isinstance(sched, dict):
-            for val in sched.values():
-                if isinstance(val, list):
-                    dotted_targets.extend(v for v in val if isinstance(v, str))
-                elif isinstance(val, dict):
-                    for sub in val.values():
-                        if isinstance(sub, list):
-                            dotted_targets.extend(v for v in sub if isinstance(v, str))
+            elif shape == "doctype_class_map" and isinstance(value, dict):
+                for dt_key, targets in value.items():
+                    if isinstance(dt_key, str) and dt_key != "*":
+                        hook_doctypes.append(dt_key)
+                    for t in _iter_str_values(targets):
+                        dotted_targets.append((t, "class"))
+
+            elif shape == "whitelisted_override_map" and isinstance(value, dict):
+                for orig_method, replacement in value.items():
+                    if isinstance(orig_method, str):
+                        orig_root = orig_method.split(".", 1)[0]
+                        if orig_root in snap.apps:
+                            dotted_targets.append((orig_method, "any"))
+                    for t in _iter_str_values(replacement):
+                        dotted_targets.append((t, "any"))
+
+            elif shape == "doctype_callable_map" and isinstance(value, dict):
+                for dt_key, targets in value.items():
+                    if isinstance(dt_key, str) and dt_key != "*":
+                        hook_doctypes.append(dt_key)
+                    for t in _iter_str_values(targets):
+                        dotted_targets.append((t, "any"))
+
+            elif shape == "doctype_asset_map" and isinstance(value, dict):
+                for dt_key, targets in value.items():
+                    if isinstance(dt_key, str) and dt_key != "*":
+                        hook_doctypes.append(dt_key)
+                    for t in _iter_str_values(targets):
+                        asset_targets.append(t)
+
+            elif shape == "scheduler_events" and isinstance(value, dict):
+                for freq, targets in value.items():
+                    if isinstance(freq, str) and freq not in SCHEDULER_EVENT_NAMES:
+                        ln = _line_for(freq)
+                        close = difflib.get_close_matches(
+                            freq, sorted(SCHEDULER_EVENT_NAMES), n=1, cutoff=0.55
+                        )
+                        diagnostics.append(
+                            DiagnosticItem(
+                                rule_id="FRAPPE_UNKNOWN_SCHEDULER_EVENT",
+                                severity="error",
+                                file=file_path,
+                                line=ln,
+                                col=0,
+                                end_line=ln,
+                                end_col=len(lines[ln - 1]) if 0 <= ln - 1 < len(lines) else 80,
+                                message=(
+                                    f"Unknown `scheduler_events` frequency `{freq}`."
+                                    + (f" Did you mean `{close[0]}`?" if close else "")
+                                ),
+                                suggested_fix=f"Use `{close[0]}`." if close else None,
+                            )
+                        )
+                    if isinstance(targets, dict):
+                        for sub in targets.values():
+                            for t in _iter_str_values(sub):
+                                dotted_targets.append((t, "any"))
+                    else:
+                        for t in _iter_str_values(targets):
+                            dotted_targets.append((t, "any"))
+
+            elif shape == "callable":
+                for t in _iter_str_values(value):
+                    dotted_targets.append((t, "any"))
+
+            elif shape == "doctype_list" and isinstance(value, (list, tuple)):
+                for item in value:
+                    if isinstance(item, str) and item != "*":
+                        hook_doctypes.append(item)
 
         if doctype_key_severity is not None:
             for dt_key in dict.fromkeys(hook_doctypes):
@@ -781,7 +906,11 @@ class FrappeValidator:
                         )
                     )
 
-        for target in dict.fromkeys(dotted_targets):
+        seen_targets: set[tuple[str, str]] = set()
+        for target, expected_kind in dotted_targets:
+            if (target, expected_kind) in seen_targets:
+                continue
+            seen_targets.add((target, expected_kind))
             if not _DOTTED_PATH_RE.match(target):
                 continue
             res = self.dep_inspector.resolve_symbol(target)
@@ -800,6 +929,50 @@ class FrappeValidator:
                         suggested_fix="Verify module path and symbol spelling.",
                     )
                 )
+            elif expected_kind == "class" and res.get("kind") not in ("class", "binary_extension_symbol"):
+                ln = _line_for(target)
+                diagnostics.append(
+                    DiagnosticItem(
+                        rule_id="FRAPPE_BROKEN_HOOK",
+                        severity="error",
+                        file=file_path,
+                        line=ln,
+                        col=0,
+                        end_line=ln,
+                        end_col=len(lines[ln - 1]) if 0 <= ln - 1 < len(lines) else 80,
+                        message=(
+                            f"Hook target `{target}` resolved to a `{res.get('kind')}`, "
+                            "expected a Python class."
+                        ),
+                        suggested_fix="Point to a Document controller subclass.",
+                    )
+                )
+
+        if app_name and app_path:
+            app_pkg_dir = os.path.join(app_path, app_name)
+            known_assets = set(snap.app_assets.get(app_name, ()))
+            for rel_asset in dict.fromkeys(asset_targets):
+                clean_rel = rel_asset.strip().lstrip("/\\").replace("\\", "/")
+                if not clean_rel:
+                    continue
+                if clean_rel in known_assets:
+                    continue
+                cand_fs = os.path.join(app_pkg_dir, clean_rel)
+                if not os.path.isfile(cand_fs):
+                    ln = _line_for(rel_asset)
+                    diagnostics.append(
+                        DiagnosticItem(
+                            rule_id="FRAPPE_BROKEN_HOOK",
+                            severity="error",
+                            file=file_path,
+                            line=ln,
+                            col=0,
+                            end_line=ln,
+                            end_col=len(lines[ln - 1]) if 0 <= ln - 1 < len(lines) else 80,
+                            message=f"Asset path `{rel_asset}` referenced in hooks.py was not found in app `{app_name}`.",
+                            suggested_fix="Verify the relative file path inside your app package.",
+                        )
+                    )
 
         for opq in opaques:
             diagnostics.append(

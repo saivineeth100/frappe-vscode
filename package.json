@@ -78,7 +78,7 @@
                 {
                     "id": "frappe",
                     "title": "Frappe",
-                    "icon": "$(browser)"
+                    "icon": "resources/frappe-activity-icon.svg"
                 }
             ]
         },
