@@ -33,13 +33,6 @@ _DOTTED_PATH_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)
 _FRAPPE_IGNORE_RE = re.compile(r"(?:#|//)\s*frappe-ignore:\s*([A-Za-z0-9_,\s-]+)")
 
 
-def _major_version(version_str: str | None) -> int | None:
-    if not version_str:
-        return None
-    m = re.match(r"^\s*v?(\d+)", version_str)
-    return int(m.group(1)) if m else None
-
-
 class FrappeValidator:
     """Deterministic static validator operating on live buffers, disk files, or snippets."""
 
@@ -270,7 +263,7 @@ class FrappeValidator:
                     )
                 )
 
-        frappe_ver = _major_version(self.engine.get_frappe_version())
+        frappe_ver = self.engine.get_frappe_major_version()
         if reg.flags.get("deprecate_cur_frm", True) and (frappe_ver is None or frappe_ver >= 14):
             for line, col in analysis.cur_frm_usages:
                 diagnostics.append(
@@ -310,7 +303,11 @@ class FrappeValidator:
                 continue
 
             js_spec = reg.js_methods.get(call.callee)
-            if js_spec is not None and js_spec.deprecation is not None:
+            if (
+                js_spec is not None
+                and js_spec.deprecation is not None
+                and js_spec.deprecation.applies_to_version(frappe_ver)
+            ):
                 diagnostics.append(
                     DiagnosticItem(
                         rule_id="FRAPPE_DEPRECATED_API",
@@ -486,6 +483,7 @@ class FrappeValidator:
     ) -> None:
         snap = self.engine.get_snapshot()
         reg = self.engine.get_registry()
+        frappe_ver = self.engine.get_frappe_major_version()
         analysis = analyze_python(
             code, file_path=file_path, py_version=snap.discovery.python_version, registry=reg
         )
@@ -527,7 +525,11 @@ class FrappeValidator:
                 continue
 
             spec = reg.py_methods.get(call.callee)
-            if spec is not None and spec.deprecation is not None:
+            if (
+                spec is not None
+                and spec.deprecation is not None
+                and spec.deprecation.applies_to_version(frappe_ver)
+            ):
                 diagnostics.append(
                     DiagnosticItem(
                         rule_id="FRAPPE_DEPRECATED_API",
@@ -550,7 +552,7 @@ class FrappeValidator:
                 dep_kw_map = spec.deprecated_kwargs_map()
                 for kw_name in call.raw_kwargs:
                     dep_kw = dep_kw_map.get(kw_name)
-                    if dep_kw is not None:
+                    if dep_kw is not None and dep_kw.applies_to_version(frappe_ver):
                         diagnostics.append(
                             DiagnosticItem(
                                 rule_id="FRAPPE_DEPRECATED_KWARG",
@@ -803,6 +805,7 @@ class FrappeValidator:
     ) -> None:
         snap = self.engine.get_snapshot()
         reg = self.engine.get_registry()
+        frappe_ver = self.engine.get_frappe_major_version()
         app_name: str | None = None
         app_path: str | None = None
         app_version = None
@@ -902,6 +905,7 @@ class FrappeValidator:
             if (
                 hook_spec_top is not None
                 and hook_spec_top.deprecation is not None
+                and hook_spec_top.deprecation.applies_to_version(frappe_ver)
                 and var_name not in seen_hook_diags
             ):
                 seen_hook_diags.add(var_name)
@@ -1029,7 +1033,11 @@ class FrappeValidator:
                                     )
                                 else:
                                     ev_spec = reg.doc_events.get(ev_name)
-                                    if ev_spec is not None and ev_spec.deprecation is not None:
+                                    if (
+                                        ev_spec is not None
+                                        and ev_spec.deprecation is not None
+                                        and ev_spec.deprecation.applies_to_version(frappe_ver)
+                                    ):
                                         ln = _line_for(ev_name)
                                         diagnostics.append(
                                             DiagnosticItem(

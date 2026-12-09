@@ -202,7 +202,8 @@ Edit `python/frappe_engine/registry/hooks.py`:
      - **Backward (`prev`)**: e.g., `16 → 15 → 14`
      - **Forward (`next`)**: e.g., `16 → 17 → 18`
    - `"develop"` / `"latest"` resolves to the highest registered major version.
-   - Versions outside `[min_supported, max_supported]` are clamped to the nearest boundary (`reg.clamped == True`).
+   - Versions outside `[min_supported, max_supported]` are clamped to the nearest boundary (`reg.clamped == True`), and the LSP logs an informational message in the Output channel.
+   - To avoid false deprecation warnings when an older bench (e.g. v14) is clamped to a newer registry (e.g. v16), `DeprecationInfo.applies_to_version(actual_major)` automatically suppresses deprecation diagnostics, completion strikethrough tags, and hover deprecation notices whenever `actual_major < since`.
    - Resolved `VersionedRegistry` objects are immutable (`MappingProxyType` + frozen dataclass) and cached via `@lru_cache`.
 
 ### Step-by-Step: Adding a New Version (e.g., Frappe `v15` or `v17`)

@@ -1028,6 +1028,67 @@ class TestLspCompletionsHoverQuickFixesAndEdgeCases(unittest.TestCase):
         self.lsp_server.TOOL_SERVER.workspace_settings["ws1"] = {"frappeVersion": "auto"}
         self.assertIsNone(self.lsp_server._resolve_frappe_version({}))  # pylint: disable=protected-access
 
+    def test_older_unregistered_version_clamps_gracefully_without_future_deprecation_noise(self) -> None:
+        # Simulate opening a Frappe v14 bench while only v16 registry is registered
+        self.engine.set_frappe_version("14.50.0")
+        reg = self.engine.get_registry()
+        self.assertTrue(reg.clamped)
+        self.assertEqual(reg.resolved_major, 16)
+        self.assertEqual(self.engine.get_frappe_major_version(), 14)
+
+        validator = FrappeValidator(self.engine)
+
+        # Core IntelliSense still works cleanly on v14
+        c_dt = self._complete('import frappe\nfrappe.get_all("Sal', 1, 19)
+        self.assertIn("Sales Invoice", {i.label for i in c_dt.items})
+
+        # v16-only deprecation (`limit_start` -> `offset`) does NOT warn or strikethrough on v14
+        diags_v14_kw = validator.validate_snippet(
+            'import frappe\nfrappe.get_all("Sales Invoice", fields=["customer"], limit_start=10)\n',
+            "python",
+        )
+        self.assertEqual(diags_v14_kw, [])
+
+        c_kw_v14 = self._complete('import frappe\nfrappe.get_all("Sales Invoice", lim', 1, 35)
+        kw_by_lbl = {i.label: i for i in c_kw_v14.items}
+        self.assertIn("limit_start", kw_by_lbl)
+        self.assertIsNone(kw_by_lbl["limit_start"].tags)
+
+        # v15-only hook deprecation (`is_frappe_above_v13`, since="15") does NOT warn on v14
+        diags_v14_hook15 = validator.validate_snippet(
+            'app_name = "my_app"\nis_frappe_above_v13 = True\n',
+            "python",
+            file_path="hooks.py",
+        )
+        self.assertEqual(diags_v14_hook15, [])
+
+        # v14 hook deprecation (`jenv`, since="14") DOES still warn on v14
+        diags_v14_jenv = validator.validate_snippet(
+            'app_name = "my_app"\njenv = {}\n',
+            "python",
+            file_path="hooks.py",
+        )
+        self.assertIn("FRAPPE_DEPRECATED_HOOK", {d.rule_id for d in diags_v14_jenv})
+
+        # On v13, neither `jenv` (since="14") nor `cur_frm` (>=14) warns
+        self.engine.set_frappe_version("13.58.0")
+        self.assertEqual(
+            validator.validate_snippet('app_name = "my_app"\njenv = {}\n', "python", file_path="hooks.py"),
+            [],
+        )
+        self.assertEqual(
+            validator.validate_snippet(
+                'frappe.ui.form.on("Sales Invoice", { refresh(frm) { cur_frm.refresh(); } });',
+                "javascript",
+            ),
+            [],
+        )
+        # Hover on `jenv` under v13 omits the Deprecated line
+        h_v13 = self._hover("jenv = {}\n", 0, 2, filename="hooks.py")
+        self.assertIsNotNone(h_v13)
+        assert h_v13 is not None
+        self.assertNotIn("Deprecated", h_v13.contents.value)
+
 
 if __name__ == "__main__":
     unittest.main()

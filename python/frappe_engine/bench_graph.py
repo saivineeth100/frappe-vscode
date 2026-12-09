@@ -44,6 +44,7 @@ from .registry import (
     LAYOUT_FIELD_TYPES,
     VersionedRegistry,
     get_registry,
+    parse_frappe_version,
 )
 from .security import (
     FileTooLargeError,
@@ -2394,6 +2395,13 @@ class FrappeEngine:
             if disc.configured_frappe_version:
                 return disc.configured_frappe_version
             return disc.app_versions.get("frappe")
+
+    def get_frappe_major_version(self) -> int | None:
+        """Return the parsed major Frappe version (or ``None`` if unknown/develop)."""
+        parsed = parse_frappe_version(self.get_frappe_version())
+        if parsed is None or parsed.is_develop:
+            return None
+        return parsed.major
 
     def get_registry(self) -> VersionedRegistry:
         """Return the resolved :class:`VersionedRegistry` for the active bench's Frappe version."""

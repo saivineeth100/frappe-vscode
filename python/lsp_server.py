@@ -488,7 +488,7 @@ def _python_tree_completion_items(
 
 
 def _format_traced_hook_markdown(
-    name: str, spec: Any, info: Any
+    name: str, spec: Any, info: Any, *, frappe_major: int | None = None
 ) -> str | None:
     lines: list[str] = [f"### Hook: `{name}`"]
     shape_parts: list[str] = []
@@ -502,7 +502,11 @@ def _format_traced_hook_markdown(
         lines.append(f"- **Signature:** {' · '.join(shape_parts)}")
     if spec is not None and spec.description:
         lines.append(f"- {spec.description}")
-    if spec is not None and getattr(spec, "deprecation", None) is not None:
+    if (
+        spec is not None
+        and getattr(spec, "deprecation", None) is not None
+        and spec.deprecation.applies_to_version(frappe_major)
+    ):
         lines.append(f"- **Deprecated:** {spec.deprecation.format_message(f'Hook `{name}`')}")
 
     if info is not None:
@@ -562,6 +566,7 @@ def _hooks_py_completion_items(
 
     if hooks_ctx.kind == "hook_name":
         q = hooks_ctx.prefix.lower()
+        frappe_major = FRAPPE_PARSER.engine.get_frappe_major_version()
         traced_map = FRAPPE_PARSER.engine.get_traced_hooks()
         known = FRAPPE_PARSER.engine.get_known_hook_names()
         items: list[lsp.CompletionItem] = []
@@ -570,10 +575,15 @@ def _hooks_py_completion_items(
                 continue
             spec = reg.hooks.get(name)
             info = traced_map.get(name)
+            is_deprecated = (
+                spec is not None
+                and spec.deprecation is not None
+                and spec.deprecation.applies_to_version(frappe_major)
+            )
             detail_parts: list[str] = []
             if spec:
                 detail_parts.append(f"Frappe hook ({spec.shape})")
-                if spec.deprecation is not None:
+                if is_deprecated and spec.deprecation is not None:
                     detail_parts.append(f"deprecated since v{spec.deprecation.since}")
             else:
                 detail_parts.append("Traced hook (frappe.get_hooks)")
@@ -585,18 +595,14 @@ def _hooks_py_completion_items(
                 if info.inferred_type and not spec:
                     detail_parts.append(info.inferred_type)
             detail = " · ".join(detail_parts)
-            md_doc = _format_traced_hook_markdown(name, spec, info)
+            md_doc = _format_traced_hook_markdown(name, spec, info, frappe_major=frappe_major)
             documentation = (
                 lsp.MarkupContent(kind=lsp.MarkupKind.Markdown, value=md_doc)
                 if md_doc
                 else None
             )
             snippet = spec.snippet if spec and spec.snippet else None
-            tags = (
-                [lsp.CompletionItemTag.Deprecated]
-                if spec is not None and spec.deprecation is not None
-                else None
-            )
+            tags = [lsp.CompletionItemTag.Deprecated] if is_deprecated else None
             items.append(
                 lsp.CompletionItem(
                     label=name,
@@ -1001,7 +1007,12 @@ def _compute_hover(params: lsp.HoverParams, text_doc: _DocSnapshot) -> lsp.Hover
             spec = reg.hooks.get(hook_ident)
             info = FRAPPE_PARSER.engine.get_hook_info(hook_ident)
             if spec is not None or info is not None:
-                md_doc = _format_traced_hook_markdown(hook_ident, spec, info)
+                md_doc = _format_traced_hook_markdown(
+                    hook_ident,
+                    spec,
+                    info,
+                    frappe_major=FRAPPE_PARSER.engine.get_frappe_major_version(),
+                )
                 if md_doc:
                     return lsp.Hover(
                         contents=lsp.MarkupContent(
@@ -1826,6 +1837,13 @@ async def _run_parser_init(
             WORKSPACE_ROOTS,
             configured_frappe_version=configured_frappe_version,
         )
+        reg = FRAPPE_PARSER.engine.get_registry()
+        if reg.clamped:
+            supported = ", ".join(f"v{m}" for m in reg.supported_majors)
+            TOOL_SERVER.log_always(
+                f"Detected Frappe {reg.requested_version}; using closest supported registry "
+                f"v{reg.resolved_major} (supported: {supported})."
+            )
         _ensure_mcp_server_started(snapshot)
         if snapshot.discovery.mode != "none":
             if PY_INDEX_TASK and not PY_INDEX_TASK.done():

@@ -203,6 +203,15 @@ class DeprecationInfo:
     reason: str = ""
     replaced_by: str | None = None
 
+    def applies_to_version(self, target_major: int | None) -> bool:
+        """Return True if this deprecation applies to *target_major* (or when version is unknown)."""
+        if target_major is None:
+            return True
+        since_ver = parse_frappe_version(self.since)
+        if since_ver is None or since_ver.is_develop:
+            return True
+        return target_major >= since_ver.major
+
     def format_message(self, subject: str) -> str:
         parts = [f"{subject} is deprecated since Frappe v{self.since}."]
         if self.reason:

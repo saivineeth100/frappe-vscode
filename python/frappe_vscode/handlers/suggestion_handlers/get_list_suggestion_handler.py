@@ -50,7 +50,12 @@ class GetListSuggestionHandler(FunctionSuggestionsHandler):
             and spec is not None
         ):
             kw_meta = reg.kwarg_completion_meta
-            dep_map = spec.deprecated_kwargs_map()
+            frappe_ver = frappe_parser.engine.get_frappe_major_version()
+            dep_map = {
+                k: d
+                for k, d in spec.deprecated_kwargs_map().items()
+                if d.applies_to_version(frappe_ver)
+            }
             k_suggestions = [
                 k for k in spec.kwargs if k in kw_meta and k.startswith(ctx.prefix)
             ]
