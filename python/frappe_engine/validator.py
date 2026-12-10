@@ -17,6 +17,7 @@ from .parso_analyzer import analyze_python
 from .python_source import python_source
 from .registry import (
     CHILD_DOC_FIELDS,
+    RUNTIME_DOC_ATTRS,
     HookShape,
     STANDARD_DOC_FIELDS,
     TREE_DOC_FIELDS,
@@ -437,6 +438,9 @@ class FrappeValidator:
                 )
             )
 
+        for secondary in call.secondary_doctypes:
+            if self.engine.get_doctype(secondary) is None:
+                error("FRAPPE_UNKNOWN_DOCTYPE", f"DocType '{secondary}' was not found in the indexed bench.")
         target = call.doctype_arg or (None if call.doctype_is_dynamic else doctype_context)
         if call.doctype_arg:
             dt = self.engine.get_doctype(call.doctype_arg)
@@ -453,7 +457,21 @@ class FrappeValidator:
 
         fields = [(target, field) for field in call.field_args]
         fields.extend((dt, field) for dt, field in call.filter_field_targets if dt)
+        if target and (call.table_field_args or call.child_field_targets):
+            eff = self.schema_merger.get_effective_doctype(target, include_behavior=False)
+            if eff:
+                for key in dict.fromkeys(call.table_field_args):
+                    field = eff.fields.get(key)
+                    if not field and not self._is_field_valid_for_doctype(target, key):
+                        error("FRAPPE_UNKNOWN_FIELD", f"Field '{key}' does not exist on effective DocType '{target}'.")
+                    elif not field or field.fieldtype not in ("Table", "Table MultiSelect"):
+                        error("FRAPPE_INVALID_TABLE_FIELD", f"Field '{key}' on DocType '{target}' is not a Table field.")
+                for key, child_field in call.child_field_targets:
+                    if child := eff.child_tables.get(key):
+                        fields.append((child.name, child_field))
         for dt_name, field in dict.fromkeys(fields):
+            if call.is_doc_method and (field in RUNTIME_DOC_ATTRS or field.startswith("__")):
+                continue
             if dt_name and not self._is_field_valid_for_doctype(dt_name, field):
                 error(
                     "FRAPPE_UNKNOWN_FIELD",
@@ -501,8 +519,11 @@ class FrappeValidator:
         snap = self.engine.get_snapshot()
         reg = self.engine.get_registry()
         frappe_ver = self.engine.get_frappe_major_version()
+        controllers, events = self.schema_merger.document_bindings(file_path)
         analysis = analyze_python(
-            code, file_path=file_path, py_version=snap.discovery.python_version, registry=reg
+            controller_doctype=controllers or doctype_context, doc_event_doctypes=events,
+            schema_merger=self.schema_merger,
+            code=code, file_path=file_path, py_version=snap.discovery.python_version, registry=reg
         )
         for err in analysis.syntax_errors:
             diagnostics.append(
@@ -520,7 +541,8 @@ class FrappeValidator:
 
         has_doctypes = bool(snap.doctypes)
         for call in analysis.frappe_calls:
-            removed_py = reg.removed_py_methods.get(call.callee)
+            removed_py = (reg.removed_doc_methods.get(call.doc_method_name) if call.is_doc_method
+                          else reg.removed_py_methods.get(call.callee))
             if removed_py is not None:
                 diagnostics.append(
                     DiagnosticItem(
@@ -541,7 +563,7 @@ class FrappeValidator:
                 )
                 continue
 
-            spec = reg.py_methods.get(call.callee)
+            spec = reg.doc_methods.get(call.doc_method_name) if call.is_doc_method else reg.py_methods.get(call.callee)
             if (
                 spec is not None
                 and spec.deprecation is not None
@@ -614,7 +636,7 @@ class FrappeValidator:
                 )
                 continue
 
-            if spec is not None and spec.n_plus_one_in_loop and call.in_loop and not call.is_dict_doc:
+            if not call.is_doc_method and spec is not None and spec.n_plus_one_in_loop and call.in_loop and not call.is_dict_doc:
                 diagnostics.append(
                     DiagnosticItem(
                         rule_id="FRAPPE_N_PLUS_ONE",
@@ -635,7 +657,8 @@ class FrappeValidator:
                     file_path,
                     diagnostics,
                     doctype_context,
-                    single=bool(spec and spec.is_single_doctype_only()),
+                    single=bool(not call.is_doc_method and spec and spec.is_single_doctype_only()),
+                    implicit=call.is_doc_method,
                 )
 
         # Check frappe.db.commit() inside Document lifecycle methods or doc_events hooks

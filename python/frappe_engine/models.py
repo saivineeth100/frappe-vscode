@@ -319,6 +319,11 @@ class FrappeCallSite:
     passed_kwarg_names: tuple[str, ...] = ()
     positional_count: int = 0
     hook_arg: str | None = None
+    secondary_doctypes: tuple[str, ...] = ()
+    is_doc_method: bool = False
+    doc_method_name: str | None = None
+    table_field_args: tuple[str, ...] = ()
+    child_field_targets: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)

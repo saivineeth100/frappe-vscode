@@ -37,7 +37,7 @@ PY_CLIENT_PERMS_METHOD_SPECS: tuple[MethodSpec, ...] = (
         completion_group=CompletionGroup.ORM,
         summary='Count the documents of `doctype` the user can read that match `filters`.',
         signature='def count(doctype: str, filters: str | list | dict[str, Any] | None = None, debug: int | bool = False) -> int | None',
-        return_type='`int',
+        return_type='`int`',
         source_ref='frappe/client.py:124',
     ),
     MethodSpec(
@@ -220,7 +220,7 @@ PY_CLIENT_PERMS_METHOD_SPECS: tuple[MethodSpec, ...] = (
         name='frappe.client.set_document_value',
         args=(
             ArgSpec(ArgRole.DOCTYPE, pos=0, kwargs=('doctype',), semantic_kind='DocType'),
-            ArgSpec(ArgRole.FIELD, pos=2, kwargs=('fieldname',), semantic_kind='FieldName(ref=doctype)'),
+            ArgSpec(ArgRole.FIELD_VALUE_MAP, pos=2, kwargs=('fieldname',), semantic_kind='FieldName(ref=doctype) | FieldValueMap(ref=doctype)'),
         ),
         kwargs=('doctype', 'name', 'fieldname', 'value'),
         completion_group=CompletionGroup.ORM,
@@ -444,7 +444,7 @@ PY_CLIENT_PERMS_METHOD_SPECS: tuple[MethodSpec, ...] = (
         args=(
             ArgSpec(ArgRole.DOCTYPE, pos=0, kwargs=('doctype',), semantic_kind='DocType'),
             ArgSpec(ArgRole.PERMISSION_TYPE, pos=1, kwargs=('ptype',), semantic_kind='PermissionType'),
-            ArgSpec(ArgRole.DOCTYPE, kwargs=('parent_doctype',), semantic_kind='DocType'),
+            ArgSpec(ArgRole.DOCTYPE, kwargs=('parent_doctype',), primary_doctype=False, semantic_kind='DocType'),
         ),
         kwargs=('doctype', 'ptype', 'doc', 'user', 'parent_doctype', 'print_logs', 'debug', 'ignore_share_permissions'),
         completion_group=CompletionGroup.ORM,

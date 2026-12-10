@@ -275,6 +275,8 @@ class JSScan:
         self.analysis = JSFileAnalysis(file_path=file_path, syntax_errors=errors)
         self.references: list[JSReference] = []
         self.form_receivers: dict[tuple[int, int], str] = {}
+        self.callees = {}
+        self.field_members = {}
         self.call_contexts: list[tuple[int, int, str, str | None]] = []
         self._scan()
 
@@ -457,6 +459,7 @@ class JSScan:
                 if name and name.startswith(("frm.doc.", "frm.fields_dict.")):
                     k = i + (4 if bound == "frm" else 2)
                     self.references.append(JSReference(self.tokens[k], "field", forms[-1]))
+                    self.field_members[k] = forms[-1]
             if isinstance(bound, int) and (self.punct(bound, "[") or self.punct(bound, "{")):
                 if (len(parts) > 1 and (self.punct(after, "=") or self.punct(after, "("))) or self.punct(
                     after, "["
@@ -477,6 +480,7 @@ class JSScan:
             spec = reg.js_methods.get(name) if name else None
             if spec is None:
                 if name and name in reg.removed_js_methods:
+                    self.callees[after - 1] = (name, forms[-1])
                     last = self.tokens[min(end, len(self.tokens) - 1)]
                     self.analysis.calls.append(
                         FrappeCallSite(
@@ -689,6 +693,7 @@ class JSScan:
                                 self.references.append(JSReference(parts[0], "field", dt))
                                 fields.append(parts[0].value)
 
+        self.callees[after - 1] = (name, dt)
         self.call_contexts.append((after, end, name, dt))
         self.analysis.calls.append(
             FrappeCallSite(
@@ -828,4 +833,60 @@ def extract_js_cursor_context(
                 if not cur_before.strip().endswith(("(", ";", ")")):
                     return JSCursorContext("handler_key", enclosing_dt, prefix, False)
 
+    return None
+
+@dataclass(frozen=True)
+class JSHoverTarget:
+    kind: str
+    name: str
+    doctype: str | None = None
+
+
+def extract_js_hover_target(code, line_1based, col_0based, *, file_path="<memory>", registry=None):
+    scan = scan_js(code, file_path, registry=registry)
+    cursor = (line_1based, col_0based)
+
+    def hit(tok):
+        return (tok.line, tok.col) <= cursor < (tok.end_line, tok.end_col)
+
+    for index, (name, dt) in scan.callees.items():
+        if hit(scan.tokens[index]):
+            return JSHoverTarget("js_method", name, dt)
+    for index, dt in scan.field_members.items():
+        token = scan.tokens[index]
+        if hit(token):
+            return JSHoverTarget("frm_field", token.value, dt)
+    return None
+
+
+def extract_js_call_at_position(code, line_1based, col_0based, *, file_path="<memory>", registry=None):
+    scan = scan_js(code, file_path, registry=registry)
+    cursor = (line_1based, col_0based)
+    tokens = scan.tokens
+    for opening, end, name, dt in reversed(scan.call_contexts):
+        if cursor <= (tokens[opening].line, tokens[opening].col):
+            continue
+        if end < len(tokens) and cursor > (tokens[end].line, tokens[end].col):
+            continue
+        index = depth = 0
+        for i in range(opening + 1, end):
+            tok = tokens[i]
+            if (tok.line, tok.col) >= cursor:
+                break
+            if tok.kind != "punct":
+                continue
+            if tok.value in "([{":
+                close = scan.pairs.get(i)
+                inside = close is None or cursor <= (tokens[close].line, tokens[close].col)
+                prev = tokens[i - 1]
+                nested_call = tok.value == "(" and (prev.kind == "ident" or prev.value in (")", "]"))
+                callback = tok.value == "{" and prev.value in (")", ">", "=>")
+                if inside and (nested_call or callback):
+                    return None
+                depth += 1
+            elif tok.value in ")]}":
+                depth -= 1
+            elif tok.value == "," and depth == 0:
+                index += 1
+        return name, index, dt
     return None

@@ -14,6 +14,16 @@ from .hooks_evaluator import (
     extract_hooks_cursor_context,
     get_doctype_hooks,
 )
+from .signature_help import (
+    ParsedParam,
+    ParsedSignature,
+    parse_method_signature,
+    resolve_active_parameter,
+    build_signature_payload,
+    format_api_hover_markdown,
+    format_field_hover_markdown,
+)
+from .js_analyzer import JSHoverTarget, extract_js_call_at_position, extract_js_hover_target
 from .js_analyzer import JSCursorContext, analyze_js, extract_js_cursor_context
 from .models import (
     CACHE_SCHEMA_VERSION,
@@ -51,6 +61,7 @@ from .models import (
     scrub,
 )
 from .parso_analyzer import (
+    CallHoverTarget, extract_python_call_hover_target,
     AttributeCursorContext,
     CursorCallContext,
     analyze_python,
@@ -60,6 +71,8 @@ from .parso_analyzer import (
 from .registry import (
     ArgRole,
     ArgSpec,
+    FILTER_OPERATORS,
+    RUNTIME_DOC_ATTRS,
     BASE_DOC_FIELDS,
     BASELINE_VERSION,
     CHILD_DOC_FIELDS,
@@ -111,8 +124,23 @@ from .security import (
 from .validator import FrappeValidator
 
 __all__ = [
+    "ParsedParam",
+    "ParsedSignature",
+    "parse_method_signature",
+    "resolve_active_parameter",
+    "build_signature_payload",
+    "format_api_hover_markdown",
+    "format_field_hover_markdown",
+    "JSHoverTarget",
+    "extract_js_call_at_position",
+    "extract_js_hover_target",
+    "CallHoverTarget",
+    "extract_python_call_hover_target",
+
     "ArgRole",
     "ArgSpec",
+    "FILTER_OPERATORS",
+    "RUNTIME_DOC_ATTRS",
     "BASE_DOC_FIELDS",
     "BASELINE_VERSION",
     "CACHE_SCHEMA_VERSION",

@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from .constants import ENQUEUE_FRAMEWORK_KWARGS
-from .types import ArgRole, ArgSpec, CompletionGroup, DeprecationInfo, MethodSpec
+from .types import ArgRole, ArgSpec, CompletionGroup, MethodSpec
 
 PY_RUNTIME_UTILS_METHOD_SPECS: tuple[MethodSpec, ...] = (
     MethodSpec(
@@ -39,27 +38,6 @@ PY_RUNTIME_UTILS_METHOD_SPECS: tuple[MethodSpec, ...] = (
         source_ref='frappe/realtime/__init__.py:126',
     ),
     MethodSpec(
-        name='frappe.realtime.publish_progress',
-        args=(
-            ArgSpec(ArgRole.DOCTYPE, pos=2, kwargs=('doctype',), semantic_kind='DocType'),
-        ),
-        kwargs=('percent', 'title', 'doctype', 'docname', 'description', 'task_id'),
-        completion_group=CompletionGroup.DOCTYPE,
-        signature='def publish_progress(percent, title = None, doctype = None, docname = None, description = None, task_id = None)',
-        source_ref='frappe/realtime/__init__.py:19',
-    ),
-    MethodSpec(
-        name='frappe.realtime.publish_realtime',
-        args=(
-            ArgSpec(ArgRole.DOCTYPE, pos=4, kwargs=('doctype',), semantic_kind='DocType'),
-        ),
-        kwargs=('event', 'message', 'room', 'user', 'doctype', 'docname', 'task_id', 'after_commit'),
-        completion_group=CompletionGroup.DOCTYPE,
-        summary='Publish real-time updates',
-        signature='def publish_realtime(event: str | None = None, message: dict | None = None, room: str | None = None, user: str | None = None, doctype: str | None = None, docname: str | None = None, task_id: str | None = None, after_commit: bool = False)',
-        source_ref='frappe/realtime/__init__.py:30',
-    ),
-    MethodSpec(
         name='frappe.realtime.publish_to_doc',
         args=(
             ArgSpec(ArgRole.DOCTYPE, pos=0, kwargs=('doctype',), semantic_kind='DocType'),
@@ -80,34 +58,6 @@ PY_RUNTIME_UTILS_METHOD_SPECS: tuple[MethodSpec, ...] = (
         summary="Publish to a doctype's room (doctype:{doctype}).",
         signature='def publish_to_doctype(doctype: str, event: str, message: dict | None = None, *, after_commit: bool = False)',
         source_ref='frappe/realtime/__init__.py:208',
-    ),
-    MethodSpec(
-        name='frappe.utils.background_jobs.enqueue',
-        args=(
-            ArgSpec(ArgRole.CALLABLE, pos=0, kwargs=('method',), semantic_kind='DottedMethodPath | Callable'),
-            ArgSpec(ArgRole.CALLABLE_ARGS, kwargs=('args',), semantic_kind='dict[str, Any]'),
-            ArgSpec(ArgRole.QUEUE, pos=1, kwargs=('queue',), semantic_kind='QueueName'),
-        ),
-        kwargs=('method', 'queue', 'timeout', 'event', 'is_async', 'job_name', 'now', 'enqueue_after_commit', 'on_success', 'on_failure', 'at_front', 'job_id', 'deduplicate', 'at_front_when_starved', 'rq_retry'),
-        framework_kwargs=ENQUEUE_FRAMEWORK_KWARGS,
-        completion_group=CompletionGroup.CALLABLE,
-        summary='Enqueue method to be executed using a background worker',
-        signature="def enqueue(method: str | Callable, queue: str = 'default', timeout: int | None = None, event: str | None = None, is_async: bool = True, job_name: str | None = None, now: bool = False, enqueue_after_commit: bool = False, *, on_success: Callable | None = None, on_failure: Callable | None = None, at_front: bool = False, job_id: str | None = None, deduplicate = False, at_front_when_starved = False, rq_retry: Retry | None = None, **kwargs) -> Job | Any",
-        return_type='`Job',
-        source_ref='frappe/utils/background_jobs.py:132',
-    ),
-    MethodSpec(
-        name='frappe.utils.background_jobs.enqueue_doc',
-        args=(
-            ArgSpec(ArgRole.DOCTYPE, pos=0, kwargs=('doctype',), semantic_kind='DocType'),
-            ArgSpec(ArgRole.DOC_METHOD, pos=2, kwargs=('method',), semantic_kind='MethodName(ref=doctype)'),
-            ArgSpec(ArgRole.QUEUE, pos=3, kwargs=('queue',), semantic_kind='QueueName'),
-        ),
-        kwargs=('doctype', 'name', 'method', 'queue', 'timeout', 'now'),
-        completion_group=CompletionGroup.ORM,
-        summary='Enqueue a method to be run on a document',
-        signature="def enqueue_doc(doctype, name = None, method = None, queue = 'default', timeout = 300, now = False, **kwargs)",
-        source_ref='frappe/utils/background_jobs.py:278',
     ),
     MethodSpec(
         name='frappe.utils.background_jobs.get_jobs',
@@ -212,19 +162,6 @@ PY_RUNTIME_UTILS_METHOD_SPECS: tuple[MethodSpec, ...] = (
         completion_group=CompletionGroup.DOCTYPE,
         signature='def relink(name: str, reference_doctype: str | None = None, reference_name: str | None = None)',
         source_ref='frappe/email/__init__.py:97',
-    ),
-    MethodSpec(
-        name='frappe.email.sendmail',
-        args=(
-            ArgSpec(ArgRole.DOCTYPE, pos=6, kwargs=('reference_doctype',), semantic_kind='DocType'),
-            ArgSpec(ArgRole.DOCTYPE, pos=14, kwargs=('doctype',), semantic_kind='DocType'),
-        ),
-        kwargs=('recipients', 'sender', 'subject', 'message', 'as_markdown', 'delayed', 'reference_doctype', 'reference_name', 'unsubscribe_method', 'unsubscribe_params', 'unsubscribe_message', 'add_unsubscribe_link', 'attachments', 'content', 'doctype', 'name', 'reply_to', 'queue_separately', 'cc', 'bcc', 'message_id', 'in_reply_to', 'send_after', 'expose_recipients', 'send_priority', 'communication', 'retry', 'now', 'read_receipt', 'is_notification', 'inline_images', 'template', 'args', 'header', 'print_letterhead', 'with_container', 'email_read_tracker_url', 'x_priority', 'email_headers', 'raw_html', 'add_css', 'redact_message_after_send', 'wrapper', 'auto_submitted'),
-        completion_group=CompletionGroup.DOCTYPE,
-        summary="Send email using user's default **Email Account** or global default **Email Account**.",
-        signature="def sendmail(recipients = None, sender = '', subject = 'No Subject', message = 'No Message', as_markdown = False, delayed = True, reference_doctype = None, reference_name = None, unsubscribe_method = None, unsubscribe_params = None, unsubscribe_message = None, add_unsubscribe_link = 1, attachments = None, content = None, doctype = None, name = None, reply_to = None, queue_separately = False, cc = None, bcc = None, message_id = None, in_reply_to = None, send_after = None, expose_recipients = None, send_priority = 1, communication = None, retry = None, now = None, read_receipt = None, is_notification = False, inline_images = None, template = None, args = None, header = None, print_letterhead = False, with_container = False, email_read_tracker_url = None, x_priority: Literal[1, 3, 5] = 3, email_headers = None, raw_html = False, add_css = True, redact_message_after_send = False, wrapper = None, auto_submitted = None) -> EmailQueue | None",
-        return_type='`EmailQueue',
-        source_ref='frappe/email/__init__.py:145',
     ),
     MethodSpec(
         name='frappe.translate.get_messages_from_workflow',

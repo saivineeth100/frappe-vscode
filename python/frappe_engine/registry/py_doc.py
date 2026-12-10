@@ -55,6 +55,7 @@ DOC_METHOD_SPECS: tuple[DocMethodSpec, ...] = (
     ),
     DocMethodSpec(
         name='cancel',
+        returns_doc=True,
         summary='Cancel the document. Sets `docstatus` = 2, then saves.',
         signature='def cancel()',
         source_ref='frappe/model/document.py:2186',
@@ -128,6 +129,7 @@ DOC_METHOD_SPECS: tuple[DocMethodSpec, ...] = (
         name='extend',
         args=(
             ArgSpec(ArgRole.TABLE_FIELD, pos=0, kwargs=('key',), semantic_kind='TableFieldName(ref=self.doctype)'),
+            ArgSpec(ArgRole.CHILD_ROW_DICT, pos=1, kwargs=('value',), semantic_kind='list[ChildRowDict]'),
         ),
         kwargs=('key', 'value'),
         signature='def extend(key, value)',
@@ -180,9 +182,6 @@ DOC_METHOD_SPECS: tuple[DocMethodSpec, ...] = (
     ),
     DocMethodSpec(
         name='get_onload',
-        args=(
-            ArgSpec(ArgRole.FIELD, pos=0, kwargs=('key',), semantic_kind='FieldName(ref=self.doctype)'),
-        ),
         kwargs=('key',),
         signature='def get_onload(key = None)',
         source_ref='frappe/model/document.py:2709',
@@ -248,6 +247,7 @@ DOC_METHOD_SPECS: tuple[DocMethodSpec, ...] = (
     ),
     DocMethodSpec(
         name='getone',
+        returns_child_doc=True,
         args=(
             ArgSpec(ArgRole.FIELD, pos=0, kwargs=('key',), semantic_kind='FieldName(ref=self.doctype)'),
             ArgSpec(ArgRole.FILTERS, pos=1, kwargs=('filters',), atom_only_positional=True, semantic_kind='FilterSpec(ref=self.doctype)'),
@@ -308,7 +308,7 @@ DOC_METHOD_SPECS: tuple[DocMethodSpec, ...] = (
     DocMethodSpec(
         name='is_child_table_same',
         args=(
-            ArgSpec(ArgRole.FIELD, pos=0, kwargs=('fieldname',), semantic_kind='FieldName(ref=self.doctype)'),
+            ArgSpec(ArgRole.TABLE_FIELD, pos=0, kwargs=('fieldname',), semantic_kind='TableFieldName(ref=self.doctype)'),
         ),
         kwargs=('fieldname',),
         summary='Validate child table is same as original table before saving',
@@ -340,7 +340,7 @@ DOC_METHOD_SPECS: tuple[DocMethodSpec, ...] = (
         kwargs=('fieldname', 'parentfield'),
         summary='Return float precision for a particular field (or get global default).',
         signature='def precision(fieldname, parentfield = None) -> int | None',
-        return_type='`int',
+        return_type='`int`',
         source_ref='frappe/model/document.py:4066',
     ),
     DocMethodSpec(
@@ -414,15 +414,13 @@ DOC_METHOD_SPECS: tuple[DocMethodSpec, ...] = (
     ),
     DocMethodSpec(
         name='set_onload',
-        args=(
-            ArgSpec(ArgRole.FIELD, pos=0, kwargs=('key',), semantic_kind='FieldName(ref=self.doctype)'),
-        ),
         kwargs=('key', 'value'),
         signature='def set_onload(key, value)',
         source_ref='frappe/model/document.py:2706',
     ),
     DocMethodSpec(
         name='submit',
+        returns_doc=True,
         summary='Submit the document. Sets `docstatus` = 1, then saves.',
         signature='def submit()',
         source_ref='frappe/model/document.py:2181',
@@ -437,7 +435,7 @@ DOC_METHOD_SPECS: tuple[DocMethodSpec, ...] = (
     DocMethodSpec(
         name='update_child_table',
         args=(
-            ArgSpec(ArgRole.FIELD, pos=0, kwargs=('fieldname',), semantic_kind='FieldName(ref=self.doctype)'),
+            ArgSpec(ArgRole.TABLE_FIELD, pos=0, kwargs=('fieldname',), semantic_kind='TableFieldName(ref=self.doctype)'),
         ),
         kwargs=('fieldname', 'df'),
         summary='sync child table for given fieldname',

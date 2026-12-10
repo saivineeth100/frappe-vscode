@@ -297,6 +297,7 @@ Edit `python/frappe_engine/registry/hooks.py`:
 | `FRAPPE_DEPRECATED_KWARG` | Warning | Passing a kwarg listed in `spec.deprecated_kwargs` (works across multiline calls) | If `replaced_by` is set: `Replace <old>= with <new>=` |
 | `FRAPPE_DEPRECATED_HOOK` | Warning | Assigning a hook or event with `deprecation` set in `hooks.py` | If `replaced_by` is set: `Replace <old> with <new>` |
 | `FRAPPE_DEPRECATED_CUR_FRM` | Warning | Using `cur_frm` in JS when `reg.flags["deprecate_cur_frm"]` is True | `Replace cur_frm with frm` |
+| `FRAPPE_INVALID_TABLE_FIELD` | Error | A Document method expects a child table and receives a known scalar field | Inline suppression |
 | `FRAPPE_NON_SINGLE_DOCTYPE` | Error | Passing a non-Single DocType (`issingle == 0`) to a `ArgRole.SINGLE_DOCTYPE`-only API | Inline suppression (`# frappe-ignore: FRAPPE_NON_SINGLE_DOCTYPE`) |
 
 ---
@@ -329,3 +330,38 @@ finally:
 ### Method Coverage Tracker
 
 If you are working with extracted API specs in `.tmp/intellisense/`, keep `.tmp/intellisense/tracker_registry_coverage.md` updated whenever methods are added to or removed from the baseline registry. `TestV16BaselineRegistry.test_coverage_tracker_matches_intellisense_sources` automatically verifies that 100% of methods in `tracker_python_api.md` and `tracker_js_api.md` are accounted for.
+
+## Aliases, document receivers and editor hints
+
+Define an alias on a Python, Document or JavaScript method with
+`aliases=("another.public.name",)`. Each resolved name has its own entry.
+The alias carries `alias_of` and a signature using its public name. Choose aliases
+only for APIs with matching arguments, return values and behavior. For example,
+`frappe.get_list` and `frappe.get_all` share their argument definitions. Each has
+its own description because their permission handling differs.
+
+Canonical version patches propagate to linked aliases by default. An explicit
+alias patch overrides the inherited fields for that name. Set
+`propagate_to_aliases=False` for a canonical-only change. Patches can add or
+unlink aliases through `aliases_add` and `aliases_remove`. Use a version
+removal with `RemovalInfo` when the editor should explain why a name is
+unavailable. Removing a canonical name leaves its surviving aliases independent.
+The shipped registry uses the v16 baseline. Tests inject other majors' deltas.
+
+The Python analyzer resolves a Document from a factory assignment, a
+controller's `self`, or a uniquely bound document-event handler. Document-returning
+methods preserve the receiver type. Child rows use the schema of the named
+table, including in `append`, `extend`, `getone` and child-table loops.
+A query-builder table exposes columns. A collection from `get_docs` supplies
+Document receivers through iteration.
+
+For a known receiver, `FRAPPE_INVALID_TABLE_FIELD` reports an error when a
+table argument names a field of another type. `FRAPPE_UNKNOWN_FIELD` reports
+missing parent or child fields. Runtime attributes and arbitrary onload keys
+are accepted. Secondary DocTypes such as `parent_doctype` are validated
+independently of the DocType that supplies fields and filters.
+
+Signature help uses the active registry, bound DocType and cursor argument.
+Hover over the invoked name for the signature, aliases and applicable version
+notices. Hover over a bound field for its schema and customization information.
+Python and JavaScript providers return an empty result for unrelated symbols.

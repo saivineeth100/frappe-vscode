@@ -59,7 +59,9 @@ class FunctionCallRouter:
     ) -> lsptypes.CompletionList | None:
         if function_details is None:
             return None
-        handler = self.get_handler(function_details.name)
+        ctx = getattr(function_details, "cursor_context", None)
+        handler = (self._group_handlers.get(CompletionGroup.ORM) if ctx and ctx.is_doc_method
+                   else self.get_handler(function_details.name))
         if handler is None:
             return None
         try:
@@ -69,7 +71,7 @@ class FunctionCallRouter:
 
 
 def FrappeSuggestionHelper(
-    position: Position, text_document: TextDocument, frappe_parser: FrappeParser
+    position: Position, text_document: TextDocument, frappe_parser: FrappeParser, **context
 ):
     try:
         from frappe_vscode import ROUTER
@@ -77,7 +79,7 @@ def FrappeSuggestionHelper(
         reg = frappe_parser.engine.get_registry()
         py_ver = frappe_parser.engine.get_snapshot().discovery.python_version
         function_details = getFunctionDetails(
-            position, text_document, py_version=py_ver, registry=reg
+            position, text_document, py_version=py_ver, registry=reg, **context
         )
         return ROUTER.handle(function_details, position)
     except Exception:  # pylint: disable=broad-except
@@ -90,13 +92,15 @@ def getFunctionDetails(
     *,
     py_version: tuple[int, int] = (3, 12),
     registry: "VersionedRegistry | None" = None,
+    controller_doctype=None, doc_event_doctypes=None, schema_merger=None,
 ) -> FunctionDetails | None:
     ctx: CursorCallContext | None = extract_call_at_position(
         text_document.source,
         position.line + 1,
         position.character,
         py_version=py_version,
-        registry=registry,
+        registry=registry, controller_doctype=controller_doctype,
+        doc_event_doctypes=doc_event_doctypes, schema_merger=schema_merger,
     )
     if ctx is None:
         return None

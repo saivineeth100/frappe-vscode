@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import os
 import pathlib
 import re
@@ -52,7 +52,9 @@ from frappe_engine import (
     extract_python_attribute_context,
     get_doctype_hooks,
 )
-from frappe_engine.js_analyzer import scan_js
+from frappe_engine.js_analyzer import extract_js_call_at_position, extract_js_hover_target, scan_js
+from frappe_engine.parso_analyzer import extract_python_call_hover_target
+from frappe_engine.signature_help import build_signature_payload, format_api_hover_markdown, format_field_hover_markdown
 from frappe_engine.registry import (
     ArgRole,
     DOCFIELD_MUTABLE_PROPERTIES,
@@ -717,7 +719,8 @@ def _hooks_py_completion_items(
 
 
 def _compute_completion(params: lsp.CompletionParams, text_doc: _DocSnapshot) -> Any:
-    from frappe_vscode.doc_type_helpers import FrappeSuggestionHelper
+    from frappe_vscode import ROUTER
+    from frappe_vscode.doc_type_helpers import getFunctionDetails
 
     lang = (text_doc.language_id or "").lower()
     if lang in ("python", ""):
@@ -727,20 +730,14 @@ def _compute_completion(params: lsp.CompletionParams, text_doc: _DocSnapshot) ->
             if hooks_res is not None:
                 return hooks_res
 
-        res = FrappeSuggestionHelper(params.position, text_doc, FRAPPE_PARSER)
+        context = _python_context(fs_path)
+        reg = context["registry"]
+        position = _source_position(text_doc.source, params.position)
+        details = getFunctionDetails(position, text_doc, **context)
+        res = ROUTER.handle(details, params.position)
         if res is not None:
             return res
-
-        snap = FRAPPE_PARSER.engine.get_snapshot()
-        reg = FRAPPE_PARSER.engine.get_registry()
-        py_ver = snap.discovery.python_version
-        ctx = extract_call_at_position(
-            text_doc.source,
-            params.position.line + 1,
-            params.position.character,
-            py_version=py_ver,
-            registry=reg,
-        )
+        ctx = getattr(details, "cursor_context", None)
         if ctx is not None:
             callee_spec = reg.py_methods.get(ctx.callee)
             if (
@@ -759,32 +756,27 @@ def _compute_completion(params: lsp.CompletionParams, text_doc: _DocSnapshot) ->
                     target_kind="callable",
                 )
 
-        merger = SchemaMerger(FRAPPE_PARSER.engine, dep_inspector=DEP_INSPECTOR)
-        controllers, doc_ev_map = merger.document_bindings(
-            fs_path if params.text_document.uri.startswith("file://") else ""
-        )
-        attr_ctx = extract_python_attribute_context(
-            text_doc.source,
-            params.position.line + 1,
-            params.position.character,
-            controller_doctype=controllers,
-            doc_event_doctypes=doc_ev_map,
-            schema_merger=merger,
-            py_version=py_ver,
-            registry=reg,
-        )
+        attr_ctx = extract_python_attribute_context(text_doc.source, position.line + 1,
+                                                    position.character, **context)
         if attr_ctx is not None:
-            eff = merger.get_effective_doctype(attr_ctx.doctype)
+            eff = context["schema_merger"].get_effective_doctype(attr_ctx.doctype)
             if eff is not None:
-                return _field_completion_items(eff, attr_ctx.prefix, within_string=False)
+                items = _field_completion_items(eff, attr_ctx.prefix, within_string=False)
+                if not attr_ctx.query_table:
+                    for name, spec in reg.doc_methods.items():
+                        if name.startswith(attr_ctx.prefix):
+                            items.items.append(lsp.CompletionItem(name, kind=lsp.CompletionItemKind.Method,
+                                                                 detail=spec.signature, sort_text="2"))
+                return items
         return None
 
     if lang in ("javascript", "javascriptreact"):
         reg = FRAPPE_PARSER.engine.get_registry()
+        position = _source_position(text_doc.source, params.position)
         js_ctx = extract_js_cursor_context(
             text_doc.source,
-            params.position.line + 1,
-            params.position.character,
+            position.line + 1,
+            position.character,
             file_path=_uri_to_path_or_uri(text_doc.uri),
             registry=reg,
         )
@@ -978,14 +970,111 @@ def _resolve_controller_method_for_js(
     return None
 
 
+def _source_position(source, position):
+    """Convert the client's UTF-16 column into a Python character offset."""
+    lines = source.splitlines()
+    line = lines[position.line] if 0 <= position.line < len(lines) else ""
+    prefix = line.encode("utf-16-le")[:2 * position.character].decode("utf-16-le", errors="ignore")
+    return lsp.Position(line=position.line, character=len(prefix))
+
+
+def _python_context(fs_path):
+    engine = FRAPPE_PARSER.engine
+    merger = SchemaMerger(engine, dep_inspector=DEP_INSPECTOR)
+    controllers, events = merger.document_bindings(fs_path)
+    return dict(registry=engine.get_registry(), py_version=engine.get_snapshot().discovery.python_version,
+                schema_merger=merger, controller_doctype=controllers, doc_event_doctypes=events)
+
+
+def _compute_signature_help(params, text_doc):
+    engine = FRAPPE_PARSER.engine
+    reg = engine.get_registry()
+    position = _source_position(text_doc.source, params.position)
+    args = (text_doc.source, position.line + 1, position.character)
+    path = _uri_to_path_or_uri(text_doc.uri)
+    kwargs = {}
+    if text_doc.language_id in ("javascript", "javascriptreact"):
+        call = extract_js_call_at_position(*args, registry=reg, file_path=path)
+        if not call:
+            return None
+        name, index, dt = call
+        spec = reg.js_methods.get(name)
+        kwargs.update(arg_index_1based=index+1, doctype=dt)
+    elif text_doc.language_id in ("python", ""):
+        ctx = extract_call_at_position(*args, **_python_context(path))
+        if not ctx:
+            return None
+        spec = reg.doc_methods.get(ctx.doc_method_name) if ctx.is_doc_method else reg.py_methods.get(ctx.callee)
+        kwargs.update(arg_index_1based=ctx.arg_index, active_kwarg=ctx.active_kwarg,
+                      doctype=ctx.doctype_arg, child_doctype=ctx.child_doctype_arg, table_field=ctx.table_field_arg)
+    else:
+        return None
+    if not spec:
+        return None
+    signatures = []
+    active = 0
+    for label in (spec.signature, *getattr(spec, "overloads", ())):
+        payload = build_signature_payload(replace(spec, signature=label), **kwargs,
+                                          frappe_major=engine.get_frappe_major_version())
+        if payload:
+            if (text_doc.language_id in ("javascript", "javascriptreact") and index > 0
+                    and len(payload["parameters"]) >= index + 1 and not active):
+                active = len(signatures)
+            if kwargs.get("active_kwarg") and "**kwargs" in label and kwargs["active_kwarg"] not in ("for_update", "check_permission"):
+                active = len(signatures)
+            params_info = [lsp.ParameterInformation(**p) for p in payload.pop("parameters")]
+            signatures.append(lsp.SignatureInformation(parameters=params_info, **payload))
+    if signatures:
+        return lsp.SignatureHelp(signatures=signatures, active_signature=active,
+                                 active_parameter=signatures[active].active_parameter)
+    return None
+
+
+@LSP_SERVER.feature(lsp.TEXT_DOCUMENT_SIGNATURE_HELP,
+                    lsp.SignatureHelpOptions(trigger_characters=["(", ","], retrigger_characters=[","]))
+async def provide_signature_help(params: lsp.SignatureHelpParams) -> lsp.SignatureHelp | None:
+    return await asyncio.to_thread(_compute_signature_help, params, _snapshot_doc(params.text_document.uri))
+
+
+def _api_hover(text_doc, position, path):
+    engine = FRAPPE_PARSER.engine
+    reg = engine.get_registry()
+    args = (text_doc.source, position.line + 1, position.character)
+    if text_doc.language_id in ("javascript", "javascriptreact"):
+        target = extract_js_hover_target(*args, registry=reg, file_path=path)
+        specs, removed, language = reg.js_methods, reg.removed_js_methods, "javascript"
+    elif text_doc.language_id in ("python", ""):
+        target = extract_python_call_hover_target(*args, **_python_context(path))
+        specs, removed, language = reg.py_methods, reg.removed_py_methods, "python"
+        if target and target.kind == "doc_method":
+            specs, removed = reg.doc_methods, reg.removed_doc_methods
+    else:
+        return None
+    if not target:
+        return None
+    if target.kind in ("doc_field", "frm_field"):
+        merger = SchemaMerger(engine, dep_inspector=DEP_INSPECTOR)
+        content = format_field_hover_markdown(merger.get_effective_doctype(target.doctype), target.name)
+    else:
+        spec = specs.get(target.name)
+        root = specs.get(spec.alias_of) if spec and spec.alias_of else spec
+        aliases = tuple(n for n in (root.name, *root.aliases) if n != target.name) if root else ()
+        content = format_api_hover_markdown(target.name, spec, removed=removed.get(target.name),
+                                            resolved_major=reg.resolved_major, doctype=target.doctype,
+                                            frappe_major=engine.get_frappe_major_version(),
+                                            language=language, aliases=aliases)
+    return lsp.Hover(lsp.MarkupContent(lsp.MarkupKind.Markdown, content)) if content else None
+
+
 def _compute_hover(params: lsp.HoverParams, text_doc: _DocSnapshot) -> lsp.Hover | None:
     lines = text_doc.source.splitlines()
     if not (0 <= params.position.line < len(lines)):
         return None
+    position = _source_position(text_doc.source, params.position)
     line_text = lines[params.position.line]
     fs_path = _uri_to_path_or_uri(params.text_document.uri)
     if os.path.basename(fs_path).lower() == "hooks.py":
-        hook_ident = _extract_hooks_lhs_ident_at(line_text, params.position.character)
+        hook_ident = _extract_hooks_lhs_ident_at(line_text, position.character)
         if hook_ident:
             reg = FRAPPE_PARSER.engine.get_registry()
             spec = reg.hooks.get(hook_ident)
@@ -1004,9 +1093,9 @@ def _compute_hover(params: lsp.HoverParams, text_doc: _DocSnapshot) -> lsp.Hover
                         )
                     )
 
-    token = _extract_quoted_token_at(line_text, params.position.character)
+    token = _extract_quoted_token_at(line_text, position.character)
     if not token:
-        return None
+        return _api_hover(text_doc, position, fs_path)
 
     merger = SchemaMerger(FRAPPE_PARSER.engine, dep_inspector=DEP_INSPECTOR)
     eff = merger.get_effective_doctype(token)

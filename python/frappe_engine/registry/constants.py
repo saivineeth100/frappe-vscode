@@ -155,3 +155,10 @@ KWARG_COMPLETION_META: dict[str, dict[str, Any]] = {
 DEFAULT_REGISTRY_FLAGS: dict[str, Any] = {
     "deprecate_cur_frm": True,
 }
+
+RUNTIME_DOC_ATTRS = frozenset({"doctype", "flags", "meta"})
+FILTER_OPERATORS = (
+    "=", "!=", "<", ">", "<=", ">=", "like", "not like", "in", "not in",
+    "between", "is", "timespan", "descendants of", "not descendants of",
+    "ancestors of", "not ancestors of",
+)

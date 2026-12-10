@@ -36,6 +36,17 @@ class CursorCallContext:
     within_string: bool
     in_fields_list: bool = False
     existing_fields: tuple[str, ...] = ()
+    is_doc_method: bool = False
+    doc_method_name: str | None = None
+    table_field_arg: str | None = None
+    child_doctype_arg: str | None = None
+    container_kind: str | None = None
+    list_item_index: int | None = None
+    list_first_string: str | None = None
+    passed_kwargs: tuple[str, ...] = ()
+    positional_count: int = 0
+    in_filter_value: bool = False
+    container_length: int | None = None
 
 
 @dataclass(frozen=True)
@@ -46,6 +57,7 @@ class AttributeCursorContext:
     doctype: str
     prefix: str
     is_child_row: bool = False
+    query_table: bool = False
 
 
 def _node_has_error(node: parso.tree.NodeOrLeaf) -> bool:
@@ -107,18 +119,22 @@ def _safe_primitive_literal(node: parso.tree.NodeOrLeaf | None) -> tuple[bool, A
 
 def _arguments(inner: Any) -> tuple[list[Any], dict[str, Any]]:
     """Read the single argument or arglist shared by trailers and incomplete calls."""
-    pos: list[Any] = []
-    kwargs: dict[str, Any] = {}
-    if inner is not None:
-        for item in inner.children if inner.type == "arglist" else (inner,):
-            if item.type in ("operator", "error_leaf"):
+    if inner is None:
+        return [], {}
+    return _argument_items(inner.children if inner.type == "arglist" else (inner,))
+
+
+def _argument_items(items):
+    pos, kwargs = [], {}
+    for item in items:
+        if item.type in ("operator", "error_leaf"):
+            continue
+        if item.type == "argument":
+            parts = item.children
+            if len(parts) >= 3 and parts[0].type == "name" and parts[1] == "=":
+                kwargs[parts[0].value] = parts[2]
                 continue
-            if item.type == "argument":
-                parts = item.children
-                if len(parts) >= 3 and parts[0].type == "name" and parts[1] == "=":
-                    kwargs[parts[0].value] = parts[2]
-                    continue
-            pos.append(item)
+        pos.append(item)
     return pos, kwargs
 
 
@@ -348,10 +364,15 @@ def analyze_python(
     py_version: tuple[int, int] = (3, 12),
     *,
     registry: VersionedRegistry | None = None,
+    controller_doctype=None, doc_event_doctypes=None, schema_merger=None,
 ) -> PythonFileAnalysis:
     """Parse *code* with parso and extract symbols and Frappe API call sites safely."""
     source = python_source(code, py_version)
     reg = registry or DEFAULT_REGISTRY
+    if any(x is not None for x in (controller_doctype, doc_event_doctypes, schema_merger)):
+        # Schema lookups may read another source. Only lock the shared analysis cache.
+        return _analyze_source(source, file_path, registry=reg, controller_doctype=controller_doctype,
+                               doc_event_doctypes=doc_event_doctypes, schema_merger=schema_merger)
     with source.lock:
         if (
             source.analysis is None
@@ -368,6 +389,7 @@ def _analyze_source(
     file_path: str,
     *,
     registry: VersionedRegistry | None = None,
+    controller_doctype=None, doc_event_doctypes=None, schema_merger=None,
 ) -> PythonFileAnalysis:
     reg = registry or DEFAULT_REGISTRY
     tree, bindings = source.tree, source.bindings
@@ -908,9 +930,14 @@ def _analyze_source(
         is_dict_doc = False
         passed_kwarg_names: list[str] = list(kwargs.keys())
 
+        secondary = []
         for arg_spec in spec.args:
             raw = arg_spec.resolve_node(pos_args, kwargs)
             node = bindings.value(raw)
+            if not arg_spec.primary_doctype:
+                if secondary_dt := _safe_string_literal(node):
+                    secondary.append(secondary_dt)
+                continue
             if node is None:
                 if arg_spec.role in (ArgRole.DOCTYPE, ArgRole.SINGLE_DOCTYPE) and raw is not None:
                     doctype_is_dynamic = True
@@ -974,6 +1001,7 @@ def _analyze_source(
                 end_col=end_pos[1],
                 doctype_arg=doctype_arg,
                 doctype_is_dynamic=doctype_is_dynamic,
+                secondary_doctypes=tuple(dict.fromkeys(secondary)),
                 field_args=tuple(dict.fromkeys(field_args)),
                 raw_kwargs={k: v.get_code().strip() for k, v in kwargs.items()},
                 sql_arg_is_unsafe=sql_unsafe,
@@ -989,9 +1017,57 @@ def _analyze_source(
             )
         )
 
+    def _record_doc_method_call(m):
+        dt = m.receiver[0]
+        spec = reg.doc_methods.get(m.name)
+        if not spec and m.name not in reg.removed_doc_methods:
+            return
+        canonical = (spec.alias_of or spec.name) if spec else m.name
+        fields, tables, children = [], [], []
+        table = table_argument(spec, m.pos, m.kwargs, bindings) if spec else None
+        for arg in spec.args if spec else ():
+            node = bindings.value(arg.resolve_node(m.pos, m.kwargs))
+            if node is None:
+                continue
+            if arg.role == ArgRole.CHILD_ROW_DICT and table:
+                for row in _extract_list_elements(node) or [node]:
+                    for key, _ in dict_entries(bindings.value(row)):
+                        if value := _safe_string_literal(bindings.value(key)):
+                            children.append((table, value))
+            elif arg.role == ArgRole.FILTERS:
+                # Document.get treats non-dict arguments as defaults.
+                if table and child_doctype(schema_merger, dt, table):
+                    for key, _ in dict_entries(node):
+                        if value := _safe_string_literal(bindings.value(key)):
+                            children.append((table, value))
+            elif arg.role == ArgRole.TABLE_FIELD:
+                if value := _safe_string_literal(node):
+                    tables.append(value)
+            elif arg.role in (ArgRole.FIELD, ArgRole.FIELDS, ArgRole.FIELD_VALUE_MAP):
+                if canonical in ("get", "getone") and not _safe_string_literal(node):
+                    continue
+                for item in string_nodes(node, bindings):
+                    if value := _safe_string_literal(item):
+                        if canonical == "precision" and table:
+                            children.append((table, value))
+                        elif canonical != "precision" or spec.resolve_role_node(ArgRole.TABLE_FIELD, m.pos, m.kwargs) is None:
+                            fields.append(value)
+        analysis.frappe_calls.append(FrappeCallSite(
+            callee="doc." + m.name, file_path=file_path, is_doc_method=True, doc_method_name=m.name,
+            line=m.leaf.start_pos[0], col=m.leaf.start_pos[1],
+            end_line=m.opening.parent.end_pos[0], end_col=m.opening.parent.end_pos[1],
+            doctype_arg=dt, field_args=tuple(fields), table_field_args=tuple(tables),
+            child_field_targets=tuple(children), raw_kwargs={k: v.get_code().strip() for k,v in m.kwargs.items()},
+            positional_count=len(m.pos), passed_kwarg_names=tuple(m.kwargs),
+        ))
+
     def _try_extract_call(
         atom_expr: Any, active_func: FunctionSymbol | None, in_loop: bool
     ) -> None:
+        for member in expression_members(atom_expr, bindings, reg, controller=controller_doctype,
+                                         events=doc_event_doctypes, merger=schema_merger):
+            if member.receiver and member.opening:
+                _record_doc_method_call(member)
         call = call_parts(atom_expr, bindings)
         if not call or (call[0] not in reg.py_methods and call[0] not in reg.removed_py_methods):
             return
@@ -1225,204 +1301,337 @@ def extract_wrapper_hook_calls(
     return results
 
 
+@dataclass
+class _DelimFrame:
+    kind: str
+    index: int = 0
+    after_colon: bool = False
+    first: str | None = None
+    keys: tuple[str, ...] = ()
+
+
+def _cursor_state(text):
+    """Read only the call prefix. Unclosed strings are normal while editing."""
+    stack = [_DelimFrame("(")]
+    passed = set()
+    kw = quote = None
+    buf = ""
+    positional = i = 0
+    while i < len(text):
+        ch = text[i]
+        frame = stack[-1]
+        if quote:
+            if ch == "\n" and len(quote) == 1:
+                return None
+            if text.startswith(quote, i):
+                i += len(quote)
+                if frame.index == 0 and frame.first is None:
+                    frame.first = buf
+                if frame.kind != "{" or not frame.after_colon:
+                    frame.keys += (buf,)
+                quote = None
+                buf = ""
+                continue
+            if ch == "\\" and i+1 < len(text):
+                i += 1
+            buf += text[i]
+        elif ch in "'\"":
+            quote = ch*3 if text.startswith(ch*3, i) else ch
+            i += len(quote)-1
+            buf = ""
+        elif ch == "#":
+            i = text.find("\n", i)
+            if i < 0:
+                return None
+        elif ch in "([{":
+            stack.append(_DelimFrame(ch))
+            buf = ""
+        elif ch in ")]}":
+            if len(stack) == 1 or stack[-1].kind != {")": "(", "]": "[", "}": "{"}[ch]:
+                return None
+            stack.pop()
+            buf = ""
+        elif ch == ":" and frame.kind == "{":
+            frame.after_colon = True
+            buf = ""
+        elif ch == ",":
+            frame.index += 1
+            frame.after_colon = False
+            if len(stack) == 1:
+                if kw is None:
+                    positional += 1
+                kw = None
+            buf = ""
+        elif ch == "=" and len(stack) == 1 and buf.strip().isidentifier():
+            kw = buf.strip()
+            passed.add(kw)
+            buf = ""
+        else:
+            buf += ch
+        i += 1
+    return stack, kw, passed, positional, bool(quote), buf if quote else buf.strip()
+
+
 def extract_call_at_position(
-    source: str,
-    line_1based: int,
-    col_0based: int,
-    py_version: tuple[int, int] = (3, 12),
-    *,
-    registry: VersionedRegistry | None = None,
+    source: str, line_1based: int, col_0based: int, py_version=(3, 12), *,
+    registry=None, controller_doctype=None, doc_event_doctypes=None, schema_merger=None,
 ) -> CursorCallContext | None:
-    """Locate the innermost Frappe call surrounding *(line_1based, col_0based)* via parso."""
     reg = registry or DEFAULT_REGISTRY
     parsed = python_source(source, py_version)
-    tree, bindings = parsed.tree, parsed.bindings
+    bindings = parsed.bindings
     cursor = (line_1based, col_0based)
-    best_callee: str | None = None
-    best_open_pos: tuple[int, int] | None = None
-    best_pos_args: list[Any] = []
-    best_kwargs: dict[str, Any] = {}
+    best = None
+    innermost_open = None
 
-    def _pos_in_trailer(trailer: Any) -> bool:
-        children = getattr(trailer, "children", [])
-        if not children:
-            return False
-        start = trailer.start_pos
-        closed = getattr(children[-1], "value", None) == ")"
-        end = trailer.end_pos
-        if cursor <= start:
-            return False
-        if closed and cursor >= end:
-            return False
-        return True
-
-    def _find_calls(n: parso.tree.NodeOrLeaf) -> None:
-        nonlocal best_callee, best_open_pos, best_pos_args, best_kwargs
-        if n.start_pos > cursor or (n.end_pos < cursor and n.type not in ("file_input", "error_node")):
+    def visit(node):
+        nonlocal best, innermost_open
+        if node.start_pos > cursor:
             return
-        if n.type == "atom_expr":
-            call = call_parts(n, bindings)
-            if call and _pos_in_trailer(call[1]):
-                best_callee, trailer = call
-                best_open_pos = trailer.start_pos
-                best_pos_args, best_kwargs, _ = _extract_trailer_args(trailer)
-        elif n.type == "error_node":
-            for callee, _, opening, pos, kwargs in _incomplete_calls(n, bindings):
-                if opening < cursor:
-                    best_callee, best_open_pos = callee, opening
-                    best_pos_args, best_kwargs = pos, kwargs
-        for ch in getattr(n, "children", []):
-            _find_calls(ch)
+        if (node.type == "trailer" and node.children[0] == "("
+                and node.start_pos < cursor < node.end_pos):
+            if innermost_open is None or node.start_pos > innermost_open:
+                innermost_open = node.start_pos
+        if node.type in ("atom_expr", "error_node"):
+            for member in expression_members(node, bindings, reg, controller=controller_doctype,
+                                             events=doc_event_doctypes, merger=schema_merger):
+                op = member.opening
+                if not op or op.start_pos >= cursor:
+                    continue
+                if op.parent.type == "trailer" and op.parent.end_pos <= cursor:
+                    continue
+                if best is None or best.opening.start_pos < op.start_pos:
+                    best = member
+        for child in getattr(node, "children", ()):
+            if child.end_pos >= cursor or child.type == "error_node":
+                visit(child)
 
-    _find_calls(tree)
-    if best_callee is None or best_open_pos is None:
+    visit(parsed.tree)
+    if not best or (innermost_open and innermost_open > best.opening.start_pos):
         return None
-
-    callee = best_callee
-    pos_args, kwargs = best_pos_args, best_kwargs
-    callee_spec = reg.py_methods.get(callee)
-    if callee_spec is None:
+    spec = (reg.doc_methods if best.receiver else reg.py_methods).get(best.name)
+    if not spec:
         return None
-    doctype_arg = _safe_string_literal(doctype_node(callee_spec, pos_args, kwargs, bindings))
-
-    # Scan characters from '(' up to cursor offset cleanly
-    source_lines = source.splitlines(keepends=True)
-    s_line, s_col = best_open_pos
-    chunk_parts: list[str] = []
-    for lno in range(s_line, line_1based + 1):
-        line_text = source_lines[lno - 1] if 0 <= lno - 1 < len(source_lines) else ""
-        if lno == s_line and lno == line_1based:
-            chunk_parts.append(line_text[s_col:col_0based])
-        elif lno == s_line:
-            chunk_parts.append(line_text[s_col:])
-        elif lno == line_1based:
-            chunk_parts.append(line_text[:col_0based])
+    lines = source.splitlines(keepends=True)
+    line, col = best.opening.start_pos
+    chunk = lines[line-1:line_1based]
+    if chunk and line_1based <= len(lines):
+        chunk[-1] = chunk[-1][:col_0based]
+    state = _cursor_state("".join(chunk)[col+1:])
+    if not state:
+        return None
+    stack, kw, passed, positional, quoted, prefix = state
+    index = stack[0].index + 1
+    frames = stack[1:]
+    frame = stack[-1]
+    kind = None
+    if frames:
+        if frame.kind == "{":
+            kind = "dict_value" if frame.after_colon else "dict_key"
+        elif len(frames) > 1 and frames[-2].kind == "{" and frames[-2].after_colon:
+            kind = "dict_value"
         else:
-            chunk_parts.append(line_text)
-    upto_cursor = "".join(chunk_parts)
-
-    arg_index = 1
-    in_quotes: str | None = None
-    escaped = False
-    paren_depth = 0
-    bracket_depth = 0
-    brace_depth = 0
-    active_kwarg: str | None = None
-    in_fields_list = False
-    token_buf: list[str] = []
-    for ch in upto_cursor[1:]:  # skip opening '('
-        if in_quotes is not None:
-            if escaped:
-                token_buf.append(ch)
-                escaped = False
-            elif ch == "\\":
-                escaped = True
-                token_buf.append(ch)
-            elif ch == in_quotes:
-                in_quotes = None
-            else:
-                token_buf.append(ch)
-            continue
-        if ch in ('"', "'"):
-            in_quotes = ch
-            escaped = False
-            token_buf.clear()
-        elif ch == "(":
-            paren_depth += 1
-        elif ch == ")":
-            paren_depth = max(0, paren_depth - 1)
-        elif ch == "{":
-            brace_depth += 1
-            token_buf.clear()
-        elif ch == "}":
-            brace_depth = max(0, brace_depth - 1)
-            token_buf.clear()
-        elif ch == "[":
-            bracket_depth += 1
-            buf_str = "".join(token_buf).strip()
-            cursor_role = (
-                callee_spec.role_at_cursor(arg_index, active_kwarg)
-                if callee_spec is not None
-                else None
-            )
-            if re.search(r"(?:fields|fieldname|field)\s*=\s*$", buf_str) or (
-                cursor_role in ("field", "fields")
-                and active_kwarg is None
-                and brace_depth == 0
-                and paren_depth == 0
-            ):
-                in_fields_list = True
-            token_buf.clear()
-        elif ch == "]":
-            bracket_depth = max(0, bracket_depth - 1)
-            if bracket_depth == 0:
-                in_fields_list = False
-            token_buf.clear()
-        elif ch == "," and paren_depth == 0 and bracket_depth == 0 and brace_depth == 0:
-            arg_index += 1
-            active_kwarg = None
-            token_buf.clear()
-        elif ch == "=" and paren_depth == 0 and bracket_depth == 0 and brace_depth == 0:
-            active_kwarg = "".join(token_buf).strip() or None
-            token_buf.append(ch)
-        else:
-            token_buf.append(ch)
-
-    prefix = "".join(token_buf).strip()
-    existing_fields: tuple[str, ...] = ()
-    if in_fields_list:
-        field_node = None
-        if callee_spec is not None:
-            field_node = callee_spec.resolve_role_node(
-                "fields", pos_args, kwargs
-            ) or callee_spec.resolve_role_node("field", pos_args, kwargs)
-        if field_node is None:
-            field_node = (
-                kwargs.get("fields")
-                or kwargs.get("fieldname")
-                or (pos_args[2] if len(pos_args) >= 3 else None)
-            )
-        if field_node is not None:
-            existing_fields = tuple(value for item in string_nodes(field_node, bindings) if (value := _safe_string_literal(item)))
-        if active_kwarg is None and "fields" in kwargs:
-            active_kwarg = "fields"
-
+            kind = "list" if len(frames) == 1 else "nested_list"
+    role = spec.role_at_cursor(index, kw)
+    fields = kind == "list" and role in (ArgRole.FIELD, ArgRole.FIELDS)
+    table = child = None
+    if best.receiver:
+        dt = best.receiver[0]
+        table = table_argument(spec, best.pos, best.kwargs, bindings)
+        child = child_doctype(schema_merger, dt, table)
+    else:
+        dt = _safe_string_literal(doctype_node(spec, best.pos, best.kwargs, bindings))
+    container_length = None
+    if frames and frame.kind in "[(" and role == ArgRole.FILTERS and cursor <= parsed.tree.end_pos:
+        leaf = parsed.tree.get_leaf_for_position(cursor)
+        atom = leaf.search_ancestor("atom") if leaf else None
+        if atom and atom.children[0] in ("[", "(") and atom.children[-1] in ("]", ")"):
+            container_length = len(_extract_list_elements(atom))
+    existing = frame.keys if fields or kind == "dict_key" else ()
+    if fields:
+        field_node = spec.resolve_role_node(role, best.pos, best.kwargs)
+        existing += tuple(v for item in string_nodes(field_node, bindings)
+                          if (v := _safe_string_literal(item)) and not item.start_pos <= cursor <= item.end_pos)
     return CursorCallContext(
-        callee=callee,
-        arg_index=arg_index,
-        active_kwarg=active_kwarg,
-        doctype_arg=doctype_arg,
-        prefix=prefix,
-        within_string=in_quotes is not None,
-        in_fields_list=in_fields_list,
-        existing_fields=existing_fields,
+        callee="doc." + best.name if best.receiver else best.name,
+        arg_index=index, active_kwarg=kw, doctype_arg=dt, prefix=prefix, within_string=quoted,
+        in_fields_list=fields, existing_fields=existing, is_doc_method=bool(best.receiver),
+        doc_method_name=best.name if best.receiver else None, table_field_arg=table,
+        child_doctype_arg=child, container_kind=kind,
+        list_item_index=frame.index if frames and frame.kind in "[(" else None,
+        list_first_string=frame.first, passed_kwargs=tuple(sorted(passed.union(best.kwargs))),
+        positional_count=positional, container_length=container_length,
+        in_filter_value=(len(frames) > 2 or (kind == "dict_key" and any(f.after_colon for f in frames[:-1]))
+                         or (len(frames) == 2 and frames[0].index >= 2 and frames[0].first is not None)),
     )
+
+
+@dataclass(frozen=True)
+class CallHoverTarget:
+    kind: str
+    name: str
+    doctype: str | None = None
+
+
+def extract_python_call_hover_target(source, line_1based, col_0based, *, controller_doctype=None,
+                                     doc_event_doctypes=None, schema_merger=None,
+                                     py_version=(3, 12), registry=None):
+    reg = registry or DEFAULT_REGISTRY
+    parsed = python_source(source, py_version)
+    cursor = (line_1based, col_0based)
+    if cursor > parsed.tree.end_pos:
+        return None
+    leaf = parsed.tree.get_leaf_for_position(cursor)
+    if leaf and leaf.end_pos == cursor:
+        leaf = leaf.get_next_leaf()
+    if not leaf or leaf.type != "name" or not leaf.start_pos <= cursor < leaf.end_pos:
+        return None
+    expr = leaf.search_ancestor("atom_expr", "error_node")
+    if not expr:
+        return None
+    for m in expression_members(expr, parsed.bindings, reg, controller=controller_doctype,
+                                events=doc_event_doctypes, merger=schema_merger):
+        if m.leaf is not leaf:
+            continue
+        if m.receiver:
+            if m.opening and (m.name in reg.doc_methods or m.name in reg.removed_doc_methods):
+                return CallHoverTarget("doc_method", m.name, m.receiver[0])
+            if not m.opening:
+                return CallHoverTarget("doc_field", m.name, m.receiver[0])
+        elif m.opening and (m.name in reg.py_methods or m.name in reg.removed_py_methods):
+            spec = reg.py_methods.get(m.name)
+            dt = _safe_string_literal(doctype_node(spec, m.pos, m.kwargs, parsed.bindings)) if spec else None
+            return CallHoverTarget("py_method", m.name, dt)
+    return None
 
 
 _ATTR_CURSOR_RE = re.compile(r"(?<![\w.])([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z0-9_]*)$")
 
 
-def document_type(
-    rhs_node: Any,
-    bindings: Bindings,
-    *,
-    registry: VersionedRegistry | None = None,
-) -> str | None:
-    reg = registry or DEFAULT_REGISTRY
-    rhs_node = bindings.value(rhs_node)
-    if getattr(rhs_node, "type", None) != "atom_expr":
+def document_type(rhs_node, bindings, *, registry=None):
+    resolved = receiver_type(rhs_node, bindings, registry or DEFAULT_REGISTRY)
+    return resolved[0] if resolved else None
+
+
+def child_doctype(merger, dt, key):
+    if not (merger and dt and key):
         return None
-    call = call_parts(rhs_node, bindings)
-    if not call or call[0] not in reg.doc_returning_calls | {"frappe.qb.DocType", "frappe.get_docs"}:
+    schema = merger.get_effective_doctype(dt, include_child_tables=False, include_behavior=False)
+    field = schema.fields.get(key) if schema else None
+    return field.options if field and field.fieldtype in ("Table", "Table MultiSelect") else None
+
+
+def query_table_type(head, bindings, registry):
+    value = bindings.value(head)
+    if getattr(value, "type", None) != "atom_expr":
         return None
-    spec = reg.py_methods.get(call[0])
-    if spec is None:
+    parsed = dotted_head(value)
+    call = call_parts(value, bindings)
+    if not parsed or len(parsed[1]) != 1 or not call or call[0] != "frappe.qb.DocType":
         return None
-    parsed = dotted_head(rhs_node)
-    if not parsed or len(parsed[1]) != 1:
+    spec = registry.py_methods.get(call[0])
+    if not spec:
         return None
     pos, kwargs, _ = _extract_trailer_args(call[1])
     return _safe_string_literal(doctype_node(spec, pos, kwargs, bindings))
+
+
+def table_argument(spec, pos, kwargs, bindings):
+    role = ArgRole.FIELD if (spec.alias_of or spec.name) in ("get", "getone") else ArgRole.TABLE_FIELD
+    return _safe_string_literal(bindings.value(spec.resolve_role_node(role, pos, kwargs)))
+
+
+@dataclass
+class _Member:
+    leaf: Any
+    name: str
+    receiver: tuple[str, bool] | None
+    opening: Any
+    pos: list
+    kwargs: dict
+    result: tuple[str, bool] | None = None
+
+
+def expression_members(expr, bindings, registry, *, controller=None, events=None, merger=None,
+                       depth=0, iterate=False):
+    """Walk a name and its trailers once, stopping inference at unknown results."""
+    if depth > 8:
+        return
+    nodes = expr.children
+    context = dict(controller=controller, events=events, merger=merger, depth=depth + 1)
+    for start, head in enumerate(nodes):
+        if head.type != "name":
+            continue
+        i = start + 1
+        parts = [head.value]
+        leaf = head
+        while i < len(nodes) and nodes[i].type == "trailer" and nodes[i].children[0] == ".":
+            leaf = nodes[i].children[1]
+            parts.append(leaf.value)
+            i += 1
+        name = bindings.canonical(head, parts)
+        receiver = None
+        if len(parts) == 2 and not name:
+            receiver = receiver_type(head, bindings, registry, **context)
+            name = leaf.value
+        elif not name and len(parts) == 1:
+            bound = bindings.value(head)
+            parsed = dotted_head(bound)
+            if parsed and len(parsed[0]) == 2 and not parsed[1]:
+                receiver = receiver_type(bound.children[0], bindings, registry, **context)
+                name = parsed[0][1]
+        while True:
+            trailer = nodes[i] if i < len(nodes) else None
+            opening = None
+            pos, kwargs = [], {}
+            if trailer is not None and trailer.type == "trailer" and trailer.children[0] == "(":
+                opening = trailer.children[0]
+                pos, kwargs, _ = _extract_trailer_args(trailer)
+            elif trailer == "(":
+                opening = trailer
+                # Completed arguments in an error node may be separate siblings.
+                completed = []
+                for idx in range(i + 1, len(nodes), 2):
+                    item = nodes[idx]
+                    if idx + 1 < len(nodes) and nodes[idx + 1] != ",":
+                        break
+                    completed.extend(item.children if item.type == "arglist" else (item,))
+                pos, kwargs = _argument_items(completed)
+            member = _Member(leaf, name, receiver, opening, pos, kwargs)
+            if receiver:
+                spec = registry.doc_methods.get(name)
+                if opening and spec and spec.returns_doc:
+                    member.result = receiver
+                elif opening and spec and (spec.returns_child_doc or (iterate and name == "get")):
+                    child = child_doctype(merger, receiver[0], table_argument(spec, pos, kwargs, bindings))
+                    if child:
+                        member.result = (child, True)
+                elif not opening and iterate:
+                    child = child_doctype(merger, receiver[0], name)
+                    if child:
+                        member.result = (child, True)
+            elif opening and name == "frappe.copy_doc" and name in registry.doc_returning_calls:
+                member.result = receiver_type(pos[0] if pos else kwargs.get("doc"), bindings, registry, **context)
+            elif opening and name in registry.doc_returning_calls:
+                if name != "frappe.get_docs" or iterate:
+                    dt = _safe_string_literal(doctype_node(registry.py_methods[name], pos, kwargs, bindings))
+                    if not dt and pos and name in ("frappe.get_doc", "frappe.get_cached_doc"):
+                        member.result = receiver_type(pos[0], bindings, registry, **context)
+                    as_dict = kwargs.get("as_dict") if name == "frappe.new_doc" else None
+                    if dt and (as_dict is None or getattr(bindings.value(as_dict), "value", None) in ("False", "0")):
+                        member.result = (dt, False)
+            yield member
+            i += 1
+            if not opening or trailer == "(" or i >= len(nodes):
+                break
+            if nodes[i].type != "trailer" or nodes[i].children[0] != ".":
+                yield _Member(leaf, "", None, None, [], {})
+                break
+            receiver = member.result
+            leaf = nodes[i].children[1]
+            name = leaf.value if receiver else ""
+            i += 1
+        if expr.type != "error_node":
+            break
 
 
 def method_class(fn: Any) -> Any:
@@ -1439,8 +1648,11 @@ def receiver_type(
     controller: str | dict[str, str] | None = None,
     events: dict[str, str] | None = None,
     merger: Any = None,
+    depth: int = 0,
 ) -> tuple[str, bool] | None:
     """Resolve only the binding visible at this use, including a child-table iteration."""
+    if depth > 8:
+        return None
     value = bindings.value(head)
     if getattr(value, "type", None) == "param":
         fn = value.parent.parent
@@ -1456,30 +1668,18 @@ def receiver_type(
             if dt := events.get(qual):
                 return dt, False
         return None
-    if getattr(value, "type", None) == "for_stmt":
-        iterable = value.children[3]
-        parsed = dotted_head(iterable)
-        if parsed and len(parsed[0]) == 2 and not parsed[1] and merger is not None:
-            parent = receiver_type(
-                iterable.children[0], bindings, registry, controller=controller, events=events, merger=merger
-            )
-            if parent:
-                schema = merger.get_effective_doctype(
-                    parent[0], include_child_tables=False, include_behavior=False
-                )
-                field = schema.fields.get(parsed[0][1]) if schema else None
-                if field and field.fieldtype in ("Table", "Table MultiSelect") and field.options:
-                    return field.options, True
-        value = bindings.value(iterable)
-        call = call_parts(value, bindings) if getattr(value, "type", None) == "atom_expr" else None
-        if not call or call[0] != "frappe.get_docs":
-            return None
-    elif getattr(value, "type", None) == "atom_expr":
-        call = call_parts(value, bindings)
-        if call and call[0] == "frappe.get_docs":
-            return None
-    dt = document_type(value, bindings, registry=registry)
-    return (dt, False) if dt else None
+    iterate = getattr(value, "type", None) == "for_stmt"
+    if iterate:
+        value = bindings.value(value.children[3])
+    if getattr(value, "type", None) != "atom_expr":
+        return None
+    last = None
+    for last in expression_members(value, bindings, registry, controller=controller, events=events,
+                                   merger=merger, depth=depth, iterate=iterate):
+        pass
+    if not last or (iterate and last.name != "frappe.get_docs" and last.opening and last.name != "get"):
+        return None
+    return last.result
 
 
 def extract_python_attribute_context(
@@ -1512,11 +1712,17 @@ def extract_python_attribute_context(
     resolved = receiver_type(
         head, bindings, reg, controller=controller_doctype, events=doc_event_doctypes, merger=schema_merger
     )
-    if resolved is None:
-        return None
+    query_table = resolved is None
+    if query_table:
+        # A query table exposes columns but never Document methods.
+        dt = query_table_type(head, bindings, reg)
+        if not dt:
+            return None
+        resolved = (dt, False)
     return AttributeCursorContext(
         var_name=var_name,
         doctype=resolved[0],
         prefix=prefix,
         is_child_row=resolved[1],
+        query_table=query_table,
     )

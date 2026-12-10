@@ -261,6 +261,7 @@ class ArgSpec:
     kwargs: tuple[str, ...] = ()
     atom_only_positional: bool = False
     semantic_kind: str = ""
+    primary_doctype: bool = True
 
     def resolve_node(
         self, pos_args: list[Any], kwargs_map: dict[str, Any]
@@ -283,46 +284,18 @@ class ArgSpec:
         return self.pos is not None and arg_index_1based == self.pos + 1
 
 
-@dataclass(frozen=True)
-class MethodSpec:
-    """Declarative metadata and argument map for a tracked Frappe Python API call."""
-
-    name: str
-    args: tuple[ArgSpec, ...] = ()
-    kwargs: tuple[str, ...] = ()
-    returns_doc: bool = False
-    allows_dict_doc: bool = False
-    n_plus_one_in_loop: bool = False
-    require_whitelist: bool = False
-    framework_kwargs: frozenset[str] = frozenset()
-    is_commit: bool = False
-    completion_group: CompletionGroup = CompletionGroup.NONE
-    summary: str = ""
-    signature: str = ""
-    return_type: str = ""
-    source_ref: str = ""
-    deprecated_kwargs: tuple[tuple[str, DeprecationInfo], ...] = ()
-    deprecation: DeprecationInfo | None = None
-    since: str | None = None
-    track_call_sites: bool = True
+class _PythonArguments:
+    args: tuple[ArgSpec, ...]
+    deprecated_kwargs: tuple[tuple[str, DeprecationInfo], ...]
 
     def has_role(self, role: ArgRole) -> bool:
         return any(a.role == role for a in self.args)
-
-    def has_doctype_role(self) -> bool:
-        return self.has_role(ArgRole.DOCTYPE) or self.has_role(ArgRole.SINGLE_DOCTYPE)
-
-    def is_single_doctype_only(self) -> bool:
-        return self.has_role(ArgRole.SINGLE_DOCTYPE) and not self.has_role(ArgRole.DOCTYPE)
-
-    def args_for_role(self, role: ArgRole) -> tuple[ArgSpec, ...]:
-        return tuple(a for a in self.args if a.role == role)
 
     def resolve_role_node(
         self, role: ArgRole, pos_args: list[Any], kwargs_map: dict[str, Any]
     ) -> Any | None:
         for arg in self.args:
-            if arg.role == role:
+            if arg.role == role and (role != ArgRole.DOCTYPE or arg.primary_doctype):
                 node = arg.resolve_node(pos_args, kwargs_map)
                 if node is not None:
                     return node
@@ -353,7 +326,43 @@ class MethodSpec:
 
 
 @dataclass(frozen=True)
-class DocMethodSpec:
+class MethodSpec(_PythonArguments):
+    """Declarative metadata and argument map for a tracked Frappe Python API call."""
+
+    name: str
+    args: tuple[ArgSpec, ...] = ()
+    kwargs: tuple[str, ...] = ()
+    returns_doc: bool = False
+    allows_dict_doc: bool = False
+    n_plus_one_in_loop: bool = False
+    require_whitelist: bool = False
+    framework_kwargs: frozenset[str] = frozenset()
+    is_commit: bool = False
+    completion_group: CompletionGroup = CompletionGroup.NONE
+    summary: str = ""
+    signature: str = ""
+    return_type: str = ""
+    source_ref: str = ""
+    deprecated_kwargs: tuple[tuple[str, DeprecationInfo], ...] = ()
+    deprecation: DeprecationInfo | None = None
+    since: str | None = None
+    track_call_sites: bool = True
+    aliases: tuple[str, ...] = ()
+    alias_of: str | None = None
+    overloads: tuple[str, ...] = ()
+
+    def has_doctype_role(self) -> bool:
+        return self.has_role(ArgRole.DOCTYPE) or self.has_role(ArgRole.SINGLE_DOCTYPE)
+
+    def is_single_doctype_only(self) -> bool:
+        return self.has_role(ArgRole.SINGLE_DOCTYPE) and not self.has_role(ArgRole.DOCTYPE)
+
+    def args_for_role(self, role: ArgRole) -> tuple[ArgSpec, ...]:
+        return tuple(a for a in self.args if a.role == role)
+
+
+@dataclass(frozen=True)
+class DocMethodSpec(_PythonArguments):
     """Declarative specification for a Document instance method (``doc.<method>(...)``)."""
 
     name: str
@@ -368,9 +377,8 @@ class DocMethodSpec:
     deprecated_kwargs: tuple[tuple[str, DeprecationInfo], ...] = ()
     deprecation: DeprecationInfo | None = None
     since: str | None = None
-
-    def has_role(self, role: ArgRole) -> bool:
-        return any(a.role == role for a in self.args)
+    aliases: tuple[str, ...] = ()
+    alias_of: str | None = None
 
     def args_for_role(self, role: ArgRole) -> tuple[ArgSpec, ...]:
         return tuple(a for a in self.args if a.role == role)
@@ -405,6 +413,9 @@ class JSMethodSpec:
     deprecation: DeprecationInfo | None = None
     since: str | None = None
     track_call_sites: bool = True
+    aliases: tuple[str, ...] = ()
+    alias_of: str | None = None
+    overloads: tuple[str, ...] = ()
 
     def has_role(self, role: ArgRole) -> bool:
         return any(a.role == role for a in self.args)
@@ -487,6 +498,10 @@ class MethodPatch:
     deprecation: DeprecationInfo | None | _UnsetType = UNSET
     since: str | None | _UnsetType = UNSET
     track_call_sites: bool | _UnsetType = UNSET
+    aliases_add: tuple[str, ...] = ()
+    aliases_remove: frozenset[str] = frozenset()
+    propagate_to_aliases: bool = True
+    overloads: tuple[str, ...] | _UnsetType = UNSET
 
 
 @dataclass(frozen=True)
@@ -507,6 +522,9 @@ class DocMethodPatch:
     return_type: str | _UnsetType = UNSET
     deprecation: DeprecationInfo | None | _UnsetType = UNSET
     since: str | None | _UnsetType = UNSET
+    aliases_add: tuple[str, ...] = ()
+    aliases_remove: frozenset[str] = frozenset()
+    propagate_to_aliases: bool = True
 
 
 @dataclass(frozen=True)
@@ -526,6 +544,10 @@ class JSMethodPatch:
     deprecation: DeprecationInfo | None | _UnsetType = UNSET
     since: str | None | _UnsetType = UNSET
     track_call_sites: bool | _UnsetType = UNSET
+    aliases_add: tuple[str, ...] = ()
+    aliases_remove: frozenset[str] = frozenset()
+    propagate_to_aliases: bool = True
+    overloads: tuple[str, ...] | _UnsetType = UNSET
 
 
 @dataclass(frozen=True)

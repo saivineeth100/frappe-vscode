@@ -16,7 +16,7 @@ import tomllib
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
 from dataclasses import replace
-from typing import Any
+from typing import Any, Literal
 
 from .python_source import PythonSource, python_source
 

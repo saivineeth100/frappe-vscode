@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from .constants import (
+    FILTER_OPERATORS,
+    RUNTIME_DOC_ATTRS,
     BASE_DOC_FIELDS,
     CHILD_DOC_FIELDS,
     DEFAULT_REGISTRY_FLAGS,
@@ -51,6 +53,8 @@ DEFAULT_REGISTRY: VersionedRegistry = get_registry(BASELINE_VERSION)
 __all__ = [
     "ArgRole",
     "ArgSpec",
+    "FILTER_OPERATORS",
+    "RUNTIME_DOC_ATTRS",
     "BASE_DOC_FIELDS",
     "BASELINE_VERSION",
     "CHILD_DOC_FIELDS",

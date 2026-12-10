@@ -243,6 +243,48 @@ class TestV16BaselineRegistry(unittest.TestCase):
 class TestBidirectionalVersionDeltas(unittest.TestCase):
     """Verify prev (backward) and next (forward) multi-hop delta chains: add/remove/modify/deprecate."""
 
+    def test_alias_inheritance_overlays_and_tombstones(self):
+        base = DEFAULT_REGISTRY
+        self.assertIn("not** check", base.py_methods["frappe.db.get_all"].summary)
+        self.assertNotEqual(base.py_methods["frappe.get_all"].alias_of, "frappe.get_list")
+        self.assertIn("docname", base.py_methods["frappe.set_value"].kwargs)
+        self.assertIn("name", base.py_methods["frappe.client.set_value"].kwargs)
+        self.assertIsNone(base.js_methods["frappe.request.call"].alias_of)
+        delta = VersionDelta(16, 17, py_methods_modify={
+            "frappe.db.get_list": MethodPatch(summary="Alias summary"),
+            "frappe.get_list": MethodPatch(kwargs_add=("extra",), aliases_add=("frappe.list_rows",),
+                deprecation=DeprecationInfo("17", replaced_by="frappe.db.get_list")),
+        })
+        reg = build_registry(17, deltas=(delta,))
+        alias = reg.py_methods["frappe.db.get_list"]
+        self.assertIn("extra", alias.kwargs)
+        self.assertEqual(alias.summary, "Alias summary")
+        self.assertIsNone(alias.deprecation)
+        self.assertTrue(reg.py_methods["frappe.list_rows"].signature.startswith("def list_rows("))
+        removal = VersionDelta(17, 18, py_methods_remove={"frappe.db.get_list": RemovalInfo(removed_in="18")},
+            py_methods_modify={"frappe.get_list": MethodPatch(summary="Independent", propagate_to_aliases=False)})
+        reg = build_registry(18, deltas=(delta, removal))
+        self.assertIn("frappe.db.get_list", reg.removed_py_methods)
+        self.assertNotIn("frappe.db.get_list", reg.py_methods["frappe.get_list"].aliases)
+        self.assertNotEqual(reg.py_methods["frappe.list_rows"].summary, "Independent")
+
+    def test_document_and_javascript_alias_lifecycle(self):
+        first = VersionDelta(16, 17,
+            doc_methods_modify={"append": DocMethodPatch(aliases_add=("add_row",))},
+            js_methods_modify={"frappe.call": JSMethodPatch(aliases_add=("frappe.invoke",))})
+        second = VersionDelta(17, 18,
+            doc_methods_modify={"append": DocMethodPatch(aliases_remove=frozenset({"add_row"}))},
+            js_methods_remove={"frappe.call": RemovalInfo(removed_in="18")})
+        active = build_registry(17, deltas=(first,))
+        self.assertTrue(active.doc_methods["add_row"].signature.startswith("def add_row("))
+        self.assertEqual(active.js_method_aliases["frappe.invoke"], "frappe.call")
+        self.assertTrue(active.js_methods["frappe.invoke"].overloads[0].startswith("frappe.invoke("))
+        later = build_registry(18, deltas=(first, second))
+        self.assertNotIn("add_row", later.doc_methods)
+        self.assertIn("append", later.doc_methods)
+        self.assertIsNone(later.js_methods["frappe.invoke"].alias_of)
+        self.assertIn("frappe.call", later.removed_js_methods)
+
     def _sample_deltas(self) -> tuple[VersionDelta, ...]:
         v16_to_v15 = VersionDelta(
             from_version=16,
@@ -700,6 +742,180 @@ class TestLspCompletionsHoverQuickFixesAndEdgeCases(unittest.TestCase):
             context=lsp.CodeActionContext(diagnostics=lsp_diags),
         )
         return uri, lsp_diags, self.lsp_server._compute_code_actions(params, snap_doc)  # pylint: disable=protected-access
+
+    def test_controller_event_child_tokens_and_versioned_document_methods(self):
+        from frappe_engine import SchemaMerger, extract_call_at_position
+        merger = SchemaMerger(self.engine)
+        for code, context in [
+            ('class SalesInvoice:\n    def test(self):\n        self.get("cus', {"controller_doctype": {"SalesInvoice": "Sales Invoice"}}),
+            ('def handler(doc, method):\n    doc.db_set("cus', {"doc_event_doctypes": {"handler": "Sales Invoice"}}),
+        ]:
+            with self.subTest(code=code):
+                line = code.splitlines()[-1]
+                ctx = extract_call_at_position(code, len(code.splitlines()), len(line), schema_merger=merger, **context)
+                self.assertEqual((ctx.doctype_arg, ctx.is_doc_method), ("Sales Invoice", True))
+        prefix = 'import frappe\ninv = frappe.get_doc("Sales Invoice", "SI-1")\n'
+        code = prefix + 'inv.extend("items", [{"item_code": "A"}])\ninv.get("items", {"qty": 1})\nrow = inv.append("items", {})\nrow.item_code\n'
+        spans = FrappeSemanticTokenizer(self.engine).tokenize_python(code)
+        for line, field in [(2, "item_code"), (3, "qty"), (5, "item_code")]:
+            self.assertIn((line, code.splitlines()[line].index(field), "frappeField"),
+                          [(s.line, s.start_char, s.token_type) for s in spans])
+        removed = VersionDelta(16, 15, doc_methods_remove={"discard": RemovalInfo(introduced_in="16")})
+        self.engine.set_registry_override(build_registry(15, deltas=(removed,)))
+        validator = FrappeValidator(self.engine)
+        self.assertIn("FRAPPE_UNAVAILABLE_IN_VERSION", {d.rule_id for d in validator.validate_snippet(prefix + "inv.discard()", "python")})
+        self.assertIn("not available", self._hover(prefix + "inv.discard()", 2, 6, filename="demo.py").contents.value)
+        patched = VersionDelta(16, 17, doc_methods_modify={"save": DocMethodPatch(
+            deprecation=DeprecationInfo("16", reason="Test method deprecation"),
+            deprecated_kwargs_add=(("ignore_version", DeprecationInfo("16", reason="Test kwarg deprecation")),),
+        )})
+        self.engine.set_registry_override(build_registry(17, deltas=(patched,)))
+        items = validator.validate_snippet(prefix + "inv.save(ignore_version=True)", "python")
+        self.assertEqual({d.rule_id for d in items}, {"FRAPPE_DEPRECATED_API", "FRAPPE_DEPRECATED_KWARG"})
+
+    def test_signature_offsets_separators_and_nested_defaults(self):
+        from frappe_engine import parse_method_signature, resolve_active_parameter
+        label = 'def example(a="\\U0001f680", /, mixed: tuple[str, int] = ("a,b", 3), *args, x=None, **kwargs)'
+        label = label.replace("\\U0001f680", chr(0x1f680))
+        sig = parse_method_signature(label)
+        self.assertTrue(sig.params[0].positional_only)
+        self.assertTrue(sig.params[3].keyword_only)
+        for p in sig.params:
+            raw = label.encode("utf-16-le")[p.start*2:p.end*2].decode("utf-16-le")
+            self.assertEqual(raw, p.label)
+        for idx, key, want in [(1, None, 0), (7, None, 2), (3, "x", 3), (2, "a", 4), (2, "foo", 4)]:
+            self.assertEqual(resolve_active_parameter(sig, idx, key), want)
+        self.assertIsNone(parse_method_signature("placeholder"))
+        self.assertIsNone(parse_method_signature("def incomplete(a, b"))
+
+    def test_document_filter_order_and_keyword_completions(self):
+        prefix = 'import frappe\ninv = frappe.get_doc("Sales Invoice", "SI-1")\n'
+        cases = [
+            ('inv.get("cus', "customer"),
+            ('inv.db_s', "db_set"),
+            ('frappe.get_doc(inv).get("cus', "customer"),
+            ('inv.extend(key="items", value=[{"item_', "item_code"),
+            ('frappe.get_list("Sales Invoice", filters=[["customer", "v|"]])', None),
+            ('inv.extend(value=[{"item_|": 0}], key="items")', "item_code"),
+            ('inv.db_set({"cus', "customer"),
+            ('inv.db_set({"customer": "cus', None),
+            ('inv.append("ite', "items"),
+            ('inv.append("items", {"item_', "item_code"),
+            ('inv.extend("items", [{"item_', "item_code"),
+            ('inv.get("items", {"item_', "item_code"),
+            ('inv.precision("q|", "items")', "qty"),
+            ('inv.check_permission("r', "read"),
+            ('inv.run_method("val', "validate"),
+            ('inv.save(ign', "ignore_version"),
+            ('frappe.get_list(filters={}, doctype="Sales Invoice", fields=["cus', "customer"),
+            ('frappe.get_all("Sales Invoice", filters=[["a", "=", 1], ["b", "=", 2], ["cus', "customer"),
+            ('frappe.get_all("Sales Invoice", filters={"cus', "customer"),
+            ('frappe.get_all("Sales Invoice", filters={"customer": "cus', None),
+            ('frappe.get_all("Sales Invoice", filters={"status": ["', "between"),
+            ('frappe.get_all("Sales Invoice", filters=[["Sales Invoice Item", "item_', "item_code"),
+            ('frappe.get_all("Sales Invoice", filters=[["Sales Invoice Item", "item_code", "', "="),
+            ('frappe.get_all("Sales Invoice", filters=[["status", "', "like"),
+            ('frappe.get_all("Sales Invoice", filters=[["status", "=", "', None),
+            ('frappe.get_all("Sales Invoice", filters=[["status", "in", ["', None),
+            ('frappe.get_all("Sales Invoice", order_by="creation desc, cus', "customer"),
+            ('frappe.get_all("Sales Invoice", order_by="customer d', "desc"),
+            ('frappe.get_all("Sales Invoice", group_by="cus', "customer"),
+            ('frappe.get_query(table="Sales Invoice", fields=["cus', "customer"),
+            ('frappe.db.set_value("Sales Invoice", "SI-1", {"cus', "customer"),
+            ('frappe.db.set_value("Sales Invoice", "SI-1", {"customer": "cus', None),
+            ('row = inv.append("items", {})\nrow.get("item_', "item_code"),
+            ('row = inv.getone("items")\nrow.get("item_', "item_code"),
+            ('saved = frappe.copy_doc(inv).insert().reload()\nsaved.get("cus', "customer"),
+            ('for row in inv.get("items"):\n    row.get("item_', "item_code"),
+        ]
+        for tail, want in cases:
+            with self.subTest(tail=tail):
+                before = prefix + tail.split("|")[0]
+                result = self._complete(prefix + tail.replace("|", ""), before.count("\n"),
+                                        len(before.split("\n")[-1]))
+                if want is None:
+                    self.assertIsNone(result)
+                else:
+                    self.assertIn(want, [x.label for x in result.items] if result else [])
+        code = prefix + 'inv.db_set("status", value=1, '
+        labels = [i.label for i in self._complete(code, 2, len(code.splitlines()[-1])).items]
+        self.assertIn("notify", labels)
+        self.assertNotIn("fieldname", labels)
+        self.assertNotIn("value", labels)
+
+    def test_document_diagnostics_and_false_positive_guards(self):
+        prefix = 'import frappe\ninv = frappe.get_doc("Sales Invoice", "SI-1")\n'
+        cases = [
+            ('inv.append("customer", {})', "FRAPPE_INVALID_TABLE_FIELD", "customer"),
+            ('inv.append("missing", {})', "FRAPPE_UNKNOWN_FIELD", "missing"),
+            ('inv.get("bogus")', "FRAPPE_UNKNOWN_FIELD", "bogus"),
+            ('inv.extend("items", [{"bogus": 1}])', "FRAPPE_UNKNOWN_FIELD", "Sales Invoice Item"),
+            ('inv.get("items", {"bogus": 1})', "FRAPPE_UNKNOWN_FIELD", "Sales Invoice Item"),
+            ('inv.precision("bogus", "items")', "FRAPPE_UNKNOWN_FIELD", "Sales Invoice Item"),
+            ('row = inv.append("items", {})\nrow.db_set("bogus", 1)', "FRAPPE_UNKNOWN_FIELD", "Sales Invoice Item"),
+            ('frappe.get_list("Sales Invoice", fields=["customer"], parent_doctype="Missing")',
+             "FRAPPE_UNKNOWN_DOCTYPE", "Missing"),
+        ]
+        validator = FrappeValidator(self.engine)
+        for tail, rule, message in cases:
+            with self.subTest(tail=tail):
+                items = validator.validate_snippet(prefix + tail, "python")
+                self.assertEqual([d.rule_id for d in items], [rule])
+                self.assertIn(message, items[0].message)
+        valid = ['inv.get("customer", "default")', 'inv.get("doctype")', 'inv.get("__islocal")',
+                 'inv.set_onload("anything", 1)', 'inv.get_onload("anything")',
+                 'inv.precision("qty", "items")', 'obj.get("bogus")',
+                 'frappe.get_docs("Sales Invoice").get("bogus")',
+                 'frappe.qb.DocType("Sales Invoice").get("bogus")',
+                 'inv.getone("customer").get("bogus")',
+                 'frappe.get_all("Sales Invoice", fields=["customer"], parent_doctype="System Settings")']
+        self.assertEqual(validator.validate_snippet(prefix + "\n".join(valid), "python"), [])
+
+    def test_native_signature_and_hover_dispatch(self):
+        import lsprotocol.types as lsp
+        python_prefix = 'import frappe as f\ninv = f.get_doc("Sales Invoice", "SI-1")\n'
+        js_prefix = 'frappe.ui.form.on("Sales Invoice", {refresh(frm) { '
+        cases = [
+            ("python", python_prefix + 'inv.append("items", |)', 1, "Sales Invoice Item"),
+            ("python", python_prefix + 'f.db.get_value("Sales Invoice", |)', 1, "Sales Invoice"),
+            ("python", python_prefix + 'f.get_list("Sales Invoice", fields=helper(|))', None, None),
+            ("python", python_prefix + 'len(|)', None, None),
+            ("javascript", js_prefix + 'frm.set_df_property("customer", |); }});', 1, "Sales Invoice"),
+            ("javascript", 'frappe.db.get_value("Sales Invoice", {name:"SI-1"}, |)', 2, "Sales Invoice"),
+            ("javascript", 'frappe.call(helper(|))', None, None),
+            ("javascript", 'console.log(|)', None, None),
+            ("javascript", 'frappe.call("app.method", |)', 1, ""),
+            ("javascript", 'frappe.call({method: "app.method", args: {value: nested(|)}})', None, None),
+            ("python", python_prefix + 'f.get_list("Sales Invoice", filters=handlers[0](|))', None, None),
+        ]
+        for lang, sample, active, doc in cases:
+            with self.subTest(sample=sample):
+                before, after = sample.split("|")
+                position = lsp.Position(before.count("\n"), len(before.split("\n")[-1]))
+                snap = self.lsp_server._DocSnapshot("file:///demo", before+after, lang)
+                params = lsp.SignatureHelpParams(lsp.TextDocumentIdentifier(snap.uri), position)
+                result = self.lsp_server._compute_signature_help(params, snap)
+                if active is None:
+                    self.assertIsNone(result)
+                else:
+                    self.assertEqual(result.active_parameter, active)
+                    self.assertIn(doc, result.signatures[result.active_signature].documentation or "")
+        for lang, sample, want in [
+            ("python", python_prefix + 'f.get_|all("Sales Invoice")', "permissions"),
+            ("python", python_prefix + 'inv.db_|set("status", "Open")', "db_set"),
+            ("python", python_prefix + 'inv.cus|tomer', "Sales Invoice.customer"),
+            ("javascript", js_prefix + 'frm.doc.cus|tomer; }});', "Sales Invoice.customer"),
+            ("javascript", js_prefix + 'frm.set_df_|property("customer"); }});', "set_df_property"),
+            ("python", python_prefix + 'other.cus|tomer', None),
+        ]:
+            with self.subTest(sample=sample):
+                before, after = sample.split("|")
+                result = self._hover(before+after, before.count("\n"), len(before.split("\n")[-1]),
+                                    lang=lang, filename="demo")
+                if want is None:
+                    self.assertIsNone(result)
+                else:
+                    self.assertIn(want, result.contents.value)
 
     def test_python_completions_single_doctype_permissions_queues_and_deprecated_kwargs(self) -> None:
         import lsprotocol.types as lsp  # pylint: disable=import-outside-toplevel

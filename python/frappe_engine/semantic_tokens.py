@@ -23,7 +23,9 @@ from .parso_analyzer import (
     dict_entries,
     doctype_node,
     method_class,
-    receiver_type,
+    expression_members,
+    query_table_type,
+    table_argument,
     filter_nodes,
     string_nodes,
     _safe_string_literal,
@@ -381,7 +383,8 @@ class FrappeSemanticTokenizer:
         )
 
         def _handle_fields(dt, spec, pos, kwargs):
-            table = None
+            table = table_argument(spec, pos, kwargs, bindings)
+            child = self._child_doctype(dt, table) if table else None
             for arg in spec.args:
                 node = arg.resolve_node(pos, kwargs)
                 if node is None:
@@ -393,59 +396,46 @@ class FrappeSemanticTokenizer:
                     ArgRole.FIELD_VALUE_MAP,
                     ArgRole.ORDER,
                 ):
-                    if arg.role == ArgRole.TABLE_FIELD:
-                        table = _safe_string_literal(bindings.value(node))
+                    target = child if table and spec.name == "precision" and arg.role == ArgRole.FIELD else dt
                     for field in strings(node):
-                        _emit_field_node(dt, field, expression=arg.role in (ArgRole.FIELDS, ArgRole.ORDER))
-                elif arg.role == ArgRole.CHILD_ROW_DICT and table:
-                    child = self._child_doctype(dt, table)
+                        if target:
+                            _emit_field_node(target, field, expression=arg.role in (ArgRole.FIELDS, ArgRole.ORDER))
+                elif arg.role == ArgRole.CHILD_ROW_DICT and child:
+                    for row in _extract_list_elements(bindings.value(node)) or [node]:
+                        for key, _ in entries(row):
+                            _emit_field_node(child, key)
+                elif arg.role == ArgRole.FILTERS and spec.name in ("get", "getone"):
                     if child:
                         for key, _ in entries(node):
                             _emit_field_node(child, key)
+                elif arg.role == ArgRole.DOCTYPE and not arg.primary_doctype:
+                    _emit_doctype_node(node)
                 elif arg.role == ArgRole.FILTERS:
                     for override, field in filter_nodes(node, bindings):
                         target = _emit_doctype_node(override) if override else dt
                         if target:
                             _emit_field_node(target, field)
 
-        def _handle_document_member(expr, call):
-            parsed = dotted_head(expr)
-            if not parsed:
-                return
-            start = 1 if expr.children[0] == "await" else 0
-            if len(parsed[0]) == 1 and call:
-                # An assignment such as save = invoice.db_set captures invoice
-                # at assignment time, even if the name is subsequently reused.
-                expr = bindings.value(expr.children[start])
-                parsed = dotted_head(expr)
-                if not parsed or parsed[1]:
-                    return
-                start = 0
-            if len(parsed[0]) < 2:
-                return
-            receiver = receiver_type(
-                expr.children[start],
-                bindings,
-                reg,
-                controller=controllers,
-                events=events,
-                merger=self.schema_merger,
-            )
-            if not receiver:
-                return
-            dt, _ = receiver
-            attr = expr.children[start + 1].children[1]
-            if not call or len(parsed[0]) > 2:
-                field_at(dt, attr.value, _to_utf16_span(lines, *attr.start_pos, attr.end_pos[1]))
-            elif doc_spec := reg.doc_methods.get(attr.value):
-                pos, kwargs, _ = _extract_trailer_args(call[1])
-                _handle_fields(dt, doc_spec, pos, kwargs)
-
         def _handle_call(expr):
+            for m in expression_members(expr, bindings, reg, controller=controllers,
+                                        events=events, merger=self.schema_merger):
+                if not m.receiver:
+                    continue
+                dt = m.receiver[0]
+                if m.opening:
+                    if doc_spec := reg.doc_methods.get(m.name):
+                        _handle_fields(dt, doc_spec, m.pos, m.kwargs)
+                else:
+                    field_at(dt, m.name, _to_utf16_span(lines, *m.leaf.start_pos, m.leaf.end_pos[1]))
+            parsed = dotted_head(expr)
+            if parsed and len(parsed[0]) == 2 and not parsed[1]:
+                table = query_table_type(expr.children[0], bindings, reg)
+                if table:
+                    column = expr.children[1].children[1]
+                    field_at(table, column.value, _to_utf16_span(lines, *column.start_pos, column.end_pos[1]))
             call = call_parts(expr, bindings)
             spec = reg.py_methods.get(call[0]) if call else None
             if spec is None:
-                _handle_document_member(expr, call)
                 return
             pos, kwargs, _ = _extract_trailer_args(call[1])
             if spec.has_role(ArgRole.CALLABLE):

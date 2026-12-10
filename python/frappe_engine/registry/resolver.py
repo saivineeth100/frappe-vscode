@@ -102,6 +102,7 @@ def _apply_method_patch(spec: MethodSpec, patch: MethodPatch) -> MethodSpec:
         "is_commit",
         "completion_group",
         "summary",
+        "overloads",
         "signature",
         "return_type",
         "source_ref",
@@ -162,6 +163,7 @@ def _apply_js_method_patch(spec: JSMethodSpec, patch: JSMethodPatch) -> JSMethod
         "supports_cdt_arg",
         "require_whitelist",
         "summary",
+        "overloads",
         "signature",
         "deprecation",
         "since",
@@ -253,6 +255,14 @@ class VersionedRegistry:
     js_callable_callees: frozenset[str]
     js_tracked_calls: frozenset[str]
 
+    @property
+    def py_method_aliases(self):
+        return MappingProxyType({n: s.alias_of for n, s in self.py_methods.items() if s.alias_of})
+
+    @property
+    def js_method_aliases(self):
+        return MappingProxyType({n: s.alias_of for n, s in self.js_methods.items() if s.alias_of})
+
     def get_py_method(self, name: str) -> MethodSpec | None:
         return self.py_methods.get(name)
 
@@ -275,6 +285,54 @@ class VersionedRegistry:
         return self.removed_hooks.get(name)
 
 
+def _rewrite_alias_signature(canonical: str, alias: str, signature: str) -> str:
+    if signature.startswith("def "):
+        canonical, alias = canonical.split(".")[-1], alias.split(".")[-1]
+    return signature.replace(canonical + "(", alias + "(", 1)
+
+
+def _alias(spec, name):
+    updates = dict(name=name, alias_of=spec.name, aliases=(),
+                   signature=_rewrite_alias_signature(spec.name, name, spec.signature))
+    if hasattr(spec, "overloads"):
+        updates["overloads"] = tuple(_rewrite_alias_signature(spec.name, name, sig)
+                                     for sig in spec.overloads)
+    if spec.deprecation and spec.deprecation.replaced_by == name:
+        updates["deprecation"] = None
+    return replace(spec, **updates)
+
+
+def _unlink(active, name):
+    old = active.pop(name, None)
+    owner = getattr(old, "alias_of", None)
+    if owner in active:
+        spec = active[owner]
+        active[owner] = replace(spec, aliases=tuple(a for a in spec.aliases if a != name))
+    # Removing only the canonical name keeps surviving names independent.
+    for alias in getattr(old, "aliases", ()):
+        active[alias] = replace(active[alias], alias_of=None)
+
+
+def _register(active, removed, spec):
+    _unlink(active, spec.name)
+    active[spec.name] = spec
+    removed.pop(spec.name, None)
+    for name in getattr(spec, "aliases", ()):
+        if name in active:
+            raise ValueError(f"Duplicate registry alias {name}")
+        active[name] = _alias(spec, name)
+        removed.pop(name, None)
+
+
+def _expand(specs):
+    active = {}
+    for spec in specs:
+        if spec.name in active:
+            raise ValueError(f"Duplicate registry method {spec.name}")
+        _register(active, {}, spec)
+    return active
+
+
 def _baseline_state() -> dict[str, Any]:
     py_list: tuple[MethodSpec, ...] = (
         *PY_DB_METHOD_SPECS,
@@ -282,14 +340,10 @@ def _baseline_state() -> dict[str, Any]:
         *PY_CLIENT_PERMS_METHOD_SPECS,
         *PY_RUNTIME_UTILS_METHOD_SPECS,
     )
-    py_methods: dict[str, MethodSpec] = {}
-    for spec in py_list:
-        py_methods[spec.name] = spec
-
     return {
-        "py_methods": py_methods,
-        "doc_methods": {s.name: s for s in DOC_METHOD_SPECS},
-        "js_methods": {s.name: s for s in JS_METHOD_SPECS},
+        "py_methods": _expand(py_list),
+        "doc_methods": _expand(DOC_METHOD_SPECS),
+        "js_methods": _expand(JS_METHOD_SPECS),
         "hooks": {s.name: s for s in HOOK_SPEC_LIST},
         "doc_events": {s.name: s for s in DOC_EVENT_CATALOG},
         "scheduler_events": {s.name: s for s in SCHEDULER_EVENT_CATALOG},
@@ -318,14 +372,38 @@ def _apply_delta_to_state(state: dict[str, Any], delta: VersionDelta) -> None:
         active = state[active_key]
         removed = state[removed_key]
         for spec in adds:
-            active[spec.name] = spec
-            removed.pop(spec.name, None)
+            _register(active, removed, spec)
         for name, info in removes.items():
-            active.pop(name, None)
+            _unlink(active, name)
             removed[name] = info
-        for name, patch in modifies.items():
-            if name in active:
-                active[name] = patch_fn(active[name], patch)
+        # Merge shared changes first, then overlay explicit per-name changes.
+        for name in sorted(modifies, key=lambda n: bool(getattr(active.get(n), "alias_of", None))):
+            if name not in active:
+                continue
+            patch = modifies[name]
+            spec = active[name] = patch_fn(active[name], patch)
+            if not hasattr(spec, "aliases") or spec.alias_of:
+                continue
+            aliases = _merge_tuple_items(spec.aliases, patch.aliases_add, patch.aliases_remove)
+            for alias in set(spec.aliases) - set(aliases):
+                active.pop(alias)
+            active[name] = replace(spec, aliases=aliases)
+            for alias in aliases:
+                if alias not in spec.aliases:
+                    if alias in active:
+                        raise ValueError(f"Duplicate registry alias {alias}")
+                    active[alias] = _alias(spec, alias)
+                    removed.pop(alias, None)
+                elif patch.propagate_to_aliases:
+                    inherited = patch
+                    if getattr(patch.deprecation, "replaced_by", None) == alias:
+                        inherited = replace(inherited, deprecation=None)
+                    if patch.signature is not UNSET:
+                        inherited = replace(inherited, signature=_rewrite_alias_signature(name, alias, patch.signature))
+                    if getattr(patch, "overloads", UNSET) is not UNSET:
+                        inherited = replace(inherited, overloads=tuple(_rewrite_alias_signature(name, alias, sig)
+                                                                       for sig in patch.overloads))
+                    active[alias] = patch_fn(active[alias], inherited)
 
     _apply_bucket(
         "py_methods",

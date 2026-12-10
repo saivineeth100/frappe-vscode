@@ -8,6 +8,7 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+from urllib.parse import unquote
 import unittest
 
 PYTHON_DIR = pathlib.Path(__file__).resolve().parent.parent
@@ -136,6 +137,8 @@ class TestLspServerEndToEnd(unittest.TestCase):
                     .get("completionProvider", {})
                     .get("triggerCharacters", [])
                 )
+                self.assertEqual(init_resp["result"]["capabilities"]["signatureHelpProvider"]["triggerCharacters"],
+                                 ["(", ","])
                 self.assertEqual(trigger_chars, ['"', "'", "."])
 
                 proc.stdin.write(_encode_lsp_msg({"jsonrpc": "2.0", "method": "initialized", "params": {}}))
@@ -218,6 +221,21 @@ class TestLspServerEndToEnd(unittest.TestCase):
                         break
                 self.assertIsNotNone(comp_result)
                 self.assertIn("User", [item["label"] for item in comp_result["items"]])
+
+                proc.stdin.write(_encode_lsp_msg({
+                    "jsonrpc": "2.0", "id": 31, "method": "textDocument/signatureHelp",
+                    "params": {"textDocument": {"uri": sample_uri},
+                               "position": {"line": 0, "character": len('x = frappe.get_doc("Us')}},
+                }))
+                proc.stdin.flush()
+                while True:
+                    message = _read_lsp_msg(proc.stdout)
+                    if message.get("id") == 31:
+                        break
+                signatures = message["result"]["signatures"]
+                self.assertGreater(len(signatures), 1)
+                start, end = signatures[0]["parameters"][0]["label"]
+                self.assertEqual(signatures[0]["label"][start:end], "doctype: str")
 
                 # Custom requests without `params` (as sent by vscode-languageclient) must succeed
                 proc.stdin.write(_encode_lsp_msg({"jsonrpc": "2.0", "id": 3, "method": "frappe/get_mcp_status"}))
@@ -361,7 +379,7 @@ class TestLspServerEndToEnd(unittest.TestCase):
                 hover_md = extra_resps[8]["result"]["contents"]["value"]
                 self.assertIn("Custom", hover_md)
                 self.assertEqual(
-                    os.path.normcase(os.path.realpath(extra_resps[9]["result"]["uri"].replace("file:///", "")) if os.name == "nt" else extra_resps[9]["result"]["uri"]),
+                    os.path.normcase(os.path.realpath(unquote(extra_resps[9]["result"]["uri"].removeprefix("file:///"))) if os.name == "nt" else extra_resps[9]["result"]["uri"]),
                     os.path.normcase(os.path.realpath(str(user_js))) if os.name == "nt" else user_js.as_uri(),
                 )
                 self.assertTrue(

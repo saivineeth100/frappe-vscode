@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .types import ArgRole, ArgSpec, CompletionGroup, DeprecationInfo, MethodSpec
+from .types import ArgRole, ArgSpec, CompletionGroup, MethodSpec
 
 PY_DB_METHOD_SPECS: tuple[MethodSpec, ...] = (
     MethodSpec(
@@ -155,27 +155,6 @@ PY_DB_METHOD_SPECS: tuple[MethodSpec, ...] = (
         source_ref='frappe/database/database.py:580',
     ),
     MethodSpec(
-        name='frappe.db.get_all',
-        args=(
-            ArgSpec(ArgRole.DOCTYPE, pos=0, kwargs=('doctype',), semantic_kind='DocType'),
-            ArgSpec(ArgRole.FIELDS, pos=1, kwargs=('fields',), semantic_kind='FieldList(ref=doctype)'),
-            ArgSpec(ArgRole.FILTERS, pos=2, kwargs=('filters',), semantic_kind='FilterSpec(ref=doctype)'),
-            ArgSpec(ArgRole.FILTERS, pos=3, kwargs=('or_filters',), semantic_kind='FilterSpec(ref=doctype)'),
-            ArgSpec(ArgRole.FIELD, kwargs=('pluck',), semantic_kind='FieldName(ref=doctype)'),
-            ArgSpec(ArgRole.ORDER, pos=5, kwargs=('order_by',), semantic_kind='OrderBy(ref=doctype)'),
-            ArgSpec(ArgRole.ORDER, pos=4, kwargs=('group_by',), semantic_kind='GroupBy(ref=doctype)'),
-        ),
-        kwargs=('fields', 'filters', 'or_filters', 'docstatus', 'group_by', 'order_by', 'limit', 'offset', 'limit_start', 'limit_page_length', 'as_list', 'with_childnames', 'debug', 'ignore_permissions', 'user', 'with_comment_count', 'join', 'distinct', 'start', 'page_length', 'ignore_ifnull', 'save_user_settings', 'save_user_settings_fields', 'update', 'user_settings', 'reference_doctype', 'run', 'strict', 'pluck', 'ignore_ddl', 'parent_doctype', 'ignore_user_permissions'),
-        completion_group=CompletionGroup.ORM,
-        summary='Execute a database query using the Query Builder engine.',
-        signature="def get_all(doctype: str, fields: list[str] | tuple[str, ...] | str | None = None, filters: dict[str, FilterValue] | FilterValue | list[list | FilterValue] | None = None, or_filters: dict[str, FilterValue] | FilterValue | list[list | FilterValue] | None = None, group_by: str | None = None, order_by: str = DefaultOrderBy, limit: int | None = None, offset: int | None = None, limit_start: int = 0, limit_page_length: int | None = None, as_list: bool = False, with_childnames: bool = False, debug: bool = False, ignore_permissions: bool = False, user: str | None = None, with_comment_count: bool = False, join: str = 'left join', distinct: bool = False, start: int | None = None, page_length: int | None = None, ignore_ifnull: bool = False, save_user_settings: bool = False, save_user_settings_fields: bool = False, update: dict[str, Any] | None = None, user_settings: str | dict[str, Any] | None = None, reference_doctype: str | None = None, run: bool = True, strict: bool = True, pluck: str | None = None, ignore_ddl: bool = False, *, parent_doctype: str | None = None, ignore_user_permissions: bool = False) -> list",
-        return_type='`list`',
-        source_ref='frappe/database/database.py:895` -> `frappe/model/qb_query.py:26',
-        deprecated_kwargs=(
-            ('limit_start', DeprecationInfo(since='16', reason='Legacy pagination offset; prefer `offset`.', replaced_by='offset')),
-        ),
-    ),
-    MethodSpec(
         name='frappe.db.get_creation_count',
         args=(
             ArgSpec(ArgRole.DOCTYPE, pos=0, kwargs=('doctype',), semantic_kind='DocType'),
@@ -220,27 +199,6 @@ PY_DB_METHOD_SPECS: tuple[MethodSpec, ...] = (
         source_ref='frappe/database/database.py:1585',
     ),
     MethodSpec(
-        name='frappe.db.get_list',
-        args=(
-            ArgSpec(ArgRole.DOCTYPE, pos=0, kwargs=('doctype',), semantic_kind='DocType'),
-            ArgSpec(ArgRole.FIELDS, pos=1, kwargs=('fields',), semantic_kind='FieldList(ref=doctype)'),
-            ArgSpec(ArgRole.FILTERS, pos=2, kwargs=('filters',), semantic_kind='FilterSpec(ref=doctype)'),
-            ArgSpec(ArgRole.FILTERS, pos=3, kwargs=('or_filters',), semantic_kind='FilterSpec(ref=doctype)'),
-            ArgSpec(ArgRole.FIELD, kwargs=('pluck',), semantic_kind='FieldName(ref=doctype)'),
-            ArgSpec(ArgRole.ORDER, pos=5, kwargs=('order_by',), semantic_kind='OrderBy(ref=doctype)'),
-            ArgSpec(ArgRole.ORDER, pos=4, kwargs=('group_by',), semantic_kind='GroupBy(ref=doctype)'),
-        ),
-        kwargs=('fields', 'filters', 'or_filters', 'docstatus', 'group_by', 'order_by', 'limit', 'offset', 'limit_start', 'limit_page_length', 'as_list', 'with_childnames', 'debug', 'ignore_permissions', 'user', 'with_comment_count', 'join', 'distinct', 'start', 'page_length', 'ignore_ifnull', 'save_user_settings', 'save_user_settings_fields', 'update', 'user_settings', 'reference_doctype', 'run', 'strict', 'pluck', 'ignore_ddl', 'parent_doctype', 'ignore_user_permissions'),
-        completion_group=CompletionGroup.ORM,
-        summary='Execute a database query using the Query Builder engine.',
-        signature="def get_list(doctype: str, fields: list[str] | tuple[str, ...] | str | None = None, filters: dict[str, FilterValue] | FilterValue | list[list | FilterValue] | None = None, or_filters: dict[str, FilterValue] | FilterValue | list[list | FilterValue] | None = None, group_by: str | None = None, order_by: str = DefaultOrderBy, limit: int | None = None, offset: int | None = None, limit_start: int = 0, limit_page_length: int | None = None, as_list: bool = False, with_childnames: bool = False, debug: bool = False, ignore_permissions: bool = False, user: str | None = None, with_comment_count: bool = False, join: str = 'left join', distinct: bool = False, start: int | None = None, page_length: int | None = None, ignore_ifnull: bool = False, save_user_settings: bool = False, save_user_settings_fields: bool = False, update: dict[str, Any] | None = None, user_settings: str | dict[str, Any] | None = None, reference_doctype: str | None = None, run: bool = True, strict: bool = True, pluck: str | None = None, ignore_ddl: bool = False, *, parent_doctype: str | None = None, ignore_user_permissions: bool = False) -> list",
-        return_type='`list`',
-        source_ref='frappe/database/database.py:899` -> `frappe/model/qb_query.py:26',
-        deprecated_kwargs=(
-            ('limit_start', DeprecationInfo(since='16', reason='Legacy pagination offset; prefer `offset`.', replaced_by='offset')),
-        ),
-    ),
-    MethodSpec(
         name='frappe.db.get_row_size',
         args=(
             ArgSpec(ArgRole.DOCTYPE, pos=0, kwargs=('doctype',), semantic_kind='DocType'),
@@ -254,11 +212,12 @@ PY_DB_METHOD_SPECS: tuple[MethodSpec, ...] = (
     ),
     MethodSpec(
         name='frappe.db.get_single_value',
+        aliases=('frappe.db.get_singles_value',),
         args=(
             ArgSpec(ArgRole.SINGLE_DOCTYPE, pos=0, kwargs=('doctype',), semantic_kind='SingleDocType'),
             ArgSpec(ArgRole.FIELD, pos=1, kwargs=('fieldname', 'field'), semantic_kind='FieldName(ref=doctype)'),
         ),
-        kwargs=('doctype', 'fieldname', 'cache', 'cached'),
+        kwargs=('doctype', 'fieldname', 'cache', 'debug', 'for_update', 'run'),
         completion_group=CompletionGroup.ORM,
         summary='Get property of Single DocType. Cache locally by default',
         signature='def get_single_value(doctype: str, fieldname: str, cache: bool = True, *, debug = False, for_update = False, run = True)',
@@ -276,18 +235,6 @@ PY_DB_METHOD_SPECS: tuple[MethodSpec, ...] = (
         source_ref='frappe/database/database.py:855',
     ),
     MethodSpec(
-        name='frappe.db.get_singles_value',
-        args=(
-            ArgSpec(ArgRole.SINGLE_DOCTYPE, pos=0, kwargs=('doctype',), semantic_kind='SingleDocType'),
-            ArgSpec(ArgRole.FIELD, pos=1, kwargs=('fieldname',), semantic_kind='FieldName(ref=doctype)'),
-        ),
-        kwargs=('doctype', 'fieldname', 'cache', 'debug', 'for_update', 'run'),
-        completion_group=CompletionGroup.ORM,
-        summary='Alias for get_single_value',
-        signature='def get_singles_value(doctype: str, fieldname: str, cache: bool = True, *, debug = False, for_update = False, run = True)',
-        source_ref='frappe/database/database.py:1004` -> `frappe/database/database.py:952',
-    ),
-    MethodSpec(
         name='frappe.db.get_table_columns',
         args=(
             ArgSpec(ArgRole.DOCTYPE, pos=0, kwargs=('doctype',), semantic_kind='DocType'),
@@ -297,20 +244,6 @@ PY_DB_METHOD_SPECS: tuple[MethodSpec, ...] = (
         summary='Return list of column names from given doctype.',
         signature='def get_table_columns(doctype)',
         source_ref='frappe/database/database.py:1490',
-    ),
-    MethodSpec(
-        name='frappe.db.get_value',
-        args=(
-            ArgSpec(ArgRole.DOCTYPE, pos=0, kwargs=('doctype',), semantic_kind='DocType'),
-            ArgSpec(ArgRole.FILTERS, pos=1, kwargs=('filters',), atom_only_positional=True, semantic_kind='FilterSpec(ref=doctype)'),
-            ArgSpec(ArgRole.FIELD, pos=2, kwargs=('fieldname', 'fields'), semantic_kind='FieldName(ref=doctype) | FieldList(ref=doctype)'),
-            ArgSpec(ArgRole.ORDER, kwargs=('order_by',), semantic_kind='OrderBy(ref=doctype)'),
-        ),
-        kwargs=('doctype', 'filters', 'fieldname', 'ignore', 'as_dict', 'debug', 'order_by', 'cache', 'for_update', 'run', 'pluck', 'distinct', 'skip_locked', 'wait', 'parent'),
-        completion_group=CompletionGroup.ORM,
-        summary='Return a document property or list of properties.',
-        signature="def get_value(doctype: str, filters: FilterValue | dict | list | None = None, fieldname: str | list[str] = 'name', ignore: bool = False, as_dict: bool = False, debug: bool = False, order_by: str = DefaultOrderBy, cache: bool = False, for_update: bool = False, *, run: bool = True, pluck: bool = False, distinct: bool = False, skip_locked: bool = False, wait: bool = True)",
-        source_ref='frappe/database/database.py:584',
     ),
     MethodSpec(
         name='frappe.db.get_values',
@@ -466,26 +399,6 @@ PY_DB_METHOD_SPECS: tuple[MethodSpec, ...] = (
         summary='Return a PyPika Table reference for a Frappe DocType.',
         signature='def DocType(table_name: str, *args, **kwargs) -> Table',
         source_ref='frappe/query_builder/utils.py',
-    ),
-    MethodSpec(
-        name='frappe.qb.get_query',
-        args=(
-            ArgSpec(ArgRole.DOCTYPE, pos=0, kwargs=('doctype',), semantic_kind='DocType'),
-            ArgSpec(ArgRole.FIELDS, pos=1, kwargs=('fields',), semantic_kind='FieldList(ref=doctype)'),
-            ArgSpec(ArgRole.FILTERS, pos=2, kwargs=('filters',), semantic_kind='FilterSpec(ref=doctype)'),
-            ArgSpec(ArgRole.FILTERS, kwargs=('or_filters',), semantic_kind='FilterSpec(ref=doctype)'),
-            ArgSpec(ArgRole.FIELD, kwargs=('pluck',), semantic_kind='FieldName(ref=doctype)'),
-            ArgSpec(ArgRole.ORDER, kwargs=('order_by',), semantic_kind='OrderBy(ref=doctype)'),
-            ArgSpec(ArgRole.ORDER, kwargs=('group_by',), semantic_kind='GroupBy(ref=doctype)'),
-        ),
-        kwargs=('fields', 'filters', 'or_filters', 'docstatus', 'group_by', 'order_by', 'limit', 'offset', 'limit_start', 'limit_page_length', 'as_list', 'with_childnames', 'debug', 'ignore_permissions', 'user', 'with_comment_count', 'join', 'distinct', 'start', 'page_length', 'ignore_ifnull', 'pluck', 'parent_doctype', 'ignore_user_permissions', 'strict', 'run'),
-        completion_group=CompletionGroup.ORM,
-        summary='Build a Frappe Query Builder query using get_list/get_all semantics.',
-        signature='def get_query(doctype: str, fields=None, filters=None, ...)',
-        source_ref='frappe/query_builder/utils.py',
-        deprecated_kwargs=(
-            ('limit_start', DeprecationInfo(since='16', reason='Legacy pagination offset', replaced_by='offset')),
-        ),
     ),
     MethodSpec(
         name='frappe.qb.from_',
