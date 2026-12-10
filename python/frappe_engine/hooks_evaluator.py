@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 from dataclasses import dataclass
+import os
 import re
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -17,7 +18,6 @@ from .models import (
 )
 from .python_source import python_source
 from .registry import DEFAULT_REGISTRY, VersionedRegistry
-from .security import FileTooLargeError, SensitivePathError
 
 if TYPE_CHECKING:
     from .bench_graph import FrappeEngine
@@ -898,8 +898,13 @@ def _find_hook_line(code: str, needle: str, context_key: str | None = None) -> i
 def evaluate_bench_hooks(engine: "FrappeEngine") -> MergedHooks:
     """Evaluate all installed apps' hooks.py files in sites/apps.txt precedence order."""
     snapshot = engine.get_snapshot()
+    if snapshot.merged_hooks is not None:
+        return snapshot.merged_hooks
+    return merge_indexed_hooks(snapshot, engine.get_registry())
+
+
+def merge_indexed_hooks(snapshot, reg: VersionedRegistry) -> MergedHooks:
     disc = snapshot.discovery
-    reg = engine.get_registry()
     merged = MergedHooks()
 
     for app_name in disc.app_order:
@@ -907,21 +912,14 @@ def evaluate_bench_hooks(engine: "FrappeEngine") -> MergedHooks:
         if app_info is None:
             continue
         hooks_path = f"{app_info.path}/{app_name}/hooks.py"
-        try:
-            code, _ = engine.get_text(hooks_path)
-        except (OSError, SensitivePathError, FileTooLargeError):
+        payload = snapshot.file_payloads.get(os.path.normcase(hooks_path), {})
+        if "hook_values" not in payload:
             continue
-
+        code = payload["text"]
+        hooks_dict = {name: value for name, value in payload["hook_values"].items()
+                      if name in reg.tracked_hook_names}
         merged.evaluated_files.append(hooks_path)
-        hooks_dict, opaques = evaluate_hooks_text(
-            code,
-            app_name=app_name,
-            file_path=hooks_path,
-            app_version=app_info.version,
-            py_version=disc.python_version,
-            registry=reg,
-        )
-        merged.opaque_hooks.extend(opaques)
+        merged.opaque_hooks.extend(OpaqueHookValue(**entry) for entry in payload["opaque_hooks"])
 
         # 1. doc_events (accumulated list in apps.txt order)
         doc_events = hooks_dict.get("doc_events")

@@ -148,10 +148,12 @@ class TestBenchEngine(unittest.TestCase):
                         "SELECT file_path FROM files WHERE file_path LIKE '%ticket.json';"
                     ).fetchall()
                     self.assertEqual(rows, [])
-                    # Uninstall app_a in apps.txt -> pruned on initialize
+                    # Removing app_a from the bench list keeps its files indexed
                     _write(bench / "sites" / "apps.txt", "frappe\n")
                 snap3 = engine.initialize([str(bench)])
-                self.assertNotIn("app_a", snap3.apps)
+                self.assertIn("app_a", snap3.apps)
+                with engine.editor_view() as view:
+                    self.assertNotIn("app_a", view.apps)
 
                 # Simulate cache_schema_version mismatch -> auto-rebuild preserves valid data
                 engine.close()
@@ -399,6 +401,273 @@ class TestBenchEngine(unittest.TestCase):
             finally:
                 engine.close()
 
+    def test_site_filtering_keeps_opted_out_apps_indexed(self) -> None:
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            bench = root / "bench"
+            _write(bench / "sites" / "apps.txt", "frappe\n")
+            a = bench / "apps" / "frappe" / "frappe"
+            b = bench / "apps" / "optional" / "optional"
+            _write(a / "modules.txt", "Core\n")
+            _write(b / "modules.txt", "Core\n")
+            _write(a / "api.py", "import frappe\nfrappe.get_hooks('custom_hook')\n")
+            _write(b / "api.py", "def hidden_endpoint():\n    return 1\n")
+            doctype = b / "core" / "doctype" / "extra" / "extra.json"
+            _write(doctype, _make_doctype_json("Extra", "Core", []))
+            primary = _write(bench / "sites" / "primary" / "site_config.json",
+                             '{"installed_apps":["frappe","optional"],"db_password":"never-cache-me"}')
+            _write(bench / "sites" / "secondary" / "site_config.json", '{"installed_apps":["frappe"]}')
+            engine = FrappeEngine(storage_dir=str(root / "storage"))
+            try:
+                engine.initialize([str(bench)])
+                with patch.object(engine, "_parse_file_payload", side_effect=AssertionError("unexpected parse")):
+                    info = engine.configure_editor("primary", ["frappe"], {"primary": ["optional"]})
+                    self.assertEqual(info.source, "site_config")
+                    self.assertFalse(engine.is_lsp_enabled(str(a / "api.py")))
+                    self.assertFalse(engine.is_lsp_enabled(str(b / "api.py")))
+                    with engine.editor_view():
+                        self.assertIsNotNone(engine.get_doctype("Extra"))
+                        self.assertTrue(engine.is_known_hook("custom_hook"))
+                    engine.configure_editor("secondary", ["frappe"], {"primary": ["optional"]})
+                    self.assertTrue(engine.is_lsp_enabled(str(b / "api.py")))
+                    with engine.editor_view():
+                        self.assertIsNone(engine.get_doctype("Extra"))
+                        self.assertIsNone(engine.get_symbol("optional.api.hidden_endpoint"))
+                    self.assertIsNotNone(engine.get_doctype("Extra"))
+                    _write(primary, "{")
+                    _write(primary.with_name("apps.txt"), "optional\n")
+                    self.assertEqual(engine.configure_editor("primary", [], {}).source, "site_apps")
+                    with engine.editor_view():
+                        self.assertIn("optional", engine.get_snapshot().apps)
+                        self.assertNotIn("frappe", engine.get_snapshot().apps)
+                with self.assertRaises(SensitivePathError):
+                    engine.get_text(str(primary))
+                rows = engine._cache.load_all_files().values()
+                self.assertFalse(any("never-cache-me" in row[4] for row in rows))
+            finally:
+                engine.close()
+
+    def test_unified_index_reuses_python_payloads_and_prepares_hooks_on_write(self) -> None:
+        from unittest.mock import patch
+        from frappe_engine import bench_graph
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            bench = root / "bench"
+            _write(bench / "sites" / "apps.txt", "frappe\n")
+            app = bench / "apps" / "frappe" / "frappe"
+            _write(app / "modules.txt", "Core\n")
+            _write(app / "wrap.py", "import frappe\ndef hook(name):\n    return frappe.get_hooks(name)\n")
+            caller = _write(app / "caller.py", "from frappe.wrap import hook\nhook('old_hook')\n")
+            _write(app / "unrelated.py", "def separate():\n    pass\n")
+            engine = FrappeEngine(storage_dir=str(root / "storage"))
+            engine.initialize([str(bench)])
+            engine.close()
+            try:
+                guarded_read = bench_graph.safe_read_text
+
+                def reject_python_reads(path, *args, **kwargs):
+                    if pathlib.Path(path).suffix == ".py":
+                        raise AssertionError(f"Unexpected Python read: {path}")
+                    return guarded_read(path, *args, **kwargs)
+
+                with patch.object(bench_graph, "safe_read_text", side_effect=reject_python_reads):
+                    snap = engine.initialize([str(bench)])
+                    self.assertIsNotNone(snap.get_hook("old_hook"))
+                    engine.set_buffer(str(caller), "from frappe.wrap import hook\nhook('live_hook')\n", "python", 1)
+                    with patch.object(engine, "_build_python_tree_and_assets", side_effect=AssertionError("read rebuilt hooks")):
+                        for _ in range(5):
+                            self.assertTrue(engine.is_known_hook("live_hook"))
+                            self.assertIsNone(engine.get_hook_info("old_hook"))
+                            self.assertIs(engine.get_python_module("frappe.unrelated"),
+                                          snap.get_python_module("frappe.unrelated"))
+                    engine.remove_buffer(str(caller))
+                    self.assertIsNotNone(engine.get_hook_info("old_hook"))
+                db = engine._cache._conn
+                self.assertEqual({name for name, in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")},
+                                 {"files", "meta"})
+            finally:
+                engine.close()
+
+    def test_directory_changes_and_wrapper_edits_patch_only_related_records(self) -> None:
+        from unittest.mock import patch
+        from frappe_engine.security import normalize_path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            bench = root / "bench"
+            _write(bench / "sites/apps.txt", "frappe\n")
+            app = bench / "apps/frappe/frappe"
+            _write(app / "modules.txt", "Core\n")
+            wrapper = _write(app / "wrapper.py", "import frappe\ndef reader(name):\n    return frappe.get_hooks(name)\n")
+            caller = _write(app / "folder/caller.py", "from frappe.wrapper import reader\nreader('wrapped')\n")
+            _write(app / "unrelated.py", "import frappe\nfrappe.get_hooks('unrelated')\n")
+            engine = FrappeEngine(storage_dir=str(root / "storage"))
+            try:
+                first = engine.initialize([str(bench)])
+                unrelated = first.get_hook("unrelated")
+                self.assertIsNotNone(first.get_hook("wrapped"))
+                with patch.object(engine, "_build_python_tree_and_assets", side_effect=AssertionError("full index rebuild")), (
+                    patch.object(engine, "_parse_file_payload", wraps=engine._parse_file_payload)
+                ) as parse:
+                    _write(wrapper, "def reader(name):\n    return name\n")
+                    affected = set()
+                    updated = engine.reconcile_paths([str(wrapper)], [], reconciled=affected)
+                    self.assertEqual(affected, {normalize_path(wrapper)})
+                    self.assertEqual(parse.call_count, 1)
+                    self.assertIs(updated.get_hook("unrelated"), unrelated)
+                    self.assertIsNone(updated.get_hook("wrapped"))
+                    self.assertIs(updated.get_python_module("frappe.folder.caller"),
+                                  first.get_python_module("frappe.folder.caller"))
+                    parse.reset_mock()
+                    caller.unlink()
+                    caller.parent.rmdir()
+                    affected.clear()
+                    updated = engine.reconcile_paths([], [str(caller.parent)], reconciled=affected)
+                    self.assertEqual(affected, {normalize_path(caller)})
+                    self.assertIsNone(updated.get_python_module("frappe.folder.caller"))
+                    parse.assert_not_called()
+                self.assertIsNotNone(first.get_hook("wrapped"))
+            finally:
+                engine.close()
+
+    def test_prepared_schema_graph_and_diagnostics_survive_unchanged_reads(self) -> None:
+        from unittest.mock import patch
+        import lsp_server
+        from frappe_engine.security import normalize_path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            bench = root / "bench"
+            _write(bench / "sites/apps.txt", "frappe\n")
+            app = bench / "apps/frappe/frappe"
+            _write(app / "modules.txt", "Core\n")
+            note = _write(app / "core/doctype/note/note.json",
+                          _make_doctype_json("Note", "Core", [{"fieldname": "title", "fieldtype": "Data"}]))
+            document = _write(app / "core/doctype/task/task.json",
+                              _make_doctype_json("Task", "Core", [{"fieldname": "note", "fieldtype": "Link", "options": "Note"}]))
+            py_path = _write(app / "use.py", "import frappe\nfrappe.get_doc('Note', 'example')\n")
+            engine = FrappeEngine(storage_dir=str(root / "storage"))
+            try:
+                engine.initialize([str(bench)])
+                path = normalize_path(py_path)
+                with patch.object(lsp_server.FRAPPE_PARSER, "engine", engine), engine.editor_view() as initial:
+                    _, record = lsp_server._compute_diagnostics(path)
+                    self.assertIsNotNone(record)
+                    self.assertIn(["doctype", "note", initial.editor_schemas.fingerprints["Note"]], record["inputs"])
+                    engine.save_file_diagnostics([(json.dumps(record), path, *record["version"])])
+                    cached = json.loads(engine.load_file_diagnostics()[path])
+                    with patch.object(lsp_server, "_validate_diagnostics", side_effect=AssertionError("read an unchanged file")):
+                        _, updated = lsp_server._compute_diagnostics(path, cached=cached)
+                    self.assertIsNone(updated)
+                    self.assertEqual(engine.get_doctype_graph("Note")["incoming"][0]["source_doctype"], "Task")
+                    old_task = initial.editor_schemas.base["Task"]
+                    _write(note, _make_doctype_json("Note", "Core", [{"fieldname": "priority", "fieldtype": "Int"}]))
+                    engine.reconcile_paths([str(note)], [])
+                    with engine.editor_view() as updated_view:
+                        self.assertIs(updated_view.editor_schemas.base["Task"], old_task)
+                        self.assertIn("priority", updated_view.editor_schemas.base["Note"].fields)
+                        _, record = lsp_server._compute_diagnostics(path, cached=cached)
+                        self.assertIsNotNone(record)
+                    self.assertTrue(document.exists())
+            finally:
+                engine.close()
+
+    def test_diagnostics_refresh_old_syntax_results_from_sqlite(self) -> None:
+        from dataclasses import asdict
+        from unittest.mock import patch
+
+        import lsp_server
+        from frappe_engine.models import DiagnosticItem
+        from frappe_engine.security import normalize_path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _write(root / "sites/apps.txt", "frappe\n")
+            path = normalize_path(_write(root / "apps/frappe/frappe/__init__.py", '__version__ = "16.0.0"\n'))
+            engine = FrappeEngine(storage_dir=str(root / "storage"))
+            try:
+                engine.initialize([str(root)])
+                with patch.object(lsp_server.FRAPPE_PARSER, "engine", engine), engine.editor_view() as snapshot:
+                    scope = lsp_server._diagnostic_scope(engine, snapshot)
+                    item = DiagnosticItem(
+                        rule_id="FRAPPE_SYNTAX", severity="error", file=path,
+                        line=1, col=0, end_line=1, end_col=7, message="SyntaxError: invalid syntax",
+                    )
+                    version = engine.file_diagnostic_version(path)
+                    legacy = {"version": list(version), "scope": [1, *scope[1:]], "items": [asdict(item)], "inputs": []}
+                    engine.save_file_diagnostics([(json.dumps(legacy), path, *version)])
+                    cached = json.loads(engine.load_file_diagnostics()[path])
+                    diagnostics, record = lsp_server._compute_diagnostics(path, cached=cached)
+                    self.assertEqual(diagnostics, [])
+                    self.assertEqual(record["scope"], scope)
+            finally:
+                engine.close()
+
+    def test_metadata_stage_uses_filtered_sqlite_reads_and_site_schemas(self) -> None:
+        from unittest.mock import patch
+        from frappe_engine.bench_graph import CacheStore, METADATA_FILE_KINDS
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            bench = root / "bench"
+            _write(bench / "sites/apps.txt", "frappe\nextra\n")
+            _write(bench / "sites/selected/site_config.json", '{"installed_apps":["frappe"]}')
+            frappe = bench / "apps/frappe/frappe"
+            _write(frappe / "core/doctype/user/user.json", _make_doctype_json("User", "Core", []))
+            _write(frappe / "core/report/user_summary/user_summary.json",
+                   '{"report_name":"User Summary","module":"Core","report_type":"Script Report"}')
+            _write(frappe / "fixtures/fields.json", json.dumps([
+                {"doctype": "Custom Field", "dt": "User", "fieldname": "team_code", "fieldtype": "Data"},
+            ]))
+            _write(frappe / "api.py", "def endpoint():\n    pass\n")
+            other = bench / "apps/extra/extra/core/doctype/other/other.json"
+            _write(other, _make_doctype_json("Other", "Core", []))
+
+            sql = []
+            original_load = CacheStore.load_files
+
+            def load(cache, kinds=(), *, exclude=False):
+                sql.append((kinds, exclude))
+                return original_load(cache, kinds, exclude=exclude)
+
+            for mode in ("cold", "warm"):
+                engine = FrappeEngine(storage_dir=str(root / "cache"))
+                engine.configure_editor("selected", [], {})
+                progress = []
+                sql.clear()
+                early = []
+
+                def metadata_ready(bench_view, site_view, site):
+                    self.assertEqual(sql, [(METADATA_FILE_KINDS, False)])
+                    self.assertIn("Other", bench_view.doctypes)
+                    self.assertNotIn("Other", site_view.doctypes)
+                    self.assertEqual(site.site, "selected")
+                    self.assertIn("User Summary", site_view.reports)
+                    self.assertIn("team_code", site_view.editor_schemas.base["User"].fields)
+                    self.assertFalse(site_view.source_index_ready)
+                    self.assertIsNone(site_view.get_symbol("frappe.api.endpoint"))
+                    early.append(site_view)
+
+                try:
+                    with patch.object(CacheStore, "load_files", load), patch.object(
+                        engine, "_parse_file_payload", wraps=engine._parse_file_payload
+                    ) as analyze:
+                        result = engine.initialize([str(bench)], progress_cb=progress.append, metadata_ready_cb=metadata_ready)
+                        self.assertEqual(analyze.call_count, 5 if mode == "cold" else 0)
+                    self.assertEqual(len(early), 1)
+                    self.assertEqual(sql, [(METADATA_FILE_KINDS, False), (METADATA_FILE_KINDS, True)])
+                    self.assertTrue(result.source_index_ready)
+                    self.assertIsNotNone(result.get_symbol("frappe.api.endpoint"))
+                    if mode == "cold":
+                        self.assertIn("Analyzing 5 app files...", progress)
+                    else:
+                        self.assertFalse(any(message.startswith("Analyzing ") for message in progress))
+                finally:
+                    engine.close()
+
     def test_tolerant_cache_deserialization_and_regular_file_read(self) -> None:
         from frappe_engine.models import DocTypeField, ReportInfo
 
@@ -466,12 +735,12 @@ class TestBenchEngine(unittest.TestCase):
 
             engine = FrappeEngine(storage_dir=str(storage))
             try:
-                self.assertEqual(CACHE_SCHEMA_VERSION, 5)
+                self.assertEqual(CACHE_SCHEMA_VERSION, 6)
                 engine.initialize([str(bench)])
                 self.assertEqual(engine.get_available_sites(), ["site1.local", "site2.local"])
                 self.assertIn("my_app.patches.v1_0.init_data", engine.parse_patches_txt("my_app"))
 
-                # Stage-2 Python index persists in SQLite and merges live buffers
+                # The unified Python index merges live buffers
                 indexed = engine.build_python_index()
                 self.assertGreaterEqual(indexed, 1)
                 eps = engine.get_whitelisted_apis(query="ping")

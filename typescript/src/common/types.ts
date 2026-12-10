@@ -32,6 +32,11 @@ export interface IBaseSettings extends ICommonSettings {
 export interface IInitOptions {
     settings: IBaseSettings[];
     globalSettings: IBaseSettings;
+    editorContext?: {
+        site: string | null;
+        disabledApps: string[];
+        disabledBySite: Array<{ site: string; apps: string[] }>;
+    };
 }
 
 /** Tool-specific configuration supplied by the extension. */

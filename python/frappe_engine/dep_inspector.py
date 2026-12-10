@@ -8,8 +8,9 @@ import pathlib
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
+from .diagnostic_cache import depend_on
 from .parso_analyzer import analyze_python
-from .security import FileTooLargeError, SensitivePathError, safe_read_text
+from .security import FileTooLargeError, SensitivePathError, normalize_path, safe_read_text
 
 if TYPE_CHECKING:
     from .bench_graph import FrappeEngine
@@ -58,6 +59,12 @@ class DepInspector:
         if not parts:
             return None, False
 
+        snap = self.engine.get_snapshot()
+        if self.engine.is_bench_app(parts[0]):
+            module = snap.get_python_module(dotted_module)
+            if module is not None and module.file_path:
+                return module.file_path, False
+            return None, False
         search_dirs, origin, is_bin = self._locate_top_package_dirs(parts[0])
         if len(parts) == 1:
             if is_bin:
@@ -115,63 +122,29 @@ class DepInspector:
             return None
 
     def _analyze_module(self, mod_name: str, file_path: str):
-        py_ver = self.engine.get_snapshot().discovery.python_version
-        live_text = self.engine.get_buffer_text(file_path)
-        if live_text is not None:
-            return analyze_python(live_text, file_path=file_path, py_version=py_ver, registry=self.engine.get_registry())
-
-        st: os.stat_result | None = None
-        try:
-            st = os.stat(file_path)
-        except OSError:
-            st = None
-
-        cache = getattr(self.engine, "_cache", None)
-        if cache is not None and st is not None:
-            cached_json = cache.get_dep_module(mod_name, file_path, st.st_mtime_ns, st.st_size)
-            if cached_json is not None:
-                try:
-                    return self._deserialize_analysis(file_path, cached_json)
-                except ValueError:
-                    pass
-
-        text = self._read_module_text(file_path)
+        snap = self.engine.get_snapshot()
+        path = normalize_path(file_path)
+        payload = snap.file_payloads.get(path, {})
+        if "symbol_functions" in payload:
+            return self._deserialize_analysis(path, payload)
+        text = self._read_module_text(path)
         if text is None:
             return None
-        analysis = analyze_python(text, file_path=file_path, py_version=py_ver, registry=self.engine.get_registry())
-        if cache is not None and st is not None:
-            cache.put_dep_module(
-                mod_name, file_path, st.st_mtime_ns, st.st_size, self._serialize_analysis(analysis)
-            )
-        return analysis
+        return analyze_python(text, file_path=path, py_version=snap.discovery.python_version,
+                              registry=self.engine.get_registry())
 
     @staticmethod
-    def _serialize_analysis(analysis) -> str:
-        import json
-
-        return json.dumps(
-            {
-                "imports": analysis.imports,
-                "module_vars": {k: list(v) for k, v in analysis.module_vars.items()},
-                "functions": [asdict(f) for f in analysis.functions],
-                "classes": [asdict(c) for c in analysis.classes],
-            },
-            separators=(",", ":"),
-        )
-
-    @staticmethod
-    def _deserialize_analysis(file_path: str, payload_json: str):
-        import json
+    def _deserialize_analysis(file_path: str, raw: dict[str, Any]):
+        from copy import deepcopy
         from .models import ClassSymbol, FunctionSymbol, ParamInfo, PythonFileAnalysis
 
-        raw = json.loads(payload_json)
         out = PythonFileAnalysis(file_path=file_path, imports=raw.get("imports") or {})
         for k, v in (raw.get("module_vars") or {}).items():
             out.module_vars[k] = tuple(v)  # type: ignore[assignment]
-        for fd in raw.get("functions") or []:
+        for fd in deepcopy(raw.get("symbol_functions")) or []:
             fd["params"] = [ParamInfo(**p) for p in (fd.get("params") or [])]
             out.functions.append(FunctionSymbol(**fd))
-        for cd in raw.get("classes") or []:
+        for cd in deepcopy(raw.get("symbol_classes")) or []:
             methods = []
             for md in cd.get("methods") or []:
                 md["params"] = [ParamInfo(**p) for p in (md.get("params") or [])]
@@ -180,8 +153,9 @@ class DepInspector:
             out.classes.append(ClassSymbol(**cd))
         return out
 
+    @staticmethod
     def _resolve_relative_import(
-        self, current_module: str, current_file: str, import_target: str
+        current_module: str, current_file: str, import_target: str
     ) -> str:
         """Normalize leading relative import dots if present in parso imports."""
         if not import_target.startswith("."):
@@ -197,6 +171,38 @@ class DepInspector:
             base.append(remainder)
         return ".".join(base)
 
+    def resolve_indexed(self, dotted_path: str, _depth: int = 0) -> dict[str, Any]:
+        """Resolve a bench module, symbol, or re-export from the current snapshot."""
+        snap = self.engine.get_snapshot()
+        clean = dotted_path.strip()
+        module = snap.get_python_module(clean)
+        if module and module.file_path:
+            return {"found": True, "kind": "module", "dotted_path": clean,
+                    "file_path": module.file_path, "line": 1}
+        symbol = snap.get_symbol(clean)
+        if symbol:
+            params = [{"name": param["n"], "annotation": param.get("a"),
+                       "default": param.get("df"), "kind": param.get("k")} for param in symbol.params]
+            signature = f"def {symbol.name}({', '.join(_format_param(param) for param in params)})"
+            return {"found": True, "kind": symbol.kind, "dotted_path": clean, "file_path": symbol.file_path,
+                    "line": symbol.line, "signature": signature if symbol.kind != "class" else None,
+                    "is_whitelisted": symbol.is_whitelisted, "allow_guest": symbol.allow_guest,
+                    "docstring": symbol.docstring}
+        module_path, _, name = clean.rpartition(".")
+        module = snap.get_python_module(module_path)
+        if module and module.file_path and _depth < 5:
+            payload = snap.file_payloads.get(module.file_path, {})
+            variable = payload.get("module_vars", {}).get(name)
+            if variable:
+                return {"found": True, "kind": "variable", "dotted_path": clean,
+                        "file_path": module.file_path, "line": variable[0]}
+            imported = payload.get("imports", {}).get(name)
+            if imported:
+                target = self._resolve_relative_import(module_path, module.file_path, imported)
+                if target and target != clean:
+                    return self.resolve_indexed(target, _depth + 1)
+        return {"found": False, "dotted_path": clean}
+
     def resolve_symbol(self, dotted_path: str, _depth: int = 0) -> dict[str, Any]:
         """Resolve *dotted_path* to defining file, line, signature, docstring, and version."""
         clean = dotted_path.strip()
@@ -204,6 +210,11 @@ class DepInspector:
             return {"found": False, "dotted_path": dotted_path, "reason": "Empty or max re-export depth"}
 
         parts = clean.split(".")
+        if not self.engine.is_bench_app(parts[0]):
+            depend_on("external", "")
+        else:
+            for end in range(1, len(parts) + 1):
+                depend_on("symbols", ".".join(parts[:end]))
         snap = self.engine.get_snapshot()
         top_app = parts[0]
         app_version = snap.discovery.app_versions.get(top_app)

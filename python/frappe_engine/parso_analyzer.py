@@ -18,9 +18,8 @@ from .models import (
     HookWrapperSpec,
     ParamInfo,
     PythonFileAnalysis,
-    SyntaxErrorInfo,
 )
-from .python_source import Bindings, PythonSource, dotted_head, get_parso_grammar, import_paths, python_source
+from .python_source import Bindings, PythonSource, dotted_head, import_paths, python_source
 from .registry import ArgRole, DEFAULT_REGISTRY, VersionedRegistry
 
 
@@ -393,19 +392,7 @@ def _analyze_source(
 ) -> PythonFileAnalysis:
     reg = registry or DEFAULT_REGISTRY
     tree, bindings = source.tree, source.bindings
-    grammar = get_parso_grammar(source.version)
-    analysis = PythonFileAnalysis(file_path=file_path)
-
-    for err in grammar.iter_errors(tree):
-        analysis.syntax_errors.append(
-            SyntaxErrorInfo(
-                line=err.start_pos[0],
-                col=err.start_pos[1],
-                end_line=err.end_pos[0],
-                end_col=err.end_pos[1],
-                message=getattr(err, "message", "Syntax error"),
-            )
-        )
+    analysis = PythonFileAnalysis(file_path=file_path, syntax_errors=list(source.syntax_errors))
 
     # Maps var name (or "self.<attr>") -> "hooks_dict" | "hooks_module"
     hooks_var_scopes: list[dict[str, str]] = [{}]
@@ -1117,6 +1104,21 @@ def _analyze_source(
         if ntype == "expr_stmt":
             _record_const_assign(node, is_module=(active_class is None and active_func is None))
         if ntype == "atom_expr":
+            candidate = call_parts(node, bindings)
+            if candidate and "." in candidate[0]:
+                args, kwargs, _ = _extract_trailer_args(candidate[1])
+                positional = [_safe_string_literal(bindings.value(arg)) for arg in args]
+                keywords = {
+                    name: value for name, arg in kwargs.items()
+                    if (value := _safe_string_literal(bindings.value(arg))) is not None
+                }
+                if any(positional) or keywords:
+                    analysis.wrapper_candidates.append({
+                        "callee": candidate[0], "pos": positional, "kw": keywords,
+                        "line": node.start_pos[0], "col": node.start_pos[1],
+                        "symbol": active_func.qualname if active_func else (active_class.name if active_class else None),
+                        "expr": _compact_call_expr(node),
+                    })
             _try_extract_call(node, active_func, in_loop)
             _try_extract_hook_access(node, active_func)
         elif ntype == "comparison":
@@ -1411,9 +1413,9 @@ def extract_call_at_position(
     spec = (reg.doc_methods if best.receiver else reg.py_methods).get(best.name)
     if not spec:
         return None
-    lines = source.splitlines(keepends=True)
+    lines = parsed.lines
     line, col = best.opening.start_pos
-    chunk = lines[line-1:line_1based]
+    chunk = list(lines[line-1:line_1based])
     if chunk and line_1based <= len(lines):
         chunk[-1] = chunk[-1][:col_0based]
     state = _cursor_state("".join(chunk)[col+1:])

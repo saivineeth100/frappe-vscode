@@ -196,6 +196,7 @@ export async function createServer(options: CreateServerOptions): Promise<Langua
 export interface RestartServerOptions {
     settings: IBaseSettings;
     extensionSettings?: IBaseSettings[];
+    editorContext?: IInitOptions['editorContext'];
     serverId: string;
     serverName: string;
     outputChannel: LogOutputChannel;
@@ -302,6 +303,7 @@ export async function restartServer(
         const initializationOptions = {
             settings: extensionSettings ?? (await getExtensionSettings(serverId, toolConfig, resolveInterpreter)),
             globalSettings: await getGlobalSettings(serverId, toolConfig),
+            editorContext: options.editorContext,
         };
         if (options.signal?.aborted) {
             return { client: undefined, disposables: [] };

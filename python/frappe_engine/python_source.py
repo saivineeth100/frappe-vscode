@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+import ast
+import sys
 from collections import OrderedDict
 from dataclasses import dataclass, field
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from threading import Lock, RLock
 from typing import Any
 from weakref import WeakValueDictionary
 
 import parso
 
-from .models import PythonFileAnalysis
+from .models import PythonFileAnalysis, SyntaxErrorInfo
 
 # Fully qualified implementations also exposed under the public registry paths.
 _REEXPORTS = {
@@ -27,6 +29,36 @@ def get_parso_grammar(py_version: tuple[int, int] = (3, 12)):
         return parso.load_grammar(version=f"{py_version[0]}.{py_version[1]}")
     except NotImplementedError:
         return parso.load_grammar()
+
+
+def _check_syntax(code: str, version: tuple[int, int], tree: Any) -> tuple[SyntaxErrorInfo, ...]:
+    errors = tuple(
+        SyntaxErrorInfo(*issue.start_pos, *issue.end_pos, issue.message)
+        for issue in get_parso_grammar(version).iter_errors(tree)
+    )
+    running_version = sys.version_info[:2]
+    if not errors or version > running_version:
+        return errors
+
+    # Keep Parso's recovered tree for editor features. Its grammar can reject
+    # valid constructs (e.g. PEP 695 type aliases) even for a supported version.
+    try:
+        if version < running_version:
+            tree_for_version = ast.parse(code, feature_version=version)
+            compile(tree_for_version, "<python source>", "exec", dont_inherit=True)
+        else:
+            compile(code, "<python source>", "exec", dont_inherit=True)
+    except SyntaxError as exc:
+        line = max(1, exc.lineno or 1)
+        col = max(0, (exc.offset or 1) - 1)
+        end_line = max(line, exc.end_lineno or line)
+        end_col = max(0, (exc.end_offset or 1) - 1)
+        if end_line == line:
+            end_col = max(col + 1, end_col)
+        return (SyntaxErrorInfo(line, col, end_line, end_col, f"{type(exc).__name__}: {exc.msg}"),)
+    except (OverflowError, RecursionError):
+        return errors
+    return ()
 
 
 def import_paths(node: Any) -> dict[str, str]:
@@ -243,7 +275,12 @@ class PythonSource:
     analysis: PythonFileAnalysis | None = None
     analysis_registry: Any = None
     _tree: Any = None
+    _syntax_errors: tuple[SyntaxErrorInfo, ...] | None = None
     _bindings: Bindings | None = None
+
+    @cached_property
+    def lines(self) -> tuple[str, ...]:
+        return tuple(self.code.splitlines(keepends=True))
 
     @property
     def tree(self):
@@ -251,6 +288,13 @@ class PythonSource:
             if self._tree is None:
                 self._tree = get_parso_grammar(self.version).parse(self.code, error_recovery=True)
             return self._tree
+
+    @property
+    def syntax_errors(self) -> tuple[SyntaxErrorInfo, ...]:
+        with self.lock:
+            if self._syntax_errors is None:
+                self._syntax_errors = _check_syntax(self.code, self.version, self.tree)
+            return self._syntax_errors
 
     @property
     def bindings(self) -> Bindings:

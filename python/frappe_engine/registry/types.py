@@ -16,6 +16,7 @@ from typing import Any
 class ArgRole(StrEnum):
     """Semantic role of an argument in a Frappe Python, Document, or JS API call."""
 
+    REPORT = "report"
     DOCTYPE = "doctype"
     SINGLE_DOCTYPE = "single_doctype"
     FIELD = "field"

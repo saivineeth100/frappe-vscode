@@ -12,7 +12,6 @@ from urllib.parse import unquote
 import unittest
 
 PYTHON_DIR = pathlib.Path(__file__).resolve().parent.parent
-SERVER_SCRIPT = PYTHON_DIR / "lsp_server.py"
 
 
 def _write(path: pathlib.Path, content: str) -> pathlib.Path:
@@ -92,8 +91,33 @@ class TestLspServerEndToEnd(unittest.TestCase):
             env["FRAPPE_VSCODE_STORAGE_DIR"] = str(storage)
             env["PYTHONUTF8"] = "1"
 
+            release_source = root / "release-source"
+            startup_script = _write(root / "staged_server.py", f"""
+import pathlib
+import sys
+import time
+
+sys.path.insert(0, {str(PYTHON_DIR)!r})
+import lsp_server
+
+parse_file = lsp_server.FRAPPE_PARSER.engine._parse_file_payload
+release = pathlib.Path({str(release_source)!r})
+
+def gated_parse(path, app, kind, *args, **kwargs):
+    if kind == "python" and pathlib.Path(path).name == "sample.py":
+        deadline = time.monotonic() + 15
+        while not release.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        if not release.exists():
+            raise AssertionError("metadata request was blocked by source indexing")
+    return parse_file(path, app, kind, *args, **kwargs)
+
+lsp_server.FRAPPE_PARSER.engine._parse_file_payload = gated_parse
+lsp_server.LSP_SERVER.start_io()
+""")
+
             proc = subprocess.Popen(
-                [sys.executable, str(SERVER_SCRIPT)],
+                [sys.executable, str(startup_script)],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -144,13 +168,60 @@ class TestLspServerEndToEnd(unittest.TestCase):
                 proc.stdin.write(_encode_lsp_msg({"jsonrpc": "2.0", "method": "initialized", "params": {}}))
                 proc.stdin.flush()
 
+                progress = []
+                while True:
+                    msg = _read_lsp_msg(proc.stdout)
+                    if msg.get("method") == "frappe/parser_progress":
+                        progress.append(msg["params"]["message"])
+                    self.assertNotEqual(msg.get("method"), "frappe/parser_initialized", msg)
+                    if msg.get("method") == "frappe/metadata_ready":
+                        self.assertEqual(msg["params"]["docTypeCount"], 1)
+                        break
+                self.assertTrue(any(text.startswith("Analyzing ") and text.endswith(" app files...") for text in progress))
+                self.assertFalse(any("changed app files" in text for text in progress))
+                probe_uri = (bench / "probe.py").as_uri()
+                probe = 'import frappe\nfrappe.get_doc("User")\nmethod = "frappe.sample.ping"\n'
+                startup_requests = [
+                    {"method": "textDocument/didOpen", "params": {"textDocument": {
+                        "uri": probe_uri, "languageId": "python", "version": 1, "text": probe,
+                    }}},
+                    {"id": 81, "method": "frappe/get_data", "params": {"dataType": "app"}},
+                    {"id": 82, "method": "textDocument/completion", "params": {
+                        "textDocument": {"uri": probe_uri},
+                        "position": {"line": 1, "character": len('frappe.get_doc("Us')},
+                    }},
+                    {"id": 83, "method": "textDocument/definition", "params": {
+                        "textDocument": {"uri": probe_uri}, "position": {"line": 2, "character": 15},
+                    }},
+                ]
+                for request in startup_requests:
+                    proc.stdin.write(_encode_lsp_msg({"jsonrpc": "2.0", **request}))
+                proc.stdin.flush()
+                early = {}
+                while len(early) < 2:
+                    msg = _read_lsp_msg(proc.stdout)
+                    self.assertNotEqual(msg.get("id"), 83, msg)
+                    self.assertNotEqual(msg.get("method"), "frappe/parser_initialized", msg)
+                    if msg.get("id") in (81, 82):
+                        early[msg["id"]] = msg["result"]
+                self.assertEqual(early[81][0]["Name"], "frappe")
+                self.assertIn("User", [item["label"] for item in early[82]["items"]])
+                release_source.touch()
+
                 seen_notifications: dict[str, dict] = {}
+                late_definition = None
                 for _ in range(40):
                     msg = _read_lsp_msg(proc.stdout)
                     if "method" in msg:
                         seen_notifications[msg["method"]] = msg.get("params") or {}
-                    if "frappe/mcpReady" in seen_notifications and "frappe/parser_initialized" in seen_notifications:
+                    if msg.get("id") == 83:
+                        late_definition = msg["result"]
+                    if late_definition and "frappe/mcpReady" in seen_notifications and "frappe/parser_initialized" in seen_notifications:
                         break
+                self.assertEqual(late_definition["uri"].casefold(), sample_py.as_uri().casefold())
+                proc.stdin.write(_encode_lsp_msg({"jsonrpc": "2.0", "method": "textDocument/didClose",
+                                                  "params": {"textDocument": {"uri": probe_uri}}}))
+                proc.stdin.flush()
 
                 self.assertTrue(seen_notifications.get("frappe/benchDetected", {}).get("isBenchWorkspace"))
                 self.assertIn("http://127.0.0.1:", seen_notifications.get("frappe/mcpReady", {}).get("url", ""))
@@ -462,6 +533,53 @@ class TestLspServerEndToEnd(unittest.TestCase):
                     )
                 )
                 proc.stdin.flush()
+
+                # Changing policy over stdio must clear published problems and suppress
+                # both standard and custom LSP requests for opted-out documents.
+                proc.stdin.write(_encode_lsp_msg({
+                    "jsonrpc": "2.0", "method": "frappe/configureEditor",
+                    "params": {"site": None, "disabledApps": ["frappe"], "disabledBySite": []},
+                }))
+                proc.stdin.flush()
+                while True:
+                    msg = _read_lsp_msg(proc.stdout)
+                    if msg.get("method") == "frappe/editorContextChanged":
+                        break
+                expected = {71: None, 72: {"tokens": []}}
+                proc.stdin.write(_encode_lsp_msg({
+                    "jsonrpc": "2.0", "id": 71, "method": "textDocument/hover",
+                    "params": {"textDocument": {"uri": sample_uri}, "position": {"line": 0, "character": 0}},
+                }))
+                proc.stdin.write(_encode_lsp_msg({
+                    "jsonrpc": "2.0", "id": 72, "method": "frappe/semanticTokens",
+                    "params": {"uri": sample_uri, "languageId": "python"},
+                }))
+                proc.stdin.flush()
+                while expected:
+                    msg = _read_lsp_msg(proc.stdout)
+                    if msg.get("id") in expected:
+                        self.assertEqual(msg.get("result"), expected.pop(msg["id"]))
+
+                # External edits arrive as file notifications even for closed files.
+                _write(bench / "apps/frappe/frappe/core/doctype/external/external.json", json.dumps({
+                    "name": "External", "module": "Core", "fields": [],
+                }))
+                proc.stdin.write(_encode_lsp_msg({
+                    "jsonrpc": "2.0", "method": "frappe/filesChanged",
+                    "params": {"changed": [str(bench / "apps/frappe/frappe/core/doctype/external")], "deleted": []},
+                }))
+                proc.stdin.flush()
+                while True:
+                    msg = _read_lsp_msg(proc.stdout)
+                    if msg.get("method") == "frappe/parser_initialized" and msg.get("params", {}).get("docTypeCount") == 2:
+                        break
+                proc.stdin.write(_encode_lsp_msg({"jsonrpc": "2.0", "id": 73, "method": "frappe/reindex", "params": {}}))
+                proc.stdin.flush()
+                while True:
+                    msg = _read_lsp_msg(proc.stdout)
+                    if msg.get("id") == 73:
+                        self.assertEqual(msg.get("result"), {"ok": True})
+                        break
 
                 # Clean shutdown + exit
                 proc.stdin.write(_encode_lsp_msg({"jsonrpc": "2.0", "id": 99, "method": "shutdown"}))

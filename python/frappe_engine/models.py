@@ -3,9 +3,16 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field, fields
-from typing import Any, Literal
+from functools import cached_property
+from typing import TYPE_CHECKING, Any, Literal
 
-CACHE_SCHEMA_VERSION = 5
+from .index import NameIndex, TextIndex
+
+if TYPE_CHECKING:
+    from .hook_index import HookTraceIndex
+    from .schema_index import EditorSchemas
+
+CACHE_SCHEMA_VERSION = 6
 
 
 def scrub(txt: str) -> str:
@@ -230,6 +237,51 @@ class BenchSnapshot:
     customization_revision: int = 0
     hooks_revision: int = 0
     buffer_revision: int = 0
+    known_hook_names: frozenset[str] = field(default_factory=frozenset)
+    endpoints: tuple["WhitelistedApiInfo", ...] = ()
+    endpoints_by_file: dict[str, tuple["WhitelistedApiInfo", ...]] = field(default_factory=dict)
+    hook_traces: "HookTraceIndex | None" = None
+    app_ranks: dict[str, int] = field(default_factory=dict)
+    app_kinds: dict[str, str] = field(default_factory=dict)
+    merged_hooks: "MergedHooks | None" = None
+    hooks_summary: dict[str, Any] = field(default_factory=dict)
+    hooks_signature: str = ""
+    hook_names_signature: str = ""
+    editor_schemas: "EditorSchemas | None" = None
+    override_doctypes_by_module: dict[str, frozenset[str]] = field(default_factory=dict)
+    customization_files: dict[str, tuple[str, str]] = field(default_factory=dict)
+    bindings_by_module: dict[str, tuple[dict[str, str], dict[str, str]]] = field(default_factory=dict)
+    symbol_revision: int = 0
+    source_index_ready: bool = True
+    symbols: dict[str, PythonSymbolNode] = field(default_factory=dict)
+    reports: dict[str, ReportInfo] = field(default_factory=dict)
+    doctype_search: TextIndex | None = None
+    single_doctype_search: TextIndex | None = None
+    report_search: TextIndex | None = None
+    endpoint_search: TextIndex | None = None
+    hook_search: TextIndex | None = None
+    symbol_search: NameIndex | None = None
+
+    def get_doctype(self, name: str) -> DocTypeSchema | None:
+        return self.doctypes.get(name) or self.doctypes.get(self.doctype_lookup.get(name.strip().lower(), ""))
+
+    def get_hook(self, name: str) -> "TracedHookInfo | None":
+        return self.traced_hooks.get(name)
+
+    def is_known_hook(self, name: str) -> bool:
+        return name in self.known_hook_names
+
+    def get_python_module(self, dotted_path: str) -> PythonTreeNode | None:
+        return self.python_modules.get(dotted_path)
+
+    def get_symbol(self, dotted_path: str) -> PythonSymbolNode | None:
+        return self.symbols.get(dotted_path)
+
+    def get_file_info(self, path: str) -> tuple[str, str] | None:
+        return self.file_index.get(path)
+
+    def get_report(self, name: str) -> ReportInfo | None:
+        return self.reports.get(name)
 
 
 # ---------------------------------------------------------------------------
@@ -410,15 +462,15 @@ class TracedHookInfo:
     installed_usages: tuple[HookRegistrationUsage, ...] = ()
     custom_usages: tuple[HookRegistrationUsage, ...] = ()
 
-    @property
+    @cached_property
     def call_sites(self) -> tuple[TracedHookCallSite, ...]:
         return self.installed_call_sites + self.custom_call_sites
 
-    @property
+    @cached_property
     def usages(self) -> tuple[HookRegistrationUsage, ...]:
         return self.installed_usages + self.custom_usages
 
-    @property
+    @cached_property
     def installed_apps(self) -> tuple[str, ...]:
         seen = dict.fromkeys(
             [s.app_name for s in self.installed_call_sites]
@@ -426,7 +478,7 @@ class TracedHookInfo:
         )
         return tuple(seen.keys())
 
-    @property
+    @cached_property
     def custom_apps(self) -> tuple[str, ...]:
         seen = dict.fromkeys(
             [s.app_name for s in self.custom_call_sites]
@@ -434,7 +486,7 @@ class TracedHookInfo:
         )
         return tuple(seen.keys())
 
-    @property
+    @cached_property
     def apps(self) -> tuple[str, ...]:
         return tuple(dict.fromkeys([*self.installed_apps, *self.custom_apps]))
 
@@ -444,6 +496,7 @@ class PythonFileAnalysis:
     """Result of single-pass error-tolerant parso analysis."""
 
     file_path: str
+    wrapper_candidates: list[dict[str, Any]] = field(default_factory=list)
     syntax_errors: list[SyntaxErrorInfo] = field(default_factory=list)
     imports: dict[str, str] = field(default_factory=dict)
     classes: list[ClassSymbol] = field(default_factory=list)

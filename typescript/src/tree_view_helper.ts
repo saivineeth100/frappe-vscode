@@ -103,6 +103,7 @@ export class TreeViewHelper {
     private _pendingAppsPromise?: Promise<FrappeApp[]>;
     private _lastAppCount = 0;
     private _lastDocTypeCount = 0;
+    private _sourceIndexPending = false;
 
     constructor(client?: FrappeLanguageClient) {
         if (client) {
@@ -117,6 +118,7 @@ export class TreeViewHelper {
 
     setLoading(message: string) {
         this.serverInitialized = false;
+        this._sourceIndexPending = false;
         this._cachedApps = undefined;
         this._pendingAppsPromise = undefined;
         this.mcpReadyUrl = undefined;
@@ -155,6 +157,7 @@ export class TreeViewHelper {
 
     setError(message: string) {
         this.serverInitialized = false;
+        this._sourceIndexPending = false;
         this._cachedApps = undefined;
         this._pendingAppsPromise = undefined;
         this.mcpReadyUrl = undefined;
@@ -174,6 +177,7 @@ export class TreeViewHelper {
         onParserInitialized?: () => void,
     ) {
         this.client = client;
+        this._sourceIndexPending = false;
         this._cachedApps = undefined;
         this._pendingAppsPromise = undefined;
         if (!client) {
@@ -188,11 +192,15 @@ export class TreeViewHelper {
         const progressDisposable = client.onNotification('frappe/parser_progress', (params: IParserStatusPayload) =>
             this.handleProgress(params),
         );
+        const metadataDisposable = client.onNotification('frappe/metadata_ready', (params: IParserStatusPayload) => {
+            this.handleMetadataReady(params);
+        });
         const initDisposable = client.onNotification('frappe/parser_initialized', (params: IParserStatusPayload) => {
             this.handleInitializer(params);
             onParserInitialized?.();
         });
         registerDisposable?.(progressDisposable);
+        registerDisposable?.(metadataDisposable);
         registerDisposable?.(initDisposable);
     }
 
@@ -209,7 +217,7 @@ export class TreeViewHelper {
     }
 
     handleProgress(params?: IParserStatusPayload) {
-        if (this.serverInitialized) {
+        if (this.serverInitialized && !this._sourceIndexPending) {
             return;
         }
         const message = params?.message || 'Loading Frappe apps...';
@@ -219,6 +227,17 @@ export class TreeViewHelper {
             this.statusBarItem.tooltip = message;
         }
         this._ensureProgress();
+        this._fireTreeDataChanged(this._sourceIndexPending);
+    }
+
+    handleMetadataReady(params: IParserStatusPayload): void {
+        this.serverInitialized = true;
+        this._sourceIndexPending = true;
+        this.lastErrorMessage = undefined;
+        this._lastAppCount = params.appCount ?? 0;
+        this._lastDocTypeCount = params.docTypeCount ?? 0;
+        this.loadingMessage ??= 'Indexing Python and JavaScript files...';
+        this._updateReadyStatusBar();
         this._fireTreeDataChanged();
     }
 
@@ -226,6 +245,7 @@ export class TreeViewHelper {
         traceLog(`Received frappe/parser_initialized notification: ${JSON.stringify(params ?? {})}`);
         this._cachedApps = undefined;
         this._pendingAppsPromise = undefined;
+        this._sourceIndexPending = false;
         this._endProgress();
         if (params?.error) {
             this.serverInitialized = false;
@@ -248,6 +268,12 @@ export class TreeViewHelper {
 
     private _updateReadyStatusBar() {
         if (!this.statusBarItem || !this.serverInitialized) {
+            return;
+        }
+        if (this._sourceIndexPending) {
+            this.statusBarItem.text = '$(sync~spin) Frappe: Indexing source...';
+            this.statusBarItem.tooltip = this.loadingMessage;
+            this.statusBarItem.command = 'frappe_apps.focus';
             return;
         }
         const frappeApp = this.benchInfo?.apps?.find((a) => a.name === 'frappe');
@@ -285,7 +311,7 @@ export class TreeViewHelper {
             try {
                 const data = await activeClient.sendRequest<FrappeApp[]>('frappe/get_data', { dataType: 'app' });
                 const apps = data ?? [];
-                if (this.client === activeClient) {
+                if (this.client === activeClient && this._pendingAppsPromise === reqPromise) {
                     this._cachedApps = apps;
                 }
                 traceLog(`Loaded ${apps.length} Frappe app(s) for view.`);

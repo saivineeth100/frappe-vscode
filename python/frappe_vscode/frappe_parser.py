@@ -66,10 +66,11 @@ class FrappeParser:
         self._last_hooks_revision: int = -1
         self._merger = SchemaMerger(self.engine)
 
-    def sync_from_snapshot(self, snapshot: BenchSnapshot | None = None) -> None:
+    def sync_from_snapshot(self, snapshot: BenchSnapshot | None = None, *, force: bool = False) -> None:
         snap = snapshot or self.engine.get_snapshot()
         if (
-            snap.dto_revision == self._last_dto_revision
+            not force
+            and snap.dto_revision == self._last_dto_revision
             and snap.customization_revision == self._last_cust_revision
             and snap.hooks_revision == self._last_hooks_revision
             and self.BenchLocation == snap.discovery.bench_root
@@ -94,7 +95,7 @@ class FrappeParser:
                     )
                     dto_dt.description = dt_schema.description
                     eff = self._merger.get_effective_doctype(
-                        dt_name, include_child_tables=False
+                        dt_name, include_child_tables=False, include_behavior=False
                     )
                     fields_source = eff.fields if eff is not None else dt_schema.fields
                     for fname, fmeta in fields_source.items():
@@ -130,7 +131,7 @@ class FrappeParser:
             dto_app.Modules = get_ordered_dict(dto_app.Modules)
             apps[app_name] = dto_app
 
-        traced_hooks = self.engine.get_traced_hooks()
+        traced_hooks = snap.traced_hooks
         for hname, info in sorted(traced_hooks.items()):
             installed_usages = [
                 FrappeHookUsage(
@@ -206,6 +207,8 @@ class FrappeParser:
         workspace_roots: Sequence[str] = (),
         *,
         configured_frappe_version: str | None = None,
+        force_reindex: bool = False,
+        on_metadata_ready=None,
     ) -> BenchSnapshot:
         start_time = time.perf_counter()
         self.BenchLocation = benchLocation
@@ -227,15 +230,48 @@ class FrappeParser:
                 except RuntimeError:
                     pass
 
+        published_metadata = False
+
+        def _publish_metadata(metadata, editor_snapshot, site_context) -> None:
+            nonlocal published_metadata
+            # App presentation uses bench-wide metadata. Editor lookups use the site view.
+            with self.engine.editor_view(metadata):
+                self.sync_from_snapshot(metadata, force=True)
+            published_metadata = True
+            elapsed = time.perf_counter() - start_time
+            payload = {
+                "appCount": len(self.FrappeApps),
+                "docTypeCount": len(self.FrappeDocTypes),
+                "mode": metadata.discovery.mode,
+            }
+
+            def notify() -> None:
+                on_metadata_ready(editor_snapshot, site_context)
+                _log(LSP_SERVER, f"Frappe metadata ready in {elapsed:.2f}s.")
+                LSP_SERVER.protocol.notify("frappe/metadata_ready", payload)
+
+            loop.call_soon_threadsafe(notify)
+
         snapshot = await asyncio.to_thread(
             self.engine.initialize,
             roots,
             benchLocation,
             _progress,
             configured_frappe_version=configured_frappe_version,
+            force_reindex=force_reindex,
+            use_process_workers=LSP_SERVER is not None,
+            metadata_ready_cb=_publish_metadata if LSP_SERVER is not None and on_metadata_ready is not None else None,
         )
-        self.sync_from_snapshot(snapshot)
+        await asyncio.to_thread(self.sync_from_snapshot, snapshot, force=published_metadata)
 
+        profile = self.engine.last_index_profile
+        if profile:
+            _log(
+                LSP_SERVER,
+                f"Frappe index phases - reused {profile['cached_files']} files, analyzed {profile['source_files']}; "
+                f"inventory {profile['inventory_seconds']:.2f}s, analysis/cache loading {profile['analysis_seconds']:.2f}s, "
+                f"SQLite writes {profile['write_seconds']:.2f}s, lookups {profile['lookup_seconds']:.2f}s.",
+            )
         disc = snapshot.discovery
         _log(
             LSP_SERVER,

@@ -259,6 +259,7 @@ PY_RUNTIME_UTILS_METHOD_SPECS: tuple[MethodSpec, ...] = (
     MethodSpec(
         name='frappe.utils.get_link_to_report',
         args=(
+            ArgSpec(ArgRole.REPORT, pos=0, kwargs=('name',), semantic_kind='Report'),
             ArgSpec(ArgRole.DOCTYPE, pos=3, kwargs=('doctype',), semantic_kind='DocType'),
             ArgSpec(ArgRole.FILTERS, pos=4, kwargs=('filters',), atom_only_positional=True, semantic_kind='FilterSpec(ref=doctype)'),
         ),
@@ -296,6 +297,7 @@ PY_RUNTIME_UTILS_METHOD_SPECS: tuple[MethodSpec, ...] = (
     MethodSpec(
         name='frappe.utils.get_url_to_report',
         args=(
+            ArgSpec(ArgRole.REPORT, pos=0, kwargs=('name',), semantic_kind='Report'),
             ArgSpec(ArgRole.DOCTYPE, pos=2, kwargs=('doctype',), semantic_kind='DocType'),
         ),
         kwargs=('name', 'report_type', 'doctype'),
@@ -308,6 +310,7 @@ PY_RUNTIME_UTILS_METHOD_SPECS: tuple[MethodSpec, ...] = (
     MethodSpec(
         name='frappe.utils.get_url_to_report_with_filters',
         args=(
+            ArgSpec(ArgRole.REPORT, pos=0, kwargs=('name',), semantic_kind='Report'),
             ArgSpec(ArgRole.FILTERS, pos=1, kwargs=('filters',), atom_only_positional=True, semantic_kind='FilterSpec(ref=doctype)'),
             ArgSpec(ArgRole.DOCTYPE, pos=3, kwargs=('doctype',), semantic_kind='DocType'),
         ),

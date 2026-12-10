@@ -92,22 +92,25 @@ def _matches_denylist_single(norm_path: str) -> bool:
     return False
 
 
+def validated_path(path: str | os.PathLike[str], normalized_roots: Sequence[str]) -> str:
+    """Validate against already canonical roots and resolve the source path once."""
+    lexical = _lexical_abs(path)
+    resolved = normalize_path(path)
+    if (_matches_denylist_single(lexical) or _matches_denylist_single(resolved)
+            or normalized_roots and not any(_is_within_root(resolved, root) for root in normalized_roots)):
+        raise SensitivePathError(f"Access denied to protected or out-of-scope path: {os.fspath(path)}")
+    return resolved
+
+
 def is_sensitive_path(
     path: str | os.PathLike[str],
     allowed_roots: Sequence[str | os.PathLike[str]] = (),
 ) -> bool:
     """Return True if *path* is blocked by the denylist or escapes *allowed_roots*."""
-    lexical = _lexical_abs(path)
-    resolved = normalize_path(path)
-
-    if _matches_denylist_single(lexical) or _matches_denylist_single(resolved):
+    try:
+        validated_path(path, tuple(normalize_path(root) for root in allowed_roots))
+    except SensitivePathError:
         return True
-
-    if allowed_roots:
-        norm_roots = [normalize_path(r) for r in allowed_roots]
-        if not any(_is_within_root(resolved, root) for root in norm_roots):
-            return True
-
     return False
 
 
@@ -116,11 +119,7 @@ def assert_path_allowed(
     allowed_roots: Sequence[str | os.PathLike[str]] = (),
 ) -> str:
     """Validate *path* against security boundaries and return its normalized realpath."""
-    if is_sensitive_path(path, allowed_roots):
-        raise SensitivePathError(
-            f"Access denied to protected or out-of-scope path: {os.fspath(path)}"
-        )
-    return normalize_path(path)
+    return validated_path(path, tuple(normalize_path(root) for root in allowed_roots))
 
 
 def safe_read_text(

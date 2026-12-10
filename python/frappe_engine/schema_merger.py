@@ -9,6 +9,7 @@ from collections import OrderedDict
 from typing import TYPE_CHECKING, Any
 
 from .dep_inspector import DepInspector
+from .diagnostic_cache import depend_on
 from .hooks_evaluator import evaluate_bench_hooks
 from .models import (
     DocTypeField,
@@ -114,6 +115,8 @@ class SchemaMerger:
         engine: "FrappeEngine",
         hooks: MergedHooks | None = None,
         dep_inspector: DepInspector | None = None,
+        *,
+        indexed_only: bool = False,
     ) -> None:
         self.engine = engine
         self._hooks = hooks
@@ -125,6 +128,7 @@ class SchemaMerger:
         self._eff_cache_revs: tuple[int, int, int, int] | None = None
         self._eff_cache: dict[tuple[str, bool, bool], EffectiveDocType | None] = {}
         self.dep_inspector = dep_inspector or DepInspector(engine)
+        self._indexed_only = indexed_only
 
     def _get_hooks(self) -> MergedHooks:
         if self._hooks_provided and self._hooks is not None:
@@ -146,16 +150,12 @@ class SchemaMerger:
 
         candidate_files = [
             (app_rank.get(app_name, 9999), fpath, app_name, fkind)
-            for fpath, (app_name, fkind) in snap.file_index.items()
-            if fkind in ("fixture_json", "custom_json")
+            for fpath, (app_name, fkind) in snap.customization_files.items()
         ]
         candidate_files.sort(key=lambda item: (item[0], item[1]))
 
         for _, fpath, app_name, fkind in candidate_files:
-            try:
-                raw = json.loads(self.engine.get_text(fpath)[0])
-            except (OSError, ValueError, SensitivePathError, FileTooLargeError):
-                continue
+            raw = snap.file_payloads.get(fpath, {}).get("records")
 
             if fkind == "fixture_json":
                 records = raw if isinstance(raw, list) else ([raw] if isinstance(raw, dict) else [])
@@ -170,13 +170,15 @@ class SchemaMerger:
 
             elif fkind == "custom_json" and isinstance(raw, dict):
                 file_dt = raw.get("doctype") if isinstance(raw.get("doctype"), str) else None
-                for cf in raw.get("custom_fields") or []:
+                fields = raw.get("custom_fields")
+                setters = raw.get("property_setters")
+                for cf in fields if isinstance(fields, list) else ():
                     if not isinstance(cf, dict):
                         continue
                     target_dt = cf.get("dt") if isinstance(cf.get("dt"), str) else file_dt
                     if target_dt:
                         cf_by_dt.setdefault(target_dt, []).append((app_name, cf))
-                for ps in raw.get("property_setters") or []:
+                for ps in setters if isinstance(setters, list) else ():
                     if not isinstance(ps, dict):
                         continue
                     target_dt = ps.get("doc_type") if isinstance(ps.get("doc_type"), str) else file_dt
@@ -198,29 +200,17 @@ class SchemaMerger:
         )
 
     def _extract_controller_methods(self, py_path: str) -> list[dict[str, Any]]:
-        try:
-            text, _ = self.engine.get_text(py_path)
-        except (OSError, SensitivePathError, FileTooLargeError):
-            return []
-
-        py_ver = self.engine.get_snapshot().discovery.python_version
         reg = self.engine.get_registry()
-        analysis = analyze_python(text, file_path=py_path, py_version=py_ver, registry=reg)
+        payload = self.engine.get_snapshot().file_payloads.get(os.path.normcase(py_path), {})
         methods: list[dict[str, Any]] = []
-        for cls in analysis.classes:
-            for fn in cls.methods:
-                methods.append(
-                    {
-                        "name": fn.name,
-                        "file_path": py_path,
-                        "class": cls.name,
-                        "line": fn.line,
-                        "lifecycle": fn.name in reg.lifecycle_method_names,
-                        "whitelisted": fn.is_whitelisted,
-                        "allow_guest": fn.allow_guest,
-                        "params": [p.name for p in fn.params],
-                    }
-                )
+        for cls in payload.get("cls", ()):
+            for fn in cls.get("m", ()):
+                methods.append({
+                    "name": fn["n"], "file_path": py_path, "class": cls["n"], "line": fn["l"],
+                    "lifecycle": fn["n"] in reg.lifecycle_method_names,
+                    "whitelisted": fn["wl"], "allow_guest": fn["g"],
+                    "params": [param["n"] for param in fn["p"]],
+                })
         return methods
 
     def get_effective_doctype(
@@ -236,11 +226,13 @@ class SchemaMerger:
             return None
 
         snap = self.engine.get_snapshot()
+        if snap.editor_schemas is not None:
+            return snap.editor_schemas.get(base.name, include_child_tables=include_child_tables)
         rev_key = (
             snap.dto_revision,
             snap.customization_revision,
             snap.hooks_revision,
-            snap.buffer_revision,
+            snap.symbol_revision,
         )
         if self._eff_cache_revs != rev_key:
             self._eff_cache.clear()
@@ -279,6 +271,10 @@ class SchemaMerger:
             fname = rec.get("fieldname")
             if not isinstance(fname, str) or not fname:
                 continue
+            try:
+                permlevel = int(rec.get("permlevel") or 0)
+            except (TypeError, ValueError, OverflowError):
+                permlevel = 0
             cf_obj = DocTypeField(
                 fieldname=fname,
                 fieldtype=str(rec.get("fieldtype") or "Data"),
@@ -297,7 +293,7 @@ class SchemaMerger:
                 in_standard_filter=_coerce_bool(rec.get("in_standard_filter")),
                 length=rec.get("length") if isinstance(rec.get("length"), int) else None,
                 precision=str(rec["precision"]) if rec.get("precision") is not None else None,
-                permlevel=int(rec.get("permlevel") or 0),
+                permlevel=permlevel,
                 source=f"custom_field:{app_name}",
             )
             effective.fields = _insert_field_ordered(
@@ -317,7 +313,7 @@ class SchemaMerger:
                     effective.property_overrides.append(
                         PropertyOverride(app_name, None, prop, old_val, new_val)
                     )
-            elif target_field in effective.fields:
+            elif isinstance(target_field, str) and target_field in effective.fields:
                 fobj = effective.fields[target_field]
                 if prop in ALLOWED_FIELD_PROPERTIES and hasattr(fobj, prop):
                     old_val = getattr(fobj, prop)
@@ -361,7 +357,8 @@ class SchemaMerger:
         override_chain = hooks.override_doctype_class.get(base.name)
         if override_chain is not None:
             for entry in override_chain.entries:
-                resolved = self.dep_inspector.resolve_symbol(entry.target)
+                resolved = (self.dep_inspector.resolve_indexed(entry.target) if self._indexed_only
+                            else self.dep_inspector.resolve_symbol(entry.target))
                 if resolved.get("found") and resolved.get("file_path"):
                     for m in self._extract_controller_methods(resolved["file_path"]):
                         if m["class"] == entry.target.split(".")[-1]:
@@ -406,10 +403,10 @@ class SchemaMerger:
         path = normalize_path(file_path)
         snap = self.engine.get_snapshot()
         classes: dict[str, set[str]] = {}
-        events: dict[str, set[str]] = {}
         # The adjacent DocType JSON is already indexed. Avoid walking every
         # controller on the bench or reading the source of unrelated overrides.
         json_path = os.path.splitext(path)[0] + ".json"
+        depend_on("file", json_path)
         dt = snap.doctypes.get(snap.file_payloads.get(json_path, {}).get("name"))
         if (
             dt
@@ -421,23 +418,16 @@ class SchemaMerger:
             path, snap.discovery.app_paths
         )
         if module:
-            hooks = self._get_hooks()
-            prefix = module + "."
-            for name, chain in hooks.override_doctype_class.items():
-                for entry in chain.entries:
-                    if entry.target.startswith(prefix) and name in snap.doctypes:
-                        classes.setdefault(entry.target[len(prefix) :], set()).add(name)
-            for name, handlers in hooks.doc_events.items():
-                if name in snap.doctypes:
-                    for entries in handlers.values():
-                        for entry in entries:
-                            if entry.target.startswith(prefix):
-                                events.setdefault(entry.target[len(prefix) :], set()).add(name)
-
-        def unique(mapping):
-            return {symbol: next(iter(names)) for symbol, names in mapping.items() if len(names) == 1}
-
-        return unique(classes), unique(events)
+            depend_on("bindings", module)
+        override_bindings, event_bindings = snap.bindings_by_module.get(module, ({}, {}))
+        controller_bindings = dict(override_bindings)
+        for name, doctypes in classes.items():
+            doctype = next(iter(doctypes))
+            if name in controller_bindings and controller_bindings[name] != doctype:
+                controller_bindings.pop(name)
+            else:
+                controller_bindings[name] = doctype
+        return controller_bindings, event_bindings
 
 
 def _controller_class(doctype: str) -> str:

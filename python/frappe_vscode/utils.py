@@ -16,16 +16,9 @@ def get_doc_type_suggestions(
     *,
     single_only: bool = False,
 ):
-    if single_only:
-        snap = frappe_parser.engine.get_snapshot()
-        q = (query_string or "").lower().strip()
-        matched_doctypes = [
-            name
-            for name, schema in snap.doctypes.items()
-            if schema.issingle and (not q or q in name.lower())
-        ][:20]
-    else:
-        matched_doctypes = frappe_parser.searchDocTypes(query_string)
+    matched_doctypes = frappe_parser.engine.search_doctypes(
+        query_string, max_count=20 if single_only else 10, single_only=single_only,
+    )
 
     CompletionItems = [
         item
@@ -40,12 +33,12 @@ def get_doc_type_suggestions(
 def GetDocTypeCompletion(
     name: str, frappe_parser: FrappeParser, within_string: bool = False
 ) -> CompletionItem | None:
-    doc_type = frappe_parser.FrappeDocTypes.get(name)
+    doc_type = frappe_parser.engine.get_doctype(name)
     if doc_type is None:
         return None
     markdown_values = [
-        f"**App - {doc_type.AppName}**  ",
-        f"**Module -  {doc_type.ModuleName}**  ",
+        f"**App - {doc_type.app_name}**  ",
+        f"**Module -  {doc_type.module}**  ",
     ]
     if doc_type.description is not None:
         markdown_values.append(f"Description - {doc_type.description}")
@@ -56,7 +49,7 @@ def GetDocTypeCompletion(
         kind=lsptypes.CompletionItemKind.Text,
         insert_text=name if within_string else f'"{name}"',
         label_details=lsptypes.CompletionItemLabelDetails(
-            f" Module - {doc_type.ModuleName}"
+            f" Module - {doc_type.module}"
         ),
         sort_text="0",
         documentation=lsptypes.MarkupContent(

@@ -23,6 +23,7 @@ from .registry import (
     TREE_DOC_FIELDS,
 )
 from .schema_merger import SchemaMerger
+from .diagnostic_cache import depend_on
 from .security import FileTooLargeError, SensitivePathError, is_sensitive_path, normalize_path
 
 if TYPE_CHECKING:
@@ -52,6 +53,7 @@ class FrappeValidator:
         )
 
     def _get_hooks(self) -> MergedHooks:
+        depend_on("hooks", "")
         if self._hooks is None:
             self._hooks = evaluate_bench_hooks(self.engine)
         return self._hooks
@@ -105,7 +107,7 @@ class FrappeValidator:
         lower = file_path.lower()
         if lower.endswith(".py"):
             language: Literal["python", "javascript", "json"] = "python"
-        elif lower.endswith(".js"):
+        elif lower.endswith((".js", ".jsx")):
             language = "javascript"
         elif lower.endswith(".json"):
             language = "json"
@@ -663,11 +665,14 @@ class FrappeValidator:
 
         # Check frappe.db.commit() inside Document lifecycle methods or doc_events hooks
         doc_event_targets: set[str] = set()
-        hooks = self._get_hooks()
-        for ev_map in hooks.doc_events.values():
-            for entries in ev_map.values():
-                for entry in entries:
-                    doc_event_targets.add(entry.target)
+        if any(fn.calls_db_commit for fn in analysis.functions) or any(
+            fn.calls_db_commit for cls in analysis.classes for fn in cls.methods
+        ):
+            hooks = self._get_hooks()
+            for ev_map in hooks.doc_events.values():
+                for entries in ev_map.values():
+                    for entry in entries:
+                        doc_event_targets.add(entry.target)
 
         mod_dotted_prefix = self.engine.infer_dotted_module(
             file_path, self.engine.get_snapshot().discovery.app_paths

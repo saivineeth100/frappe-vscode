@@ -23,6 +23,7 @@ if BUNDLED_LIBS_DIR.is_dir() and str(BUNDLED_LIBS_DIR) not in sys.path:
 from frappe_engine import (  # pylint: disable=import-error,wrong-import-position
     DepInspector,
     FrappeEngine,
+    FrappeValidator,
     analyze_js,
     analyze_python,
     evaluate_bench_hooks,
@@ -81,6 +82,29 @@ class SalesInvoice(Document)  # missing colon intentionally
         incomplete_calls = [c for c in res.frappe_calls if c.is_incomplete]
         self.assertGreaterEqual(len(incomplete_calls), 1)
         self.assertEqual(incomplete_calls[0].doctype_arg, "Sales Invoice")
+
+    @unittest.skipUnless(sys.version_info >= (3, 12), "Native type aliases require Python 3.12 or later")
+    def test_python_syntax_diagnostics_accept_type_aliases_in_init(self) -> None:
+        source = (
+            'raise AssertionError("static analysis must never execute this module")\n'
+            'type ConfType = dict[str, object]\n'
+            'type Sessions[T] = list[T]\n'
+        )
+        validator = FrappeValidator(FrappeEngine())
+        self.assertFalse(any(
+            d.rule_id == "FRAPPE_SYNTAX"
+            for d in validator.validate_snippet(source, "python", file_path="app/__init__.py")
+        ))
+
+        diagnostics = validator.validate_snippet(
+            source + "answer =\n", "python", file_path="app/__init__.py",
+        )
+        syntax = [item for item in diagnostics if item.rule_id == "FRAPPE_SYNTAX"]
+        self.assertEqual([item.line for item in syntax], [4])
+        self.assertGreater(syntax[0].end_col, syntax[0].col)
+
+        older = analyze_python(source, file_path="app/__init__.py", py_version=(3, 11))
+        self.assertEqual([error.line for error in older.syntax_errors], [2])
 
     def test_js_analyzer_handles_broken_syntax_and_cur_frm(self) -> None:
         broken_js = """

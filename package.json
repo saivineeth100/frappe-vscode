@@ -189,6 +189,20 @@
                     "scope": "resource",
                     "type": "boolean"
                 },
+                "frappe-vscode.lsp.disabledApps": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "default": [],
+                    "scope": "window",
+                    "description": "Apps with Frappe editor features disabled in this workspace."
+                },
+                "frappe-vscode.lsp.disabledAppsBySite": {
+                    "type": "object",
+                    "additionalProperties": { "type": "array", "items": { "type": "string" } },
+                    "default": {},
+                    "scope": "window",
+                    "description": "Additional apps with Frappe editor features disabled for each site."
+                },
                 "frappe-vscode.semanticHighlighting.enabled": {
                     "default": true,
                     "description": "Enable Frappe semantic tokens layered safely on top of Pylance (Python) and JavaScript semantic highlighting.",
@@ -306,6 +320,14 @@
             }
         ],
         "commands": [
+            {
+                "command": "frappe-vscode.configureWorkspaceLspApps",
+                "title": "Frappe: Configure Workspace LSP Apps"
+            },
+            {
+                "command": "frappe-vscode.configureSiteLspApps",
+                "title": "Frappe: Configure Active Site LSP Apps"
+            },
             {
                 "title": "Show Logs",
                 "category": "Frappe",

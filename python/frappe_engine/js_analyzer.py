@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import lru_cache
 
 from .models import (
@@ -715,6 +717,18 @@ class JSScan:
         return registration
 
 
+_OPEN_SCAN: ContextVar[tuple[str, str, JSScan] | None] = ContextVar("frappe_js_scan", default=None)
+
+
+@contextmanager
+def use_js_scan(code: str, path: str, scan: JSScan):
+    token = _OPEN_SCAN.set((code, path, scan))
+    try:
+        yield
+    finally:
+        _OPEN_SCAN.reset(token)
+
+
 @lru_cache(maxsize=8)
 def _cached_scan(code: str, file_path: str, version: str | None) -> JSScan:
     return JSScan(code, file_path, registry=get_registry(version))
@@ -727,6 +741,9 @@ def scan_js(
     registry: VersionedRegistry | None = None,
 ) -> JSScan:
     reg = registry or DEFAULT_REGISTRY
+    pinned = _OPEN_SCAN.get()
+    if pinned and code is pinned[0] and file_path == pinned[1] and reg is pinned[2].registry:
+        return pinned[2]
     if len(code) <= 100_000 and get_registry(reg.requested_version) is reg:
         return _cached_scan(code, file_path, reg.requested_version)
     return JSScan(code, file_path, registry=reg)

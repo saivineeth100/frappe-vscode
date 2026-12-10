@@ -159,15 +159,26 @@ function registerBenchFileWatcher(
                   new vscode.RelativePattern(watchRoot, 'apps/**'),
                   new vscode.RelativePattern(watchRoot, 'sites/apps.txt'),
                   new vscode.RelativePattern(watchRoot, 'sites/apps.json'),
+                  new vscode.RelativePattern(watchRoot, 'sites/currentsite.txt'),
+                  new vscode.RelativePattern(watchRoot, 'sites/*/apps.txt'),
+                  new vscode.RelativePattern(watchRoot, 'sites/*/site_config.json'),
               ]
             : [new vscode.RelativePattern(watchRoot, '**')];
 
     const pendingChanged = new Set<string>();
     const pendingDeleted = new Set<string>();
     let debounceTimer: NodeJS.Timeout | undefined;
+    let maxWaitTimer: NodeJS.Timeout | undefined;
 
     const flush = () => {
+        if (debounceTimer) {
+            clearTimeout(debounceTimer);
+        }
+        if (maxWaitTimer) {
+            clearTimeout(maxWaitTimer);
+        }
         debounceTimer = undefined;
+        maxWaitTimer = undefined;
         if (pendingChanged.size === 0 && pendingDeleted.size === 0) {
             return;
         }
@@ -184,7 +195,8 @@ function registerBenchFileWatcher(
         if (debounceTimer) {
             clearTimeout(debounceTimer);
         }
-        debounceTimer = setTimeout(flush, 750);
+        debounceTimer = setTimeout(flush, 250);
+        maxWaitTimer ??= setTimeout(flush, 1000);
     };
 
     const onChangeOrCreate = (uri: vscode.Uri) => {
@@ -218,6 +230,10 @@ function registerBenchFileWatcher(
             if (debounceTimer) {
                 clearTimeout(debounceTimer);
                 debounceTimer = undefined;
+            }
+            if (maxWaitTimer) {
+                clearTimeout(maxWaitTimer);
+                maxWaitTimer = undefined;
             }
             pendingChanged.clear();
             pendingDeleted.clear();
@@ -337,6 +353,59 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     const getActiveSite = (): string | undefined =>
         context.workspaceState.get<string>(activeSiteStateKey) ?? defaultBenchSite;
 
+    let siteApps = new Set<string>();
+    let siteAppsSource = 'bench';
+    const readEditorContext = (site = getActiveSite()) => {
+        const config = vscode.workspace.getConfiguration(serverId);
+        const disabledBySite = config.get<Record<string, string[]>>('lsp.disabledAppsBySite', {});
+        return {
+            site: site ?? null,
+            disabledApps: config.get<string[]>('lsp.disabledApps', []),
+            disabledBySite: Object.entries(disabledBySite).map(([siteName, apps]) => ({ site: siteName, apps })),
+        };
+    };
+
+    const configureEditor = (client = lsClient, site = getActiveSite()) => {
+        if (client?.isRunning()) {
+            void client.sendNotification('frappe/configureEditor', readEditorContext(site));
+        }
+    };
+
+    const configureLspApps = async (forSite: boolean) => {
+        const site = getActiveSite();
+        if (forSite && !site) {
+            vscode.window.showInformationMessage('Select a Frappe site first.');
+            return;
+        }
+        const config = vscode.workspace.getConfiguration(serverId);
+        const workspace = config.get<string[]>('lsp.disabledApps', []);
+        const bySite = config.get<Record<string, string[]>>('lsp.disabledAppsBySite', {});
+        const disabled = new Set(forSite && site ? bySite[site] ?? [] : workspace);
+        const inherited = new Set(forSite ? workspace : []);
+        const names = new Set([...activeBenchApps.map((app) => app.name), ...disabled, ...inherited]);
+        const items = [...names].sort().map((name) => ({
+            label: name,
+            description: [
+                siteApps.has(name) ? 'In selected app list' : 'Outside selected app list',
+                inherited.has(name) ? 'Disabled by workspace' : undefined,
+            ].filter(Boolean).join(' · '),
+            picked: disabled.has(name) || inherited.has(name),
+        }));
+        const selected = await vscode.window.showQuickPick(items, {
+            canPickMany: true,
+            placeHolder: forSite ? 'Disable Frappe editor features for apps on ' + site : 'Disable Frappe editor features for apps in this workspace',
+        });
+        if (!selected) {
+            return;
+        }
+        const excluded = selected.map((item) => item.label).filter((name) => !inherited.has(name));
+        if (forSite && site) {
+            await config.update('lsp.disabledAppsBySite', { ...bySite, [site]: excluded }, vscode.ConfigurationTarget.Workspace);
+        } else {
+            await config.update('lsp.disabledApps', excluded, vscode.ConfigurationTarget.Workspace);
+        }
+    };
+
     const testController = new FrappeTestController(treeViewHelper, getActiveSite);
     const graphPanel = new DocTypeGraphPanel(treeViewHelper, openFrappeDirFile);
     const logStreamer = new FrappeLogStreamer(treeViewHelper);
@@ -350,7 +419,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
             return;
         }
         siteStatusBarItem.text = `$(server-environment) Site: ${site ?? 'Select'}`;
-        siteStatusBarItem.tooltip = `Active Frappe Site (${availableBenchSites.length} available) — Click to switch`;
+        siteStatusBarItem.tooltip = siteAppsSource === 'bench'
+            ? 'Active Frappe Site · Using bench-wide app list'
+            : 'Active Frappe Site · Click to switch';
         siteStatusBarItem.show();
     };
 
@@ -497,6 +568,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
             const result = await restartServer(
                 {
                     settings: workspaceSetting,
+                    editorContext: readEditorContext(),
                     serverId,
                     serverName,
                     outputChannel,
@@ -514,6 +586,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                                 semanticTokensManager?.refresh();
                             });
                             semanticTokensManager?.attachClient(client);
+                            registerDisposable(client.onNotification(
+                                'frappe/editorContextChanged',
+                                (payload: { apps?: string[]; source?: string }) => {
+                                    siteApps = new Set(payload.apps ?? []);
+                                    siteAppsSource = payload.source ?? 'bench';
+                                    semanticTokensManager?.refresh();
+                                    updateActiveSiteUI();
+                                },
+                            ));
                             registerDisposable(
                                 client.onNotification(
                                     'frappe/benchDetected',
@@ -621,6 +702,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
             await runServer();
         }),
         onDidChangeConfiguration(async (e: vscode.ConfigurationChangeEvent) => {
+            if (e.affectsConfiguration(serverId + '.lsp')) {
+                configureEditor();
+            }
             if (e.affectsConfiguration(`${serverId}.semanticHighlighting`)) {
                 semanticTokensManager?.handleConfigurationChanged();
             }
@@ -666,11 +750,30 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
             });
         }),
         registerCommand(`${serverId}.reindexBench`, async () => {
-            if (lsClient && lsClient.isRunning()) {
-                await lsClient.sendNotification('frappe/reindex', {});
-            } else {
+            if (!lsClient?.isRunning()) {
                 await runServer();
             }
+            const client = lsClient;
+            if (!client?.isRunning()) {
+                vscode.window.showErrorMessage('Frappe language server is unavailable.');
+                return;
+            }
+            await vscode.window.withProgress(
+                { location: vscode.ProgressLocation.Notification, title: 'Rebuilding Frappe bench cache' },
+                async () => {
+                    try {
+                        const result = await client.sendRequest<{ ok: boolean }>('frappe/reindex', {});
+                        if (!result.ok) {
+                            vscode.window.showErrorMessage('Frappe could not rebuild the cache. Check the Frappe output log.');
+                            return;
+                        }
+                        vscode.window.setStatusBarMessage('Frappe bench cache rebuilt', 5000);
+                    } catch (error) {
+                        vscode.window.showErrorMessage('Frappe cache rebuild failed. Check the Frappe output log.');
+                        traceError(String(error));
+                    }
+                },
+            );
         }),
         registerCommand(`${serverId}.syncSkills`, async () => {
             await syncSkillsToWorkspace({
@@ -786,6 +889,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                 await graphPanel.show(picked.label);
             }
         }),
+        registerCommand(serverId + '.configureWorkspaceLspApps', () => configureLspApps(false)),
+        registerCommand(serverId + '.configureSiteLspApps', () => configureLspApps(true)),
         registerCommand(`${serverId}.switchSite`, async () => {
             const siteInfo = await treeViewHelper?.getAvailableSites();
             if (siteInfo?.sites) {
@@ -824,10 +929,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                 const benchExe = (await resolveBenchExecutable(activeBenchRoot)) ?? 'bench';
                 runBenchTerminalCommand('Frappe Bench', activeBenchRoot, benchExe, ['use', picked.site]);
                 defaultBenchSite = picked.site;
+                configureEditor();
                 updateActiveSiteUI();
                 return;
             }
             await context.workspaceState.update(activeSiteStateKey, picked.site);
+            configureEditor();
             updateActiveSiteUI();
             vscode.window.setStatusBarMessage(`Active Frappe site switched to "${picked.site}"`, 3000);
         }),
