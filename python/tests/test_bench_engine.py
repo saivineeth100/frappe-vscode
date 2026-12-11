@@ -176,6 +176,133 @@ class TestBenchEngine(unittest.TestCase):
             finally:
                 engine.close()
 
+    def test_cached_python_payload_preserves_module_variable_types(self) -> None:
+        """Warm and mixed indexes preserve tuples without reparsing cache hits."""
+        from frappe_engine.security import normalize_path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            bench = root / "bench"
+            storage = root / "storage"
+            _write(bench / "Procfile", "web: bench serve\n")
+            _write(bench / "sites" / "apps.txt", "frappe\n")
+            package = bench / "apps" / "frappe" / "frappe"
+            _write(package / "modules.txt", "Core\n")
+            constants = _write(
+                package / "constants.py",
+                'COUNT = 42\nLABEL = "ready"\nACTIVE = True\nUNKNOWN = None\n'
+                'COMPUTED = resolve()\n',
+            )
+            editable = _write(package / "editable.py", "LIMIT = 3\n")
+            constant_key = normalize_path(constants)
+            editable_key = normalize_path(editable)
+            expected = {
+                "COUNT": (1, "42", 42),
+                "LABEL": (2, '"ready"', "ready"),
+                "ACTIVE": (3, "True", True),
+                "UNKNOWN": (4, "None", None),
+                "COMPUTED": (5, "resolve()", None),
+            }
+            cold = FrappeEngine(storage_dir=str(storage))
+            try:
+                initial = cold.initialize([str(bench)])
+                original = initial.file_payloads[constant_key]
+                self.assertEqual(original["module_vars"], expected)
+                self.assertTrue(all(type(value) is tuple for value in original["module_vars"].values()))
+            finally:
+                cold.close()
+
+            # The same SQLite rows must load without source analysis on a warm start.
+            warm = FrappeEngine(storage_dir=str(storage))
+            try:
+                loaded = warm.initialize([str(bench)])
+                self.assertEqual(warm.last_index_profile["source_files"], 0)
+                self.assertGreater(warm.last_index_profile["cached_files"], 0)
+                self.assertEqual(loaded.file_payloads[constant_key], original)
+                self.assertEqual(dict(loaded.file_payloads), dict(initial.file_payloads))
+                self.assertTrue(all(
+                    type(value) is tuple for value in loaded.file_payloads[constant_key]["module_vars"].values()
+                ))
+
+                # Change the size as well as the contents so cache invalidation does
+                # not rely on filesystem timestamp resolution. Preserve other hits.
+                _write(editable, "LIMIT = 12345\n")
+                mixed = warm.initialize([str(bench)])
+                self.assertEqual(warm.last_index_profile["source_files"], 1)
+                self.assertGreater(warm.last_index_profile["cached_files"], 0)
+                self.assertEqual(mixed.file_payloads[constant_key], original)
+                self.assertEqual(mixed.file_payloads[editable_key]["module_vars"], {"LIMIT": (1, "12345", 12345)})
+
+                # Exercise reconciliation after warm startup, not just full reload.
+                _write(editable, "LIMIT = 987654\n")
+                incremental = warm.reconcile_paths([str(editable)], [])
+                self.assertEqual(incremental.file_payloads[constant_key], original)
+                self.assertEqual(incremental.file_payloads[editable_key]["module_vars"], {"LIMIT": (1, "987654", 987654)})
+                oracle = FrappeEngine(storage_dir=str(root / "oracle"))
+                try:
+                    fresh = oracle.initialize([str(bench)])
+                    self.assertEqual(dict(incremental.file_payloads), dict(fresh.file_payloads))
+                finally:
+                    oracle.close()
+            finally:
+                warm.close()
+
+    def test_invalid_cached_module_variable_record_reparses_source(self) -> None:
+        """A malformed cached triple is a targeted miss, not a published fact."""
+        from frappe_engine.security import normalize_path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            bench = root / "bench"
+            storage = root / "storage"
+            _write(bench / "Procfile", "web: bench serve\n")
+            _write(bench / "sites" / "apps.txt", "frappe\n")
+            package = bench / "apps" / "frappe" / "frappe"
+            _write(package / "modules.txt", "Core\n")
+            source = _write(package / "constants.py", "COUNT = 42\n")
+            other = _write(package / "other.py", "OTHER = 1\n")
+            source_key = normalize_path(source)
+            other_key = normalize_path(other)
+            engine = FrappeEngine(storage_dir=str(storage))
+            try:
+                initial = engine.initialize([str(bench)])
+                expected = initial.file_payloads[source_key]
+                other_expected = initial.file_payloads[other_key]
+            finally:
+                engine.close()
+            db_path, = storage.glob("bench_*.sqlite3")
+            # Leave source stats and fingerprint unchanged; exercise decoder recovery.
+            with contextlib.closing(sqlite3.connect(db_path)) as conn:
+                row = conn.execute("SELECT payload_json FROM files WHERE file_path = ?", (source_key,)).fetchone()
+                self.assertIsNotNone(row)
+                raw = json.loads(row[0])
+                raw["module_vars"]["COUNT"] = [1, "42"]
+                conn.execute("UPDATE files SET payload_json = ? WHERE file_path = ?", (json.dumps(raw), source_key))
+                conn.commit()
+            recovered = FrappeEngine(storage_dir=str(storage))
+            try:
+                snapshot = recovered.initialize([str(bench)])
+                self.assertEqual(recovered.last_index_profile["source_files"], 1)
+                self.assertGreater(recovered.last_index_profile["cached_files"], 0)
+                self.assertEqual(snapshot.file_payloads[source_key], expected)
+                self.assertEqual(snapshot.file_payloads[other_key], other_expected)
+            finally:
+                recovered.close()
+
+    def test_cached_payload_decoder_preserves_unrelated_json_arrays(self) -> None:
+        """Decode only the known triple field of Python contributions."""
+        from frappe_engine.bench_graph import _decode_cached_file_payload
+
+        raw = json.dumps({"module_vars": {"COUNT": [1, "42", 42]}, "other": [[1, 2, 3]]})
+        decoded = _decode_cached_file_payload(raw, "python")
+        self.assertEqual(decoded["module_vars"], {"COUNT": (1, "42", 42)})
+        self.assertEqual(decoded["other"], [[1, 2, 3]])
+        self.assertEqual(_decode_cached_file_payload(raw, "fixture_json"), json.loads(raw))
+        self.assertEqual(_decode_cached_file_payload('{"module":"missing"}', "python"), {"module": "missing"})
+        for invalid in (None, [], {"COUNT": [1, "42"]}, {"COUNT": [True, "42", 42]}, {"COUNT": [1, 42, 42]}):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                _decode_cached_file_payload(json.dumps({"module_vars": invalid}), "python")
+
     def test_live_buffer_overlay_and_parser_dto_adapter(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)

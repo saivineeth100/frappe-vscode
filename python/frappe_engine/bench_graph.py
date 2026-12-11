@@ -73,6 +73,35 @@ METADATA_FILE_KINDS = ("doctype_json", "report_json", "fixture_json", "custom_js
 CORE_APPS = frozenset({"frappe", "erpnext", "hrms"})
 
 
+def _decode_cached_file_payload(raw: str, file_kind: str) -> dict[str, Any]:
+    """Decode a persisted index contribution using its declared Python payload types.
+
+    JSON stores module-variable triples as arrays; the analyzer publishes tuples
+    (source line, expression, primitive value). Restore only that known field,
+    leaving JSON arrays in other contribution fields and file kinds untouched.
+    Invalid triples raise ValueError so the existing cache-miss path reparses
+    the source rather than publishing a partially reconstructed contribution.
+    """
+    payload = json.loads(raw)
+    if not isinstance(payload, dict):
+        raise ValueError("Cached file payload must be an object")
+    if file_kind == "python" and "module_vars" in payload:
+        variables = payload["module_vars"]
+        if not isinstance(variables, dict):
+            raise ValueError("Cached module_vars must be an object")
+        for name, record in variables.items():
+            if (
+                not isinstance(record, list)
+                or len(record) != 3
+                or type(record[0]) is not int
+                or record[0] < 1
+                or not isinstance(record[1], str)
+            ):
+                raise ValueError("Invalid cached module-variable triple")
+            variables[name] = tuple(record)
+    return payload
+
+
 def classify_app_kind(
     app_name: str, discovery: BenchDiscovery
 ) -> Literal["installed", "custom"]:
@@ -986,9 +1015,10 @@ class FrappeEngine:
                         and not (invalidate_context and fkind in ("python", "hooks"))
                     ):
                         try:
-                            payload = json.loads(cached[4])
-                            if isinstance(payload, dict) and (
-                                fkind != "hooks" or payload.get("app_version") == discovery.app_versions.get(app_name)
+                            payload = _decode_cached_file_payload(cached[4], fkind)
+                            if (
+                                fkind != "hooks"
+                                or payload.get("app_version") == discovery.app_versions.get(app_name)
                             ):
                                 payload_by_path[fpath] = (app_name, fkind, payload)
                                 continue
