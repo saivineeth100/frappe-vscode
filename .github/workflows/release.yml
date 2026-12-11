@@ -90,7 +90,7 @@ jobs:
           npx vsce ls | grep -E "^(dist/extension\.js|skills/|python/mcp_server\.py|bundled/libs/parso/)"
 
       - name: Upload VSIX artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: frappe-vscode-vsix
           path: frappe-vscode.vsix
