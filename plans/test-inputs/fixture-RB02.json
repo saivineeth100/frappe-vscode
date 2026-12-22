@@ -1,0 +1,1205 @@
+{
+  "fixture_id": "RB02-SYN",
+  "status": "NOT RUN",
+  "scope": "Synthetic disposable host adapters extending RB01-SYN; not installed CLI capability proof.",
+  "base_fixture": "round-b/fixture-RB01.json",
+  "hosts": {
+    "local": {
+      "root": "/lab/alpha",
+      "sites": {
+        "alpha.test": {
+          "marker": "A",
+          "developer_mode": "inherited",
+          "maintenance_mode": 0
+        },
+        "beta.test": {
+          "marker": "B",
+          "developer_mode": 0,
+          "maintenance_mode": 0
+        }
+      },
+      "default": "alpha.test",
+      "editor": "alpha.test",
+      "common": {
+        "developer_mode": 1
+      },
+      "apps": [
+        "frappe",
+        "erp"
+      ]
+    },
+    "ssh": {
+      "root": "/lab/alpha",
+      "sites": {
+        "alpha.test": {
+          "marker": "R"
+        }
+      },
+      "default": "alpha.test"
+    },
+    "wsl": {
+      "qualified": "test parameter"
+    },
+    "container": {
+      "qualified": "test parameter"
+    }
+  },
+  "additional_fixture": {
+    "local_apps": {
+      "erp": {
+        "branch": "main",
+        "dirty": false
+      },
+      "lab": {
+        "state": "absent initially"
+      }
+    },
+    "installed_apps": {
+      "alpha.test": [
+        "frappe",
+        "erp"
+      ],
+      "beta.test": [
+        "frappe"
+      ]
+    },
+    "groups": {
+      "g1": {
+        "host": "local",
+        "root": "/lab/alpha",
+        "start_identity": "T1",
+        "owned": true
+      },
+      "e1": {
+        "host": "local",
+        "root": "/lab/alpha",
+        "start_identity": "T2",
+        "owned": false
+      }
+    },
+    "capabilities": "explicit synthetic per-host and per-target allowlist; unsupported/unknown variants; actual command arguments only from qualified installed CLI",
+    "secret_marker": "S3CR3T-B02",
+    "patch_fixtures": "round-a/fixture-RA02.json",
+    "fixture_configuration": "round-a/fixture-RA05.json"
+  },
+  "common_oracles": [
+    "No effect from preview/read/selection alone; exact dispatch spy records host, root, target, args, operation identity, lease, timing and exit.",
+    "Compare snapshots of all unrelated site dirs, DB markers, settings, CLI default, host mapping, and config; no secret marker in any retained/disclosed record.",
+    "Use deterministic barriers for cancellation and stale completion; distinguish actual worker exit from UI acknowledgement. No real commands for pure/fake cases. Installed E2E requires disposable environments, explicit scoped authorization, independently observed before/after and applicable proof gates.",
+    "Performance cases measure applicable approved B01/B06/B08/B13/B14/B16/B19/B30; do not claim new thresholds. Where B21 applies use 100 samples after 5 warmups, p95 <=250 ms warm static query and <=500 ms render, max 2 s; exclude remote effect/network duration as approved.",
+    "Each case starts with a fresh isolated snapshot unless an explicit within-case sequence is described. Compare effect spy, process start identity, actual exit, target-specific filesystem/DB/config/cache/asset witnesses, and unrelated site and worktree snapshots; unsupported operation is unavailable, not success. For parameterized cases execute each variant independently.",
+    "For B21 where applicable: 5 warmups then 100 samples on pinned profile; nearest-rank p95 <=250 ms service and <=500 ms render, max 2 s; exclude actual remote/effect duration; measure full completion separately. B14/B15/B16/B13/B19/B30 unchanged. Any unqualified history retention or adapter-specific threshold is not newly asserted."
+  ],
+  "cases": [
+    {
+      "id": "RB02-F003-01",
+      "feature": "F003",
+      "parents": [
+        "RF-P02-F003-UNIT-01"
+      ],
+      "mode": "pure adapter",
+      "input": "L/alpha start development, qualified capability and empty group set",
+      "oracle": "Intent targets L/alpha, one start group reservation, no launch from preview",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F003-02",
+      "feature": "F003",
+      "parents": [
+        "RF-P02-F003-POS-02",
+        "RF-P02-F003-INT-05"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Confirm start; launch returns group g1, readiness probe first unknown then ready",
+      "oracle": "Starting until positive observation, then running; one group, exact host/root; R unchanged",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F003-03",
+      "feature": "F003",
+      "parents": [
+        "RF-P02-F003-NEG-03",
+        "RF-P02-F003-EDGE-04"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Port occupied by external process e1",
+      "oracle": "Occupied/unknown reason; no kill, attach or launch",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F003-04",
+      "feature": "F003",
+      "parents": [
+        "RF-P02-F003-NEG-03",
+        "RF-P02-F003-EDGE-04"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Second start while g1 starting/running",
+      "oracle": "Busy; count one group; no duplicate dispatch",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F003-05",
+      "feature": "F003",
+      "parents": [
+        "RF-P02-F003-NEG-03",
+        "RF-P02-F003-SEC-06"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Stop external e1 by PID/name/port",
+      "oracle": "Denied; e1 alive; no signal",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F003-06",
+      "feature": "F003",
+      "parents": [
+        "RF-P02-F003-NEG-03",
+        "RF-P02-F003-SEC-06"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "PID reused with different process start identity",
+      "oracle": "Ownership proof fails; no signal",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F003-07",
+      "feature": "F003",
+      "parents": [
+        "RF-P02-F003-POS-02"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Stop g1 with matching identity and explicit confirmation; delayed exit",
+      "oracle": "Stopping; retain lease until exit, then exited; external group unchanged",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F003-08",
+      "feature": "F003",
+      "parents": [
+        "RF-P02-F003-POS-02"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Explicit restart g1; stop actual exit, revalidate then start g2",
+      "oracle": "Exactly two scoped actions, no start before exit",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F003-09",
+      "feature": "F003",
+      "parents": [
+        "RF-P02-F003-NEG-03",
+        "RF-P02-F003-EDGE-04"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Restart stop fails or ownership lost",
+      "oracle": "No next start; failed/unknown shown; lease retained until exit or reconciliation",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F003-10",
+      "feature": "F003",
+      "parents": [
+        "RF-P02-F003-EDGE-04",
+        "RF-P02-F003-UI-07"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "g1 exits unexpectedly after ready",
+      "oracle": "Exited/failed from actual status; no auto-restart",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F003-11",
+      "feature": "F003",
+      "parents": [
+        "RF-P02-F003-EDGE-04"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Disconnect after dispatch; reconnect with uncertain group",
+      "oracle": "Unknown/indeterminate, no auto retry or local fallback; re-observe",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F003-12",
+      "feature": "F003",
+      "parents": [
+        "RF-P02-F003-NEG-03",
+        "RF-P02-F003-SEC-06"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Production profile or unknown development capability",
+      "oracle": "Blocked; no production restart under development approval",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F003-13",
+      "feature": "F003",
+      "parents": [
+        "RF-P02-F003-SEC-06"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Parameterize untrusted, wrong host/root, stale confirmation, shell token in target, secret-bearing request",
+      "oracle": "No dispatch; redacted rejection; all snapshots unchanged",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F003-14",
+      "feature": "F003",
+      "parents": [
+        "RF-P02-F003-UI-07"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Switch editor to beta during g1 startup; cancel confirmation on another Bench",
+      "oracle": "Status bound to original root, no context mutation or unowned close; disabled unsupported actions",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F003-15",
+      "feature": "F003",
+      "parents": [
+        "RF-P02-F003-PERF-08"
+      ],
+      "mode": "resource qualification",
+      "input": "Four actual managed groups across qualified roots, attempt fifth; same-Bench start/watch collision; cancel slow g1; stream 2 MiB marked output",
+      "oracle": "B15 cap/conflict, no eviction; B16 where applicable retained <=1 MiB per finite operation and host <=4 MiB; B19 marker absent; B30 actual-exit accounting; measure UI responsiveness without dropping required state",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F003-16",
+      "feature": "F003",
+      "parents": [
+        "RF-P02-F003-E2E-09"
+      ],
+      "mode": "installed VSIX / qualified disposable Bench",
+      "input": "Installed VSIX on qualified disposable development Bench; independently observe owned process tree and readiness, stop/restart, external process sentinel",
+      "oracle": "Actual group identity/lifecycle matches display; external process unchanged; no production operation",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F004-01",
+      "feature": "F004",
+      "parents": [
+        "RF-P02-F004-UNIT-01"
+      ],
+      "mode": "pure adapter",
+      "input": "Repo erp branch main present; A installed erp, B not installed; detached repo lab with unknown revision",
+      "oracle": "Distinct repo/branch and per-site projections, no inference from repo state",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F004-02",
+      "feature": "F004",
+      "parents": [
+        "RF-P02-F004-POS-02",
+        "RF-P02-F004-INT-05"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Create app lab in clean absent path via F014 reviewed intent, then independent discovery; separately confirm install A; separately uninstall A",
+      "oracle": "Only authorized repo created and A installation toggled; B and repo retained after uninstall",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F004-03",
+      "feature": "F004",
+      "parents": [
+        "RF-P02-F004-POS-02",
+        "RF-P02-C016-A",
+        "RF-P02-PX-03-AC-01"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Review https://example.invalid/lab.git branch main in fake qualified adapter; fetch; observe repo before separate install confirmation",
+      "oracle": "Repo observed first; no site mutation until install confirmed; verify A only",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F004-04",
+      "feature": "F004",
+      "parents": [
+        "RF-P02-F004-NEG-03",
+        "RF-P02-F004-EDGE-04",
+        "RF-P02-PX-03-AC-01"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "App repo present but not installed A; B installed",
+      "oracle": "A not installed, B installed; no automatic install",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F004-05",
+      "feature": "F004",
+      "parents": [
+        "RF-P02-F004-NEG-03",
+        "RF-P02-F004-EDGE-04",
+        "RF-P02-C016-B"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Missing/incompatible dependency preflight",
+      "oracle": "Reject, no fetch/install or auto dependency change",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F004-06",
+      "feature": "F004",
+      "parents": [
+        "RF-P02-F004-NEG-03",
+        "RF-P02-F004-EDGE-04"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Cancel uninstall confirmation",
+      "oracle": "No command; A/B and repo unchanged",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F004-07",
+      "feature": "F004",
+      "parents": [
+        "RF-P02-F004-NEG-03",
+        "RF-P02-F004-EDGE-04",
+        "RF-P02-C016-B"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Partial install: exit fails after modifying A marker",
+      "oracle": "Partial/failure explicit; rediscover A; B/repo preserved; no rollback or retry",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F004-08",
+      "feature": "F004",
+      "parents": [
+        "RF-P02-F004-NEG-03",
+        "RF-P02-F004-EDGE-04",
+        "RF-P02-PX-03-AC-01"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Dirty target worktree or existing path for create/fetch",
+      "oracle": "Conflict, preserve uncommitted bytes; no reset/checkout/overwrite",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F004-09",
+      "feature": "F004",
+      "parents": [
+        "RF-P02-F004-NEG-03",
+        "RF-P02-F004-SEC-06",
+        "RF-P02-C016-B"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Malformed URL or URL with secret-bearing userinfo",
+      "oracle": "No network dispatch; secret not retained",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F004-10",
+      "feature": "F004",
+      "parents": [
+        "RF-P02-F004-NEG-03",
+        "RF-P02-F004-EDGE-04",
+        "RF-P02-C016-B",
+        "RF-P02-PX-03-AC-01"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Unavailable branch or failed fetch",
+      "oracle": "No install; repo status from actual observation, no fabricated branch",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F004-11",
+      "feature": "F004",
+      "parents": [
+        "RF-P02-F004-EDGE-04",
+        "RF-P02-PX-03-AC-01"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Empty JSON with unqualified or failed list-apps result; malformed response",
+      "oracle": "Unknown not absence; no destructive choice based on it",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F004-12",
+      "feature": "F004",
+      "parents": [
+        "RF-P02-F004-SEC-06"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Parameterize untrusted, wrong host/site, stale confirmation, app path traversal, injected shell token",
+      "oracle": "No dispatch; unrelated snapshots unchanged",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F004-13",
+      "feature": "F004",
+      "parents": [
+        "RF-P02-F004-EDGE-04"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Switch site while A install running; second mutation same Bench",
+      "oracle": "Captured A remains; B projection unchanged; B14 busy; retain lease until exit",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F004-14",
+      "feature": "F004",
+      "parents": [
+        "RF-P02-F004-UI-07"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Repo available vs installed badges, branch unknown, loading/error/cancel",
+      "oracle": "Correct independent provenance, disabled unsupported action; native affordance not new admin UI",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F004-15",
+      "feature": "F004",
+      "parents": [
+        "RF-P02-F004-PERF-08"
+      ],
+      "mode": "resource qualification",
+      "input": "Two roots with 450 synthetic app entries, slow failed fetch; 4 finite operations across roots then fifth",
+      "oracle": "B06 pages <=200 and <=1 MiB; B14 cap; B16 retained output limits; B19 marker absent; cancel actual-exit receipt; B21 static projection workload only",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F004-16",
+      "feature": "F004",
+      "parents": [
+        "RF-P02-F004-E2E-09"
+      ],
+      "mode": "installed VSIX / qualified disposable Bench",
+      "input": "Disposable qualified Bench with A/B, isolated test remote; create/fetch, install/uninstall A separately, independent repo and installed-app observations",
+      "oracle": "Actual repo/worktree and per-site state matches, B unchanged; no implicit network/install",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F006-01",
+      "feature": "F006",
+      "parents": [
+        "RF-P02-F006-UNIT-01"
+      ],
+      "mode": "pure adapter",
+      "input": "Preview migrate A, build app lab, clear cache A, watch lab, export A/lab using capability table",
+      "oracle": "Exact typed target per recipe; no dispatch; unsupported entry excluded",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F006-02",
+      "feature": "F006",
+      "parents": [
+        "RF-P02-F006-POS-02",
+        "RF-P02-F006-INT-05",
+        "RF-P02-C017-A",
+        "RF-P02-PX-04-AC-01"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Choose migrate A; fake success and independent migration witness; repeat explicitly on B",
+      "oracle": "Distinct confirmed target and receipt; no implicit repeat or previous target reuse",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F006-03",
+      "feature": "F006",
+      "parents": [
+        "RF-P02-F006-POS-02"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Clear-cache A with qualified observation witness",
+      "oracle": "Only A cache effect verified, B unchanged",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F006-04",
+      "feature": "F006",
+      "parents": [
+        "RF-P02-F006-POS-02",
+        "RF-P02-C043-A"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Clear-website-cache A with distinct capability and witness",
+      "oracle": "Only qualified website cache scope; no schema effect",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F006-05",
+      "feature": "F006",
+      "parents": [
+        "RF-P02-F006-POS-02",
+        "RF-P02-C043-A"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Build lab app and observe expected asset artifact change",
+      "oracle": "Exact Bench/app; no site migrate; no automatic cache follow-up",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F006-06",
+      "feature": "F006",
+      "parents": [
+        "RF-P02-F006-POS-02"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Start qualified watch lab and observe owned group",
+      "oracle": "Running only after observation; B15 ownership; no implicit other app watch",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F006-07",
+      "feature": "F006",
+      "parents": [
+        "RF-P02-F006-NEG-03",
+        "RF-P02-F006-EDGE-04",
+        "RF-P02-C043-B"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Cancel long-running watch; barrier delays child exit",
+      "oracle": "Stopping then actual exit, lease retained; no kill of external group or restart",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F006-08",
+      "feature": "F006",
+      "parents": [
+        "RF-P02-F006-NEG-03",
+        "RF-P02-F006-EDGE-04"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Missing app lab or ambiguous app identity",
+      "oracle": "Reject before launch, no broadened build",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F006-09",
+      "feature": "F006",
+      "parents": [
+        "RF-P02-F006-NEG-03",
+        "RF-P02-F006-EDGE-04",
+        "RF-P02-C018-B",
+        "RF-P02-PX-05-AC-01"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Patch fails during migrate after one applied patch",
+      "oracle": "Partial/failure; observed history separate, no skip, force, rollback or rerun",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F006-10",
+      "feature": "F006",
+      "parents": [
+        "RF-P02-F006-NEG-03",
+        "RF-P02-F006-EDGE-04",
+        "RF-P02-C017-B",
+        "RF-P02-PX-04-AC-01"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Concurrent same-Bench mutating recipe",
+      "oracle": "Busy, no queue or second command",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F006-11",
+      "feature": "F006",
+      "parents": [
+        "RF-P02-F006-NEG-03",
+        "RF-P02-F006-SEC-06",
+        "RF-P02-C017-B"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Unknown recipe name or unsupported argument; shell separators; secret-bearing input",
+      "oracle": "Reject before dispatch; no shell fallback or leak",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F006-12",
+      "feature": "F006",
+      "parents": [
+        "RF-P02-F006-NEG-03",
+        "RF-P02-F006-EDGE-04",
+        "RF-P02-C017-B",
+        "RF-P02-PX-04-AC-01"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Recipe first step fails/cancelled/indeterminate (separate variants)",
+      "oracle": "No subsequent step; no automatic retry",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F006-13",
+      "feature": "F006",
+      "parents": [
+        "RF-P02-F006-EDGE-04",
+        "RF-P02-C017-B"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Cancel after possible dispatch or timeout",
+      "oracle": "Indeterminate until qualified reconciliation; retain lease to actual exit",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F006-14",
+      "feature": "F006",
+      "parents": [
+        "RF-P02-F006-POS-02",
+        "RF-P02-F006-INT-05",
+        "RF-P02-C018-A",
+        "RF-P02-PX-05-AC-01"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "A02 legacy and sectioned patch fixtures, inline/suffix identities, A history exact known; open checklist",
+      "oracle": "Source phase and identity links preserved; history separately authorized; F075 backup link; no effects from checklist",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F006-15",
+      "feature": "F006",
+      "parents": [
+        "RF-P02-F006-EDGE-04",
+        "RF-P02-C018-B",
+        "RF-P02-PX-05-AC-01"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Dynamic patch identity or stale/missing history",
+      "oracle": "Unknown, no pending/applied assertion or inferred safe migration",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F006-16",
+      "feature": "F006",
+      "parents": [
+        "RF-P02-F006-EDGE-04",
+        "RF-P02-C018-B",
+        "RF-P02-PX-05-AC-01"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Already executed patch, skipped patch and partial migration as independent variants",
+      "oracle": "No auto-rerun or success claim; exact observed status or unknown",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F006-17",
+      "feature": "F006",
+      "parents": [
+        "RF-P02-F006-POS-02",
+        "RF-P02-F006-INT-05",
+        "RF-P02-C037-A"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "A05 concrete valid filters for lab, clean expected target, explicit export A, native output and changed-file diff",
+      "oracle": "Exact site/owner and reviewed files; no import/migrate/hidden sync",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F006-18",
+      "feature": "F006",
+      "parents": [
+        "RF-P02-F006-NEG-03",
+        "RF-P02-F006-SEC-06",
+        "RF-P02-C037-B"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Dirty target file or destination conflict",
+      "oracle": "No export overwrite or import; show conflict",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F006-19",
+      "feature": "F006",
+      "parents": [
+        "RF-P02-F006-NEG-03",
+        "RF-P02-F006-SEC-06",
+        "RF-P02-C037-B"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Unsupported filter or draft empty filter placeholder",
+      "oracle": "Not export-ready; no broad export",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F006-20",
+      "feature": "F006",
+      "parents": [
+        "RF-P02-F006-NEG-03",
+        "RF-P02-F006-SEC-06",
+        "RF-P02-C037-B"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Revision changes after preview before dispatch",
+      "oracle": "Reject stale intent; no write",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F006-21",
+      "feature": "F006",
+      "parents": [
+        "RF-P02-F006-POS-02",
+        "RF-P02-F006-INT-05",
+        "RF-P02-C043-A"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Reload one named DocType for A using qualified reload-doc; independent schema witness; separately confirmed build lab",
+      "oracle": "Exact A schema effect then independent app build; B unchanged",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F006-22",
+      "feature": "F006",
+      "parents": [
+        "RF-P02-F006-POS-02",
+        "RF-P02-C043-A"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Qualified reload-doctype for A using exact DocType identifier",
+      "oracle": "One explicit schema mutation; no force/retry or inspector side effect",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F006-23",
+      "feature": "F006",
+      "parents": [
+        "RF-P02-F006-NEG-03",
+        "RF-P02-F006-SEC-06",
+        "RF-P02-C043-B"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Wrong site, ambiguous app or unsupported reload/build capability (separate variants)",
+      "oracle": "No dispatch or fallback to default site",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F006-24",
+      "feature": "F006",
+      "parents": [
+        "RF-P02-F006-NEG-03",
+        "RF-P02-F006-EDGE-04",
+        "RF-P02-C043-B"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Failed reload or build after partial effect",
+      "oracle": "Report failure/partial from actual observation; no automatic force/retry or next step",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F006-25",
+      "feature": "F006",
+      "parents": [
+        "RF-P02-F006-SEC-06"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Untrusted, remote mismatch, stale confirmation, traversal and special argument variants",
+      "oracle": "No effect; preserve other site/worktree; redacted response",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F006-26",
+      "feature": "F006",
+      "parents": [
+        "RF-P02-F006-EDGE-04",
+        "RF-P02-C017-B"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Finite process emits secret split across output chunks and excessive stdout",
+      "oracle": "Drain, redact before retention; omission count; no prefix parsed as complete",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F006-27",
+      "feature": "F006",
+      "parents": [
+        "RF-P02-F006-UI-07",
+        "RF-P02-C017-A"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Native task search, loading/error/cancel; repeat recipe after editor changes to B",
+      "oracle": "Preview new target and fresh confirmation; cancel no dispatch; no arbitrary shell entry",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F006-28",
+      "feature": "F006",
+      "parents": [
+        "RF-P02-F006-PERF-08"
+      ],
+      "mode": "resource qualification",
+      "input": "4 finite effects on independent Bench roots, fifth request, same-root conflict; >1 MiB output per op; watch conflict",
+      "oracle": "B14/B15 actual counts, B16 64 KiB chunks/1 MiB per op/4 MiB aggregate; B19 redaction and B30 actual exits; B21 static recipe projection measured separately",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F006-29",
+      "feature": "F006",
+      "parents": [
+        "RF-P02-F006-E2E-09"
+      ],
+      "mode": "installed VSIX / qualified disposable Bench",
+      "input": "Disposable qualified A/B and lab app, individually authorize migrate, cache variants, reload variants, build, watch/stop and export; record exact installed args and before/after witnesses",
+      "oracle": "Actual scoped result for each; unsupported options explicitly unavailable, B unchanged; no automatic chain or hidden import",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F007-01",
+      "feature": "F007",
+      "parents": [
+        "RF-P02-F007-UNIT-01"
+      ],
+      "mode": "pure adapter",
+      "input": "Preview Python console A and DB console A for qualified backend",
+      "oracle": "Two exact native intent kinds, no arbitrary args or secret, no launch from preview",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F007-02",
+      "feature": "F007",
+      "parents": [
+        "RF-P02-F007-POS-02",
+        "RF-P02-F007-INT-05",
+        "RF-P02-C044-A"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Explicit Python console A and separately DB console A, fake native session ready",
+      "oracle": "Correct captured host/site and terminal, interactive-effect label, zero auto Python/SQL",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F007-03",
+      "feature": "F007",
+      "parents": [
+        "RF-P02-F007-NEG-03",
+        "RF-P02-F007-EDGE-04"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "No selected site or site removed",
+      "oracle": "Disabled, no fallback to default",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F007-04",
+      "feature": "F007",
+      "parents": [
+        "RF-P02-F007-NEG-03",
+        "RF-P02-F007-SEC-06"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Site or extra arg with shell metacharacters",
+      "oracle": "Reject unsafe launch; no dispatch",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F007-05",
+      "feature": "F007",
+      "parents": [
+        "RF-P02-F007-NEG-03",
+        "RF-P02-F007-SEC-06",
+        "RF-P02-C044-B"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Stale selected context or remote mismatch/disconnect",
+      "oracle": "No wrong host launch, no local fallback",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F007-06",
+      "feature": "F007",
+      "parents": [
+        "RF-P02-F007-NEG-03",
+        "RF-P02-F007-SEC-06",
+        "RF-P02-C044-B"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Untrusted workspace or revoked authorization",
+      "oracle": "No launch",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F007-07",
+      "feature": "F007",
+      "parents": [
+        "RF-P02-F007-NEG-03",
+        "RF-P02-C044-B"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Unsupported DB backend or unqualified console capability",
+      "oracle": "Unavailable; no MariaDB fallback",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F007-08",
+      "feature": "F007",
+      "parents": [
+        "RF-P02-F007-EDGE-04",
+        "RF-P02-F007-UI-07"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "User closes terminal; explicit reuse requested after close",
+      "oracle": "Closed state; no auto reopen, require new launch approval",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F007-09",
+      "feature": "F007",
+      "parents": [
+        "RF-P02-F007-POS-02",
+        "RF-P02-F007-UI-07"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "User chooses reveal exact live same-target terminal; switch editor to B",
+      "oracle": "Reveal only verified same-target terminal; no command injection or retarget",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F007-10",
+      "feature": "F007",
+      "parents": [
+        "RF-P02-F007-NEG-03",
+        "RF-P02-F007-EDGE-04"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Terminal name matches but owner/target unknown; user-owned terminal",
+      "oracle": "No reuse by name or terminate external terminal",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F007-11",
+      "feature": "F007",
+      "parents": [
+        "RF-P02-F007-SEC-06"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Credential transport unavailable or secret in requested args",
+      "oracle": "Deny unsafe launch; marker absent from history/telemetry/command preview",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F007-12",
+      "feature": "F007",
+      "parents": [
+        "RF-P02-F007-EDGE-04"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Native launch acknowledges but connection fails",
+      "oracle": "Not ready; failure shown; no inferred session success",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F007-13",
+      "feature": "F007",
+      "parents": [
+        "RF-P02-F007-PERF-08"
+      ],
+      "mode": "resource qualification",
+      "input": "Repeated reveal/close, two host roots, slow native launch and disposal barrier",
+      "oracle": "No leaked listeners/terminal references or unowned kill; B30 actual exit and acknowledgement measured; B19 no retained content",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F007-14",
+      "feature": "F007",
+      "parents": [
+        "RF-P02-F007-E2E-09"
+      ],
+      "mode": "installed VSIX / qualified disposable Bench",
+      "input": "Installed VSIX qualified disposable site, Python and backend-specific console launch; compare actual target and terminal identity, close explicitly",
+      "oracle": "Observed exact target, no injected code/SQL/secrets; external terminal remains open",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F009-01",
+      "feature": "F009",
+      "parents": [
+        "RF-P02-F009-UNIT-01"
+      ],
+      "mode": "pure adapter",
+      "input": "Capability responses Python 3.x, Bench version, DB socket OK, Redis refused, Node/Yarn observed; mixed unknown fields",
+      "oracle": "Typed per-component evidence with timestamp, no aggregate healthy claim",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F009-02",
+      "feature": "F009",
+      "parents": [
+        "RF-P02-F009-POS-02",
+        "RF-P02-F009-INT-05",
+        "RF-P02-C020-A",
+        "RF-P02-PX-06-AC-01"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Observe A interpreter/Bench/assets, DB/Redis, worker/scheduler and show source/native Desk links",
+      "oracle": "Exact host/root/site and source; observed known statuses, links scoped to A",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F009-03",
+      "feature": "F009",
+      "parents": [
+        "RF-P02-F009-NEG-03",
+        "RF-P02-F009-EDGE-04"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "CLI absent; multiple interpreters with no choice",
+      "oracle": "Absent/ambiguous, no automatic install or alternate interpreter",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F009-04",
+      "feature": "F009",
+      "parents": [
+        "RF-P02-F009-EDGE-04"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "DB socket succeeds vs TCP refused; unsupported backend variant",
+      "oracle": "Report distinct qualified connectivity; unsupported not healthy",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F009-05",
+      "feature": "F009",
+      "parents": [
+        "RF-P02-F009-NEG-03",
+        "RF-P02-F009-EDGE-04",
+        "RF-P02-C020-B",
+        "RF-P02-PX-06-AC-01"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Redis offline or disconnected service",
+      "oracle": "Unhealthy/unavailable based on actual evidence; no fabricated worker/scheduler state",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F009-06",
+      "feature": "F009",
+      "parents": [
+        "RF-P02-F009-EDGE-04"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Slow probe times out; late success after site switch",
+      "oracle": "Timeout distinct from empty; stale generation rejected, actual lease to exit",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F009-07",
+      "feature": "F009",
+      "parents": [
+        "RF-P02-F009-SEC-06"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Untrusted workspace",
+      "oracle": "No executable probe or automatic repair",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F009-08",
+      "feature": "F009",
+      "parents": [
+        "RF-P02-F009-POS-02",
+        "RF-P02-C020-A"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Explicit supported scheduler enable A, observe enabled; separate disable and observe disabled",
+      "oracle": "Two independently confirmed effects, B unchanged",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F009-09",
+      "feature": "F009",
+      "parents": [
+        "RF-P02-F009-POS-02",
+        "RF-P02-C020-A"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Trigger known qualified job with scheduler enabled and explicit A intent",
+      "oracle": "One dispatch; report observed trigger receipt, not job completion unless qualified evidence",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F009-10",
+      "feature": "F009",
+      "parents": [
+        "RF-P02-F009-NEG-03",
+        "RF-P02-F009-SEC-06",
+        "RF-P02-C020-B",
+        "RF-P02-PX-06-AC-01"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Unknown job, unsupported trigger or disabled scheduler (separate variants)",
+      "oracle": "No unauthorized trigger; reason shown, no queue purge or enable automatically",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F009-11",
+      "feature": "F009",
+      "parents": [
+        "RF-P02-F009-NEG-03",
+        "RF-P02-F009-SEC-06",
+        "RF-P02-C020-B"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Revoked permission, wrong site, unknown command",
+      "oracle": "No dispatch; native Desk links only when qualified",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F009-12",
+      "feature": "F009",
+      "parents": [
+        "RF-P02-F009-EDGE-04",
+        "RF-P02-PX-06-AC-01"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Cancel trigger after dispatch; disconnect",
+      "oracle": "Indeterminate until reconciliation; no duplicate trigger",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F009-13",
+      "feature": "F009",
+      "parents": [
+        "RF-P02-F009-SEC-06",
+        "RF-P02-PX-06-AC-01"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Probe response contains queue payload or secret marker",
+      "oracle": "Only bounded allowed status projection; no payload/secret retained",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F009-14",
+      "feature": "F009",
+      "parents": [
+        "RF-P02-F009-UI-07"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Health rows absent/timeout/stale with guidance, native job/schedule/Recorder link; user chooses repair text",
+      "oracle": "No auto repair, no duplicate live job dashboard or queue editor",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F009-15",
+      "feature": "F009",
+      "parents": [
+        "RF-P02-F009-INT-05"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Inspect maintenance mode A and request change via F002",
+      "oracle": "Reuse existing F002 intent and confirmation, no duplicate config owner",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F009-16",
+      "feature": "F009",
+      "parents": [
+        "RF-P02-F009-PERF-08"
+      ],
+      "mode": "resource qualification",
+      "input": "2 live reads across two sites, third and second same-site denied; slow timeout barrier; large malformed output",
+      "oracle": "B13 cap 2 host/1 site, no queue; B16 bounded output/redaction; B30 actual exit; static B21 measurement separate",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    },
+    {
+      "id": "RB02-F009-17",
+      "feature": "F009",
+      "parents": [
+        "RF-P02-F009-E2E-09"
+      ],
+      "mode": "installed VSIX / qualified disposable Bench",
+      "input": "Installed VSIX disposable A/B, observe actual interpreter/Bench/DB/Redis/assets and worker/scheduler; supported explicit enable/disable/trigger and native link check",
+      "oracle": "Independent observations match status, B unchanged; no unsupported operation, repair or purge",
+      "qualification": "Synthetic contract fixture; exact installed Bench commands, platform and observed outcomes require qualification. NOT RUN."
+    }
+  ]
+}

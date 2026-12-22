@@ -1,0 +1,1326 @@
+{
+  "patch": {
+    "package": "alpha",
+    "version": "v1",
+    "raw_name": "  Add status  ",
+    "module": "alpha.patches.v1.add_status",
+    "stub": "\"\"\"Patch: alpha.patches.v1.add_status — Add status.\"\"\"\n\nimport frappe\n\n\ndef execute():\n\t# Ensure idempotency so re-running `bench migrate` is safe\n\tpass\n",
+    "sectioned_before": "[pre_model_sync]\r\nalpha.patches.v1.old # keep\r\n\r\n[post_model_sync]\r\nalpha.patches.v1.other\r\n",
+    "sectioned_after_pre": "[pre_model_sync]\r\nalpha.patches.v1.old # keep\r\nalpha.patches.v1.add_status\r\n\r\n[post_model_sync]\r\nalpha.patches.v1.other\r\n",
+    "sectioned_after_post": "[pre_model_sync]\r\nalpha.patches.v1.old # keep\r\n\r\n[post_model_sync]\r\nalpha.patches.v1.other\r\nalpha.patches.v1.add_status\r\n",
+    "new_registration": "[pre_model_sync]\n\n[post_model_sync]\nalpha.patches.v1.add_status\n",
+    "selected_description": "Add status",
+    "existing_root": "/fixture/bench/apps/alpha/alpha",
+    "existing_registration": "patches.txt",
+    "unrelated": "unrelated.py sentinel",
+    "proof": "Synthetic stable identities; actual host qualification required, no real writes."
+  },
+  "metadata": {
+    "app": "alpha",
+    "doctype": "Alpha Order",
+    "fields": [
+      "name",
+      "status",
+      "customer"
+    ],
+    "other_doctype": "Beta Order",
+    "other_fields": [
+      "name",
+      "amount"
+    ],
+    "single": "Alpha Settings",
+    "child": "Alpha Item",
+    "child_parent": "Alpha Order",
+    "endpoint": "alpha.api.submit_order",
+    "endpoint_args": [
+      "name"
+    ],
+    "controller_method": "approve",
+    "versions": [
+      "pinned Frappe v15 source shape; actual qualification required",
+      "unknown",
+      "unsupported"
+    ]
+  },
+  "snippets": {
+    "form": {
+      "text": "frappe.ui.form.on(\"Alpha Order\", {\n\trefresh(frm) {\n\t\t\n\t},\n\tvalidate(frm) {\n\t\t\n\t},\n});",
+      "tab_order": [
+        "doctype",
+        "refresh body",
+        "validate body",
+        "final"
+      ]
+    },
+    "call_cb": {
+      "text": "frappe.call({\n\tmethod: \"alpha.api.submit_order\",\n\targs: { name: frm.doc.name },\n\tcallback(r) {\n\t\tconst result = r.message;\n\t},\n});",
+      "tab_order": [
+        "method",
+        "args",
+        "callback body",
+        "final"
+      ]
+    },
+    "call_str": {
+      "text": "frappe.call(\"alpha.api.submit_order\", { name: frm.doc.name }, (r) => {\n\tconst result = r.message;\n});",
+      "tab_order": [
+        "method",
+        "args",
+        "callback body",
+        "final"
+      ]
+    },
+    "call_async": {
+      "text": "const r = await frappe.call({\n\tmethod: \"alpha.api.submit_order\",\n\targs: { name: frm.doc.name },\n});\nconst result = r.message;",
+      "tab_order": [
+        "method",
+        "args",
+        "result",
+        "final"
+      ]
+    },
+    "xcall_async": {
+      "text": "const result = await frappe.xcall(\"alpha.api.submit_order\", { name: frm.doc.name });",
+      "tab_order": [
+        "method",
+        "args",
+        "result",
+        "final"
+      ]
+    },
+    "xcall_then": {
+      "text": "frappe.xcall(\"alpha.api.submit_order\", { name: frm.doc.name }).then((result) => {\n\t\n});",
+      "tab_order": [
+        "method",
+        "args",
+        "body",
+        "final"
+      ]
+    },
+    "frm_call": {
+      "text": "frm.call(\"approve\", { name: frm.doc.name }, (r) => {\n\tconst result = r.message;\n});",
+      "tab_order": [
+        "method",
+        "args",
+        "callback body",
+        "final"
+      ]
+    },
+    "get_value_cb": {
+      "text": "frappe.db.get_value(\"Alpha Order\", { name: frm.doc.name }, \"status\", (value) => {\n\t\n});",
+      "tab_order": [
+        "doctype",
+        "filters",
+        "field",
+        "body",
+        "final"
+      ]
+    },
+    "get_value_async": {
+      "text": "const r = await frappe.db.get_value(\"Alpha Order\", { name: frm.doc.name }, \"status\");\nconst value = r.message;",
+      "tab_order": [
+        "doctype",
+        "filters",
+        "field",
+        "value",
+        "final"
+      ]
+    },
+    "get_list": {
+      "text": "const rows = await frappe.db.get_list(\"Alpha Order\", {\n\tfields: [\"name\", \"status\"],\n\tfilters: { status: \"Open\" },\n\tlimit: 20,\n});",
+      "tab_order": [
+        "doctype",
+        "fields",
+        "filters",
+        "limit",
+        "rows",
+        "final"
+      ]
+    },
+    "get_list_then": {
+      "text": "frappe.db.get_list(\"Alpha Order\", { fields: [\"name\"], filters: { status: \"Open\" }, limit: 20 }).then((rows) => {\n\t\n});",
+      "tab_order": [
+        "doctype",
+        "fields",
+        "filters",
+        "limit",
+        "body",
+        "final"
+      ]
+    },
+    "button": {
+      "text": "frm.add_custom_button(__(\"Review\"), () => {\n\t\n});",
+      "tab_order": [
+        "label",
+        "body",
+        "final"
+      ]
+    },
+    "button_group": {
+      "text": "frm.add_custom_button(__(\"Review\"), () => {\n\t\n}, __(\"Actions\"));",
+      "tab_order": [
+        "label",
+        "body",
+        "group",
+        "final"
+      ]
+    }
+  },
+  "editor": {
+    "base": "// sentinel before\nPLACE\n// sentinel after\n",
+    "async_context": "async function review(frm) {\n\tPLACE\n}\n",
+    "sync_context": "function review(frm) {\n\tPLACE\n}\n",
+    "handler_context": "frappe.ui.form.on(\"Alpha Order\", {\n\tPLACE\n});\n",
+    "comment_context": "// PLACE\n",
+    "string_context": "const x = \"PLACE\";\n",
+    "unicode_label": "Review \"₹\" ${x} } \\ 🧾",
+    "indentations": [
+      "\t",
+      "    "
+    ],
+    "newlines": [
+      "\n",
+      "\r\n"
+    ],
+    "selection_marker": "PLACE",
+    "outside_selection_oracle": "Byte-identical prefix/suffix except native indentation on inserted lines; no new save, execution, file creation or other document changes. Native user-selected insertion, not diagnostic action.",
+    "no_effects": "Instrument file/terminal/network/site/diagnostic persistence adapters; zero calls except explicitly qualified independent patch operations in F005 application fixture; no real production side effects."
+  },
+  "performance": {
+    "corpus": "Existing RF-P04 qualified 100000 eligible-file workload when applicable; same pinned host/platform as inherited targets",
+    "repetitions": 30,
+    "warmup": 5,
+    "measurement": "Repeated preview or native insertion projection in same captured session; fresh disposable buffer per repetition. Record p50/p95/max elapsed, file-scan and parser counters, RSS/retention, cancellations and exact bytes; use applicable RF-P04/P22 thresholds, no new threshold declared. For feature-specific metric without approved threshold report unqualified until owner defines it before execution."
+  },
+  "scenarios": [
+    {
+      "id": "RA03-F005-01",
+      "feature": "F005",
+      "mode": "sanitize and exact stub",
+      "parents": [
+        "RF-P02-F005-UNIT-01",
+        "RF-P02-F005-POS-02"
+      ],
+      "input": "patch fixture raw_name and selected description; no I/O.",
+      "oracle": "Exact add_status module and stub bytes; no parser-generated write.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S01 S02 E40 E41; P11-A C31; P17-A; P20-B C12/CR22/C31; CRC CR-C06/CR-C-T07"
+    },
+    {
+      "id": "RA03-F005-02",
+      "feature": "F005",
+      "mode": "pre phase CRLF",
+      "parents": [
+        "RF-P02-F005-UNIT-01",
+        "RF-P02-F005-POS-02",
+        "RF-P02-F005-INT-05"
+      ],
+      "input": "patch.sectioned_before, pre phase, valid absent module, qualified guard.",
+      "oracle": "Exact patch.sectioned_after_pre, untouched old suffix/comment and post entry, same CRLF; preview before writes.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S01 S02 E40 E41; P11-A C31; P17-A; P20-B C12/CR22/C31; CRC CR-C06/CR-C-T07"
+    },
+    {
+      "id": "RA03-F005-03",
+      "feature": "F005",
+      "mode": "post phase CRLF",
+      "parents": [
+        "RF-P02-F005-UNIT-01",
+        "RF-P02-F005-POS-02",
+        "RF-P02-F005-INT-05"
+      ],
+      "input": "Same fixture, post phase.",
+      "oracle": "Exact patch.sectioned_after_post; no duplicate and no LF normalization.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S01 S02 E40 E41; P11-A C31; P17-A; P20-B C12/CR22/C31; CRC CR-C06/CR-C-T07"
+    },
+    {
+      "id": "RA03-F005-04",
+      "feature": "F005",
+      "mode": "BOM/no final newline",
+      "parents": [
+        "RF-P02-F005-EDGE-04",
+        "RF-P02-F005-INT-05"
+      ],
+      "input": "Apply pre and post cases independently with UTF-8 BOM and final line without newline.",
+      "oracle": "BOM and untouched bytes preserved; insertion separator follows P11 exact span; no unrelated reserialization.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S01 S02 E40 E41; P11-A C31; P17-A; P20-B C12/CR22/C31; CRC CR-C06/CR-C-T07"
+    },
+    {
+      "id": "RA03-F005-05",
+      "feature": "F005",
+      "mode": "missing registry and all descendants",
+      "parents": [
+        "RF-P02-F005-POS-02",
+        "RF-P02-F005-INT-05"
+      ],
+      "input": "Authorized package exists, patches and v1 directories absent, registry absent; post selected.",
+      "oracle": "C31 ordered six operations: patches dir, v1 dir, both empty initializers, exact stub, exact new_registration; digest binds exact paths and contents; zero actual effects before confirmation.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S01 S02 E40 E41; P11-A C31; P17-A; P20-B C12/CR22/C31; CRC CR-C06/CR-C-T07"
+    },
+    {
+      "id": "RA03-F005-06",
+      "feature": "F005",
+      "mode": "existing directories missing init",
+      "parents": [
+        "RF-P02-F005-EDGE-04",
+        "RF-P02-F005-INT-05"
+      ],
+      "input": "Both directories exist, only version initializer absent; registry exists.",
+      "oracle": "Only absent init, stub and last registration operation planned; existing resources unchanged.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S01 S02 E40 E41; P11-A C31; P17-A; P20-B C12/CR22/C31; CRC CR-C06/CR-C-T07"
+    },
+    {
+      "id": "RA03-F005-07",
+      "feature": "F005",
+      "mode": "existing patch",
+      "parents": [
+        "RF-P02-F005-NEG-03",
+        "RF-P02-F005-EDGE-04",
+        "RF-P02-F005-UI-07"
+      ],
+      "input": "Exact authorized patch present with arbitrary existing content, registry missing or present (independent cases).",
+      "oracle": "Open existing only; no create/update/overwrite/registration repair.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S01 S02 E40 E41; P11-A C31; P17-A; P20-B C12/CR22/C31; CRC CR-C06/CR-C-T07"
+    },
+    {
+      "id": "RA03-F005-08",
+      "feature": "F005",
+      "mode": "matching suffixed registration",
+      "parents": [
+        "RF-P02-F005-POS-02",
+        "RF-P02-F005-EDGE-04",
+        "RF-P02-F005-INT-05"
+      ],
+      "input": "Absent module, registry contains unique alpha.patches.v1.add_status # 2026 in selected phase.",
+      "oracle": "Preview exact execution identity including suffix; create module/required package only; registration not-required; byte-identical registry.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S01 S02 E40 E41; P11-A C31; P17-A; P20-B C12/CR22/C31; CRC CR-C06/CR-C-T07"
+    },
+    {
+      "id": "RA03-F005-09",
+      "feature": "F005",
+      "mode": "duplicate and ambiguous registration",
+      "parents": [
+        "RF-P02-F005-NEG-03",
+        "RF-P02-F005-EDGE-04"
+      ],
+      "input": "Repeat exact entry, distinct suffix entries, and same module in both phases independently.",
+      "oracle": "Refuse executable plan; preserve distinct occurrence identities; no writes.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S01 S02 E40 E41; P11-A C31; P17-A; P20-B C12/CR22/C31; CRC CR-C06/CR-C-T07"
+    },
+    {
+      "id": "RA03-F005-10",
+      "feature": "F005",
+      "mode": "inline or wrong phase",
+      "parents": [
+        "RF-P02-F005-NEG-03",
+        "RF-P02-F005-EDGE-04"
+      ],
+      "input": "Only execute:alpha.patches.v1.add_status or module registered under opposite phase, separately.",
+      "oracle": "No assumed module registration and no executable independent plan.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S01 S02 E40 E41; P11-A C31; P17-A; P20-B C12/CR22/C31; CRC CR-C06/CR-C-T07"
+    },
+    {
+      "id": "RA03-F005-11",
+      "feature": "F005",
+      "mode": "unsupported grammar",
+      "parents": [
+        "RF-P02-F005-NEG-03",
+        "RF-P02-F005-EDGE-04"
+      ],
+      "input": "Use [finally] or duplicate phase header or mixed legacy/sectioned grammar independently.",
+      "oracle": "No plan; exact P11 unknown/invalid evidence; no stub creation.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S01 S02 E40 E41; P11-A C31; P17-A; P20-B C12/CR22/C31; CRC CR-C06/CR-C-T07"
+    },
+    {
+      "id": "RA03-F005-12",
+      "feature": "F005",
+      "mode": "plain pre append",
+      "parents": [
+        "RF-P02-F005-POS-02",
+        "RF-P02-F005-EDGE-04"
+      ],
+      "input": "Legacy registry alpha.patches.v1.old # keep\\n; pre selected.",
+      "oracle": "Append exactly one new module; preserve old execution key and comments; no header conversion.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S01 S02 E40 E41; P11-A C31; P17-A; P20-B C12/CR22/C31; CRC CR-C06/CR-C-T07"
+    },
+    {
+      "id": "RA03-F005-13",
+      "feature": "F005",
+      "mode": "plain post conversion",
+      "parents": [
+        "RF-P02-F005-NEG-03",
+        "RF-P02-F005-EDGE-04",
+        "RF-P02-F005-UI-07"
+      ],
+      "input": "Same legacy fixture, post; first allow_plain_conversion false then separately explicit reviewed true.",
+      "oracle": "False denies; true plan preserves all original keys as pre with new post registration; no mutation before confirmation.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S01 S02 E40 E41; P11-A C31; P17-A; P20-B C12/CR22/C31; CRC CR-C06/CR-C-T07"
+    },
+    {
+      "id": "RA03-F005-14",
+      "feature": "F005",
+      "mode": "invalid selections",
+      "parents": [
+        "RF-P02-F005-NEG-03",
+        "RF-P02-F005-SEC-06"
+      ],
+      "input": "Raw name !!!, 1bad, version ../v1, duplicate app ownership, absent app package independently.",
+      "oracle": "Reject empty/illegal module segment, traversal or unverified app; no guessed paths or source changes.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S01 S02 E40 E41; P11-A C31; P17-A; P20-B C12/CR22/C31; CRC CR-C06/CR-C-T07"
+    },
+    {
+      "id": "RA03-F005-15",
+      "feature": "F005",
+      "mode": "trust and containment",
+      "parents": [
+        "RF-P02-F005-NEG-03",
+        "RF-P02-F005-SEC-06"
+      ],
+      "input": "Untrusted, read-only, wrong host, symlink/junction, detached parent after preview independently.",
+      "oracle": "Required guard false/recheck denial; no unauthorized mutation; do not disclose denied paths.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S01 S02 E40 E41; P11-A C31; P17-A; P20-B C12/CR22/C31; CRC CR-C06/CR-C-T07"
+    },
+    {
+      "id": "RA03-F005-16",
+      "feature": "F005",
+      "mode": "existing target race",
+      "parents": [
+        "RF-P02-F005-NEG-03",
+        "RF-P02-F005-EDGE-04",
+        "RF-P02-F005-SEC-06"
+      ],
+      "input": "Another actor creates same directory/file (including identical contents) before its operation.",
+      "oracle": "Exclusive op denies; no adoption/overwrite, registration not dispatched; truthful partial receipt if earlier op applied.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S01 S02 E40 E41; P11-A C31; P17-A; P20-B C12/CR22/C31; CRC CR-C06/CR-C-T07"
+    },
+    {
+      "id": "RA03-F005-17",
+      "feature": "F005",
+      "mode": "stale source or capability",
+      "parents": [
+        "RF-P02-F005-NEG-03",
+        "RF-P02-F005-EDGE-04",
+        "RF-P02-F005-SEC-06"
+      ],
+      "input": "Change registry buffer version, disk bytes, parent identity, or capability generation after preview independently.",
+      "oracle": "Reject/recheck; no mutation against stale authority; no switch from disk to buffer mid-plan.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S01 S02 E40 E41; P11-A C31; P17-A; P20-B C12/CR22/C31; CRC CR-C06/CR-C-T07"
+    },
+    {
+      "id": "RA03-F005-18",
+      "feature": "F005",
+      "mode": "cancel and digest confirmation",
+      "parents": [
+        "RF-P02-F005-NEG-03",
+        "RF-P02-F005-UI-07"
+      ],
+      "input": "Cancel at each QuickPick/input and preview; confirm wrong digest or replay consumed ticket.",
+      "oracle": "No mutation before confirmation; wrong/replayed ticket rejected; selection/focus and unrelated editor state preserved.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S01 S02 E40 E41; P11-A C31; P17-A; P20-B C12/CR22/C31; CRC CR-C06/CR-C-T07"
+    },
+    {
+      "id": "RA03-F005-19",
+      "feature": "F005",
+      "mode": "unqualified multi-resource operations",
+      "parents": [
+        "RF-P02-F005-NEG-03",
+        "RF-P02-F005-INT-05",
+        "RF-P02-F005-SEC-06"
+      ],
+      "input": "Disable guarded_directory_create, guarded_create or required disk CAS one at a time.",
+      "oracle": "Unavailable before any mutation; no ensureDir/writeFile fallback; diagnostic multi-file remains denied; separate new buffer preview only where C31 permits.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S01 S02 E40 E41; P11-A C31; P17-A; P20-B C12/CR22/C31; CRC CR-C06/CR-C-T07"
+    },
+    {
+      "id": "RA03-F005-20",
+      "feature": "F005",
+      "mode": "partial application",
+      "parents": [
+        "RF-P02-F005-EDGE-04",
+        "RF-P02-F005-INT-05"
+      ],
+      "input": "Inject definite failure or unknown result at each operation ordinal 1..6 independently.",
+      "oracle": "Stop subsequent ops including registration; exact per-op/file receipts with known/unknown status; recapture; no automatic retry/rollback. Optional cleanup only owned unchanged resources per C31, no user files.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S01 S02 E40 E41; P11-A C31; P17-A; P20-B C12/CR22/C31; CRC CR-C06/CR-C-T07"
+    },
+    {
+      "id": "RA03-F005-21",
+      "feature": "F005",
+      "mode": "guarded cleanup race",
+      "parents": [
+        "RF-P02-F005-EDGE-04",
+        "RF-P02-F005-INT-05",
+        "RF-P02-F005-SEC-06"
+      ],
+      "input": "After partial failure add foreign content to created directory or modify created file before optional cleanup.",
+      "oracle": "No unsafe cleanup; leave resource and report actual state; no recursive delete.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S01 S02 E40 E41; P11-A C31; P17-A; P20-B C12/CR22/C31; CRC CR-C06/CR-C-T07"
+    },
+    {
+      "id": "RA03-F005-22",
+      "feature": "F005",
+      "mode": "buffer pending save",
+      "parents": [
+        "RF-P02-F005-POS-02",
+        "RF-P02-F005-EDGE-04",
+        "RF-P02-F005-INT-05"
+      ],
+      "input": "Current dirty registry with unrelated edit; C31 qualified buffer target.",
+      "oracle": "Version/substring checked edit preserves unrelated edit; applied pending save only; no direct disk overwrite, automatic save or committed-index claim; normal save/readback validates later.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S01 S02 E40 E41; P11-A C31; P17-A; P20-B C12/CR22/C31; CRC CR-C06/CR-C-T07"
+    },
+    {
+      "id": "RA03-F005-23",
+      "feature": "F005",
+      "mode": "prospective closure incomplete",
+      "parents": [
+        "RF-P02-F005-NEG-03",
+        "RF-P02-F005-INT-05"
+      ],
+      "input": "Unknown negative package/module observer or unexpected candidate finding.",
+      "oracle": "Deny plan under C20/P19 closure proof; no candidate persistence or publication.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S01 S02 E40 E41; P11-A C31; P17-A; P20-B C12/CR22/C31; CRC CR-C06/CR-C-T07"
+    },
+    {
+      "id": "RA03-F005-24",
+      "feature": "F005",
+      "mode": "diagnostic action isolation",
+      "parents": [
+        "RF-P02-F005-INT-05",
+        "RF-P02-F005-SEC-06"
+      ],
+      "input": "Run F061 missing registered module, then independent newPatch in same captured fixture.",
+      "oracle": "Diagnostic plan only existing authorized custom parent, no directory/init or registration edit; independent sealed purpose not interchangeable; no expanded diagnostic multi-file capability.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S01 S02 E40 E41; P11-A C31; P17-A; P20-B C12/CR22/C31; CRC CR-C06/CR-C-T07"
+    },
+    {
+      "id": "RA03-F005-25",
+      "feature": "F005",
+      "mode": "bounded planning",
+      "parents": [
+        "RF-P02-F005-PERF-08"
+      ],
+      "input": "performance fixture; 30 previews rotating pre/post and missing-descendant cases, fresh captured revision when varied.",
+      "oracle": "At most six ops/four targets and applicable budgets; no duplicate full scan or durable plan/cache beyond approved limits. Record measurements, no fabricated target.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S01 S02 E40 E41; P11-A C31; P17-A; P20-B C12/CR22/C31; CRC CR-C06/CR-C-T07"
+    },
+    {
+      "id": "RA03-F005-26",
+      "feature": "F005",
+      "mode": "installed qualified host",
+      "parents": [
+        "RF-P02-F005-E2E-09"
+      ],
+      "input": "Disposable temp Bench, confirmed post workflow, simulate failures only in test host; inspect before/after.",
+      "oracle": "Exact stub/registry and operation receipt, syntax/prospective oracle and unrelated sentinel unchanged; no migrate or patch execute; unsupported guard remains release blocker.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S01 S02 E40 E41; P11-A C31; P17-A; P20-B C12/CR22/C31; CRC CR-C06/CR-C-T07"
+    },
+    {
+      "id": "RA03-F022-01",
+      "feature": "F022",
+      "mode": "exact native expansion",
+      "parents": [
+        "RF-P02-F022-UNIT-01",
+        "RF-P02-F022-POS-02"
+      ],
+      "input": "Qualified JS editor with selected PLACE; choose form, supply fixture defaults.",
+      "oracle": "Exact snippets.form.text after native indentation, defined tab_order and final cursor; no execution.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S05 E05 E15 E24 E45 T08; P01-B1 F022"
+    },
+    {
+      "id": "RA03-F022-02",
+      "feature": "F022",
+      "mode": "captured buffer and native insertion",
+      "parents": [
+        "RF-P02-F022-INT-05"
+      ],
+      "input": "Use async/sync appropriate editor context with unsaved sentinel changes; select form.",
+      "oracle": "Only selected range changes, no disk save; current source/registry reused; parse expected JS; all unrelated files unchanged.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S05 E05 E15 E24 E45 T08; P01-B1 F022"
+    },
+    {
+      "id": "RA03-F022-03",
+      "feature": "F022",
+      "mode": "unsupported or denied origin",
+      "parents": [
+        "RF-P02-F022-NEG-03",
+        "RF-P02-F022-SEC-06"
+      ],
+      "input": "Try form in Python, plaintext, unsupported version, untrusted/out-of-root provider target, each independently.",
+      "oracle": "No Frappe context-specific suggestion or unauthorized provider edit; no implicit access or execution. Native user-authored text editing unaffected.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S05 E05 E15 E24 E45 T08; P01-B1 F022"
+    },
+    {
+      "id": "RA03-F022-04",
+      "feature": "F022",
+      "mode": "comment/string placement",
+      "parents": [
+        "RF-P02-F022-NEG-03",
+        "RF-P02-F022-EDGE-04"
+      ],
+      "input": "Choose contextual form at PLACE inside comment and string contexts separately.",
+      "oracle": "Withhold inappropriate structured snippet; do not splice executable block into string/comment; no automatic correction.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S05 E05 E15 E24 E45 T08; P01-B1 F022"
+    },
+    {
+      "id": "RA03-F022-05",
+      "feature": "F022",
+      "mode": "selection, indentation and newline",
+      "parents": [
+        "RF-P02-F022-EDGE-04",
+        "RF-P02-F022-UI-07"
+      ],
+      "input": "Expand form in nested JS with tabs, four spaces, LF, CRLF as independent combinations.",
+      "oracle": "Exact native insertion span and correctly indented lines; preserve outside span and tab order; no formatting of surrounding source.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S05 E05 E15 E24 E45 T08; P01-B1 F022"
+    },
+    {
+      "id": "RA03-F022-06",
+      "feature": "F022",
+      "mode": "cancel stale or duplicate delivery",
+      "parents": [
+        "RF-P02-F022-NEG-03",
+        "RF-P02-F022-EDGE-04",
+        "RF-P02-F022-UI-07"
+      ],
+      "input": "Cancel picker, change editor/selection/version after selection, replay same invocation independently for form.",
+      "oracle": "No insertion on cancel or stale capture; at most one insertion per explicit invocation; no automatic duplicate block, no implicit replacement of existing code.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S05 E05 E15 E24 E45 T08; P01-B1 F022"
+    },
+    {
+      "id": "RA03-F022-07",
+      "feature": "F022",
+      "mode": "repeated native projection",
+      "parents": [
+        "RF-P02-F022-PERF-08"
+      ],
+      "input": "performance fixture, form over 30 fresh buffers; shared index unchanged.",
+      "oracle": "No redundant workspace scan/reparse; record latency/retained state per approved applicable budgets; no new threshold.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S05 E05 E15 E24 E45 T08; P01-B1 F022"
+    },
+    {
+      "id": "RA03-F022-08",
+      "feature": "F022",
+      "mode": "installed snippet",
+      "parents": [
+        "RF-P02-F022-E2E-09"
+      ],
+      "input": "Installed qualified VSIX, temporary app, choose form in proper context; fill stops, exit snippet mode.",
+      "oracle": "Exact resolved text and correct native cursor/tab order; inspect JS syntax and source diff; zero network, execution, unrelated writes; actual evidence required.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S05 E05 E15 E24 E45 T08; P01-B1 F022"
+    },
+    {
+      "id": "RA03-F022-09",
+      "feature": "F022",
+      "mode": "form lifecycle stops",
+      "parents": [
+        "RF-P02-F022-POS-02",
+        "RF-P02-F022-UI-07"
+      ],
+      "input": "Select form, choose Alpha Order, fill refresh with console.log(\"r\"); validate with console.log(\"v\").",
+      "oracle": "One complete form registration; exactly selected DocType and two separate handler bodies; stops in order; no duplicate event keys.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S05 E05 E15 E24 E45 T08; P01-B1 F022"
+    },
+    {
+      "id": "RA03-F022-10",
+      "feature": "F022",
+      "mode": "existing registration handler slot",
+      "parents": [
+        "RF-P02-F022-NEG-03",
+        "RF-P02-F022-EDGE-04"
+      ],
+      "input": "At PLACE within handler_context, request full form boilerplate versus existing handler-key completion.",
+      "oracle": "Full registration withheld in handler object; retain qualified event-only insertion route; no second block or duplicate handler insertion.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S05 E05 E15 E24 E45 T08; P01-B1 F022"
+    },
+    {
+      "id": "RA03-F022-11",
+      "feature": "F022",
+      "mode": "quoted Unicode DocType",
+      "parents": [
+        "RF-P02-F022-UNIT-01",
+        "RF-P02-F022-EDGE-04"
+      ],
+      "input": "Select authorized DocType literal containing quote, backslash, supplementary Unicode and ${x}; compare decoded literal.",
+      "oracle": "JS cooked literal equals selected label exactly; snippet metacharacters do not become tabs/variables; UTF-16 replacement precise.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S05 E05 E15 E24 E45 T08; P01-B1 F022"
+    },
+    {
+      "id": "RA03-F022-12",
+      "feature": "F022",
+      "mode": "ambiguous/unknown DocType",
+      "parents": [
+        "RF-P02-F022-EDGE-04"
+      ],
+      "input": "Two same-name owners or incomplete metadata; explicit generic form template.",
+      "oracle": "No guessed context or runtime site fetch; editable DocType stop, uncertainty preserved; no fabricated event availability.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S05 E05 E15 E24 E45 T08; P01-B1 F022"
+    },
+    {
+      "id": "RA03-F022-13",
+      "feature": "F022",
+      "mode": "qualified event variant",
+      "parents": [
+        "RF-P02-F022-POS-02",
+        "RF-P02-F022-EDGE-04"
+      ],
+      "input": "Choose qualified alternate lifecycle event; independently attempt unknown/version-ineligible event.",
+      "oracle": "Only known registry event offered, no invented event; editable explicit template does not claim runtime eligibility.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S05 E05 E15 E24 E45 T08; P01-B1 F022"
+    },
+    {
+      "id": "RA03-F023-01",
+      "feature": "F023",
+      "mode": "exact native expansion",
+      "parents": [
+        "RF-P02-F023-UNIT-01",
+        "RF-P02-F023-POS-02"
+      ],
+      "input": "Qualified JS editor with selected PLACE; choose call_cb, supply fixture defaults.",
+      "oracle": "Exact snippets.call_cb.text after native indentation, defined tab_order and final cursor; no execution.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S04 S07 S08 S09 S10 E37 E39; A02 F040"
+    },
+    {
+      "id": "RA03-F023-02",
+      "feature": "F023",
+      "mode": "captured buffer and native insertion",
+      "parents": [
+        "RF-P02-F023-INT-05"
+      ],
+      "input": "Use async/sync appropriate editor context with unsaved sentinel changes; select call_cb.",
+      "oracle": "Only selected range changes, no disk save; current source/registry reused; parse expected JS; all unrelated files unchanged.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S04 S07 S08 S09 S10 E37 E39; A02 F040"
+    },
+    {
+      "id": "RA03-F023-03",
+      "feature": "F023",
+      "mode": "unsupported or denied origin",
+      "parents": [
+        "RF-P02-F023-NEG-03",
+        "RF-P02-F023-SEC-06"
+      ],
+      "input": "Try call_cb in Python, plaintext, unsupported version, untrusted/out-of-root provider target, each independently.",
+      "oracle": "No Frappe context-specific suggestion or unauthorized provider edit; no implicit access or execution. Native user-authored text editing unaffected.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S04 S07 S08 S09 S10 E37 E39; A02 F040"
+    },
+    {
+      "id": "RA03-F023-04",
+      "feature": "F023",
+      "mode": "comment/string placement",
+      "parents": [
+        "RF-P02-F023-NEG-03",
+        "RF-P02-F023-EDGE-04"
+      ],
+      "input": "Choose contextual call_cb at PLACE inside comment and string contexts separately.",
+      "oracle": "Withhold inappropriate structured snippet; do not splice executable block into string/comment; no automatic correction.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S04 S07 S08 S09 S10 E37 E39; A02 F040"
+    },
+    {
+      "id": "RA03-F023-05",
+      "feature": "F023",
+      "mode": "selection, indentation and newline",
+      "parents": [
+        "RF-P02-F023-EDGE-04",
+        "RF-P02-F023-UI-07"
+      ],
+      "input": "Expand call_cb in nested JS with tabs, four spaces, LF, CRLF as independent combinations.",
+      "oracle": "Exact native insertion span and correctly indented lines; preserve outside span and tab order; no formatting of surrounding source.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S04 S07 S08 S09 S10 E37 E39; A02 F040"
+    },
+    {
+      "id": "RA03-F023-06",
+      "feature": "F023",
+      "mode": "cancel stale or duplicate delivery",
+      "parents": [
+        "RF-P02-F023-NEG-03",
+        "RF-P02-F023-EDGE-04",
+        "RF-P02-F023-UI-07"
+      ],
+      "input": "Cancel picker, change editor/selection/version after selection, replay same invocation independently for call_cb.",
+      "oracle": "No insertion on cancel or stale capture; at most one insertion per explicit invocation; no automatic duplicate block, no implicit replacement of existing code.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S04 S07 S08 S09 S10 E37 E39; A02 F040"
+    },
+    {
+      "id": "RA03-F023-07",
+      "feature": "F023",
+      "mode": "repeated native projection",
+      "parents": [
+        "RF-P02-F023-PERF-08"
+      ],
+      "input": "performance fixture, call_cb over 30 fresh buffers; shared index unchanged.",
+      "oracle": "No redundant workspace scan/reparse; record latency/retained state per approved applicable budgets; no new threshold.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S04 S07 S08 S09 S10 E37 E39; A02 F040"
+    },
+    {
+      "id": "RA03-F023-08",
+      "feature": "F023",
+      "mode": "installed snippet",
+      "parents": [
+        "RF-P02-F023-E2E-09"
+      ],
+      "input": "Installed qualified VSIX, temporary app, choose call_cb in proper context; fill stops, exit snippet mode.",
+      "oracle": "Exact resolved text and correct native cursor/tab order; inspect JS syntax and source diff; zero network, execution, unrelated writes; actual evidence required.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S04 S07 S08 S09 S10 E37 E39; A02 F040"
+    },
+    {
+      "id": "RA03-F023-09",
+      "feature": "F023",
+      "mode": "string overload",
+      "parents": [
+        "RF-P02-F023-UNIT-01",
+        "RF-P02-F023-POS-02"
+      ],
+      "input": "Qualified dotted endpoint fixture, choose call_str in sync context.",
+      "oracle": "Exact call_str.text; callback reads r.message once; no network call from extension.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S04 S07 S08 S09 S10 E37 E39; A02 F040"
+    },
+    {
+      "id": "RA03-F023-10",
+      "feature": "F023",
+      "mode": "async call",
+      "parents": [
+        "RF-P02-F023-UNIT-01",
+        "RF-P02-F023-POS-02"
+      ],
+      "input": "At PLACE in async_context choose call_async; qualified thenable source.",
+      "oracle": "Exact call_async.text; await response then r.message, no double unwrap.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S04 S07 S08 S09 S10 E37 E39; A02 F040"
+    },
+    {
+      "id": "RA03-F023-11",
+      "feature": "F023",
+      "mode": "async xcall",
+      "parents": [
+        "RF-P02-F023-UNIT-01",
+        "RF-P02-F023-POS-02"
+      ],
+      "input": "At PLACE in async_context choose xcall_async; pinned v15 two-argument shape.",
+      "oracle": "Exact xcall_async.text, message result directly, no r.message access or extra type/options.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S04 S07 S08 S09 S10 E37 E39; A02 F040"
+    },
+    {
+      "id": "RA03-F023-12",
+      "feature": "F023",
+      "mode": "xcall continuation",
+      "parents": [
+        "RF-P02-F023-POS-02",
+        "RF-P02-F023-EDGE-04"
+      ],
+      "input": "Sync context choose xcall_then.",
+      "oracle": "Exact xcall_then.text, Promise message body without inserting await or modifying containing function.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S04 S07 S08 S09 S10 E37 E39; A02 F040"
+    },
+    {
+      "id": "RA03-F023-13",
+      "feature": "F023",
+      "mode": "async in synchronous scope",
+      "parents": [
+        "RF-P02-F023-NEG-03",
+        "RF-P02-F023-EDGE-04"
+      ],
+      "input": "Choose await variant in sync_context, then unknown containing scope.",
+      "oracle": "Withhold incompatible variant or offer explicit callback/then selection; no automatic async conversion.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S04 S07 S08 S09 S10 E37 E39; A02 F040"
+    },
+    {
+      "id": "RA03-F023-14",
+      "feature": "F023",
+      "mode": "controller vs dotted",
+      "parents": [
+        "RF-P02-F023-POS-02",
+        "RF-P02-F023-EDGE-04"
+      ],
+      "input": "Proven frm in form context choose frm_call; elsewhere choose call_cb for dotted endpoint.",
+      "oracle": "Exact receiver/method distinction, no invented controller binding; source inspection not invocation authorization.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S04 S07 S08 S09 S10 E37 E39; A02 F040"
+    },
+    {
+      "id": "RA03-F023-15",
+      "feature": "F023",
+      "mode": "unknown/unsupported forwarding",
+      "parents": [
+        "RF-P02-F023-NEG-03",
+        "RF-P02-F023-EDGE-04"
+      ],
+      "input": "Registry broad xcall signature advertises type/opts, exact frozen v15 source only method/params; unknown version independently.",
+      "oracle": "Only two qualified arguments in v15; withhold unsupported shape in unknown version, no fabricated signature or F021 completion.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S04 S07 S08 S09 S10 E37 E39; A02 F040"
+    },
+    {
+      "id": "RA03-F023-16",
+      "feature": "F023",
+      "mode": "method/args escaping",
+      "parents": [
+        "RF-P02-F023-UNIT-01",
+        "RF-P02-F023-EDGE-04"
+      ],
+      "input": "Editable method/args contain quote/backslash/$/} or unfinished name; choose callback.",
+      "oracle": "Cooked literal exact where valid, native placeholders remain distinct; unproven argument role editable or withheld; no request to validate endpoint.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S04 S07 S08 S09 S10 E37 E39; A02 F040"
+    },
+    {
+      "id": "RA03-F023-17",
+      "feature": "F023",
+      "mode": "no effect from insertion",
+      "parents": [
+        "RF-P02-F023-NEG-03",
+        "RF-P02-F023-SEC-06"
+      ],
+      "input": "Endpoint exists but unwhitelisted, guest, or ambiguous override (separate fixtures).",
+      "oracle": "No eligibility claim or implicit request/debug; no automatic decorator or permission change; F040 controls proven suggestions.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S04 S07 S08 S09 S10 E37 E39; A02 F040"
+    },
+    {
+      "id": "RA03-F024-01",
+      "feature": "F024",
+      "mode": "exact native expansion",
+      "parents": [
+        "RF-P02-F024-UNIT-01",
+        "RF-P02-F024-POS-02"
+      ],
+      "input": "Qualified JS editor with selected PLACE; choose get_value_cb, supply fixture defaults.",
+      "oracle": "Exact snippets.get_value_cb.text after native indentation, defined tab_order and final cursor; no execution.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S03 S06 E11 E15 E32 E33; VCP-04; A01 F018/F019"
+    },
+    {
+      "id": "RA03-F024-02",
+      "feature": "F024",
+      "mode": "captured buffer and native insertion",
+      "parents": [
+        "RF-P02-F024-INT-05"
+      ],
+      "input": "Use async/sync appropriate editor context with unsaved sentinel changes; select get_value_cb.",
+      "oracle": "Only selected range changes, no disk save; current source/registry reused; parse expected JS; all unrelated files unchanged.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S03 S06 E11 E15 E32 E33; VCP-04; A01 F018/F019"
+    },
+    {
+      "id": "RA03-F024-03",
+      "feature": "F024",
+      "mode": "unsupported or denied origin",
+      "parents": [
+        "RF-P02-F024-NEG-03",
+        "RF-P02-F024-SEC-06"
+      ],
+      "input": "Try get_value_cb in Python, plaintext, unsupported version, untrusted/out-of-root provider target, each independently.",
+      "oracle": "No Frappe context-specific suggestion or unauthorized provider edit; no implicit access or execution. Native user-authored text editing unaffected.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S03 S06 E11 E15 E32 E33; VCP-04; A01 F018/F019"
+    },
+    {
+      "id": "RA03-F024-04",
+      "feature": "F024",
+      "mode": "comment/string placement",
+      "parents": [
+        "RF-P02-F024-NEG-03",
+        "RF-P02-F024-EDGE-04"
+      ],
+      "input": "Choose contextual get_value_cb at PLACE inside comment and string contexts separately.",
+      "oracle": "Withhold inappropriate structured snippet; do not splice executable block into string/comment; no automatic correction.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S03 S06 E11 E15 E32 E33; VCP-04; A01 F018/F019"
+    },
+    {
+      "id": "RA03-F024-05",
+      "feature": "F024",
+      "mode": "selection, indentation and newline",
+      "parents": [
+        "RF-P02-F024-EDGE-04",
+        "RF-P02-F024-UI-07"
+      ],
+      "input": "Expand get_value_cb in nested JS with tabs, four spaces, LF, CRLF as independent combinations.",
+      "oracle": "Exact native insertion span and correctly indented lines; preserve outside span and tab order; no formatting of surrounding source.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S03 S06 E11 E15 E32 E33; VCP-04; A01 F018/F019"
+    },
+    {
+      "id": "RA03-F024-06",
+      "feature": "F024",
+      "mode": "cancel stale or duplicate delivery",
+      "parents": [
+        "RF-P02-F024-NEG-03",
+        "RF-P02-F024-EDGE-04",
+        "RF-P02-F024-UI-07"
+      ],
+      "input": "Cancel picker, change editor/selection/version after selection, replay same invocation independently for get_value_cb.",
+      "oracle": "No insertion on cancel or stale capture; at most one insertion per explicit invocation; no automatic duplicate block, no implicit replacement of existing code.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S03 S06 E11 E15 E32 E33; VCP-04; A01 F018/F019"
+    },
+    {
+      "id": "RA03-F024-07",
+      "feature": "F024",
+      "mode": "repeated native projection",
+      "parents": [
+        "RF-P02-F024-PERF-08"
+      ],
+      "input": "performance fixture, get_value_cb over 30 fresh buffers; shared index unchanged.",
+      "oracle": "No redundant workspace scan/reparse; record latency/retained state per approved applicable budgets; no new threshold.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S03 S06 E11 E15 E32 E33; VCP-04; A01 F018/F019"
+    },
+    {
+      "id": "RA03-F024-08",
+      "feature": "F024",
+      "mode": "installed snippet",
+      "parents": [
+        "RF-P02-F024-E2E-09"
+      ],
+      "input": "Installed qualified VSIX, temporary app, choose get_value_cb in proper context; fill stops, exit snippet mode.",
+      "oracle": "Exact resolved text and correct native cursor/tab order; inspect JS syntax and source diff; zero network, execution, unrelated writes; actual evidence required.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S03 S06 E11 E15 E32 E33; VCP-04; A01 F018/F019"
+    },
+    {
+      "id": "RA03-F024-09",
+      "feature": "F024",
+      "mode": "async get_value",
+      "parents": [
+        "RF-P02-F024-UNIT-01",
+        "RF-P02-F024-POS-02"
+      ],
+      "input": "Choose get_value_async inside async_context.",
+      "oracle": "Exact text, response then message (not direct scalar assumption); use exact field role.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S03 S06 E11 E15 E32 E33; VCP-04; A01 F018/F019"
+    },
+    {
+      "id": "RA03-F024-10",
+      "feature": "F024",
+      "mode": "get_list async",
+      "parents": [
+        "RF-P02-F024-UNIT-01",
+        "RF-P02-F024-POS-02"
+      ],
+      "input": "Choose get_list in async_context.",
+      "oracle": "Exact list args fields, filters, limit:20; result rows directly (not rows.message). Limit is example, not new resource policy.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S03 S06 E11 E15 E32 E33; VCP-04; A01 F018/F019"
+    },
+    {
+      "id": "RA03-F024-11",
+      "feature": "F024",
+      "mode": "get_list continuation",
+      "parents": [
+        "RF-P02-F024-POS-02",
+        "RF-P02-F024-EDGE-04"
+      ],
+      "input": "Choose get_list_then in sync_context.",
+      "oracle": "Exact then variant, no await insertion into sync context.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S03 S06 E11 E15 E32 E33; VCP-04; A01 F018/F019"
+    },
+    {
+      "id": "RA03-F024-12",
+      "feature": "F024",
+      "mode": "single context",
+      "parents": [
+        "RF-P02-F024-NEG-03",
+        "RF-P02-F024-EDGE-04"
+      ],
+      "input": "Select Alpha Settings and attempt ordinary get_value template.",
+      "oracle": "Do not silently substitute or claim ordinary API correctness; qualified Single guidance only; no new diagnostic or feature.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S03 S06 E11 E15 E32 E33; VCP-04; A01 F018/F019"
+    },
+    {
+      "id": "RA03-F024-13",
+      "feature": "F024",
+      "mode": "ambiguous or cross-owner field",
+      "parents": [
+        "RF-P02-F024-NEG-03",
+        "RF-P02-F024-EDGE-04"
+      ],
+      "input": "Select Beta Order with status (only Alpha Order has status), or duplicate owner.",
+      "oracle": "No false field choice; reuse proven field roles only; editable unknown or withhold contextual template.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S03 S06 E11 E15 E32 E33; VCP-04; A01 F018/F019"
+    },
+    {
+      "id": "RA03-F024-14",
+      "feature": "F024",
+      "mode": "child parent role",
+      "parents": [
+        "RF-P02-F024-EDGE-04"
+      ],
+      "input": "Select Alpha Item, verified parent Alpha Order; repeat with unknown parent.",
+      "oracle": "Only qualified parent_doc role if actual binding proven; unknown explicit, no invented parent or permission claim.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S03 S06 E11 E15 E32 E33; VCP-04; A01 F018/F019"
+    },
+    {
+      "id": "RA03-F024-15",
+      "feature": "F024",
+      "mode": "incomplete filters and fields",
+      "parents": [
+        "RF-P02-F024-UNIT-01",
+        "RF-P02-F024-EDGE-04"
+      ],
+      "input": "Edit filter values or fields placeholder to incomplete JS; include Unicode/quotes independently.",
+      "oracle": "Native stops retain user control; valid literal escaping, no guessing missing fields or executing SQL/query; A01 recovery rules apply.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S03 S06 E11 E15 E32 E33; VCP-04; A01 F018/F019"
+    },
+    {
+      "id": "RA03-F024-16",
+      "feature": "F024",
+      "mode": "version mismatch",
+      "parents": [
+        "RF-P02-F024-NEG-03",
+        "RF-P02-F024-EDGE-04"
+      ],
+      "input": "Pinned JS v15 vs Python get_value signature and unknown JS variant independently.",
+      "oracle": "Use JS roles only; never substitute Python default/return semantics; no unsupported options.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S03 S06 E11 E15 E32 E33; VCP-04; A01 F018/F019"
+    },
+    {
+      "id": "RA03-F024-17",
+      "feature": "F024",
+      "mode": "no read privilege inference",
+      "parents": [
+        "RF-P02-F024-NEG-03",
+        "RF-P02-F024-SEC-06"
+      ],
+      "input": "Select actual DocType but user lacks live read permission; or no site selected.",
+      "oracle": "Pure source snippet only; no network/DB call, no admin fallback or permission inference.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S03 S06 E11 E15 E32 E33; VCP-04; A01 F018/F019"
+    },
+    {
+      "id": "RA03-F025-01",
+      "feature": "F025",
+      "mode": "exact native expansion",
+      "parents": [
+        "RF-P02-F025-UNIT-01",
+        "RF-P02-F025-POS-02"
+      ],
+      "input": "Qualified JS editor with selected PLACE; choose button, supply fixture defaults.",
+      "oracle": "Exact snippets.button.text after native indentation, defined tab_order and final cursor; no execution.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S11 E15 E45; P16 translation; VCP-46/47; A01 F019"
+    },
+    {
+      "id": "RA03-F025-02",
+      "feature": "F025",
+      "mode": "captured buffer and native insertion",
+      "parents": [
+        "RF-P02-F025-INT-05"
+      ],
+      "input": "Use async/sync appropriate editor context with unsaved sentinel changes; select button.",
+      "oracle": "Only selected range changes, no disk save; current source/registry reused; parse expected JS; all unrelated files unchanged.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S11 E15 E45; P16 translation; VCP-46/47; A01 F019"
+    },
+    {
+      "id": "RA03-F025-03",
+      "feature": "F025",
+      "mode": "unsupported or denied origin",
+      "parents": [
+        "RF-P02-F025-NEG-03",
+        "RF-P02-F025-SEC-06"
+      ],
+      "input": "Try button in Python, plaintext, unsupported version, untrusted/out-of-root provider target, each independently.",
+      "oracle": "No Frappe context-specific suggestion or unauthorized provider edit; no implicit access or execution. Native user-authored text editing unaffected.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S11 E15 E45; P16 translation; VCP-46/47; A01 F019"
+    },
+    {
+      "id": "RA03-F025-04",
+      "feature": "F025",
+      "mode": "comment/string placement",
+      "parents": [
+        "RF-P02-F025-NEG-03",
+        "RF-P02-F025-EDGE-04"
+      ],
+      "input": "Choose contextual button at PLACE inside comment and string contexts separately.",
+      "oracle": "Withhold inappropriate structured snippet; do not splice executable block into string/comment; no automatic correction.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S11 E15 E45; P16 translation; VCP-46/47; A01 F019"
+    },
+    {
+      "id": "RA03-F025-05",
+      "feature": "F025",
+      "mode": "selection, indentation and newline",
+      "parents": [
+        "RF-P02-F025-EDGE-04",
+        "RF-P02-F025-UI-07"
+      ],
+      "input": "Expand button in nested JS with tabs, four spaces, LF, CRLF as independent combinations.",
+      "oracle": "Exact native insertion span and correctly indented lines; preserve outside span and tab order; no formatting of surrounding source.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S11 E15 E45; P16 translation; VCP-46/47; A01 F019"
+    },
+    {
+      "id": "RA03-F025-06",
+      "feature": "F025",
+      "mode": "cancel stale or duplicate delivery",
+      "parents": [
+        "RF-P02-F025-NEG-03",
+        "RF-P02-F025-EDGE-04",
+        "RF-P02-F025-UI-07"
+      ],
+      "input": "Cancel picker, change editor/selection/version after selection, replay same invocation independently for button.",
+      "oracle": "No insertion on cancel or stale capture; at most one insertion per explicit invocation; no automatic duplicate block, no implicit replacement of existing code.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S11 E15 E45; P16 translation; VCP-46/47; A01 F019"
+    },
+    {
+      "id": "RA03-F025-07",
+      "feature": "F025",
+      "mode": "repeated native projection",
+      "parents": [
+        "RF-P02-F025-PERF-08"
+      ],
+      "input": "performance fixture, button over 30 fresh buffers; shared index unchanged.",
+      "oracle": "No redundant workspace scan/reparse; record latency/retained state per approved applicable budgets; no new threshold.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S11 E15 E45; P16 translation; VCP-46/47; A01 F019"
+    },
+    {
+      "id": "RA03-F025-08",
+      "feature": "F025",
+      "mode": "installed snippet",
+      "parents": [
+        "RF-P02-F025-E2E-09"
+      ],
+      "input": "Installed qualified VSIX, temporary app, choose button in proper context; fill stops, exit snippet mode.",
+      "oracle": "Exact resolved text and correct native cursor/tab order; inspect JS syntax and source diff; zero network, execution, unrelated writes; actual evidence required.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S11 E15 E45; P16 translation; VCP-46/47; A01 F019"
+    },
+    {
+      "id": "RA03-F025-09",
+      "feature": "F025",
+      "mode": "grouped custom button",
+      "parents": [
+        "RF-P02-F025-UNIT-01",
+        "RF-P02-F025-POS-02"
+      ],
+      "input": "Proven frm in refresh handler, choose button_group.",
+      "oracle": "Exact text and independent translated label/group; optional group omitted for button variant; no click.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S11 E15 E45; P16 translation; VCP-46/47; A01 F019"
+    },
+    {
+      "id": "RA03-F025-10",
+      "feature": "F025",
+      "mode": "literal escape and translation",
+      "parents": [
+        "RF-P02-F025-UNIT-01",
+        "RF-P02-F025-EDGE-04"
+      ],
+      "input": "Use editor.unicode_label for label and a distinct group containing apostrophe, backslash and ${1}.",
+      "oracle": "Decoded strings exactly match input; correct JS and snippet escaping, no accidental tab expansion; __ applied separately.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S11 E15 E45; P16 translation; VCP-46/47; A01 F019"
+    },
+    {
+      "id": "RA03-F025-11",
+      "feature": "F025",
+      "mode": "nested callback receiver",
+      "parents": [
+        "RF-P02-F025-EDGE-04",
+        "RF-P02-F025-INT-05"
+      ],
+      "input": "Place inside nested arrow callback with proven frm; repeat with local frm shadowing unrelated object.",
+      "oracle": "First eligible with proper indentation and scoped callback; second no context-specific claim/insertion; no outer receiver assumption.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S11 E15 E45; P16 translation; VCP-46/47; A01 F019"
+    },
+    {
+      "id": "RA03-F025-12",
+      "feature": "F025",
+      "mode": "unknown form receiver",
+      "parents": [
+        "RF-P02-F025-NEG-03",
+        "RF-P02-F025-EDGE-04"
+      ],
+      "input": "Unrelated JS top-level or unsupported receiver version.",
+      "oracle": "Withhold context-specific form template; only explicit generic insertion if safe and qualified, no invented frm.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S11 E15 E45; P16 translation; VCP-46/47; A01 F019"
+    },
+    {
+      "id": "RA03-F025-13",
+      "feature": "F025",
+      "mode": "effect boundary",
+      "parents": [
+        "RF-P02-F025-NEG-03",
+        "RF-P02-F025-SEC-06"
+      ],
+      "input": "Callback text references save or network API; insert only, do not execute.",
+      "oracle": "No event registration or click by extension, no save, no network; editable callback source only.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S11 E15 E45; P16 translation; VCP-46/47; A01 F019"
+    },
+    {
+      "id": "RA03-F025-14",
+      "feature": "F025",
+      "mode": "translation semantics",
+      "parents": [
+        "RF-P02-F025-EDGE-04"
+      ],
+      "input": "Label/group identical or distinct Unicode; test already translated selected text independently.",
+      "oracle": "No concatenation/double automatic wrapping; exact independent literal semantics per P16/VCP; no catalogue mutation.",
+      "qualification": "Qualified captured source/host as applicable; NOT RUN.",
+      "evidence": "S11 E15 E45; P16 translation; VCP-46/47; A01 F019"
+    }
+  ],
+  "global": "All examples synthetic planned fixtures, source-backed shapes not proof of installed version. No runtime test. Exact source bytes and candidate records additive; mandatory parent categories and proof gates retained. Test actual native tab stops and host currentness during implementation."
+}

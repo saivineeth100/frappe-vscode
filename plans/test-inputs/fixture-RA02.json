@@ -1,0 +1,67 @@
+{
+  "identity": "RA02-SYN",
+  "classification": "Synthetic planning fixture; no files executed or installed. Use isolated disposable roots only. Source role bindings below are expected facts to prove with approved parsers/resolvers, not hard-coded production facts. Reuse RA01 context and marker conventions; this fixture independently uses schema fields below.",
+  "context": {
+    "bench": "bench-A",
+    "site": "a.test",
+    "host": "fixture-host-A",
+    "apps": [
+      "frappe",
+      "alpha",
+      "beta"
+    ],
+    "generation": "g1",
+    "document_revision": "r1",
+    "authorized_roots": [
+      "alpha",
+      "beta"
+    ],
+    "external_root": "outside",
+    "framework": "frozen v15 evidence; actual installed version and feature support separately qualified",
+    "qualified_only": true
+  },
+  "files": {
+    "alpha/hooks.py": "doc_events = {\"Alpha Order\": {\"validate\": \"alpha.handlers.validate_order\"}, \"*\": {\"on_update\": [\"alpha.handlers.audit\"]}}\noverride_whitelisted_methods = {\"alpha.api.submit_order\": \"beta.api.submit_order\"}\noverride_doctype_class = {\"Alpha Order\": \"alpha.controllers.CustomOrder\"}\n",
+    "beta/hooks.py": "doc_events = {\"Alpha Order\": {\"validate\": \"beta.handlers.validate_order\"}}\n",
+    "alpha/handlers.py": "def validate_order(doc, method=None):\n    return doc.status\n\ndef audit(doc, method=None):\n    pass\n\nclass WrongKind:\n    pass\n",
+    "beta/handlers.py": "def validate_order(doc, method=None):\n    pass\n",
+    "alpha/exports.py": "from .handlers import validate_order as check_order\n",
+    "alpha/controllers.py": "class CustomOrder:\n    def check(self, *, force=False):\n        return self.status\n",
+    "alpha/api.py": "import frappe\n@frappe.whitelist(methods=[\"POST\"])\ndef submit_order(name, /, *, force=False):\n    return name\n\ndef private_order(name):\n    return name\n",
+    "beta/api.py": "import frappe\n@frappe.whitelist()\ndef submit_order(name, *, force=False):\n    return name\n",
+    "alpha/patches/v1/one.py": "def execute():\n    pass\n",
+    "alpha/patches/v1/nested.py": "class Wrapper:\n    def execute(self):\n        pass\n",
+    "alpha/patches/v1/alias.py": "from .one import execute\n",
+    "alpha/patches.txt": "[pre_model_sync]\r\nalpha.patches.v1.one # first\r\n# comment\r\n[post_model_sync]\r\nalpha.patches.v1.one # rerun\r\nexecute: \"alpha.patches.v1.one\"\r\n",
+    "alpha/doctype/alpha_order/alpha_order.json": "{\"name\":\"Alpha Order\",\"fields\":[{\"fieldname\":\"status\",\"fieldtype\":\"Data\"},{\"fieldname\":\"items\",\"fieldtype\":\"Table\",\"options\":\"Alpha Item\"}]}\n",
+    "alpha/doctype/alpha_order/alpha_order.py": "import frappe\nfrom frappe.model.document import Document\nclass AlphaOrder(Document):\n    # begin: auto-generated types\n    status: str\n    # end: auto-generated types\n    def validate(self):\n        return self.status\n\ndef load():\n    return frappe.get_doc(\"Alpha Order\", \"A-1\").status\n",
+    "alpha/doctype/alpha_order/alpha_order.js": "frappe.ui.form.on(\"Alpha Order\", {refresh(frm) { const icon = \"🚀\"; frm.doc.status; frappe.call({method: \"alpha.api.submit_order\", args: {name: frm.doc.name}}); }});\nfrappe.ui.form.on(\"Alpha Item\", {refresh(frm, cdt, cdn) { locals[cdt][cdn].status; }});\nconst label = \"Alpha Order\";\nconst same = \"status\";\n",
+    "alpha/doctype/alpha_item/alpha_item.json": "{\"name\":\"Alpha Item\",\"istable\":1,\"fields\":[{\"fieldname\":\"status\",\"fieldtype\":\"Data\"}]}\n",
+    "beta/doctype/beta_order/beta_order.json": "{\"name\":\"Beta Order\",\"fields\":[{\"fieldname\":\"status\",\"fieldtype\":\"Data\"}]}\n",
+    "beta/doctype/beta_order/beta_order.js": "frappe.ui.form.on(\"Beta Order\", {refresh(frm) { frm.doc.status; }});\n",
+    "alpha/templates/order.html": "{{ doc.status }}{% for row in doc.items %}{{ row.status }}{% endfor %}\n",
+    "alpha/report/orders/orders.json": "{\"name\":\"Orders\",\"ref_doctype\":\"Alpha Order\",\"report_type\":\"Script Report\"}\n",
+    "alpha/report/orders/orders.js": "frappe.query_reports[\"Orders\"] = {filters: [{fieldname:\"status\", fieldtype:\"Data\"}]};\n",
+    "alpha/report/orders/orders.py": "def execute(filters=None):\n    return [], get_rows(filters.get(\"status\"))\n",
+    "alpha/translations/hi.csv": "\"Open, now {0}\",\"अभी खोलें, {0}\",button\r\n\"Open, now {0}\",\"अभी खुला है, {0}\",state\r\n\"Line\\nTwo\",\"पंक्ति\\nदो\"\r\n\"Say \"\"yes\"\"\",\"हाँ कहें\"\r\n\"Pair {0} {1}\",\"{1} फिर {0}\"\r\n",
+    "beta/translations/hi.csv": "\"Open, now {0}\",\"दूसरा {0}\",button\n",
+    "alpha/labels.js": "const a = __(\"Open, now {0}\", [name], \"button\");\nconst b = __(\"Open, now {0}\", [name], \"state\");\nconst c = __(\"Line\\nTwo\");\nconst d = __(\"Say \\\"yes\\\"\");\nconst e = __(\"Pair {0} {1}\", [a,b]);\nconst f = __(\"Op\" + \"en\");\nconst g = __(\"Open\") + __(\" now\");\n",
+    "alpha/labels.py": "from frappe import _\nmsg = _(\"Open, now {0}\", \"button\")\n"
+  },
+  "bindings": {
+    "alpha/doctype/alpha_order/alpha_order.py": "Alpha Order controller",
+    "alpha/doctype/alpha_order/alpha_order.js": "Alpha Order parent and Alpha Item child event roles; row binding proven only for locals[cdt][cdn]",
+    "alpha/templates/order.html": "doc bound to Alpha Order by verified template context; row to Alpha Item",
+    "report Orders": "report filter identity established separately from DocType field; actual field usage must be proven by backend relation; no automatic equivalence of same names",
+    "alpha/controllers.py": "controller class source only; effective override requires qualified context",
+    "alpha/exports.py": "relative reexport only if graph proves target",
+    "translation": "source language and CSV app/language/context; effective precedence only if independently qualified"
+  },
+  "oracle_conventions": {
+    "range": "⟦...⟧ denotes exact half-open source selection; |CURSOR| denotes zero-width cursor, removed before parsing. For file targets marked by token use literal occurrence on specified line or unique enclosing declaration. Raw escaped spans include original escape sequence; compare independently computed UTF-16 code-unit columns, CRLF line boundaries, not clamped offsets. Source occurrence list is set-valued, with distinct registration occurrences retained.",
+    "variant": "Each numbered scenario independently resets fixture. Replace/append only explicitly specified text. When multiple ordered subinputs are listed as /01 etc run independently and retain suffix. Any unqualified positive case remains NOT RUN until pinned environment/facts.",
+    "no_effects": "Snapshot fixture files, buffer revision, SQLite persistence-write counter (normal shared source indexing allowed; no new validation persistence), site schema and database operation counters, terminal/process/network invocation, native action registration and unrelated state before/after. For read-only requests no source/site change or invocation. Native completion selection may change only its declared exact range; no disk write by provider. Explicit extraction/export or edit is separate guarded user operation, only disposable fixture; no unsolicited invocation.",
+    "currentness": "If g1/r1 result delayed past g2/r2, reject old result, no stale edit or publication/clear of newer result. Cancel at admission and after compute independently. Trust/root checks before and on open; no external leakage.",
+    "qualification": "P22-C/D W01, RF-P04 W05 and applicable B limits; actual installed VSIX, source parser and version receipts. For extraction export and live comparison use pinned qualified disposable site/version; no new scope or limits."
+  }
+}

@@ -1,0 +1,878 @@
+{
+  "fixture_id": "RB08-SYN",
+  "scope": "Synthetic planned fixtures, independent oracles; no production API signatures or SQL dialect parity asserted. Reset variants independently.",
+  "base_fixtures": [
+    "round-b/fixture-RB01.json",
+    "round-b/fixture-RB02.json",
+    "round-a/fixture-RA04.json"
+  ],
+  "contexts": {
+    "A": {
+      "host": "remote-A",
+      "bench": "/workspace/alpha/bench",
+      "site": "test-a.example.test",
+      "principal": "alice",
+      "epoch": 1,
+      "credential": "opaque-A",
+      "qualified": "synthetic capability only"
+    },
+    "B": {
+      "host": "remote-B",
+      "bench": "/workspace/beta/bench",
+      "site": "test-b.example.test",
+      "principal": "bob",
+      "epoch": 2,
+      "credential": "opaque-B"
+    }
+  },
+  "N0": {
+    "uri": "/workspace/alpha/bench/apps/sales/dev.frappenb",
+    "revision": "r1",
+    "cells": [
+      {
+        "id": "C1",
+        "language": "python",
+        "source": "print(\"alpha\")",
+        "digest_label": "d1"
+      },
+      {
+        "id": "C2",
+        "language": "python",
+        "source": "print(previous_value)",
+        "sentinel": "not executed"
+      }
+    ],
+    "intent": {
+      "cell": "C1",
+      "context": "A",
+      "revision": "r1",
+      "effect_class": "potential arbitrary effect",
+      "explicit_confirmation": true
+    },
+    "variants": {
+      "arbitrary": "user-supplied synthetic code with observed commit/external-effect sentinel; spy not execution",
+      "secret": "SYNTHETIC_SECRET_08",
+      "split_secret": [
+        "SYNTHETIC_",
+        "SECRET_08"
+      ],
+      "hostile_output": "<script>bad()</script>",
+      "remote_mime": "https://example.invalid/pixel",
+      "output": "alpha",
+      "after_dispatch": "indeterminate unless independent before/after evidence establishes outcome"
+    },
+    "witness": "Capture actual selected cell bytes, canonical host/site/principal and source digest independently; count dispatch, process exits, secret sinks, and fixture effect markers."
+  },
+  "P0": {
+    "doctype": "Sales Invoice",
+    "schema_kind": "regular synthetic",
+    "fields": [
+      "name",
+      "creation"
+    ],
+    "N": 2,
+    "order": [
+      "creation desc",
+      "name desc"
+    ],
+    "permission_fixture": {
+      "A/alice": {
+        "allowed_rows": [
+          "I1",
+          "I2",
+          "I3"
+        ],
+        "allowed_fields": [
+          "name",
+          "creation"
+        ],
+        "denied_rows": [
+          "I9"
+        ],
+        "denied_fields": [
+          "token"
+        ]
+      },
+      "B/bob": {
+        "allowed_rows": [
+          "B1"
+        ],
+        "allowed_fields": [
+          "name",
+          "creation"
+        ]
+      }
+    },
+    "A_rows": [
+      {
+        "name": "I1",
+        "creation": "2026-01-02T00:00:00Z"
+      },
+      {
+        "name": "I2",
+        "creation": "2026-01-02T00:00:00Z"
+      },
+      {
+        "name": "I3",
+        "creation": "2026-01-01T00:00:00Z"
+      },
+      {
+        "name": "I9",
+        "creation": "2026-01-03T00:00:00Z",
+        "token": "SYNTHETIC_SECRET_08"
+      }
+    ],
+    "B_rows": [
+      {
+        "name": "B1",
+        "creation": "2026-01-04T00:00:00Z"
+      }
+    ],
+    "expected_A_page1": [
+      "I2",
+      "I1"
+    ],
+    "expected_A_page2": [
+      "I3"
+    ],
+    "cursor": {
+      "opaque": "cursor-A-1",
+      "principal": "alice",
+      "epoch": 1,
+      "fields": [
+        "name",
+        "creation"
+      ],
+      "order": [
+        "creation desc",
+        "name desc"
+      ],
+      "idle_seconds": 60
+    },
+    "witness": "Independent permission oracle at server boundary; inspect exact request fields, row predicates, counts, and zero writes."
+  },
+  "Q0": {
+    "source": "frappe.get_all(\"Sales Invoice\", fields=[\"name\"], filters={\"customer\": \"CUST-1\"}, limit_page_length=2)",
+    "binding": "synthetic qualified registry receipt",
+    "range": {
+      "line": 0,
+      "start": 0,
+      "end": 101
+    },
+    "revision": "r1",
+    "descriptor": {
+      "doctype": "Sales Invoice",
+      "fields": [
+        "name"
+      ],
+      "equality": {
+        "customer": "CUST-1"
+      },
+      "limit": 2
+    },
+    "D1": {
+      "template": "SELECT `name` FROM `tabSales Invoice` WHERE `customer` = %s LIMIT 2",
+      "params": [
+        "CUST-1"
+      ]
+    },
+    "D2": {
+      "template": "SELECT \"name\" FROM \"tabSales Invoice\" WHERE \"customer\" = %s LIMIT 2",
+      "params": [
+        "CUST-1"
+      ]
+    },
+    "note": "D1/D2 illustrative synthetic compiler fixtures, not actual MariaDB/Postgres Frappe output; actual golden output requires independent pure oracle. Identifier quoting illustrative; dialect parameters must be qualified.",
+    "hostile_param": "x' OR 1=1 --",
+    "secret_param": "SYNTHETIC_SECRET_08"
+  },
+  "Q1": {
+    "source": "frappe.qb.from_(Invoice).select(Invoice.name).where(Invoice.customer == \"CUST-1\")",
+    "binding": "Invoice proven synthetic DocType descriptor",
+    "expected_D1": {
+      "template": "SELECT `name` FROM `tabSales Invoice` WHERE `customer` = %s",
+      "params": [
+        "CUST-1"
+      ]
+    },
+    "note": "Synthetic construction only; actual qualified query shapes and exact compilation must be pinned."
+  },
+  "Nburst": {
+    "request_overflow_bytes": 262145,
+    "finite_effects": 5,
+    "rows": 101,
+    "page_overflow_bytes": 1048577,
+    "cycles": 1000
+  },
+  "Pburst": {
+    "rows": 101,
+    "single_row_overflow_bytes": 1048577,
+    "views": 5,
+    "bytes_per_view": 4194304,
+    "continuations": 33,
+    "cycles": 1000
+  },
+  "Qburst": {
+    "source_overflow_bytes": 2000001,
+    "request_overflow_bytes": 262145,
+    "response_overflow_bytes": 1048577,
+    "cycles": 1000
+  },
+  "resource_oracle": {
+    "B13_host_reads": 2,
+    "B13_per_site": 1,
+    "B14_finite_effects": 4,
+    "B18_rows": 100,
+    "B18_page_bytes": 1048576,
+    "B09_per_view": 4194304,
+    "B09_aggregate": 16777216,
+    "B10_request_bytes": 262144,
+    "B06_cursor_cap": 32,
+    "B24_settled_growth_MiB": 64,
+    "settle_minutes": 10
+  },
+  "witnesses": [
+    "All fixtures are synthetic; use independently seeded rows/permissions and independent compiler/dispatch/output witnesses.",
+    "No runtime test in planning. Real capability, versions, authorization, resource and lifecycle qualification remain open."
+  ],
+  "cases": [
+    {
+      "id": "RB08-F066-01",
+      "feature": "F066",
+      "parents": [
+        "RF-P02-F066-UNIT-01",
+        "RF-P02-F066-POS-02"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "N0 parse two cells C1/C2 and serialize source without running",
+      "oracle": "Preserve identity/order/source and ordinary saved bytes semantics; zero dispatch or stored outputs.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F066-02",
+      "feature": "F066",
+      "parents": [
+        "RF-P02-F066-UNIT-01",
+        "RF-P02-F066-POS-02"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "N0 select C1 preview with captured A and source digest d1",
+      "oracle": "Show exact target, source and potential arbitrary effects; no dispatch at preview.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F066-03",
+      "feature": "F066",
+      "parents": [
+        "RF-P02-F066-INT-05",
+        "RF-P02-F066-POS-02"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "N0 explicit approved C1 execution in synthetic A, C2 has independent sentinel",
+      "oracle": "Only C1 dispatched under A principal, C2 sentinel unchanged; output tagged to C1 operation.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F066-04",
+      "feature": "F066",
+      "parents": [
+        "RF-P02-F066-NEG-03",
+        "RF-P02-F066-SEC-06"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "N0 open, save, reconnect, change selection or site, restore notebook",
+      "oracle": "No auto-run, replay, install, credential request or background live work.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F066-05",
+      "feature": "F066",
+      "parents": [
+        "RF-P02-F066-NEG-03",
+        "RF-P02-F066-SEC-06"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "N0 untrusted workspace, unqualified developer capability, revoked credential, wrong principal independently",
+      "oracle": "No execution or impersonation; typed denied/unavailable, no local/admin fallback.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F066-06",
+      "feature": "F066",
+      "parents": [
+        "RF-P02-F066-NEG-03",
+        "RF-P02-F066-EDGE-04",
+        "RF-P02-F066-SEC-06"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "N0 change C1 source/revision or A→B after confirmation before admission",
+      "oracle": "Reject stale intent; fresh explicit preview required; no B dispatch.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F066-07",
+      "feature": "F066",
+      "parents": [
+        "RF-P02-F066-UNIT-01",
+        "RF-P02-F066-SEC-06"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "N0 C1 contains apparent read-only expression plus arbitrary commit/external side effect variant",
+      "oracle": "Classify arbitrary effect; no read-only admission from syntax, no sandbox/rollback claim.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F066-08",
+      "feature": "F066",
+      "parents": [
+        "RF-P02-F066-INT-05",
+        "RF-P02-F066-EDGE-04"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "N0 run C2 which references prior C1 variable without qualified shared state",
+      "oracle": "Explicit unavailable/failure from isolated context; no implicit C1 execution or global cross-site state.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F066-09",
+      "feature": "F066",
+      "parents": [
+        "RF-P02-F066-SEC-06",
+        "RF-P02-F066-NEG-03"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "N0 hostile source contains shell metacharacters, target B path, or request secret",
+      "oracle": "No shell interpolation or target override; secret transport qualified or refuse; source passed as exact data.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F066-10",
+      "feature": "F066",
+      "parents": [
+        "RF-P02-F066-EDGE-04",
+        "RF-P02-F066-INT-05"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "N0 cancel before dispatch, after dispatch before completion, after observed commit variants",
+      "oracle": "Before no effect; after indeterminate until independent reconciliation, no rollback claim or retry; retain lease until actual exit.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F066-11",
+      "feature": "F066",
+      "parents": [
+        "RF-P02-F066-EDGE-04",
+        "RF-P02-F066-INT-05"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "N0 A operation pending, switch to B and edit C1, late result arrives",
+      "oracle": "No B/current-cell result; retain only attributable redacted prior operation status; never retarget.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F066-12",
+      "feature": "F066",
+      "parents": [
+        "RF-P02-F066-NEG-03",
+        "RF-P02-F066-EDGE-04"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "N0 bridge offline, child exits with malformed output, ambiguous target",
+      "oracle": "Typed unavailable/failed/indeterminate as observed; no fabricated empty result or success.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F066-13",
+      "feature": "F066",
+      "parents": [
+        "RF-P02-F066-SEC-06",
+        "RF-P02-F066-UI-07"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "N0 output HTML/script and secret marker split across chunks, rich MIME remote URL",
+      "oracle": "Inert sanitized text or omitted unsafe frame; no external fetch, execution or secret retention.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F066-14",
+      "feature": "F066",
+      "parents": [
+        "RF-P02-F066-UI-07",
+        "RF-P02-F066-POS-02"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "N0 native notebook cell Run/Cancel and distinct state no output vs failure vs omitted",
+      "oracle": "Exact target/effect notice and accessible status; no duplicate Desk console or hidden action.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F066-15",
+      "feature": "F066",
+      "parents": [
+        "RF-P02-F066-PERF-08",
+        "RF-P02-F066-EDGE-04"
+      ],
+      "mode": "pinned resource workload",
+      "input": "Nburst request 262145 bytes; five finite effects; second same Bench mutation",
+      "oracle": "Reject oversize before dispatch; B14 busy no hidden queue or automatic retry.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F066-16",
+      "feature": "F066",
+      "parents": [
+        "RF-P02-F066-PERF-08",
+        "RF-P02-F066-INT-05"
+      ],
+      "mode": "pinned resource workload",
+      "input": "Nburst 101 rows and 1048577 serialized bytes and slow consumer",
+      "oracle": "B16/B18 whole-page bounded output, explicit partial/omission; no unbounded buffer, no success from truncated frame.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F066-17",
+      "feature": "F066",
+      "parents": [
+        "RF-P02-F066-PERF-08",
+        "RF-P02-F066-SEC-06"
+      ],
+      "mode": "pinned resource workload",
+      "input": "Nburst 1000 open/hide/close/switch cycles, pending arbitrary cell and token",
+      "oracle": "B24 owner cleanup and settled RSS target; B30 no new work, retain actual owned child until exit, secret references released.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F066-18",
+      "feature": "F066",
+      "parents": [
+        "RF-P02-F066-E2E-09",
+        "RF-P02-F066-INT-05"
+      ],
+      "mode": "installed VSIX / disposable qualified host",
+      "input": "Qualified installed VSIX disposable A/B with distinct developers, explicit C1 benign read and separately authorized effect variants, cancellation",
+      "oracle": "Independent site/principal and effect before/after oracle; no B mutation, no auto run; exact output/exit and residual effect report.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F067-01",
+      "feature": "F067",
+      "parents": [
+        "RF-P02-F067-UNIT-01",
+        "RF-P02-F067-POS-02"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "P0 known regular Sales Invoice, select name and creation, N=2, A alice",
+      "oracle": "Intent exact DocType/fields/N/principal; no request during selection.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F067-02",
+      "feature": "F067",
+      "parents": [
+        "RF-P02-F067-INT-05",
+        "RF-P02-F067-POS-02"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "P0 request A alice, records I1/I2 tied at timestamp, I3 older, I9 denied",
+      "oracle": "Return I2,I1 sorted creation descending/name descending candidate tie order; exclude I9, exact field projection.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F067-03",
+      "feature": "F067",
+      "parents": [
+        "RF-P02-F067-INT-05",
+        "RF-P02-F067-SEC-06"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "P0 B bob separate site and rows, A alice tries B cursor",
+      "oracle": "No cross-site or principal result; reject mismatched cursor; authorized B independent only after explicit intent.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F067-04",
+      "feature": "F067",
+      "parents": [
+        "RF-P02-F067-NEG-03",
+        "RF-P02-F067-SEC-06"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "P0 denied DocType, denied field, revoked principal, permission unknown independently",
+      "oracle": "Deny or explicit narrower user-reviewed request; no get_all/raw SQL/admin fallback and no denied data fetched/returned.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F067-05",
+      "feature": "F067",
+      "parents": [
+        "RF-P02-F067-NEG-03",
+        "RF-P02-F067-SEC-06"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "P0 secret field token or wildcard fields request",
+      "oracle": "Refuse sensitive/unqualified field/wildcard; no fetch-all then client filter, no secret in sinks.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F067-06",
+      "feature": "F067",
+      "parents": [
+        "RF-P02-F067-NEG-03",
+        "RF-P02-F067-EDGE-04"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "P0 Single, child, Virtual variants without qualified policy adapter",
+      "oracle": "Explicit unsupported, no raw table fallback or parent permission inference.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F067-07",
+      "feature": "F067",
+      "parents": [
+        "RF-P02-F067-UNIT-01",
+        "RF-P02-F067-EDGE-04"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "P0 N=0,-1,1.5,101 and valid 100 independently",
+      "oracle": "Invalid rejects, 101 requires explicit bounded page selection not fetch all, 100 accepted subject to bytes.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F067-08",
+      "feature": "F067",
+      "parents": [
+        "RF-P02-F067-NEG-03",
+        "RF-P02-F067-SEC-06"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "P0 dynamic field/DocType injection or raw filter SQL string",
+      "oracle": "Reject invalid descriptor; no interpolation or arbitrary query.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F067-09",
+      "feature": "F067",
+      "parents": [
+        "RF-P02-F067-EDGE-04",
+        "RF-P02-F067-UI-07"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "P0 authorized empty row set, denial, offline, timeout, malformed response",
+      "oracle": "Distinguish exact empty vs denied/unavailable/timeout/error; no fabricated rows or silent success.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F067-10",
+      "feature": "F067",
+      "parents": [
+        "RF-P02-F067-INT-05",
+        "RF-P02-F067-POS-02"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "P0 explicit next-page cursor on stable synthetic dataset",
+      "oracle": "Same captured fields/order, independent expected next rows; no automatic fetch or duplicates in unchanged fixture.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F067-11",
+      "feature": "F067",
+      "parents": [
+        "RF-P02-F067-EDGE-04",
+        "RF-P02-F067-SEC-06"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "P0 cursor expired at B06 idle limit, field/order/principal changed, site changed",
+      "oracle": "Reject stale/expired continuation; explicit restart and renewed authorization, no cached data displayed as current.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F067-12",
+      "feature": "F067",
+      "parents": [
+        "RF-P02-F067-EDGE-04"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "P0 record inserted between pages, snapshot capability unavailable",
+      "oracle": "Label changing dataset/partial coverage; no stable complete snapshot claim.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F067-13",
+      "feature": "F067",
+      "parents": [
+        "RF-P02-F067-EDGE-04",
+        "RF-P02-F067-SEC-06"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "P0 pending read then A→B or revocation before response",
+      "oracle": "Discard stale current publication; no B fallback; cancel owned read, actual exit before release.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F067-14",
+      "feature": "F067",
+      "parents": [
+        "RF-P02-F067-PERF-08",
+        "RF-P02-F067-INT-05"
+      ],
+      "mode": "pinned resource workload",
+      "input": "Pburst 101 rows, single row 1048577 bytes, aggregate page overflow",
+      "oracle": "At most 100 rows/1 MiB encoded page, oversized whole row typed issue; no fragment falsely shown complete, explicit narrower projection.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F067-15",
+      "feature": "F067",
+      "parents": [
+        "RF-P02-F067-PERF-08",
+        "RF-P02-F067-EDGE-04"
+      ],
+      "mode": "pinned resource workload",
+      "input": "Pburst A read active, B read active, third request and second A read",
+      "oracle": "B13 busy; no auto queue/retry; cancellation not empty and lease until actual exit.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F067-16",
+      "feature": "F067",
+      "parents": [
+        "RF-P02-F067-PERF-08",
+        "RF-P02-F067-SEC-06"
+      ],
+      "mode": "pinned resource workload",
+      "input": "Pburst five views with 4 MiB each, 33 cursors, oversized message and 1000 close cycles",
+      "oracle": "B09 aggregate cap and B06 continuation cap/B10 ingress; evict presentation only; B24 no retired owners, no live data in static index.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F067-17",
+      "feature": "F067",
+      "parents": [
+        "RF-P02-F067-UI-07",
+        "RF-P02-F067-POS-02"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "P0 focused editor peeker keyboard selection, paging, cancellation, explicit native Desk link",
+      "oracle": "Show current site/principal, fields/order, coverage/status; no generic browser, edit/delete or hidden navigation.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F067-18",
+      "feature": "F067",
+      "parents": [
+        "RF-P02-F067-E2E-09",
+        "RF-P02-F067-INT-05",
+        "RF-P02-F067-SEC-06"
+      ],
+      "mode": "installed VSIX / disposable qualified host",
+      "input": "Qualified VSIX two disposable sites, distinct row/field permission matrix, stable independent record oracle",
+      "oracle": "Actual server authorization and expected sorted projection, zero unintended writes, no leakage or wrong-site display; cleanup receipts.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F068-01",
+      "feature": "F068",
+      "parents": [
+        "RF-P02-F068-UNIT-01",
+        "RF-P02-F068-POS-02"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Q0 exact bound get_all literal descriptor and synthetic dialect D1",
+      "oracle": "Pure descriptor output equals independent fixture SQL template and params; zero DB/bridge/eval.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F068-02",
+      "feature": "F068",
+      "parents": [
+        "RF-P02-F068-UNIT-01",
+        "RF-P02-F068-POS-02"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Q1 exact qualified qb from/select/where chain with literal value",
+      "oracle": "Pure supported descriptor and expected template/params, no run.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F068-03",
+      "feature": "F068",
+      "parents": [
+        "RF-P02-F068-UNIT-01",
+        "RF-P02-F068-SEC-06"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Q0 parameter contains quote and SQL-looking text",
+      "oracle": "Keep as parameter data, template unchanged; no value interpolation or execution.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F068-04",
+      "feature": "F068",
+      "parents": [
+        "RF-P02-F068-NEG-03",
+        "RF-P02-F068-SEC-06"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Q0 dynamic DocType/field identifier, raw SQL expression, arbitrary filter call independently",
+      "oracle": "Unsupported/unknown, no eval/import/DB calls.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F068-05",
+      "feature": "F068",
+      "parents": [
+        "RF-P02-F068-NEG-03",
+        "RF-P02-F068-EDGE-04"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Q0 shadowed frappe binding or unresolved alias/receiver, incomplete syntax",
+      "oracle": "Unknown; no name-only match or guessed SQL.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F068-06",
+      "feature": "F068",
+      "parents": [
+        "RF-P02-F068-NEG-03",
+        "RF-P02-F068-EDGE-04"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Q1 update/delete/insert/for_update chain or unsupported operator",
+      "oracle": "Unsupported, no compiled mutation or execution; no fallback.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F068-07",
+      "feature": "F068",
+      "parents": [
+        "RF-P02-F068-EDGE-04",
+        "RF-P02-F068-SEC-06"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Q1 appended run() on proven construction prefix vs ambiguous chain",
+      "oracle": "Only explicitly labelled proven construction prefix if supported; otherwise unknown; no run or execution claim.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F068-08",
+      "feature": "F068",
+      "parents": [
+        "RF-P02-F068-UNIT-01",
+        "RF-P02-F068-POS-02"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Q0 qualified alternate dialect D2 receipt vs unknown dialect/version",
+      "oracle": "Exact D2 fixture form when qualified, unknown otherwise; no generic SQL parity claim.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F068-09",
+      "feature": "F068",
+      "parents": [
+        "RF-P02-F068-NEG-03",
+        "RF-P02-F068-SEC-06"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Q0 requested get_all preview under limited principal, QB alternate",
+      "oracle": "Visible bypass/non-equivalence caveat, no permission certification, no request to run or get_list substitution.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F068-10",
+      "feature": "F068",
+      "parents": [
+        "RF-P02-F068-SEC-06",
+        "RF-P02-F068-UI-07"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Q0 secret parameter marker, hostile source text",
+      "oracle": "Redact/omit value before retained UI/log/history; inert literal display, no auto export.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F068-11",
+      "feature": "F068",
+      "parents": [
+        "RF-P02-F068-EDGE-04",
+        "RF-P02-F068-INT-05"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Q0 preview pending then source digest changes or selected site switches",
+      "oracle": "Discard stale output; no site retarget, no hidden metadata read.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F068-12",
+      "feature": "F068",
+      "parents": [
+        "RF-P02-F068-INT-05",
+        "RF-P02-F068-POS-02"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Q0 explicitly separate authorized dialect metadata acquisition via C15 then preview",
+      "oracle": "Only separately authorized bounded metadata request; preview itself zero DB query/eval, no static index write.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F068-13",
+      "feature": "F068",
+      "parents": [
+        "RF-P02-F068-NEG-03",
+        "RF-P02-F068-EDGE-04"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Q0 no site, known qualified source dialect vs unknown",
+      "oracle": "Known source-only fixture preview; unknown typed unsupported, never auto connect.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F068-14",
+      "feature": "F068",
+      "parents": [
+        "RF-P02-F068-UI-07",
+        "RF-P02-F068-POS-02"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Q0 editor preview displays exact range/provenance, dialect, template, params and coverage",
+      "oracle": "Distinct values and permission caveat; no Execute/EXPLAIN or report runner control.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F068-15",
+      "feature": "F068",
+      "parents": [
+        "RF-P02-F068-PERF-08",
+        "RF-P02-F068-EDGE-04"
+      ],
+      "mode": "pinned resource workload",
+      "input": "Qburst source above B25 cap, envelope 262145 bytes or output >1 MiB",
+      "oracle": "Explicit oversize/partial or unsupported per applicable bound; no full retained result, no execution fallback.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F068-16",
+      "feature": "F068",
+      "parents": [
+        "RF-P02-F068-PERF-08",
+        "RF-P02-F068-INT-05"
+      ],
+      "mode": "pinned resource workload",
+      "input": "Qburst repeated source edits/cancellations, 1000 view cycles and delayed compile result",
+      "oracle": "Latest generation only; B24 no retired references and settled host budget; no persistence, no hidden network.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB08-F068-17",
+      "feature": "F068",
+      "parents": [
+        "RF-P02-F068-E2E-09",
+        "RF-P02-F068-INT-05",
+        "RF-P02-F068-SEC-06"
+      ],
+      "mode": "installed VSIX / disposable qualified host",
+      "input": "Qualified VSIX pinned Frappe/PyPika and dialect(s), two disposable contexts, independent pure compilation oracle and DB spy",
+      "oracle": "Compare exact supported shape SQL and parameters to independent qualified pure oracle, no SQL execution or unqualified dialect claims; unsupported variants typed unknown.",
+      "qualification": "Planned fixture. Qualify actual notebook host API, site bridge/principal and effects, server-enforced permissions, pure compiler/dialect and resource behavior as applicable. NOT RUN."
+    }
+  ]
+}

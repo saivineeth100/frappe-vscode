@@ -1,0 +1,1210 @@
+{
+  "metadata": {
+    "app": "alpha",
+    "doctype": "Alpha Order",
+    "second_doctype": "Alpha Return",
+    "site": "synthetic-disposable",
+    "qualified_version": "frozen-v15-qualification-fixture",
+    "extend_capability": "synthetic supported version fixture, actual v16 qualification still required",
+    "handlers": [
+      "alpha.events.validate_order",
+      "alpha.events.audit_order",
+      "alpha.events.audit_all"
+    ],
+    "job": "alpha.jobs.refresh_cache",
+    "original_endpoint": "frappe.client.get_value",
+    "replacement": "alpha.api.get_value",
+    "controller": "alpha.overrides.AlphaOrder",
+    "mixins": [
+      "alpha.mixins.AuditMixin",
+      "alpha.mixins.TagMixin"
+    ],
+    "module": "Alpha Customizations"
+  },
+  "editor": {
+    "base": "# retained before\n# INSERT HERE\n# retained after\n",
+    "existing_doc_events": "doc_events = {\n    \"Alpha Order\": {\"validate\": \"alpha.events.validate_order\"},  # keep\n}\n",
+    "existing_scheduler": "scheduler_events = {\n    \"daily\": [\"alpha.jobs.refresh_cache\"],  # keep\n    \"cron\": {\"0 3 * * *\": [\"alpha.jobs.audit\"]},\n}\n",
+    "existing_override": "override_doctype_class = {\n    \"Alpha Order\": \"alpha.overrides.AlphaOrder\",  # keep\n}\n",
+    "existing_fixtures": "fixtures = [\n    \"Role\",  # keep\n    {\"dt\": \"Custom Field\", \"filters\": [[\"module\", \"=\", \"Alpha Customizations\"]]},\n]\n",
+    "opaque": "doc_events = load_hooks()\n",
+    "literal": "A\"\\$}雪",
+    "revisions": [
+      "r1",
+      "r2"
+    ]
+  },
+  "snippets": {
+    "doc_events": {
+      "text": "doc_events = {\n    \"Alpha Order\": {\"validate\": \"alpha.events.validate_order\"},\n}\n",
+      "stops": [
+        "doctype",
+        "event",
+        "handler",
+        "final"
+      ]
+    },
+    "doc_wildcard": {
+      "text": "doc_events = {\n    \"*\": {\"validate\": \"alpha.events.audit_all\"},\n}\n",
+      "stops": [
+        "event",
+        "handler",
+        "final"
+      ]
+    },
+    "doc_tuple": {
+      "text": "doc_events = {\n    (\"Alpha Order\", \"Alpha Return\"): {\"validate\": \"alpha.events.validate_order\"},\n}\n",
+      "stops": [
+        "doctype1",
+        "doctype2",
+        "event",
+        "handler",
+        "final"
+      ]
+    },
+    "doc_list": {
+      "text": "doc_events = {\n    \"Alpha Order\": {\"validate\": [\"alpha.events.validate_order\", \"alpha.events.audit_order\"]},\n}\n",
+      "stops": [
+        "doctype",
+        "event",
+        "handler1",
+        "handler2",
+        "final"
+      ]
+    },
+    "doc_handler": {
+      "text": "def on_validate(doc, method):\n    pass\n",
+      "stops": [
+        "function",
+        "body",
+        "final"
+      ]
+    },
+    "schedule_all": {
+      "text": "scheduler_events = {\n    \"all\": [\"alpha.jobs.refresh_cache\"],\n}\n",
+      "stops": [
+        "frequency",
+        "handler",
+        "final"
+      ]
+    },
+    "schedule_daily": {
+      "text": "scheduler_events = {\n    \"daily\": [\"alpha.jobs.refresh_cache\"],\n}\n",
+      "stops": [
+        "frequency",
+        "handler",
+        "final"
+      ]
+    },
+    "schedule_hourly": {
+      "text": "scheduler_events = {\n    \"hourly\": [\"alpha.jobs.refresh_cache\"],\n}\n",
+      "stops": [
+        "frequency",
+        "handler",
+        "final"
+      ]
+    },
+    "schedule_weekly": {
+      "text": "scheduler_events = {\n    \"weekly\": [\"alpha.jobs.refresh_cache\"],\n}\n",
+      "stops": [
+        "frequency",
+        "handler",
+        "final"
+      ]
+    },
+    "schedule_monthly": {
+      "text": "scheduler_events = {\n    \"monthly\": [\"alpha.jobs.refresh_cache\"],\n}\n",
+      "stops": [
+        "frequency",
+        "handler",
+        "final"
+      ]
+    },
+    "schedule_hourly_long": {
+      "text": "scheduler_events = {\n    \"hourly_long\": [\"alpha.jobs.refresh_cache\"],\n}\n",
+      "stops": [
+        "frequency",
+        "handler",
+        "final"
+      ]
+    },
+    "schedule_daily_long": {
+      "text": "scheduler_events = {\n    \"daily_long\": [\"alpha.jobs.refresh_cache\"],\n}\n",
+      "stops": [
+        "frequency",
+        "handler",
+        "final"
+      ]
+    },
+    "schedule_weekly_long": {
+      "text": "scheduler_events = {\n    \"weekly_long\": [\"alpha.jobs.refresh_cache\"],\n}\n",
+      "stops": [
+        "frequency",
+        "handler",
+        "final"
+      ]
+    },
+    "schedule_monthly_long": {
+      "text": "scheduler_events = {\n    \"monthly_long\": [\"alpha.jobs.refresh_cache\"],\n}\n",
+      "stops": [
+        "frequency",
+        "handler",
+        "final"
+      ]
+    },
+    "schedule_yearly": {
+      "text": "scheduler_events = {\n    \"yearly\": [\"alpha.jobs.refresh_cache\"],\n}\n",
+      "stops": [
+        "frequency",
+        "handler",
+        "final"
+      ]
+    },
+    "schedule_cron": {
+      "text": "scheduler_events = {\n    \"cron\": {\"0 3 * * *\": [\"alpha.jobs.refresh_cache\"]},\n}\n",
+      "stops": [
+        "expression",
+        "handler",
+        "final"
+      ]
+    },
+    "override_api": {
+      "text": "override_whitelisted_methods = {\n    \"frappe.client.get_value\": \"alpha.api.get_value\",\n}\n",
+      "stops": [
+        "original",
+        "replacement",
+        "final"
+      ]
+    },
+    "override_class": {
+      "text": "override_doctype_class = {\n    \"Alpha Order\": \"alpha.overrides.AlphaOrder\",\n}\n",
+      "stops": [
+        "doctype",
+        "class",
+        "final"
+      ]
+    },
+    "extend_class": {
+      "text": "extend_doctype_class = {\n    \"Alpha Order\": [\"alpha.mixins.AuditMixin\", \"alpha.mixins.TagMixin\"],\n}\n",
+      "stops": [
+        "doctype",
+        "mixin1",
+        "mixin2",
+        "final"
+      ]
+    },
+    "fixtures_string": {
+      "text": "fixtures = [\"Role\"]\n",
+      "stops": [
+        "doctype",
+        "final"
+      ]
+    },
+    "fixtures_module": {
+      "text": "fixtures = [\n    {\"dt\": \"Custom Field\", \"filters\": [[\"module\", \"in\", [\"Alpha Customizations\"]]]},\n]\n",
+      "stops": [
+        "doctype",
+        "field",
+        "operator",
+        "value",
+        "final"
+      ]
+    },
+    "fixtures_or": {
+      "text": "fixtures = [\n    {\"doctype\": \"Property Setter\", \"or_filters\": [[\"name\", \"=\", \"reviewed-name\"]]},\n]\n",
+      "stops": [
+        "doctype",
+        "field",
+        "operator",
+        "value",
+        "final"
+      ]
+    },
+    "fixtures_draft": {
+      "text": "fixtures = [\n    {\"dt\": \"Role\", \"filters\": [[\"name\", \"in\", []]]},\n]\n",
+      "stops": [
+        "doctype",
+        "field",
+        "operator",
+        "values",
+        "final"
+      ]
+    }
+  },
+  "performance": {
+    "corpus": "existing approved 100,000 eligible-file qualification corpus; add only synthetic app fixtures",
+    "iterations": 100,
+    "operation": "qualified projection/insertion preview only, reset buffer between iterations",
+    "oracle": "applicable RF-P04/P22 completion latency and existing budgets; measure peak and settled ownership, query counts, cancel at iteration 50; no full scan or new threshold"
+  },
+  "global_oracles": [
+    "All examples are resolved fixture text, not implementation or executed code.",
+    "Compare exact selected source span, indentation, LF/CRLF, comments, order, literal values and native editable stops; no implicit save, terminal, network, DB, registration, export or other file effects.",
+    "On cancellation/stale/denied/ambiguous scope: no mutation, no silent fallback, no silent success. On explicit copy: only clipboard effect and exact copied status.",
+    "Use P08 evaluator and P11 facts, not independent parser or dynamic hook execution. Preserve P17/P20 authority, VCP/CRC, RF-P04 budgets, F021 and F006 boundary.",
+    "Actual runtime/host/version qualification and existing gates remain NOT RUN."
+  ],
+  "scenarios": [
+    {
+      "id": "RA05-F030-01",
+      "feature": "F030",
+      "mode": "exact resolved template",
+      "parents": [
+        "RF-P02-F030-UNIT-01",
+        "RF-P02-F030-POS-02"
+      ],
+      "input": "snippets.doc_events; qualified hook role, explicitly selected variant, absent hook.",
+      "oracle": "Exact fixture text and ordered editable stops; valid literal shape; no pure projection effect.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,05,06; P01-B1 F030; P08-A/B/C; VCP-03/11; P17/P20; A02 F039"
+    },
+    {
+      "id": "RA05-F030-02",
+      "feature": "F030",
+      "mode": "captured native insertion",
+      "parents": [
+        "RF-P02-F030-INT-05",
+        "RF-P02-F030-UI-07"
+      ],
+      "input": "Insert snippets.doc_events at editor.base marker, LF/CRLF and native indentation variants independently.",
+      "oracle": "Only authorized captured range changes, one undo operation, no second assignment, unrelated bytes unchanged; no implicit save.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,05,06; P01-B1 F030; P08-A/B/C; VCP-03/11; P17/P20; A02 F039"
+    },
+    {
+      "id": "RA05-F030-03",
+      "feature": "F030",
+      "mode": "cancellation and stale revision",
+      "parents": [
+        "RF-P02-F030-NEG-03",
+        "RF-P02-F030-EDGE-04",
+        "RF-P02-F030-UI-07"
+      ],
+      "input": "Cancel selection; switch editor; change r1 to r2 after preview; replay old insertion independently.",
+      "oracle": "No mutation or implicit clipboard fallback; stale requires fresh explicit selection.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,05,06; P01-B1 F030; P08-A/B/C; VCP-03/11; P17/P20; A02 F039"
+    },
+    {
+      "id": "RA05-F030-04",
+      "feature": "F030",
+      "mode": "authorization boundary",
+      "parents": [
+        "RF-P02-F030-NEG-03",
+        "RF-P02-F030-SEC-06"
+      ],
+      "input": "Untrusted workspace, out-of-root hooks.py, symlink escape, read-only buffer independently.",
+      "oracle": "No unauthorized insertion/write or path disclosure; no new effect capability.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,05,06; P01-B1 F030; P08-A/B/C; VCP-03/11; P17/P20; A02 F039"
+    },
+    {
+      "id": "RA05-F030-05",
+      "feature": "F030",
+      "mode": "incorrect or incomplete context",
+      "parents": [
+        "RF-P02-F030-NEG-03",
+        "RF-P02-F030-EDGE-04"
+      ],
+      "input": "Comment/string, local variable, unrelated hooks.py basename, incomplete/dynamic hook, unknown version independently.",
+      "oracle": "No false context-specific snippet/merge; only separately qualified explicit generic draft where permitted, no guessed resolution.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,05,06; P01-B1 F030; P08-A/B/C; VCP-03/11; P17/P20; A02 F039"
+    },
+    {
+      "id": "RA05-F030-06",
+      "feature": "F030",
+      "mode": "bounded projection",
+      "parents": [
+        "RF-P02-F030-PERF-08"
+      ],
+      "input": "performance fixture with snippets.doc_events; cancel at iteration 50.",
+      "oracle": "Existing applicable resource/latency contracts; no workspace-wide reparse per insertion, no retained requests after cancel; record actual counters later.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,05,06; P01-B1 F030; P08-A/B/C; VCP-03/11; P17/P20; A02 F039"
+    },
+    {
+      "id": "RA05-F030-07",
+      "feature": "F030",
+      "mode": "installed VSIX disposable app",
+      "parents": [
+        "RF-P02-F030-E2E-09"
+      ],
+      "input": "Qualified VSIX and selected framework, choose snippets.doc_events, inspect exact diff and syntax, undo.",
+      "oracle": "Only expected editor change; no hook execution, registration, site mutation or extra files; no pass until real run.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,05,06; P01-B1 F030; P08-A/B/C; VCP-03/11; P17/P20; A02 F039"
+    },
+    {
+      "id": "RA05-F030-08",
+      "feature": "F030",
+      "mode": "wildcard",
+      "parents": [
+        "RF-P02-F030-UNIT-01",
+        "RF-P02-F030-POS-02"
+      ],
+      "input": "Select snippets.doc_wildcard for known event.",
+      "oracle": "Exact * registration, not converted to all current DocTypes; preserve wildcard scope and handler role.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,05,06; P01-B1 F030; P08-A/B/C; VCP-03/11; P17/P20; A02 F039"
+    },
+    {
+      "id": "RA05-F030-09",
+      "feature": "F030",
+      "mode": "tuple key",
+      "parents": [
+        "RF-P02-F030-UNIT-01",
+        "RF-P02-F030-POS-02",
+        "RF-P02-F030-EDGE-04"
+      ],
+      "input": "Select snippets.doc_tuple in qualified v15 fixture.",
+      "oracle": "Exact tuple key; runtime expansion retains both names, not one concatenated string or duplicate top-level map.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,05,06; P01-B1 F030; P08-A/B/C; VCP-03/11; P17/P20; A02 F039"
+    },
+    {
+      "id": "RA05-F030-10",
+      "feature": "F030",
+      "mode": "handler collection",
+      "parents": [
+        "RF-P02-F030-UNIT-01",
+        "RF-P02-F030-POS-02"
+      ],
+      "input": "Select snippets.doc_list; existing tuple-valued handler list variant separately.",
+      "oracle": "Distinct ordered paths; tuple/list existing shape retained; no automatic flatten/dedup.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,05,06; P01-B1 F030; P08-A/B/C; VCP-03/11; P17/P20; A02 F039"
+    },
+    {
+      "id": "RA05-F030-11",
+      "feature": "F030",
+      "mode": "add missing event",
+      "parents": [
+        "RF-P02-F030-POS-02",
+        "RF-P02-F030-EDGE-04",
+        "RF-P02-F030-INT-05"
+      ],
+      "input": "editor.existing_doc_events; explicitly add before_save with alpha.events.audit_order.",
+      "oracle": "Existing validate value and comment unchanged; exact missing event inserted once into same map.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,05,06; P01-B1 F030; P08-A/B/C; VCP-03/11; P17/P20; A02 F039"
+    },
+    {
+      "id": "RA05-F030-12",
+      "feature": "F030",
+      "mode": "append distinct scalar handler",
+      "parents": [
+        "RF-P02-F030-POS-02",
+        "RF-P02-F030-INT-05",
+        "RF-P02-F030-UI-07"
+      ],
+      "input": "editor.existing_doc_events; choose additional validate handler and approve scalar-to-list preview.",
+      "oracle": "Only selected scalar value range becomes ordered list of original then new path; cancellation preserves source.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,05,06; P01-B1 F030; P08-A/B/C; VCP-03/11; P17/P20; A02 F039"
+    },
+    {
+      "id": "RA05-F030-13",
+      "feature": "F030",
+      "mode": "duplicate key or handler",
+      "parents": [
+        "RF-P02-F030-NEG-03",
+        "RF-P02-F030-EDGE-04"
+      ],
+      "input": "Existing same event/handler, duplicate dictionary key, tuple/wildcard overlapping explicit target separately.",
+      "oracle": "No automatic second key/handler or change to effective order; explain existing/ambiguous registration, preserve all original text.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,05,06; P01-B1 F030; P08-A/B/C; VCP-03/11; P17/P20; A02 F039"
+    },
+    {
+      "id": "RA05-F030-14",
+      "feature": "F030",
+      "mode": "handler signature",
+      "parents": [
+        "RF-P02-F030-POS-02",
+        "RF-P02-F030-EDGE-04"
+      ],
+      "input": "snippets.doc_handler and VCP-03 fixture def on_validate(doc); base event validate.",
+      "oracle": "Example accepts doc, method; existing binder independently handles missing/extra arguments and event-specific forwarding; no diagnostic change or automatic handler file.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,05,06; P01-B1 F030; P08-A/B/C; VCP-03/11; P17/P20; A02 F039"
+    },
+    {
+      "id": "RA05-F030-15",
+      "feature": "F030",
+      "mode": "version and event applicability",
+      "parents": [
+        "RF-P02-F030-NEG-03",
+        "RF-P02-F030-EDGE-04"
+      ],
+      "input": "before_discard/on_discard with frozen v15; unknown version; submit handler for known non-submittable DocType.",
+      "oracle": "Withhold unavailable qualified template, unknown remains unknown; VCP-11 review remains separate, no automatic override or correction.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,05,06; P01-B1 F030; P08-A/B/C; VCP-03/11; P17/P20; A02 F039"
+    },
+    {
+      "id": "RA05-F030-16",
+      "feature": "F030",
+      "mode": "opaque contribution",
+      "parents": [
+        "RF-P02-F030-NEG-03",
+        "RF-P02-F030-SEC-06"
+      ],
+      "input": "editor.opaque; alias escaping; later unknown reassignment after literal.",
+      "oracle": "Do not merge based on obsolete value; P08 partial/unknown role, no executing hooks.py.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,05,06; P01-B1 F030; P08-A/B/C; VCP-03/11; P17/P20; A02 F039"
+    },
+    {
+      "id": "RA05-F031-01",
+      "feature": "F031",
+      "mode": "exact resolved template",
+      "parents": [
+        "RF-P02-F031-UNIT-01",
+        "RF-P02-F031-POS-02"
+      ],
+      "input": "snippets.schedule_daily; qualified hook role, explicitly selected variant, absent hook.",
+      "oracle": "Exact fixture text and ordered editable stops; valid literal shape; no pure projection effect.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,02,07; P01-B1 F031; P08-A/B/C; P17/P20; A02 F039; F072 separate"
+    },
+    {
+      "id": "RA05-F031-02",
+      "feature": "F031",
+      "mode": "captured native insertion",
+      "parents": [
+        "RF-P02-F031-INT-05",
+        "RF-P02-F031-UI-07"
+      ],
+      "input": "Insert snippets.schedule_daily at editor.base marker, LF/CRLF and native indentation variants independently.",
+      "oracle": "Only authorized captured range changes, one undo operation, no second assignment, unrelated bytes unchanged; no implicit save.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,02,07; P01-B1 F031; P08-A/B/C; P17/P20; A02 F039; F072 separate"
+    },
+    {
+      "id": "RA05-F031-03",
+      "feature": "F031",
+      "mode": "cancellation and stale revision",
+      "parents": [
+        "RF-P02-F031-NEG-03",
+        "RF-P02-F031-EDGE-04",
+        "RF-P02-F031-UI-07"
+      ],
+      "input": "Cancel selection; switch editor; change r1 to r2 after preview; replay old insertion independently.",
+      "oracle": "No mutation or implicit clipboard fallback; stale requires fresh explicit selection.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,02,07; P01-B1 F031; P08-A/B/C; P17/P20; A02 F039; F072 separate"
+    },
+    {
+      "id": "RA05-F031-04",
+      "feature": "F031",
+      "mode": "authorization boundary",
+      "parents": [
+        "RF-P02-F031-NEG-03",
+        "RF-P02-F031-SEC-06"
+      ],
+      "input": "Untrusted workspace, out-of-root hooks.py, symlink escape, read-only buffer independently.",
+      "oracle": "No unauthorized insertion/write or path disclosure; no new effect capability.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,02,07; P01-B1 F031; P08-A/B/C; P17/P20; A02 F039; F072 separate"
+    },
+    {
+      "id": "RA05-F031-05",
+      "feature": "F031",
+      "mode": "incorrect or incomplete context",
+      "parents": [
+        "RF-P02-F031-NEG-03",
+        "RF-P02-F031-EDGE-04"
+      ],
+      "input": "Comment/string, local variable, unrelated hooks.py basename, incomplete/dynamic hook, unknown version independently.",
+      "oracle": "No false context-specific snippet/merge; only separately qualified explicit generic draft where permitted, no guessed resolution.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,02,07; P01-B1 F031; P08-A/B/C; P17/P20; A02 F039; F072 separate"
+    },
+    {
+      "id": "RA05-F031-06",
+      "feature": "F031",
+      "mode": "bounded projection",
+      "parents": [
+        "RF-P02-F031-PERF-08"
+      ],
+      "input": "performance fixture with snippets.schedule_daily; cancel at iteration 50.",
+      "oracle": "Existing applicable resource/latency contracts; no workspace-wide reparse per insertion, no retained requests after cancel; record actual counters later.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,02,07; P01-B1 F031; P08-A/B/C; P17/P20; A02 F039; F072 separate"
+    },
+    {
+      "id": "RA05-F031-07",
+      "feature": "F031",
+      "mode": "installed VSIX disposable app",
+      "parents": [
+        "RF-P02-F031-E2E-09"
+      ],
+      "input": "Qualified VSIX and selected framework, choose snippets.schedule_daily, inspect exact diff and syntax, undo.",
+      "oracle": "Only expected editor change; no hook execution, registration, site mutation or extra files; no pass until real run.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,02,07; P01-B1 F031; P08-A/B/C; P17/P20; A02 F039; F072 separate"
+    },
+    {
+      "id": "RA05-F031-08",
+      "feature": "F031",
+      "mode": "all frequency",
+      "parents": [
+        "RF-P02-F031-UNIT-01",
+        "RF-P02-F031-POS-02"
+      ],
+      "input": "Choose snippets.schedule_all under exact supported catalogue.",
+      "oracle": "Exact one direct frequency key and list path; no schedule activation.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,02,07; P01-B1 F031; P08-A/B/C; P17/P20; A02 F039; F072 separate"
+    },
+    {
+      "id": "RA05-F031-09",
+      "feature": "F031",
+      "mode": "hourly frequency",
+      "parents": [
+        "RF-P02-F031-UNIT-01",
+        "RF-P02-F031-POS-02"
+      ],
+      "input": "Choose snippets.schedule_hourly under exact supported catalogue.",
+      "oracle": "Exact one direct frequency key and list path; no schedule activation.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,02,07; P01-B1 F031; P08-A/B/C; P17/P20; A02 F039; F072 separate"
+    },
+    {
+      "id": "RA05-F031-10",
+      "feature": "F031",
+      "mode": "weekly frequency",
+      "parents": [
+        "RF-P02-F031-UNIT-01",
+        "RF-P02-F031-POS-02"
+      ],
+      "input": "Choose snippets.schedule_weekly under exact supported catalogue.",
+      "oracle": "Exact one direct frequency key and list path; no schedule activation.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,02,07; P01-B1 F031; P08-A/B/C; P17/P20; A02 F039; F072 separate"
+    },
+    {
+      "id": "RA05-F031-11",
+      "feature": "F031",
+      "mode": "monthly frequency",
+      "parents": [
+        "RF-P02-F031-UNIT-01",
+        "RF-P02-F031-POS-02"
+      ],
+      "input": "Choose snippets.schedule_monthly under exact supported catalogue.",
+      "oracle": "Exact one direct frequency key and list path; no schedule activation.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,02,07; P01-B1 F031; P08-A/B/C; P17/P20; A02 F039; F072 separate"
+    },
+    {
+      "id": "RA05-F031-12",
+      "feature": "F031",
+      "mode": "long frequency variants",
+      "parents": [
+        "RF-P02-F031-UNIT-01",
+        "RF-P02-F031-POS-02",
+        "RF-P02-F031-EDGE-04"
+      ],
+      "input": "Choose hourly_long, daily_long, weekly_long, monthly_long independently.",
+      "oracle": "Exact qualified frequency key; no normalization to short queue or invented runtime guarantees.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,02,07; P01-B1 F031; P08-A/B/C; P17/P20; A02 F039; F072 separate"
+    },
+    {
+      "id": "RA05-F031-13",
+      "feature": "F031",
+      "mode": "yearly and maintenance availability",
+      "parents": [
+        "RF-P02-F031-UNIT-01",
+        "RF-P02-F031-NEG-03",
+        "RF-P02-F031-EDGE-04"
+      ],
+      "input": "Qualified yearly and unknown/unproven maintenance/other keys; unsupported or clamped registry.",
+      "oracle": "Only exact qualified key offered; unknown not treated as available/invalid with guessed fallback.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,02,07; P01-B1 F031; P08-A/B/C; P17/P20; A02 F039; F072 separate"
+    },
+    {
+      "id": "RA05-F031-14",
+      "feature": "F031",
+      "mode": "nested cron",
+      "parents": [
+        "RF-P02-F031-UNIT-01",
+        "RF-P02-F031-POS-02"
+      ],
+      "input": "Select snippets.schedule_cron, qualified installed cron syntax.",
+      "oracle": "Exact cron -> expression -> list mapping, expression not direct frequency; no scheduler job created.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,02,07; P01-B1 F031; P08-A/B/C; P17/P20; A02 F039; F072 separate"
+    },
+    {
+      "id": "RA05-F031-15",
+      "feature": "F031",
+      "mode": "invalid cron and parser uncertainty",
+      "parents": [
+        "RF-P02-F031-NEG-03",
+        "RF-P02-F031-EDGE-04"
+      ],
+      "input": "Expression 99 3 * * *, malformed token count, unqualified cron grammar, empty expression independently.",
+      "oracle": "Do not certify or insert invalid qualified example; review unknown grammar, no new cron diagnostic, no scheduler invocation.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,02,07; P01-B1 F031; P08-A/B/C; P17/P20; A02 F039; F072 separate"
+    },
+    {
+      "id": "RA05-F031-16",
+      "feature": "F031",
+      "mode": "add new frequency",
+      "parents": [
+        "RF-P02-F031-POS-02",
+        "RF-P02-F031-INT-05"
+      ],
+      "input": "editor.existing_scheduler; choose weekly and alpha.jobs.weekly_review.",
+      "oracle": "Insert one missing direct key; original daily and cron preserved byte-for-byte apart from delimiters.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,02,07; P01-B1 F031; P08-A/B/C; P17/P20; A02 F039; F072 separate"
+    },
+    {
+      "id": "RA05-F031-17",
+      "feature": "F031",
+      "mode": "add cron expression or handler",
+      "parents": [
+        "RF-P02-F031-POS-02",
+        "RF-P02-F031-INT-05"
+      ],
+      "input": "editor.existing_scheduler; add 15 4 * * * with alpha.jobs.nightly; separately add distinct path to existing 0 3 * * *.",
+      "oracle": "Correct nested level, preserve existing expressions and ordered lists; no second cron key.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,02,07; P01-B1 F031; P08-A/B/C; P17/P20; A02 F039; F072 separate"
+    },
+    {
+      "id": "RA05-F031-18",
+      "feature": "F031",
+      "mode": "duplicate and competing job",
+      "parents": [
+        "RF-P02-F031-NEG-03",
+        "RF-P02-F031-EDGE-04"
+      ],
+      "input": "editor.existing_scheduler; same daily handler, same cron key, existing daily path requested in hourly independently.",
+      "oracle": "No duplicate key or silent reschedule; review method-identity conflict, no new diagnostic or inferred runtime winner.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,02,07; P01-B1 F031; P08-A/B/C; P17/P20; A02 F039; F072 separate"
+    },
+    {
+      "id": "RA05-F031-19",
+      "feature": "F031",
+      "mode": "scheduler effects and signature",
+      "parents": [
+        "RF-P02-F031-NEG-03",
+        "RF-P02-F031-EDGE-04",
+        "RF-P02-F031-SEC-06"
+      ],
+      "input": "Select template with zero-arg target; unresolved target and required-arg target separately; try run/migrate/enable scheduler from snippet.",
+      "oracle": "Use existing binder/unknown evidence; no automatic target execution, registration, migrate, queue or worker action; F072 independent.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,02,07; P01-B1 F031; P08-A/B/C; P17/P20; A02 F039; F072 separate"
+    },
+    {
+      "id": "RA05-F032-01",
+      "feature": "F032",
+      "mode": "exact resolved template",
+      "parents": [
+        "RF-P02-F032-UNIT-01",
+        "RF-P02-F032-POS-02"
+      ],
+      "input": "snippets.override_api; qualified hook role, explicitly selected variant, absent hook.",
+      "oracle": "Exact fixture text and ordered editable stops; valid literal shape; no pure projection effect.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,08,09; P01-B1 F032; P08-A/B/C; VCP-05/13/14; P17/P20; A02 F039/F040"
+    },
+    {
+      "id": "RA05-F032-02",
+      "feature": "F032",
+      "mode": "captured native insertion",
+      "parents": [
+        "RF-P02-F032-INT-05",
+        "RF-P02-F032-UI-07"
+      ],
+      "input": "Insert snippets.override_api at editor.base marker, LF/CRLF and native indentation variants independently.",
+      "oracle": "Only authorized captured range changes, one undo operation, no second assignment, unrelated bytes unchanged; no implicit save.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,08,09; P01-B1 F032; P08-A/B/C; VCP-05/13/14; P17/P20; A02 F039/F040"
+    },
+    {
+      "id": "RA05-F032-03",
+      "feature": "F032",
+      "mode": "cancellation and stale revision",
+      "parents": [
+        "RF-P02-F032-NEG-03",
+        "RF-P02-F032-EDGE-04",
+        "RF-P02-F032-UI-07"
+      ],
+      "input": "Cancel selection; switch editor; change r1 to r2 after preview; replay old insertion independently.",
+      "oracle": "No mutation or implicit clipboard fallback; stale requires fresh explicit selection.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,08,09; P01-B1 F032; P08-A/B/C; VCP-05/13/14; P17/P20; A02 F039/F040"
+    },
+    {
+      "id": "RA05-F032-04",
+      "feature": "F032",
+      "mode": "authorization boundary",
+      "parents": [
+        "RF-P02-F032-NEG-03",
+        "RF-P02-F032-SEC-06"
+      ],
+      "input": "Untrusted workspace, out-of-root hooks.py, symlink escape, read-only buffer independently.",
+      "oracle": "No unauthorized insertion/write or path disclosure; no new effect capability.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,08,09; P01-B1 F032; P08-A/B/C; VCP-05/13/14; P17/P20; A02 F039/F040"
+    },
+    {
+      "id": "RA05-F032-05",
+      "feature": "F032",
+      "mode": "incorrect or incomplete context",
+      "parents": [
+        "RF-P02-F032-NEG-03",
+        "RF-P02-F032-EDGE-04"
+      ],
+      "input": "Comment/string, local variable, unrelated hooks.py basename, incomplete/dynamic hook, unknown version independently.",
+      "oracle": "No false context-specific snippet/merge; only separately qualified explicit generic draft where permitted, no guessed resolution.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,08,09; P01-B1 F032; P08-A/B/C; VCP-05/13/14; P17/P20; A02 F039/F040"
+    },
+    {
+      "id": "RA05-F032-06",
+      "feature": "F032",
+      "mode": "bounded projection",
+      "parents": [
+        "RF-P02-F032-PERF-08"
+      ],
+      "input": "performance fixture with snippets.override_api; cancel at iteration 50.",
+      "oracle": "Existing applicable resource/latency contracts; no workspace-wide reparse per insertion, no retained requests after cancel; record actual counters later.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,08,09; P01-B1 F032; P08-A/B/C; VCP-05/13/14; P17/P20; A02 F039/F040"
+    },
+    {
+      "id": "RA05-F032-07",
+      "feature": "F032",
+      "mode": "installed VSIX disposable app",
+      "parents": [
+        "RF-P02-F032-E2E-09"
+      ],
+      "input": "Qualified VSIX and selected framework, choose snippets.override_api, inspect exact diff and syntax, undo.",
+      "oracle": "Only expected editor change; no hook execution, registration, site mutation or extra files; no pass until real run.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,08,09; P01-B1 F032; P08-A/B/C; VCP-05/13/14; P17/P20; A02 F039/F040"
+    },
+    {
+      "id": "RA05-F032-08",
+      "feature": "F032",
+      "mode": "controller override",
+      "parents": [
+        "RF-P02-F032-UNIT-01",
+        "RF-P02-F032-POS-02"
+      ],
+      "input": "Select snippets.override_class with proven Document subclass.",
+      "oracle": "Exact DocType -> dotted class role, no imported/executed class from snippet.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,08,09; P01-B1 F032; P08-A/B/C; VCP-05/13/14; P17/P20; A02 F039/F040"
+    },
+    {
+      "id": "RA05-F032-09",
+      "feature": "F032",
+      "mode": "qualified extend",
+      "parents": [
+        "RF-P02-F032-UNIT-01",
+        "RF-P02-F032-POS-02",
+        "RF-P02-F032-EDGE-04"
+      ],
+      "input": "Synthetic exact support fixture, snippets.extend_class; compare v15/unqualified v16.",
+      "oracle": "Only supported capability admits ordered mixin list; v15/unknown withheld; not claimed verified v16 runtime.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,08,09; P01-B1 F032; P08-A/B/C; VCP-05/13/14; P17/P20; A02 F039/F040"
+    },
+    {
+      "id": "RA05-F032-10",
+      "feature": "F032",
+      "mode": "wrong replacement role",
+      "parents": [
+        "RF-P02-F032-NEG-03",
+        "RF-P02-F032-EDGE-04"
+      ],
+      "input": "Original/replacement noncallable, replacement lacks proven whitelist, incompatible signature, unknown forwarding separately.",
+      "oracle": "No qualified replacement certification; A02/P08/VCP guard and existing diagnostics; editable unknown draft only if explicit.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,08,09; P01-B1 F032; P08-A/B/C; VCP-05/13/14; P17/P20; A02 F039/F040"
+    },
+    {
+      "id": "RA05-F032-11",
+      "feature": "F032",
+      "mode": "invalid class/mixin",
+      "parents": [
+        "RF-P02-F032-NEG-03",
+        "RF-P02-F032-EDGE-04"
+      ],
+      "input": "Non-Document controller, known invalid mixin, unresolved class/ambiguous binding independently.",
+      "oracle": "No proven valid override/extend claim; withhold or review; no import/MRO execution or auto-generated class.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,08,09; P01-B1 F032; P08-A/B/C; VCP-05/13/14; P17/P20; A02 F039/F040"
+    },
+    {
+      "id": "RA05-F032-12",
+      "feature": "F032",
+      "mode": "add nonconflicting key",
+      "parents": [
+        "RF-P02-F032-POS-02",
+        "RF-P02-F032-INT-05"
+      ],
+      "input": "editor.existing_override; choose distinct proven Alpha Return target.",
+      "oracle": "Insert missing literal key only; existing Alpha Order/comment unchanged.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,08,09; P01-B1 F032; P08-A/B/C; VCP-05/13/14; P17/P20; A02 F039/F040"
+    },
+    {
+      "id": "RA05-F032-13",
+      "feature": "F032",
+      "mode": "same map collision",
+      "parents": [
+        "RF-P02-F032-NEG-03",
+        "RF-P02-F032-EDGE-04"
+      ],
+      "input": "editor.existing_override; request same key with same target or different target.",
+      "oracle": "No duplicate mapping/replacement; report existing/conflict, keep original bytes.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,08,09; P01-B1 F032; P08-A/B/C; VCP-05/13/14; P17/P20; A02 F039/F040"
+    },
+    {
+      "id": "RA05-F032-14",
+      "feature": "F032",
+      "mode": "cross-app override chain",
+      "parents": [
+        "RF-P02-F032-EDGE-04",
+        "RF-P02-F032-INT-05"
+      ],
+      "input": "Two proven installed apps with same key; verified order then unknown later contribution then unknown membership.",
+      "oracle": "Use existing P08 chain; conflict review only where proven, winner only complete ordered proof; no assertion based on bench app list.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,08,09; P01-B1 F032; P08-A/B/C; VCP-05/13/14; P17/P20; A02 F039/F040"
+    },
+    {
+      "id": "RA05-F032-15",
+      "feature": "F032",
+      "mode": "extend ordered append",
+      "parents": [
+        "RF-P02-F032-POS-02",
+        "RF-P02-F032-EDGE-04",
+        "RF-P02-F032-INT-05"
+      ],
+      "input": "Qualified existing ordered list [AuditMixin, TagMixin]; select distinct ThirdMixin then duplicate TagMixin separately.",
+      "oracle": "Append distinct target after originals; no reorder, no replacement-conflict claim for accumulation; duplicate review/no-op.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,08,09; P01-B1 F032; P08-A/B/C; VCP-05/13/14; P17/P20; A02 F039/F040"
+    },
+    {
+      "id": "RA05-F032-16",
+      "feature": "F032",
+      "mode": "no migration",
+      "parents": [
+        "RF-P02-F032-NEG-03",
+        "RF-P02-F032-EDGE-04",
+        "RF-P02-F032-SEC-06"
+      ],
+      "input": "v15 existing override; request extend or automatic rewrite, shadowed declaration or opaque alias.",
+      "oracle": "No conversion/migration/installation/automatic file edit; VCP-05 unchanged, no automatic fallback.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-01,08,09; P01-B1 F032; P08-A/B/C; VCP-05/13/14; P17/P20; A02 F039/F040"
+    },
+    {
+      "id": "RA05-F033-01",
+      "feature": "F033",
+      "mode": "exact resolved template",
+      "parents": [
+        "RF-P02-F033-UNIT-01",
+        "RF-P02-F033-POS-02"
+      ],
+      "input": "snippets.fixtures_module; qualified hook role, explicitly selected variant, absent hook.",
+      "oracle": "Exact fixture text and ordered editable stops; valid literal shape; no pure projection effect.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-02,03,04,10; P01-B1 F033; P11-B/C; VCP-25; P07/P08; P17/P20; RF-P02 PX-25; F006 separate"
+    },
+    {
+      "id": "RA05-F033-02",
+      "feature": "F033",
+      "mode": "captured native insertion",
+      "parents": [
+        "RF-P02-F033-INT-05",
+        "RF-P02-F033-UI-07"
+      ],
+      "input": "Insert snippets.fixtures_module at editor.base marker, LF/CRLF and native indentation variants independently.",
+      "oracle": "Only authorized captured range changes, one undo operation, no second assignment, unrelated bytes unchanged; no implicit save.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-02,03,04,10; P01-B1 F033; P11-B/C; VCP-25; P07/P08; P17/P20; RF-P02 PX-25; F006 separate"
+    },
+    {
+      "id": "RA05-F033-03",
+      "feature": "F033",
+      "mode": "cancellation and stale revision",
+      "parents": [
+        "RF-P02-F033-NEG-03",
+        "RF-P02-F033-EDGE-04",
+        "RF-P02-F033-UI-07"
+      ],
+      "input": "Cancel selection; switch editor; change r1 to r2 after preview; replay old insertion independently.",
+      "oracle": "No mutation or implicit clipboard fallback; stale requires fresh explicit selection.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-02,03,04,10; P01-B1 F033; P11-B/C; VCP-25; P07/P08; P17/P20; RF-P02 PX-25; F006 separate"
+    },
+    {
+      "id": "RA05-F033-04",
+      "feature": "F033",
+      "mode": "authorization boundary",
+      "parents": [
+        "RF-P02-F033-NEG-03",
+        "RF-P02-F033-SEC-06"
+      ],
+      "input": "Untrusted workspace, out-of-root hooks.py, symlink escape, read-only buffer independently.",
+      "oracle": "No unauthorized insertion/write or path disclosure; no new effect capability.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-02,03,04,10; P01-B1 F033; P11-B/C; VCP-25; P07/P08; P17/P20; RF-P02 PX-25; F006 separate"
+    },
+    {
+      "id": "RA05-F033-05",
+      "feature": "F033",
+      "mode": "incorrect or incomplete context",
+      "parents": [
+        "RF-P02-F033-NEG-03",
+        "RF-P02-F033-EDGE-04"
+      ],
+      "input": "Comment/string, local variable, unrelated hooks.py basename, incomplete/dynamic hook, unknown version independently.",
+      "oracle": "No false context-specific snippet/merge; only separately qualified explicit generic draft where permitted, no guessed resolution.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-02,03,04,10; P01-B1 F033; P11-B/C; VCP-25; P07/P08; P17/P20; RF-P02 PX-25; F006 separate"
+    },
+    {
+      "id": "RA05-F033-06",
+      "feature": "F033",
+      "mode": "bounded projection",
+      "parents": [
+        "RF-P02-F033-PERF-08"
+      ],
+      "input": "performance fixture with snippets.fixtures_module; cancel at iteration 50.",
+      "oracle": "Existing applicable resource/latency contracts; no workspace-wide reparse per insertion, no retained requests after cancel; record actual counters later.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-02,03,04,10; P01-B1 F033; P11-B/C; VCP-25; P07/P08; P17/P20; RF-P02 PX-25; F006 separate"
+    },
+    {
+      "id": "RA05-F033-07",
+      "feature": "F033",
+      "mode": "installed VSIX disposable app",
+      "parents": [
+        "RF-P02-F033-E2E-09"
+      ],
+      "input": "Qualified VSIX and selected framework, choose snippets.fixtures_module, inspect exact diff and syntax, undo.",
+      "oracle": "Only expected editor change; no hook execution, registration, site mutation or extra files; no pass until real run.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-02,03,04,10; P01-B1 F033; P11-B/C; VCP-25; P07/P08; P17/P20; RF-P02 PX-25; F006 separate"
+    },
+    {
+      "id": "RA05-F033-08",
+      "feature": "F033",
+      "mode": "string and dictionary forms",
+      "parents": [
+        "RF-P02-F033-UNIT-01",
+        "RF-P02-F033-POS-02"
+      ],
+      "input": "snippets.fixtures_string, fixtures_module, fixtures_or independently; list container.",
+      "oracle": "Exact supported list entry shape, preserve dt or doctype role; no export.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-02,03,04,10; P01-B1 F033; P11-B/C; VCP-25; P07/P08; P17/P20; RF-P02 PX-25; F006 separate"
+    },
+    {
+      "id": "RA05-F033-09",
+      "feature": "F033",
+      "mode": "target precedence",
+      "parents": [
+        "RF-P02-F033-UNIT-01",
+        "RF-P02-F033-POS-02",
+        "RF-P02-F033-EDGE-04"
+      ],
+      "input": "Existing entry {\"doctype\":\"Property Setter\",\"dt\":\"Custom Field\"}; falsey doctype then dt; dynamic doctype independently.",
+      "oracle": "P11 truthy doctype wins; qualified falsey falls to dt; unknown remains unknown; do not rewrite original keys.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-02,03,04,10; P01-B1 F033; P11-B/C; VCP-25; P07/P08; P17/P20; RF-P02 PX-25; F006 separate"
+    },
+    {
+      "id": "RA05-F033-10",
+      "feature": "F033",
+      "mode": "OR-only predicate",
+      "parents": [
+        "RF-P02-F033-UNIT-01",
+        "RF-P02-F033-POS-02",
+        "RF-P02-F033-EDGE-04"
+      ],
+      "input": "snippets.fixtures_or; no filters plus verified nonempty or_filters.",
+      "oracle": "Retain supported OR scope, no unfiltered warning claim; no actual selectivity guarantee.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-02,03,04,10; P01-B1 F033; P11-B/C; VCP-25; P07/P08; P17/P20; RF-P02 PX-25; F006 separate"
+    },
+    {
+      "id": "RA05-F033-11",
+      "feature": "F033",
+      "mode": "sensitive empty filters",
+      "parents": [
+        "RF-P02-F033-NEG-03",
+        "RF-P02-F033-EDGE-04"
+      ],
+      "input": "Custom Field, Property Setter, Client Script, Print Format each as string, empty list/dict or absent both slots.",
+      "oracle": "VCP-25 review/diagnostic preserved; no export-ready claim; explicit typed filter choice, no invented value.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-02,03,04,10; P01-B1 F033; P11-B/C; VCP-25; P07/P08; P17/P20; RF-P02 PX-25; F006 separate"
+    },
+    {
+      "id": "RA05-F033-12",
+      "feature": "F033",
+      "mode": "empty RHS draft",
+      "parents": [
+        "RF-P02-F033-UNIT-01",
+        "RF-P02-F033-EDGE-04"
+      ],
+      "input": "snippets.fixtures_draft; legacy name in [] for ordinary and sensitive type.",
+      "oracle": "Present predicate shape, not empty filter collection; draft clearly labeled, semantics unqualified; no change to FR-FX-001.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-02,03,04,10; P01-B1 F033; P11-B/C; VCP-25; P07/P08; P17/P20; RF-P02 PX-25; F006 separate"
+    },
+    {
+      "id": "RA05-F033-13",
+      "feature": "F033",
+      "mode": "module choice cancellation",
+      "parents": [
+        "RF-P02-F033-NEG-03",
+        "RF-P02-F033-EDGE-04"
+      ],
+      "input": "Cancel optional module prompt vs accept blank vs select explicit module; only Role selected then module entered.",
+      "oracle": "Cancel produces no insertion/copy; blank does not certify Custom ownership; no unselected customization entries without explicit preview approval.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-02,03,04,10; P01-B1 F033; P11-B/C; VCP-25; P07/P08; P17/P20; RF-P02 PX-25; F006 separate"
+    },
+    {
+      "id": "RA05-F033-14",
+      "feature": "F033",
+      "mode": "explicit copy",
+      "parents": [
+        "RF-P02-F033-POS-02",
+        "RF-P02-F033-UI-07"
+      ],
+      "input": "No eligible active hooks editor; select explicit copy after preview.",
+      "oracle": "Exact plain text on clipboard; copied not created status; cancellation or failed insertion never silently copies.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-02,03,04,10; P01-B1 F033; P11-B/C; VCP-25; P07/P08; P17/P20; RF-P02 PX-25; F006 separate"
+    },
+    {
+      "id": "RA05-F033-15",
+      "feature": "F033",
+      "mode": "append and preserve list",
+      "parents": [
+        "RF-P02-F033-POS-02",
+        "RF-P02-F033-INT-05"
+      ],
+      "input": "editor.existing_fixtures; add reviewed distinct Property Setter dict.",
+      "oracle": "Only insertion within exact literal list and necessary delimiter; Role, Custom Field, comments and order preserved.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-02,03,04,10; P01-B1 F033; P11-B/C; VCP-25; P07/P08; P17/P20; RF-P02 PX-25; F006 separate"
+    },
+    {
+      "id": "RA05-F033-16",
+      "feature": "F033",
+      "mode": "duplicate and conflicting entries",
+      "parents": [
+        "RF-P02-F033-NEG-03",
+        "RF-P02-F033-EDGE-04"
+      ],
+      "input": "Same reviewed item; same target different predicate; repeated existing entries.",
+      "oracle": "No new exact duplicate; review same output-path scope overlap, preserve original repeated entries, no auto merge/delete.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-02,03,04,10; P01-B1 F033; P11-B/C; VCP-25; P07/P08; P17/P20; RF-P02 PX-25; F006 separate"
+    },
+    {
+      "id": "RA05-F033-17",
+      "feature": "F033",
+      "mode": "literal and snippet escaping",
+      "parents": [
+        "RF-P02-F033-EDGE-04",
+        "RF-P02-F033-SEC-06"
+      ],
+      "input": "editor.literal as explicit selected name value, quotes/backslash/dollar/brace/Unicode.",
+      "oracle": "Decoded Python literal equals selected input exactly; separate native placeholder escaping; no injection or altered predicate.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-02,03,04,10; P01-B1 F033; P11-B/C; VCP-25; P07/P08; P17/P20; RF-P02 PX-25; F006 separate"
+    },
+    {
+      "id": "RA05-F033-18",
+      "feature": "F033",
+      "mode": "unknown filter grammar or schema",
+      "parents": [
+        "RF-P02-F033-NEG-03",
+        "RF-P02-F033-EDGE-04"
+      ],
+      "input": "Malformed filter tuple, unknown operator, ambiguous field, dynamic fixture list independently.",
+      "oracle": "P11 unknown/invalid/partial; do not invent filter, merge, or claim absence; no new diagnostic predicate.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-02,03,04,10; P01-B1 F033; P11-B/C; VCP-25; P07/P08; P17/P20; RF-P02 PX-25; F006 separate"
+    },
+    {
+      "id": "RA05-F033-19",
+      "feature": "F033",
+      "mode": "ownership and filter preview",
+      "parents": [
+        "RF-P02-F033-POS-02",
+        "RF-P02-F033-EDGE-04",
+        "RF-P02-F033-UI-07",
+        "RF-P02-PX-25-AC-01"
+      ],
+      "input": "Two indexed apps provide same label, distinct proven ownership; unknown membership; filtered Custom Field selection.",
+      "oracle": "Show exact selected identity and filter/source provenance; ambiguity remains explicit, no DB/record-count claims or guessed module.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-02,03,04,10; P01-B1 F033; P11-B/C; VCP-25; P07/P08; P17/P20; RF-P02 PX-25; F006 separate"
+    },
+    {
+      "id": "RA05-F033-20",
+      "feature": "F033",
+      "mode": "missing path and unsupported format",
+      "parents": [
+        "RF-P02-F033-NEG-03",
+        "RF-P02-F033-SEC-06",
+        "RF-P02-PX-25-AC-01"
+      ],
+      "input": "Source preview for missing fixture export path and unsupported Client Script format separately.",
+      "oracle": "F033 exposes unknown/review and no file creation; F006 qualification owns path/format effects, no import or export from snippet.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-02,03,04,10; P01-B1 F033; P11-B/C; VCP-25; P07/P08; P17/P20; RF-P02 PX-25; F006 separate"
+    },
+    {
+      "id": "RA05-F033-21",
+      "feature": "F033",
+      "mode": "duplicate records and filtered export handoff",
+      "parents": [
+        "RF-P02-F033-EDGE-04",
+        "RF-P02-F033-INT-05",
+        "RF-P02-PX-25-AC-01"
+      ],
+      "input": "Synthetic F006 preview with duplicate records or same target output; chosen typed source filter.",
+      "oracle": "Only handoff of explicit selected source intent; actual record dedup/selectivity/export belongs to F006 with independent evidence, not certified by F033.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-02,03,04,10; P01-B1 F033; P11-B/C; VCP-25; P07/P08; P17/P20; RF-P02 PX-25; F006 separate"
+    },
+    {
+      "id": "RA05-F033-22",
+      "feature": "F033",
+      "mode": "dirty worktree and overwrite",
+      "parents": [
+        "RF-P02-F033-NEG-03",
+        "RF-P02-F033-SEC-06",
+        "RF-P02-PX-25-AC-01"
+      ],
+      "input": "F006 synthetic existing output file, dirty tree, failure and changed-file review independently; from F033 choose snippet.",
+      "oracle": "No export, overwrite, rollback claim or dirty file mutation; retain F006 conflict protection, explicit qualified export and observed failure obligations.",
+      "qualification": "Actual qualified source/host, version and relevant proof gates; NOT RUN.",
+      "evidence": "SA05-02,03,04,10; P01-B1 F033; P11-B/C; VCP-25; P07/P08; P17/P20; RF-P02 PX-25; F006 separate"
+    }
+  ]
+}

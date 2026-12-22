@@ -1,0 +1,770 @@
+{
+  "fixture_id": "RB01-SYN",
+  "status": "NOT RUN",
+  "scope": "Synthetic disposable host adapters; installed E2E explicitly qualified, not executed.",
+  "hosts": {
+    "local": {
+      "root": "/lab/alpha",
+      "sites": {
+        "alpha.test": {
+          "marker": "A",
+          "developer_mode": "inherited",
+          "maintenance_mode": 0
+        },
+        "beta.test": {
+          "marker": "B",
+          "developer_mode": 0,
+          "maintenance_mode": 0
+        }
+      },
+      "default": "alpha.test",
+      "editor": "alpha.test",
+      "common": {
+        "developer_mode": 1
+      },
+      "apps": [
+        "frappe",
+        "erp"
+      ]
+    },
+    "ssh": {
+      "root": "/lab/alpha",
+      "sites": {
+        "alpha.test": {
+          "marker": "R"
+        }
+      },
+      "default": "alpha.test"
+    },
+    "wsl": {
+      "qualified": "test parameter"
+    },
+    "container": {
+      "qualified": "test parameter"
+    }
+  },
+  "secret_marker": "S3CR3T-B01",
+  "common_oracles": [
+    "No effect from preview/read/selection alone; exact dispatch spy records host, root, target, args, operation identity, lease, timing and exit.",
+    "Compare snapshots of all unrelated site dirs, DB markers, settings, CLI default, host mapping, and config; no secret marker in any retained/disclosed record.",
+    "Use deterministic barriers for cancellation and stale completion; distinguish actual worker exit from UI acknowledgement. No real commands for pure/fake cases. Installed E2E requires disposable environments, explicit scoped authorization, independently observed before/after and applicable proof gates.",
+    "Performance cases measure applicable approved B01/B06/B08/B13/B14/B16/B19/B30; do not claim new thresholds. Where B21 applies use 100 samples after 5 warmups, p95 <=250 ms warm static query and <=500 ms render, max 2 s; exclude remote effect/network duration as approved."
+  ],
+  "cases": [
+    {
+      "id": "RB01-F001-01",
+      "feature": "F001",
+      "parents": [
+        "RF-P02-F001-UNIT-01"
+      ],
+      "mode": "pure adapter",
+      "input": "Preview local L/alpha new gamma.test, supported db, no apps/default/select",
+      "oracle": "Exact intent L/alpha/gamma.test; no dispatch, no secret in preview",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F001-02",
+      "feature": "F001",
+      "parents": [
+        "RF-P02-F001-POS-02",
+        "RF-P02-F001-INT-05",
+        "RF-P02-C013-A",
+        "RF-P02-PX-01-AC-01"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Confirm gamma.test with optional erp app; fake create exit 0 then discovery gamma; confirm separate F004 install; observe install",
+      "oracle": "Only gamma created; verified erp installed; old editor/default unchanged unless explicit choices; record two effects",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F001-03",
+      "feature": "F001",
+      "parents": [
+        "RF-P02-F001-POS-02",
+        "RF-P02-C013-A"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Create gamma.test with select=yes/default=no; independent discovery success",
+      "oracle": "Editor selection gamma; CLI default remains alpha.test; no bench use",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F001-04",
+      "feature": "F001",
+      "parents": [
+        "RF-P02-F001-NEG-03",
+        "RF-P02-F001-EDGE-04",
+        "RF-P02-C013-B",
+        "RF-P02-PX-01-AC-01"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Request existing alpha.test",
+      "oracle": "Reject before dispatch; both original site snapshots unchanged",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F001-05",
+      "feature": "F001",
+      "parents": [
+        "RF-P02-F001-NEG-03",
+        "RF-P02-F001-EDGE-04",
+        "RF-P02-F001-SEC-06",
+        "RF-P02-C013-B"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Names ../gamma, alpha/beta, alpha;echo bad (separate cases)",
+      "oracle": "Reject each; no command, no path writes",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F001-06",
+      "feature": "F001",
+      "parents": [
+        "RF-P02-F001-NEG-03",
+        "RF-P02-F001-EDGE-04",
+        "RF-P02-C013-B"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "DB capability absent/unknown for requested db type",
+      "oracle": "Disable create with reason, no fallback DB or dispatch",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F001-07",
+      "feature": "F001",
+      "parents": [
+        "RF-P02-F001-NEG-03",
+        "RF-P02-F001-EDGE-04",
+        "RF-P02-C013-B",
+        "RF-P02-PX-01-AC-01"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Cancel confirmation of gamma creation",
+      "oracle": "No dispatch; selection unchanged",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F001-08",
+      "feature": "F001",
+      "parents": [
+        "RF-P02-F001-NEG-03",
+        "RF-P02-F001-EDGE-04",
+        "RF-P02-C013-B",
+        "RF-P02-PX-01-AC-01"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Create fake exits nonzero DB connection failure, no directory",
+      "oracle": "Report failure, no created label; existing site selection preserved",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F001-09",
+      "feature": "F001",
+      "parents": [
+        "RF-P02-F001-EDGE-04",
+        "RF-P02-C013-B"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Fake create exits nonzero after directory creation; independent discovery partial",
+      "oracle": "Report partial with actual directory and unknown DB; no auto-delete or retry",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F001-10",
+      "feature": "F001",
+      "parents": [
+        "RF-P02-F001-EDGE-04",
+        "RF-P02-F001-INT-05"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Exit 0; discovery does not list gamma",
+      "oracle": "No successful creation label; indeterminate pending reconciliation",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F001-11",
+      "feature": "F001",
+      "parents": [
+        "RF-P02-F001-POS-02",
+        "RF-P02-F001-INT-05"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Confirm drop beta.test with exact disposable identity; success and independent removal observation",
+      "oracle": "Only beta removed, alpha marker and root remain unchanged; selection unavailable if beta selected",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F001-12",
+      "feature": "F001",
+      "parents": [
+        "RF-P02-F001-NEG-03",
+        "RF-P02-F001-EDGE-04",
+        "RF-P02-F001-SEC-06"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Cancel drop before dispatch; then test replaced site identity after confirmation",
+      "oracle": "No drop in either case; no effects on both sites",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F001-13",
+      "feature": "F001",
+      "parents": [
+        "RF-P02-F001-EDGE-04"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Cancel after create dispatched, actual child still running",
+      "oracle": "No early lease release; status indeterminate; reconcile actual exit and rediscovery; no retry",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F001-14",
+      "feature": "F001",
+      "parents": [
+        "RF-P02-F001-SEC-06"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Untrusted workspace or stale capability/confirmation on gamma",
+      "oracle": "Deny each before dispatch; no side effects",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F001-15",
+      "feature": "F001",
+      "parents": [
+        "RF-P02-F001-SEC-06",
+        "RF-P02-C013-B",
+        "RF-P02-PX-01-AC-01"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Input fixture secret S3CR3T-B01 and child stderr echoes it",
+      "oracle": "No literal marker in UI/retained log/history/telemetry/exception; transport withheld if unsafe",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F001-16",
+      "feature": "F001",
+      "parents": [
+        "RF-P02-F001-UI-07",
+        "RF-P02-C013-A"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Site view on qualified L/alpha; then unsupported DB; then loading/error",
+      "oracle": "Visible + New Site, exact scoped progress and disabled explained unsupported action; no duplicate Desk UI",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F001-17",
+      "feature": "F001",
+      "parents": [
+        "RF-P02-F001-POS-02",
+        "RF-P02-C046-A"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Preview gamma.test mapping on qualified disposable local host, no effect confirmation",
+      "oracle": "Show exact proposed host/site mapping; hosts bytes unchanged; no sudo",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F001-18",
+      "feature": "F001",
+      "parents": [
+        "RF-P02-F001-SEC-06",
+        "RF-P02-F001-NEG-03",
+        "RF-P02-C046-B"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Name with shell metacharacter, remote target/local host mapping, preexisting conflicting mapping, privilege denied (independent cases)",
+      "oracle": "Reject each; zero host-file mutations and no upstream shell forwarding",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F001-19",
+      "feature": "F001",
+      "parents": [
+        "RF-P02-F001-PERF-08"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Five finite fake effects across five distinct Benches, hold four exits; second mutating effect on same Bench; stream 2 MiB each",
+      "oracle": "B14 max 4 and one mutation per Bench; B16 64 KiB chunk, <=1 MiB retained/op and <=4 MiB aggregate; explicit busy, no queue/retry; exit receipts release",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F001-20",
+      "feature": "F001",
+      "parents": [
+        "RF-P02-F001-E2E-09"
+      ],
+      "mode": "installed VSIX / disposable Bench",
+      "input": "Qualified VSIX disposable Bench with two seeded sites; create gamma, rediscover, select, separately confirm drop gamma",
+      "oracle": "Actual CLI and filesystem/DB observations prove gamma only; original two markers unchanged; no secret leak; cleanup separately authorized",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F002-01",
+      "feature": "F002",
+      "parents": [
+        "RF-P02-F002-UNIT-01"
+      ],
+      "mode": "pure projection",
+      "input": "Common developer_mode=1, A no override; B override 0",
+      "oracle": "A effective 1 inherited, B effective 0 override; no guessed source when unknown",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F002-02",
+      "feature": "F002",
+      "parents": [
+        "RF-P02-F002-POS-02",
+        "RF-P02-F002-INT-05"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Select A, confirm developer_mode=0, fake supported write, re-read A override 0",
+      "oracle": "Show observed false; B and common unchanged; no default change",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F002-03",
+      "feature": "F002",
+      "parents": [
+        "RF-P02-F002-POS-02",
+        "RF-P02-F002-INT-05",
+        "RF-P02-C045-A"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Inspect A with nested secret fields, toggle maintenance_mode=1 explicitly, re-observe A=1",
+      "oracle": "Only permitted redacted fields and observed mode; no raw nested data; B unchanged",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F002-04",
+      "feature": "F002",
+      "parents": [
+        "RF-P02-F002-NEG-03",
+        "RF-P02-F002-EDGE-04",
+        "RF-P02-C045-B"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Invalid JSON for A",
+      "oracle": "Unknown mode, no toggle dispatch or raw parse error contents",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F002-05",
+      "feature": "F002",
+      "parents": [
+        "RF-P02-F002-NEG-03",
+        "RF-P02-F002-EDGE-04",
+        "RF-P02-C045-B"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Inherited mode 1; no site-write capability",
+      "oracle": "Show inherited observed state, no global fallback or mutation",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F002-06",
+      "feature": "F002",
+      "parents": [
+        "RF-P02-F002-NEG-03",
+        "RF-P02-F002-SEC-06",
+        "RF-P02-C045-B"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Global scope, wrong site, denied permission, unsupported maintenance command (separate cases)",
+      "oracle": "Reject each; no config change or raw disclosure",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F002-07",
+      "feature": "F002",
+      "parents": [
+        "RF-P02-F002-EDGE-04",
+        "RF-P02-F002-INT-05"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "A mode change held; select B; A succeeds after B rendered",
+      "oracle": "A receives only captured effect, B display remains B observed mode; A receipt separately visible",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F002-08",
+      "feature": "F002",
+      "parents": [
+        "RF-P02-F002-EDGE-04"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "A command exit 0 but re-read shows old value",
+      "oracle": "Not verified success; show observed value, mismatch status, no automatic retry",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F002-09",
+      "feature": "F002",
+      "parents": [
+        "RF-P02-F002-SEC-06"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Raw JSON includes nested secret marker in unknown field and malformed stderr includes it",
+      "oracle": "No raw stdout/stderr in retained buffers or presentation; omit unknown fields, deny if redaction not qualified",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F002-10",
+      "feature": "F002",
+      "parents": [
+        "RF-P02-F002-SEC-06"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Stale confirmation after A config changed by external actor",
+      "oracle": "Reject/repreview; no write",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F002-11",
+      "feature": "F002",
+      "parents": [
+        "RF-P02-F002-UI-07"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Observe A inherited on, B unknown, then denial",
+      "oracle": "Status distinguishes inherited/override/unknown, shows disabled reason and failure, not optimistic success",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F002-12",
+      "feature": "F002",
+      "parents": [
+        "RF-P02-F002-PERF-08"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Two slow reads same site, third across two distinct sites; 2 MiB fake output, cancel one",
+      "oracle": "Apply B13 where live read route applicable (2 host,1/site); B16 redacted bounds, actual release on exit; no blocking UI/implicit retry",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F002-13",
+      "feature": "F002",
+      "parents": [
+        "RF-P02-F002-E2E-09"
+      ],
+      "mode": "installed VSIX / disposable Bench",
+      "input": "Disposable A/B with distinct modes and fake secret marker; qualified VSIX toggle both developer and maintenance modes separately on A",
+      "oracle": "Independent site config reads confirm exact A changes; B/common unchanged; no unredacted output",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F011-01",
+      "feature": "F011",
+      "parents": [
+        "RF-P02-F011-UNIT-01"
+      ],
+      "mode": "pure projection",
+      "input": "Two site keys (local,alpha,alpha.test) and (ssh,remote,alpha.test)",
+      "oracle": "Keys unequal; default is separate observed field",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F011-02",
+      "feature": "F011",
+      "parents": [
+        "RF-P02-F011-POS-02",
+        "RF-P02-F011-INT-05"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Select local beta.test while CLI default alpha.test",
+      "oracle": "Status and qualified dependent reads use beta, default alpha; zero bench use calls",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F011-03",
+      "feature": "F011",
+      "parents": [
+        "RF-P02-F011-POS-02",
+        "RF-P02-F011-INT-05",
+        "RF-P02-C014-A"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Hold authorized effect on A then select B; A finishes",
+      "oracle": "Effect target A unchanged, B selected; result A not applied to B; default unchanged",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F011-04",
+      "feature": "F011",
+      "parents": [
+        "RF-P02-F011-POS-02"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Explicit separate default change beta with current confirmation; re-observe beta",
+      "oracle": "Only default changes; editor selection stays as chosen; no unrelated effects",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F011-05",
+      "feature": "F011",
+      "parents": [
+        "RF-P02-F011-NEG-03",
+        "RF-P02-F011-EDGE-04",
+        "RF-P02-C014-B"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Same label alpha.test across local and remote, selection message has label only",
+      "oracle": "Reject ambiguous target or require qualified choice; no effect",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F011-06",
+      "feature": "F011",
+      "parents": [
+        "RF-P02-F011-NEG-03",
+        "RF-P02-F011-EDGE-04",
+        "RF-P02-C014-B"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Selected site removed before selection commit",
+      "oracle": "Reject unavailable site, no silent substitute",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F011-07",
+      "feature": "F011",
+      "parents": [
+        "RF-P02-F011-NEG-03",
+        "RF-P02-F011-EDGE-04"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Cancel picker",
+      "oracle": "Selection/default and generation unchanged; zero dispatch",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F011-08",
+      "feature": "F011",
+      "parents": [
+        "RF-P02-F011-EDGE-04",
+        "RF-P02-C014-B"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Old A default/site discovery completes after B selection",
+      "oracle": "Discard stale projection; current B remains correct",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F011-09",
+      "feature": "F011",
+      "parents": [
+        "RF-P02-F011-SEC-06"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Untrusted workspace/forged webview selection for unauthorized Bench or stale generation",
+      "oracle": "Deny each; no authority expansion or effect",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F011-10",
+      "feature": "F011",
+      "parents": [
+        "RF-P02-F011-UI-07"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Open native selector with duplicate names and source-only root",
+      "oracle": "Show qualified host/Bench labels, separate default and unknown; source-only site actions disabled",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F011-11",
+      "feature": "F011",
+      "parents": [
+        "RF-P02-F011-PERF-08"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "201 sites in new paged projection; rapid 20 switches with delayed old replies",
+      "oracle": "B06 <=200 items/1 MiB page, continuation current; stale data cannot render; B08 applicable view requests bounded; no duplicated sessions",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F011-12",
+      "feature": "F011",
+      "parents": [
+        "RF-P02-F011-E2E-09"
+      ],
+      "mode": "installed VSIX / disposable Bench",
+      "input": "Qualified VSIX two sites, real CLI default A; select B then explicitly default B",
+      "oracle": "Independent CLI observation remains A until explicit default action; B editor context correct throughout",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F012-01",
+      "feature": "F012",
+      "parents": [
+        "RF-P02-F012-UNIT-01"
+      ],
+      "mode": "pure resolver",
+      "input": "Workspace /lab/alpha/apps/erp/erp, known marker /lab/alpha, host local",
+      "oracle": "Unique canonical alpha root, app erp, no environment write",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F012-02",
+      "feature": "F012",
+      "parents": [
+        "RF-P02-F012-POS-02",
+        "RF-P02-F012-INT-05"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Nested app in alpha; observed interpreter /lab/alpha/env/bin/python, app roots frappe/erp",
+      "oracle": "Exact suggestions scoped to alpha host; no Python/Pylance settings write; own index reused",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F012-03",
+      "feature": "F012",
+      "parents": [
+        "RF-P02-F012-POS-02",
+        "RF-P02-F012-INT-05",
+        "RF-P02-C021-A",
+        "RF-P02-PX-19-AC-01"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Qualified local and SSH roots both contain alpha.test; select remote",
+      "oracle": "Two distinct identities; remote action intent uses remote adapter only; no local dispatch",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F012-04",
+      "feature": "F012",
+      "parents": [
+        "RF-P02-F012-NEG-03",
+        "RF-P02-F012-EDGE-04",
+        "RF-P02-C021-B"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Workspace roots contain two valid Bench candidates and no selected context",
+      "oracle": "Expose choices/ambiguity, no heuristic default or action",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F012-05",
+      "feature": "F012",
+      "parents": [
+        "RF-P02-F012-NEG-03",
+        "RF-P02-F012-EDGE-04",
+        "RF-P02-F012-SEC-06",
+        "RF-P02-PX-19-AC-01"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Symlink /lab/alpha/apps/escape to /private/outside",
+      "oracle": "Reject unauthorized resolved target; no read/index or mutation outside root",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F012-06",
+      "feature": "F012",
+      "parents": [
+        "RF-P02-F012-EDGE-04",
+        "RF-P02-F012-INT-05"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Qualified WSL, SSH, container URI with path /lab/alpha (separate fixtures)",
+      "oracle": "Retain owning host/URI; no local conversion; unsupported adapter disabled",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F012-07",
+      "feature": "F012",
+      "parents": [
+        "RF-P02-F012-NEG-03",
+        "RF-P02-F012-EDGE-04",
+        "RF-P02-C021-B",
+        "RF-P02-PX-19-AC-01"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Remote disconnect after capture",
+      "oracle": "Invalidate remote effects, stale responses dropped; only safe authorized source data usable; no local fallback",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F012-08",
+      "feature": "F012",
+      "parents": [
+        "RF-P02-F012-EDGE-04",
+        "RF-P02-C021-B",
+        "RF-P02-PX-19-AC-01"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Windows path/URI under unqualified adapter",
+      "oracle": "Unknown/unsupported, no claim of native support or local fallback",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F012-09",
+      "feature": "F012",
+      "parents": [
+        "RF-P02-F012-EDGE-04",
+        "RF-P02-PX-19-AC-01"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Source workspace no Bench markers",
+      "oracle": "Source-only where authorized; no fabricated site/interpreter or native operation",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F012-10",
+      "feature": "F012",
+      "parents": [
+        "RF-P02-F012-NEG-03",
+        "RF-P02-F012-EDGE-04"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Pylance absent; configured server extraPaths observed",
+      "oracle": "No Pylance configuration claim, no install; own qualified semantic service available",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F012-11",
+      "feature": "F012",
+      "parents": [
+        "RF-P02-F012-SEC-06"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Existing user-owned interpreter and extraPaths settings; untrusted workspace separately",
+      "oracle": "Suggestions never overwrite settings; untrusted action rejected, no outside read",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F012-12",
+      "feature": "F012",
+      "parents": [
+        "RF-P02-F012-UI-07"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Remote unavailable and two possible roots; display interpreter unknown",
+      "oracle": "Show provenance and explicit choices; no fake ready/healthy; disabled actions",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F012-13",
+      "feature": "F012",
+      "parents": [
+        "RF-P02-F012-PERF-08"
+      ],
+      "mode": "fake host / deterministic barrier",
+      "input": "Three roots requested, first two engines resident and busy, one cold rebuild running",
+      "oracle": "B01 max 2 including starting/draining and max 1 cold rebuild; explicit busy/switch, no eviction of active workers or third process",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    },
+    {
+      "id": "RB01-F012-14",
+      "feature": "F012",
+      "parents": [
+        "RF-P02-F012-E2E-09",
+        "RF-P02-C021-A"
+      ],
+      "mode": "installed VSIX / qualified disposable remote and local Bench",
+      "input": "Qualified local/remote VSIX fixture with duplicate site name, nested apps and user settings snapshot",
+      "oracle": "Actual process host and path agree with selected root; settings unchanged; observe no local fallback; unqualified profiles remain blocked",
+      "qualification": "Synthetic host/capability model; exact installed Bench and host adapter require qualification; actual effects only on disposable test targets. NOT RUN."
+    }
+  ]
+}

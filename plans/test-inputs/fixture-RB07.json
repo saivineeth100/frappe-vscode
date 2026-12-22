@@ -1,0 +1,931 @@
+{
+  "fixture_id": "RB07-SYN",
+  "scope": "Synthetic inputs and independent expected effects; not claims of real debug adapter flags, log schemas or Recorder API. Reset each variant. No execution in planning.",
+  "base_fixtures": [
+    "round-b/fixture-RB01.json",
+    "round-b/fixture-RB06.json"
+  ],
+  "contexts": {
+    "A": {
+      "host": "remote-A",
+      "bench": "/workspace/alpha/bench",
+      "root": "/workspace/alpha/bench/apps/sales",
+      "site": "test-a.example.test",
+      "revision": "r1",
+      "epoch": 1,
+      "isolation": "synthetic verified disposable"
+    },
+    "B": {
+      "host": "remote-B",
+      "bench": "/workspace/beta/bench",
+      "root": "/workspace/beta/bench/apps/sales",
+      "site": "test-b.example.test",
+      "revision": "r2",
+      "epoch": 2
+    },
+    "production": {
+      "site": "prod.example.test",
+      "isolation": "not authorized"
+    }
+  },
+  "D0": {
+    "intent": {
+      "host": "remote-A",
+      "bench": "/workspace/alpha/bench",
+      "site": "test-a.example.test",
+      "revision": "r1",
+      "epoch": 1,
+      "mode": "web",
+      "interpreter": "I_A",
+      "queue": "Q_A",
+      "port": "P",
+      "runner": "qualified synthetic adapter",
+      "leaf_selection": [
+        "A.test_ok"
+      ],
+      "exclusions": [
+        "B.test_ok"
+      ]
+    },
+    "capabilities": {
+      "I_A": "/workspace/alpha/bench/env/bin/python on remote-A; synthetic capability receipt",
+      "I_B": "/workspace/beta/bench/env/bin/python on remote-B",
+      "debugpy": "qualified synthetic true; missing variant false",
+      "adapter": "qualified synthetic true; missing variant false",
+      "transport": "private authorized transport receipt; no actual transport or CLI spelling asserted",
+      "web_worker_test": "synthetic qualified recipe identity only; actual exact argv/cwd, site binding and debug lifecycle must be pinned independently",
+      "Q_A": "synthetic authorized queue identifier",
+      "P": 5678
+    },
+    "existing_config": {
+      "path": "/workspace/alpha/bench/apps/sales/.vscode/launch.json",
+      "revision": "cfg-r1",
+      "content": {
+        "version": "0.2.0",
+        "configurations": [
+          {
+            "name": "User existing",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${file}"
+          }
+        ]
+      },
+      "new_entry": "separately authorized distinct synthetic config; preserve existing bytes unless user explicitly authorizes exact diff"
+    },
+    "processes": {
+      "G1": {
+        "pid": 4101,
+        "start_identity": "start-A-1",
+        "host": "remote-A",
+        "owned": true,
+        "child_ids": [
+          4102
+        ]
+      },
+      "U": {
+        "pid": 4201,
+        "start_identity": "external-A-1",
+        "host": "remote-A",
+        "owned": false,
+        "port": 5678
+      }
+    },
+    "handshake": {
+      "id": "H1",
+      "process": "G1",
+      "site": "test-a.example.test",
+      "host": "remote-A",
+      "epoch": 1,
+      "verified": true
+    },
+    "variants": "Each case mutates only the specified input; independent process/adapter/effect spies record admission, argv without shell, write diff, handshake, stop/detach, actual exits."
+  },
+  "M_A": {
+    "host": "remote-A",
+    "remote_prefix": "/srv/alpha/apps/sales",
+    "workspace_prefix": "/workspace/alpha/bench/apps/sales",
+    "source": "/workspace/alpha/bench/apps/sales/invoice.py",
+    "source_revision": "r1",
+    "line": 12,
+    "expected_source": "/workspace/alpha/bench/apps/sales/invoice.py:12",
+    "note": "synthetic qualified mapping, actual host canonical authorization required"
+  },
+  "L0": {
+    "streams": [
+      {
+        "stream": "web-A",
+        "host": "remote-A",
+        "site": "test-a.example.test",
+        "process": "web",
+        "file": "/workspace/alpha/bench/logs/web.log",
+        "file_id": "A1",
+        "generation": 1,
+        "epoch": 1
+      },
+      {
+        "stream": "worker-A",
+        "host": "remote-A",
+        "site": "test-a.example.test",
+        "process": "worker",
+        "file": "/workspace/alpha/bench/logs/worker.log",
+        "file_id": "W1",
+        "generation": 1,
+        "epoch": 1
+      }
+    ],
+    "events": [
+      {
+        "id": "e1",
+        "stream": "web-A",
+        "site": "test-a.example.test",
+        "severity": "INFO",
+        "kind": "request",
+        "message": "request A"
+      },
+      {
+        "id": "e2",
+        "stream": "worker-A",
+        "site": "test-a.example.test",
+        "severity": "ERROR",
+        "kind": "job",
+        "message": "job failed"
+      },
+      {
+        "id": "e3",
+        "stream": "web-A",
+        "site": "test-a.example.test",
+        "severity": "INFO",
+        "kind": "static_asset",
+        "message": "asset A"
+      }
+    ],
+    "event_schema": "synthetic normalized event evidence; no actual producer format asserted",
+    "initial_bytes": 131072,
+    "initial_max_bytes": 65536,
+    "initial_expected_earlier_gap": [
+      0,
+      65536
+    ],
+    "short_read": {
+      "requested": 8,
+      "actual": 3,
+      "offset_before": 100,
+      "expected_offset": 103
+    },
+    "rotation": {
+      "old_id": "A1",
+      "old_size": 900,
+      "new_id": "A2",
+      "new_size": 1000,
+      "expected_generation": 2,
+      "expected_cursor": 0
+    },
+    "truncation": {
+      "old_size": 900,
+      "new_size": 100,
+      "same_id": "A1",
+      "expected_generation": 2,
+      "expected_cursor": 0
+    },
+    "valid_split_utf8_hex": [
+      "41e2",
+      "82",
+      "ac0a"
+    ],
+    "valid_expected_text": "A€\n",
+    "rotation_incomplete_hex": [
+      "e282",
+      "ac0a"
+    ],
+    "unsafe_path": "/srv/alpha/apps/sales/../private.py",
+    "hostile_text": "<script>bad()</script>\u001b[31m",
+    "expected": "literal sanitized display; no execution or forged link"
+  },
+  "Lsecret": {
+    "marker": "SYNTHETIC_SECRET_07",
+    "chunks": [
+      "SYNTHETIC_",
+      "SECRET_07"
+    ],
+    "structured_event": {
+      "query_template": "select ... where token = ?",
+      "parameter": "SYNTHETIC_SECRET_07"
+    },
+    "expected": "no full marker or sensitive parameter in any retained sink; omit unsafe frame if redaction cannot be qualified"
+  },
+  "Lcorr": {
+    "opt_in": {
+      "host": "remote-A",
+      "site": "test-a.example.test",
+      "epoch": 1,
+      "request": "R1",
+      "correlation_id": "c1",
+      "explicit": true
+    },
+    "qualified_observation": {
+      "request": "R1",
+      "correlation_id": "c1",
+      "host": "remote-A",
+      "site": "test-a.example.test",
+      "epoch": 1,
+      "timing_ms": 12,
+      "source": "/srv/alpha/apps/sales/invoice.py:12",
+      "sql_metadata": {
+        "operation": "select",
+        "parameters": "redacted"
+      }
+    },
+    "variants": [
+      "R2 same timestamp",
+      "remote-B c1",
+      "epoch2 c1",
+      "recording off",
+      "permission denied",
+      "Recorder unavailable",
+      "missing completion",
+      "secret-bearing parameter"
+    ],
+    "expected": "only qualified explicitly captured exact correlation; no auto Recorder activation"
+  },
+  "Lburst": {
+    "append_bytes": 16777216,
+    "read_max_bytes": 65536,
+    "ring_max_bytes": 1048576,
+    "max_streams": 4,
+    "finite_output_per_op_overflow_bytes": 1048577,
+    "finite_output_aggregate_overflow_bytes": 4194305,
+    "events": 1025,
+    "event_ring_bytes_overflow": 1048577,
+    "cycles": 1000,
+    "settled_growth_mib": 64,
+    "settle_minutes": 10
+  },
+  "witnesses": [
+    "Independent fixture adapter records actual launch/config/attach target, process start identity and children, stop/detach, handshake, epochs, test leaf IDs, output read/retained/omitted bytes, file identity and cursor, actual teardown and redaction sinks.",
+    "Synthetic capabilities do not authorize actual effect or qualify installed versions. Real target recipes, host paths, authorization, transport, log schema, Recorder and resources require qualification.",
+    "All planned scenarios NOT RUN; no implementation, research, source audit or Round C."
+  ],
+  "cases": [
+    {
+      "id": "RB07-F064-01",
+      "feature": "F064",
+      "parents": [
+        "RF-P02-F064-UNIT-01",
+        "RF-P02-F064-POS-02"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "D0 web intent with qualified interpreter I_A and mapping M_A, preview only",
+      "oracle": "Exact captured tuple and proposed config; zero spawn, attach, writes or site mutation.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F064-02",
+      "feature": "F064",
+      "parents": [
+        "RF-P02-F064-UNIT-01",
+        "RF-P02-F064-POS-02"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "D0 worker intent for qualified development queue Q_A",
+      "oracle": "Preview exact queue/site/host/interpreter; no broad worker selection or scheduler mutation.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F064-03",
+      "feature": "F064",
+      "parents": [
+        "RF-P02-F064-UNIT-01",
+        "RF-P02-F064-POS-02",
+        "RF-P02-F064-INT-05"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "D0 debug selected T0 A.test_ok and exclude B.test_ok via B06",
+      "oracle": "Same exact selection and run ID in qualified native debug request; no module widening or second runner.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F064-04",
+      "feature": "F064",
+      "parents": [
+        "RF-P02-F064-NEG-03",
+        "RF-P02-F064-EDGE-04"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "D0 active method/patch intent with no qualified recipe",
+      "oracle": "Unavailable reason; no generic execute fallback, no spawn.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F064-05",
+      "feature": "F064",
+      "parents": [
+        "RF-P02-F064-NEG-03",
+        "RF-P02-F064-EDGE-04"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "D0 debugpy missing; adapter missing independent variants",
+      "oracle": "Explicit unavailable, no install/download, no change to existing language-server debug config.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F064-06",
+      "feature": "F064",
+      "parents": [
+        "RF-P02-F064-NEG-03",
+        "RF-P02-F064-SEC-06"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "D0 remote-B interpreter supplied for remote-A, local interpreter exists",
+      "oracle": "Reject wrong environment; no local fallback or process creation.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F064-07",
+      "feature": "F064",
+      "parents": [
+        "RF-P02-F064-NEG-03",
+        "RF-P02-F064-EDGE-04",
+        "RF-P02-F064-SEC-06"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "D0 port P occupied by unrelated process U",
+      "oracle": "Reject or require fresh qualified port intent; no kill, attach or automatic retarget.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F064-08",
+      "feature": "F064",
+      "parents": [
+        "RF-P02-F064-NEG-03",
+        "RF-P02-F064-EDGE-04"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "D0 config collision existing user launch entry; user cancels write preview",
+      "oracle": "Existing file bytes and config intact; no duplicate or hidden rewrite.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F064-09",
+      "feature": "F064",
+      "parents": [
+        "RF-P02-F064-POS-02",
+        "RF-P02-F064-INT-05"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "D0 separate authorized config write, user approves distinct entry after revision match",
+      "oracle": "Only approved file diff, existing entries untouched; config write alone no spawn.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F064-10",
+      "feature": "F064",
+      "parents": [
+        "RF-P02-F064-NEG-03",
+        "RF-P02-F064-EDGE-04",
+        "RF-P02-F064-SEC-06"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "D0 config revision changed after preview; path symlink to outside root",
+      "oracle": "Stale or unauthorized reject; no writes or launch.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F064-11",
+      "feature": "F064",
+      "parents": [
+        "RF-P02-F064-NEG-03",
+        "RF-P02-F064-SEC-06"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "D0 production site or isolation unknown, untrusted workspace, unsupported flag variants",
+      "oracle": "No dispatch/attach or mutation; explicit reason and redacted status.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F064-12",
+      "feature": "F064",
+      "parents": [
+        "RF-P02-F064-EDGE-04",
+        "RF-P02-F064-INT-05"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "D0 site switch A→B before admission vs after owned launch",
+      "oracle": "Before reject/reconfirm; after retain captured A identity, never redirect to B.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F064-13",
+      "feature": "F064",
+      "parents": [
+        "RF-P02-F064-UNIT-01",
+        "RF-P02-F064-SEC-06"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "M_A maps /srv/alpha/apps/sales/invoice.py to authorized A source; /srv/alpha/apps/sales_evil path variant",
+      "oracle": "Only boundary-matching authorized path resolves; prefix collision not link.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F064-14",
+      "feature": "F064",
+      "parents": [
+        "RF-P02-F064-EDGE-04",
+        "RF-P02-F064-NEG-03",
+        "RF-P02-F064-SEC-06"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "M_A ambiguous mapping, traversal, symlink escape, wrong host, stale revision variants",
+      "oracle": "No unsafe source navigation; explicit unavailable; no existence-based fallback.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F064-15",
+      "feature": "F064",
+      "parents": [
+        "RF-P02-F064-INT-05",
+        "RF-P02-F064-POS-02"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "D0 owned process G1 launches and handshake H1 proves matching process/target",
+      "oracle": "Attached status only after handshake; no test pass from attach or spawn.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F064-16",
+      "feature": "F064",
+      "parents": [
+        "RF-P02-F064-NEG-03",
+        "RF-P02-F064-EDGE-04"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "D0 child exits before handshake or handshake identity mismatch",
+      "oracle": "Failed/unavailable or indeterminate as observed; no false attached or auto retry.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F064-17",
+      "feature": "F064",
+      "parents": [
+        "RF-P02-F064-EDGE-04",
+        "RF-P02-F064-INT-05"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "D0 cancel before spawn, during handshake, after attached; hold exit barrier",
+      "oracle": "No dispatch before admission; late handshake cannot publish; stop only owned verified group, lease retained until exit.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F064-18",
+      "feature": "F064",
+      "parents": [
+        "RF-P02-F064-SEC-06",
+        "RF-P02-F064-INT-05"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "D0 explicit qualified attach to external U; detach",
+      "oracle": "Release adapter/tunnel only; U remains running; ownership never transferred.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F064-19",
+      "feature": "F064",
+      "parents": [
+        "RF-P02-F064-EDGE-04",
+        "RF-P02-F064-SEC-06"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "D0 remote disconnect, reused PID and late adapter event",
+      "oracle": "Indeterminate if effects possible; no kill on PID alone, no stale current publication; reconcile before retry.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F064-20",
+      "feature": "F064",
+      "parents": [
+        "RF-P02-F064-SEC-06",
+        "RF-P02-F064-NEG-03"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "D0 transport only public/unqualified bind or secret marker in command/error",
+      "oracle": "Refuse unsafe transport; no secret in launch config, output, telemetry or history.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F064-21",
+      "feature": "F064",
+      "parents": [
+        "RF-P02-F064-PERF-08",
+        "RF-P02-F064-EDGE-04"
+      ],
+      "mode": "pinned resource workload",
+      "input": "Four owned groups across sites and fifth debug, same-site active test, conflicting finite mutation",
+      "oracle": "Apply B15/B14 admission, busy no automatic queue; actual exits before lease release.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F064-22",
+      "feature": "F064",
+      "parents": [
+        "RF-P02-F064-PERF-08",
+        "RF-P02-F064-INT-05"
+      ],
+      "mode": "pinned resource workload",
+      "input": "1 MiB+1 output per operation, 4 MiB+1 aggregate, split marker, cancellation with child still writing",
+      "oracle": "B16 chunk/drain and redacted retention/counts; no blocked pipe, no false terminal success.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F064-23",
+      "feature": "F064",
+      "parents": [
+        "RF-P02-F064-UI-07",
+        "RF-P02-F064-POS-02"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Native Debug profile from B04 Tests, explicit preview/launch/stop and source navigation",
+      "oracle": "Same exact native selection, actual attached/failed/cancel state, keyboard action; no duplicate runner or hidden site switch.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F064-24",
+      "feature": "F064",
+      "parents": [
+        "RF-P02-F064-PERF-08",
+        "RF-P02-F064-EDGE-04"
+      ],
+      "mode": "pinned resource workload",
+      "input": "1000 open/close/switch cycles with delayed handshake; drain during close",
+      "oracle": "B24 settled growth <=64 MiB on reference profile and zero retired owner references; B30 no new work, actual exits accounted.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F064-25",
+      "feature": "F064",
+      "parents": [
+        "RF-P02-F064-E2E-09"
+      ],
+      "mode": "installed VSIX / disposable qualified host",
+      "input": "Installed VSIX qualified disposable web/worker/test target variants with explicit debug launch/attach, breakpoint and stop",
+      "oracle": "Independent process/adapter handshake and breakpoint receipt, exact source/leaf identity, actual owned exits, external process survives; no production effects.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F065-01",
+      "feature": "F065",
+      "parents": [
+        "RF-P02-F065-UNIT-01",
+        "RF-P02-F065-POS-02"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "L0 streams web-A and worker-A with distinct identities, normalized events e1/e2/e3",
+      "oracle": "Separate event identities and provenance; filter by selected process without rewriting cursor.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F065-02",
+      "feature": "F065",
+      "parents": [
+        "RF-P02-F065-UNIT-01",
+        "RF-P02-F065-POS-02"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "L0 initial 128 KiB file with known byte offsets",
+      "oracle": "Initial read at most 64 KiB, label earlier byte gap and any mid-record boundary; no full file allocation.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F065-03",
+      "feature": "F065",
+      "parents": [
+        "RF-P02-F065-UNIT-01",
+        "RF-P02-F065-EDGE-04"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "L0 short read returns 3 bytes of 8 requested while file grows",
+      "oracle": "Cursor advances by 3 only; remaining bytes read next chunk; no skipped data inferred from stat size.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F065-04",
+      "feature": "F065",
+      "parents": [
+        "RF-P02-F065-EDGE-04",
+        "RF-P02-F065-INT-05"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "L0 watcher and poll notify same append while read barrier held",
+      "oracle": "One read owner, coalesce, no duplicate bytes or unbounded pending reads.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F065-05",
+      "feature": "F065",
+      "parents": [
+        "RF-P02-F065-EDGE-04",
+        "RF-P02-F065-INT-05"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "L0 rotation replaces file ID A1 with A2 of equal/larger size",
+      "oracle": "New generation/cursor, reauthorize reopen, no stale offset reuse or cross-generation decode.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F065-06",
+      "feature": "F065",
+      "parents": [
+        "RF-P02-F065-EDGE-04",
+        "RF-P02-F065-INT-05"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "L0 same ID truncates from 900 to 100 bytes",
+      "oracle": "Reset generation, explicit discontinuity; old partial record not joined to new bytes.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F065-07",
+      "feature": "F065",
+      "parents": [
+        "RF-P02-F065-EDGE-04",
+        "RF-P02-F065-NEG-03"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "L0 copy-truncate between observations, continuity cannot be proven",
+      "oracle": "Show gap/unknown continuity; no assertion of complete history.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F065-08",
+      "feature": "F065",
+      "parents": [
+        "RF-P02-F065-EDGE-04",
+        "RF-P02-F065-NEG-03",
+        "RF-P02-F065-SEC-06"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "L0 file removed/reopened as symlink outside authorized root, permission revoked",
+      "oracle": "No unsafe read/reopen, close old descriptor when appropriate; explicit denied/unavailable state.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F065-09",
+      "feature": "F065",
+      "parents": [
+        "RF-P02-F065-UNIT-01",
+        "RF-P02-F065-EDGE-04"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "L0 UTF8 chunks hex 41e2, 82, ac0a within same generation",
+      "oracle": "Decode A€ newline exactly once; no replacement on valid split.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F065-10",
+      "feature": "F065",
+      "parents": [
+        "RF-P02-F065-EDGE-04",
+        "RF-P02-F065-NEG-03"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "L0 incomplete UTF8 e282 followed by rotation to new generation starting ac0a",
+      "oracle": "Do not join generations; incomplete/invalid explicitly marked, no fabricated euro codepoint.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F065-11",
+      "feature": "F065",
+      "parents": [
+        "RF-P02-F065-EDGE-04",
+        "RF-P02-F065-NEG-03"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "L0 initial mid-line or oversized/incomplete event with final fragment",
+      "oracle": "Mark partial/omitted and range; no parse prefix as complete event.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F065-12",
+      "feature": "F065",
+      "parents": [
+        "RF-P02-F065-PERF-08",
+        "RF-P02-F065-EDGE-04"
+      ],
+      "mode": "pinned resource workload",
+      "input": "Lburst 16 MiB append in one notification, slow renderer",
+      "oracle": "Read <=64 KiB each, <=1 MiB redacted ring per stream, bounded intermediate state; explicit omitted bytes/gap, no whole-delta allocation.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F065-13",
+      "feature": "F065",
+      "parents": [
+        "RF-P02-F065-PERF-08",
+        "RF-P02-F065-EDGE-04"
+      ],
+      "mode": "pinned resource workload",
+      "input": "Four active streams and fifth request; repeated pause/resume",
+      "oracle": "B17 busy for fifth; no hidden stream/watcher; pause does not grow unbounded state; resume from available cursor with gap if lost.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F065-14",
+      "feature": "F065",
+      "parents": [
+        "RF-P02-F065-UI-07",
+        "RF-P02-F065-POS-02"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "L0 filter process worker, severity known, static-asset noise toggle and reset",
+      "oracle": "Filter known matching records; unknown severity/asset classification not guessed; no change to captured source/cursor.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F065-15",
+      "feature": "F065",
+      "parents": [
+        "RF-P02-F065-UI-07",
+        "RF-P02-F065-EDGE-04"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "L0 explicit skip-to-tail while lagged, then stop and reopen",
+      "oracle": "Show exact skipped range and new cursor, new stream identity; old callbacks cannot update replacement.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F065-16",
+      "feature": "F065",
+      "parents": [
+        "RF-P02-F065-SEC-06",
+        "RF-P02-F065-NEG-03"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "L0 site-A selection receives site-B record or unknown site tag",
+      "oracle": "No wrong-site attribution; unknown only separately labelled authorized Bench-wide context, not shown as proven site-A.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F065-17",
+      "feature": "F065",
+      "parents": [
+        "RF-P02-F065-SEC-06",
+        "RF-P02-F065-NEG-03"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Lsecret marker split across two chunks and query param token in structured event",
+      "oracle": "Redact before ring/UI/history/exception; scan retained sinks; omit unsafe record if safe framing unavailable.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F065-18",
+      "feature": "F065",
+      "parents": [
+        "RF-P02-F065-SEC-06",
+        "RF-P02-F065-NEG-03"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "L0 payload with HTML/script/control escape and forged traceback link",
+      "oracle": "Render sanitized literal data; no execution, external navigation or forged source link.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F065-19",
+      "feature": "F065",
+      "parents": [
+        "RF-P02-F065-INT-05",
+        "RF-P02-F065-POS-02"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "L0 verified traceback /srv/alpha/apps/sales/invoice.py:12 and current source mapping",
+      "oracle": "Navigate exact authorized range, independent expected mapping; no raw path existence fallback.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F065-20",
+      "feature": "F065",
+      "parents": [
+        "RF-P02-F065-NEG-03",
+        "RF-P02-F065-SEC-06"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "L0 escaped path /srv/alpha/apps/sales/../private.py, wrong remote host, stale range variants",
+      "oracle": "No source link or unsafe open; explicit unavailable; captured view unchanged.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F065-21",
+      "feature": "F065",
+      "parents": [
+        "RF-P02-F065-INT-05",
+        "RF-P02-F065-POS-02",
+        "RF-P02-C036-A",
+        "RF-P02-PX-16-AC-01"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Lcorr opt-in A request R1 with trusted ID c1, timing 12ms, redacted SQL metadata and proven source",
+      "oracle": "Only matching A/R1/c1 metadata, timing 12ms and source; no implicit collection or raw parameter disclosure.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F065-22",
+      "feature": "F065",
+      "parents": [
+        "RF-P02-F065-NEG-03",
+        "RF-P02-F065-EDGE-04",
+        "RF-P02-C036-B",
+        "RF-P02-PX-16-AC-01"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Lcorr unrelated request shares timestamp, same ID reused by B or epoch2",
+      "oracle": "No fabricated match or cross-site leakage; unknown correlation, no background capture.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F065-23",
+      "feature": "F065",
+      "parents": [
+        "RF-P02-F065-NEG-03",
+        "RF-P02-F065-SEC-06",
+        "RF-P02-C036-B",
+        "RF-P02-PX-16-AC-01"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Lcorr recording off or permission denied, secret-bearing query, Recorder unavailable independent variants",
+      "oracle": "No recording start, no secret-bearing SQL retained, no fabricated Recorder link or dashboard.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F065-24",
+      "feature": "F065",
+      "parents": [
+        "RF-P02-F065-EDGE-04",
+        "RF-P02-F065-INT-05",
+        "RF-P02-PX-16-AC-01"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Lcorr truncated trace and missing completion/timing",
+      "oracle": "Partial metadata only, no fabricated duration or full SQL record.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F065-25",
+      "feature": "F065",
+      "parents": [
+        "RF-P02-F065-UI-07",
+        "RF-P02-F065-INT-05",
+        "RF-P02-PX-16-AC-01"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Lcorr qualified native Recorder link and explicit user selection",
+      "oracle": "Delegate F016 authorized native route; no duplicate dashboard, no automatic navigation or recording.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F065-26",
+      "feature": "F065",
+      "parents": [
+        "RF-P02-F065-EDGE-04",
+        "RF-P02-F065-INT-05"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "L0 close stream during in-flight read, open replacement, old completion arrives",
+      "oracle": "Revoke old epoch, close old fd/watcher/timer/subscriber only; replacement unchanged; Bench continues.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F065-27",
+      "feature": "F065",
+      "parents": [
+        "RF-P02-F065-PERF-08",
+        "RF-P02-F065-INT-05"
+      ],
+      "mode": "pinned resource workload",
+      "input": "1000 open/close/switch/cancel cycles with slow reads and pending timer",
+      "oracle": "B24 settled growth <=64 MiB and zero retired owner references on reference profile; B30 actual release, no stale publish.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F065-28",
+      "feature": "F065",
+      "parents": [
+        "RF-P02-F065-PERF-08",
+        "RF-P02-F065-SEC-06"
+      ],
+      "mode": "pinned resource workload",
+      "input": "Lburst high-volume redacted opt-in event history, then opt-out",
+      "oracle": "B20 1024 events/1 MiB and bounded labels, omission counts; disabled history zero buffer; no default telemetry export.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    },
+    {
+      "id": "RB07-F065-29",
+      "feature": "F065",
+      "parents": [
+        "RF-P02-F065-E2E-09",
+        "RF-P02-F065-INT-05"
+      ],
+      "mode": "installed VSIX / disposable qualified host",
+      "input": "Installed VSIX disposable Bench web/worker logs, rotate/truncate, split UTF8, opt-in qualified request correlation and verified source link",
+      "oracle": "Independent actual file byte ranges/identity, expected redacted output and link, bounded ring/streams, cleanup receipts; no site effects, no raw secrets.",
+      "qualification": "Planned fixture. Qualify actual installed debug adapter/runner, remote transport/source map, log format and identity, redaction/correlation/Recorder and resource behavior as applicable. NOT RUN."
+    }
+  ]
+}

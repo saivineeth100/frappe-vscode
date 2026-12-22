@@ -1,0 +1,920 @@
+{
+  "fixture_id": "RB09-SYN",
+  "scope": "Synthetic planned fixtures, independent oracles. Reset each variant; no actual Frappe API or permission guarantee.",
+  "base_fixtures": [
+    "round-b/fixture-RB01.json",
+    "round-b/fixture-RB04.json",
+    "round-b/fixture-RB08.json",
+    "round-a/fixture-RA02.json",
+    "round-a/fixture-RA05.json"
+  ],
+  "contexts": {
+    "A": {
+      "host": "remote-A",
+      "bench": "/workspace/alpha/bench",
+      "site": "test-a.example.test",
+      "origin": "https://test-a.example.test",
+      "principal": "alice",
+      "credential": "opaque-A",
+      "epoch": 1
+    },
+    "B": {
+      "host": "remote-B",
+      "bench": "/workspace/beta/bench",
+      "site": "test-b.example.test",
+      "origin": "https://test-b.example.test",
+      "principal": "bob",
+      "credential": "opaque-B",
+      "epoch": 2
+    }
+  },
+  "D0": {
+    "artifact": {
+      "kind": "DocType",
+      "app": "sales",
+      "module": "Sales",
+      "identity": "Sales Invoice",
+      "source": "/workspace/alpha/bench/apps/sales/sales/sales/doctype/sales_invoice/sales_invoice.json"
+    },
+    "S0": {
+      "revision": "s0",
+      "fields": {
+        "customer": "Link",
+        "amount": 8
+      },
+      "order": [
+        "customer",
+        "amount"
+      ]
+    },
+    "S1": {
+      "revision": "s1",
+      "fields": {
+        "customer": "Link",
+        "amount": 10,
+        "old_source": "Data"
+      },
+      "order": [
+        "customer",
+        "amount",
+        "old_source"
+      ],
+      "provenance": {
+        "amount": "synthetic Property Setter PS1"
+      }
+    },
+    "S2": {
+      "revision": "s2",
+      "fields": {
+        "customer": "Link",
+        "amount": 11,
+        "old_source": "Data"
+      },
+      "order": [
+        "customer",
+        "amount",
+        "old_source"
+      ]
+    },
+    "A_L1": {
+      "receipt": "L1",
+      "coverage": "complete for declared authorized fixture projection",
+      "fields": {
+        "customer": "Link",
+        "amount": 12,
+        "notes": null,
+        "extra_live": "Data"
+      },
+      "order": [
+        "amount",
+        "customer",
+        "notes",
+        "extra_live"
+      ],
+      "provenance": {
+        "extra_live": "synthetic Custom Field CF1"
+      }
+    },
+    "A_L2": {
+      "receipt": "L2",
+      "fields": {
+        "customer": "Link",
+        "amount": 13,
+        "notes": null,
+        "extra_live": "Data"
+      }
+    },
+    "B_L1": {
+      "receipt": "B1",
+      "fields": {
+        "customer": "Link",
+        "amount": 99
+      }
+    },
+    "expected_S1_vs_A_L1": {
+      "unchanged": [
+        "customer"
+      ],
+      "changed": {
+        "amount": [
+          10,
+          12
+        ]
+      },
+      "presence_change": {
+        "notes": [
+          "missing",
+          "null"
+        ]
+      },
+      "source_only": [
+        "old_source"
+      ],
+      "live_only": [
+        "extra_live"
+      ],
+      "relative_order_changed": [
+        "customer",
+        "amount"
+      ]
+    },
+    "note": "Null presence recorded distinctly (not double-counted as a separate live-only entry); values illustrative metadata properties, not actual Frappe field serialization.",
+    "permission_fixture": {
+      "A/alice": "allowed declared projection only",
+      "B/bob": "independent authorized subset",
+      "denied_variant": [
+        "notes"
+      ]
+    },
+    "witness": "Independent source/live fixture maps and server permission ledger; spy on bridge target, payload, DB and file writes."
+  },
+  "D1": {
+    "artifacts": [
+      {
+        "kind": "Custom Field",
+        "key": "CF1",
+        "owner": "sales",
+        "source": {
+          "label": "Old"
+        },
+        "live": {
+          "label": "New"
+        },
+        "standard": false
+      },
+      {
+        "kind": "Property Setter",
+        "key": "PS1",
+        "owner": "sales",
+        "source": {
+          "value": 10
+        },
+        "live": {
+          "value": 12
+        }
+      },
+      {
+        "kind": "Client Script",
+        "key": "CS1",
+        "source": {
+          "script": "line1\n  line2"
+        },
+        "live": {
+          "script": "line1\nline2"
+        }
+      },
+      {
+        "kind": "Server Script",
+        "key": "SS1",
+        "source": {
+          "disabled": false,
+          "script": "synthetic_a"
+        },
+        "live": {
+          "disabled": true,
+          "script": "synthetic_b"
+        }
+      },
+      {
+        "kind": "Print Format",
+        "key": "PF1",
+        "source": {
+          "html": "<p>A</p>"
+        },
+        "live": {
+          "html": "<p>B</p>"
+        }
+      },
+      {
+        "kind": "Report",
+        "key": "R1",
+        "source": {
+          "label": "A"
+        },
+        "live": {
+          "label": "B"
+        }
+      },
+      {
+        "kind": "fixture",
+        "key": "FX1",
+        "source": {
+          "name": "FX1"
+        },
+        "live": {
+          "name": "FX1"
+        }
+      }
+    ],
+    "qualified_adapter": "synthetic per-kind mapping; actual serializer independent qualification",
+    "hostile_text": "<script>bad()</script> SYNTHETIC_SECRET_09",
+    "unqualified_variant": "omit adapter receipt"
+  },
+  "D2": {
+    "qualified_timestamp_field": "modified",
+    "timezone": "UTC",
+    "interval": [
+      "2026-01-01T00:00:00Z",
+      "2026-01-02T00:00:00Z"
+    ],
+    "interval_semantics": "synthetic half-open [start,end)",
+    "included": [
+      {
+        "id": "r1",
+        "modified": "2026-01-01T00:00:00Z"
+      }
+    ],
+    "excluded": [
+      {
+        "id": "r2",
+        "modified": "2026-01-02T00:00:00Z"
+      }
+    ],
+    "expected": "filtered coverage only; no deletion assertion for excluded record"
+  },
+  "D3": {
+    "owner": "sales",
+    "registered_filters": [
+      [
+        "name",
+        "=",
+        "FX1"
+      ]
+    ],
+    "expected_target": "sales/fixtures/synthetic.json",
+    "source_revision": "s1",
+    "variants": [
+      "dirty target",
+      "revision changed",
+      "cancel",
+      "inspect only"
+    ],
+    "witness": "F006 export spy, file and DB before/after. Zero effects from diff/review."
+  },
+  "H0": {
+    "source_callable": "sales.api.quote",
+    "source_revision": "s1",
+    "qualification": "synthetic only",
+    "route": "/api/method/sales.api.quote",
+    "verb": "POST",
+    "allowed_verbs": [
+      "POST"
+    ],
+    "whitelisted": true,
+    "effective": "sales.api.quote",
+    "principal": "alice",
+    "args": {
+      "customer": "C1",
+      "limit": 2
+    },
+    "binder": {
+      "customer": "required string",
+      "limit": "optional integer; explicit null not qualified"
+    },
+    "encoding": "synthetic application/json UTF-8",
+    "expected_body": "{\"customer\":\"C1\",\"limit\":2}",
+    "effect": "potential mutation",
+    "intent": "intent-H0-1 single use",
+    "credential_reference": "opaque-A",
+    "expected_request": {
+      "origin": "https://test-a.example.test",
+      "path": "/api/method/sales.api.quote",
+      "verb": "POST",
+      "principal": "alice",
+      "body": "{\"customer\":\"C1\",\"limit\":2}"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "message": "ok",
+        "token": "SYNTHETIC_SECRET_09"
+      }
+    },
+    "effect_marker": "E1",
+    "witness": "Independent dispatcher sees exact wire bytes and principal; independent server fixture records E1, other context untouched. No real credentials."
+  },
+  "H1": {
+    "dotted": {
+      "original": "sales.api.quote",
+      "effective": "sales.override.quote",
+      "route": "/api/method/sales.api.quote",
+      "verb": "POST",
+      "qualification": "synthetic qualified override"
+    },
+    "controller": {
+      "identity": "Sales Invoice.synthetic_method",
+      "record": "I1",
+      "route": "/qualified-fixture/controller",
+      "verb": "POST",
+      "args": {
+        "name": "I1"
+      },
+      "qualification": "synthetic route only, not actual Frappe route"
+    },
+    "variants": [
+      "unknown Server Script override",
+      "disabled Server Script with independently known effective binding",
+      "non-whitelisted",
+      "unsupported verb",
+      "ambiguous controller",
+      "stale contract"
+    ]
+  },
+  "H2": {
+    "A_alice": "qualified allowed synthetic principal",
+    "B_bob": "site access but endpoint denied by synthetic server",
+    "statuses": [
+      200,
+      204,
+      301,
+      302,
+      307,
+      308,
+      401,
+      403,
+      500
+    ],
+    "redirect_origins": [
+      "https://test-a.example.test",
+      "https://other.example.invalid"
+    ],
+    "application_error": {
+      "status": 200,
+      "body": {
+        "error": "synthetic business failure"
+      }
+    },
+    "secret": "SYNTHETIC_SECRET_09",
+    "split_secret": [
+      "SYNTHETIC_",
+      "SECRET_09"
+    ],
+    "hostile_html": "<script>bad()</script>",
+    "remote_mime": "https://other.example.invalid/pixel",
+    "after_dispatch": "indeterminate until independent reconciliation; no retry",
+    "malformed": "{\"message\":",
+    "witness": "count requests, redirect follows, credential sinks, E1, actual transport terminal and publication context independently"
+  },
+  "Dburst": {
+    "items": 201,
+    "oversize_item_bytes": 1048577,
+    "continuations": 33,
+    "metadata_timeout_seconds": 30,
+    "source_bytes": 2000001,
+    "views": 5,
+    "bytes_per_view": 4194304,
+    "request_bytes": 262145,
+    "cycles": 1000
+  },
+  "Hburst": {
+    "request_bytes": 262145,
+    "response_bytes": 1048577,
+    "finite_effects": 5,
+    "views": 5,
+    "bytes_per_view": 4194304,
+    "cycles": 1000
+  },
+  "resource_oracle": {
+    "B06_items": 200,
+    "B06_page_bytes": 1048576,
+    "B06_cursor_cap": 32,
+    "B06_idle_seconds": 60,
+    "B09_view_bytes": 4194304,
+    "B09_aggregate_bytes": 16777216,
+    "B10_request_bytes": 262144,
+    "B13_host_reads": 2,
+    "B13_per_site": 1,
+    "B13_metadata_timeout_seconds": 30,
+    "B14_host_finite_effects": 4,
+    "B14_mutation_per_bench": 1,
+    "B18_endpoint_response_bytes": 1048576,
+    "B24_settled_growth_MiB": 64,
+    "B24_settle_minutes": 10
+  },
+  "witnesses": [
+    "All fixtures are synthetic; real version, identity, serializer, API, transport, permission and resource qualification remains open.",
+    "Independent fixture data and request/permission/effect observers required; no runtime tests executed."
+  ],
+  "cases": [
+    {
+      "id": "RB09-F069-01",
+      "feature": "F069",
+      "parents": [
+        "RF-P02-F069-UNIT-01",
+        "RF-P02-F069-POS-02"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "D0 compare exact source-effective S1 and live A/L1 with qualified coverage; use fields customer, amount, notes, extra_live, old_source and display order",
+      "oracle": "Match by typed field identity; amount=changed 10→12; notes missing→null distinct; extra_live live-only, old_source source-only; customer unchanged; explicit order change, base S0 remains separate.",
+      "qualification": "Planned fixture. Qualify actual artifact serialization, live coverage/revision and permissions, native diff, endpoint routing/binding/override, transport/principal/effects, redaction and resources as applicable. NOT RUN."
+    },
+    {
+      "id": "RB09-F069-02",
+      "feature": "F069",
+      "parents": [
+        "RF-P02-F069-UNIT-01",
+        "RF-P02-F069-EDGE-04"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "D0 identical values but field types number 10 vs string \"10\", false vs zero, null vs empty string variants",
+      "oracle": "Report typed differences, never stringify/coerce for equality; deterministic ordering.",
+      "qualification": "Planned fixture. Qualify actual artifact serialization, live coverage/revision and permissions, native diff, endpoint routing/binding/override, transport/principal/effects, redaction and resources as applicable. NOT RUN."
+    },
+    {
+      "id": "RB09-F069-03",
+      "feature": "F069",
+      "parents": [
+        "RF-P02-F069-UNIT-01",
+        "RF-P02-F069-EDGE-04"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "D0 duplicate field key and ambiguous same-label records across apps, unknown Property Setter precedence",
+      "oracle": "Unknown affected identity/order; no last-wins, no fabricated removal, retain independent proven differences.",
+      "qualification": "Planned fixture. Qualify actual artifact serialization, live coverage/revision and permissions, native diff, endpoint routing/binding/override, transport/principal/effects, redaction and resources as applicable. NOT RUN."
+    },
+    {
+      "id": "RB09-F069-04",
+      "feature": "F069",
+      "parents": [
+        "RF-P02-F069-UNIT-01",
+        "RF-P02-F069-POS-02",
+        "RF-P02-PX-14-AC-01"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "D1 compare qualified artifact variants for Custom Field, Property Setter, Client Script, Server Script, Print Format, Report and fixture metadata independently",
+      "oracle": "Use exact kind/key/owner and qualified serializer; distinguish standard and custom; enabled/disabled and significant script/template text changes; zero execution.",
+      "qualification": "Planned fixture. Qualify actual artifact serialization, live coverage/revision and permissions, native diff, endpoint routing/binding/override, transport/principal/effects, redaction and resources as applicable. NOT RUN."
+    },
+    {
+      "id": "RB09-F069-05",
+      "feature": "F069",
+      "parents": [
+        "RF-P02-F069-NEG-03",
+        "RF-P02-F069-EDGE-04",
+        "RF-P02-PX-14-AC-01"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "D1 unsupported serializer, unknown customization order or unqualified report/fixture shape",
+      "oracle": "Explicit unsupported/unknown affected side, no guessed parity or raw database fallback.",
+      "qualification": "Planned fixture. Qualify actual artifact serialization, live coverage/revision and permissions, native diff, endpoint routing/binding/override, transport/principal/effects, redaction and resources as applicable. NOT RUN."
+    },
+    {
+      "id": "RB09-F069-06",
+      "feature": "F069",
+      "parents": [
+        "RF-P02-F069-NEG-03",
+        "RF-P02-F069-SEC-06"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "D0 source-only Inspector open/tab switch, diff preview, selection or site switch without live acquire",
+      "oracle": "Zero bridge requests, zero effects; source-only label and explicit acquire affordance.",
+      "qualification": "Planned fixture. Qualify actual artifact serialization, live coverage/revision and permissions, native diff, endpoint routing/binding/override, transport/principal/effects, redaction and resources as applicable. NOT RUN."
+    },
+    {
+      "id": "RB09-F069-07",
+      "feature": "F069",
+      "parents": [
+        "RF-P02-F069-INT-05",
+        "RF-P02-F069-POS-02"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "D0 explicit acquire A/alice on current authorized source S1; B/bob has different value",
+      "oracle": "Only A metadata request exact artifact/fields; A difference published with A principal, source revision and live receipt, no B or static-index write.",
+      "qualification": "Planned fixture. Qualify actual artifact serialization, live coverage/revision and permissions, native diff, endpoint routing/binding/override, transport/principal/effects, redaction and resources as applicable. NOT RUN."
+    },
+    {
+      "id": "RB09-F069-08",
+      "feature": "F069",
+      "parents": [
+        "RF-P02-F069-NEG-03",
+        "RF-P02-F069-SEC-06"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "D0 revoked credential, wrong host/site, untrusted source, denied object or field independently",
+      "oracle": "No unauthorized acquisition or projection; no admin fallback; denied fields not fetched for client-only filter.",
+      "qualification": "Planned fixture. Qualify actual artifact serialization, live coverage/revision and permissions, native diff, endpoint routing/binding/override, transport/principal/effects, redaction and resources as applicable. NOT RUN."
+    },
+    {
+      "id": "RB09-F069-09",
+      "feature": "F069",
+      "parents": [
+        "RF-P02-F069-EDGE-04",
+        "RF-P02-F069-NEG-03"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "D0 live denied field notes, missing page, incomplete source or unknown live contributor independently",
+      "oracle": "Unknown on affected comparison; no added/removed claim without complete authorized coverage; explicit partial status.",
+      "qualification": "Planned fixture. Qualify actual artifact serialization, live coverage/revision and permissions, native diff, endpoint routing/binding/override, transport/principal/effects, redaction and resources as applicable. NOT RUN."
+    },
+    {
+      "id": "RB09-F069-10",
+      "feature": "F069",
+      "parents": [
+        "RF-P02-F069-EDGE-04"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "D0 authorized empty complete side vs offline, timeout, malformed, denied",
+      "oracle": "Only complete empty supports absence; each failure/unknown has distinct status, no false empty success.",
+      "qualification": "Planned fixture. Qualify actual artifact serialization, live coverage/revision and permissions, native diff, endpoint routing/binding/override, transport/principal/effects, redaction and resources as applicable. NOT RUN."
+    },
+    {
+      "id": "RB09-F069-11",
+      "feature": "F069",
+      "parents": [
+        "RF-P02-F069-EDGE-04",
+        "RF-P02-F069-INT-05",
+        "RF-P02-PX-14-AC-01"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "D0 source S1→S2 during acquisition; live L1→L2 before publication if observed or later before refresh",
+      "oracle": "Reject stale response/current claim, preserve attributable stale status; fresh explicit acquisition, no auto-apply or merge.",
+      "qualification": "Planned fixture. Qualify actual artifact serialization, live coverage/revision and permissions, native diff, endpoint routing/binding/override, transport/principal/effects, redaction and resources as applicable. NOT RUN."
+    },
+    {
+      "id": "RB09-F069-12",
+      "feature": "F069",
+      "parents": [
+        "RF-P02-F069-EDGE-04"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "D0 no revision support, or D2 filter interval limits included identities",
+      "oracle": "Label observation-time/filtered partial coverage; no atomic snapshot or whole-artifact parity claim, unknown timestamp unsupported.",
+      "qualification": "Planned fixture. Qualify actual artifact serialization, live coverage/revision and permissions, native diff, endpoint routing/binding/override, transport/principal/effects, redaction and resources as applicable. NOT RUN."
+    },
+    {
+      "id": "RB09-F069-13",
+      "feature": "F069",
+      "parents": [
+        "RF-P02-F069-SEC-06",
+        "RF-P02-F069-UI-07"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "D1 script body contains HTML/JS and secret marker, inspect diff and malicious content URI requesting B",
+      "oracle": "Inert redacted representation; content provider reads captured permitted projection only, no arbitrary URI bridge, temp write or execution.",
+      "qualification": "Planned fixture. Qualify actual artifact serialization, live coverage/revision and permissions, native diff, endpoint routing/binding/override, transport/principal/effects, redaction and resources as applicable. NOT RUN."
+    },
+    {
+      "id": "RB09-F069-14",
+      "feature": "F069",
+      "parents": [
+        "RF-P02-F069-UI-07",
+        "RF-P02-F069-POS-02"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "D0 focus side-by-side diff, show base/effective distinction, keyboard navigate to verified workspace range or explicitly open F016 native Desk",
+      "oracle": "Provenance/context and loading/error/partial/cancel accessible; only authorized source/Desk navigation; no writeback UI.",
+      "qualification": "Planned fixture. Qualify actual artifact serialization, live coverage/revision and permissions, native diff, endpoint routing/binding/override, transport/principal/effects, redaction and resources as applicable. NOT RUN."
+    },
+    {
+      "id": "RB09-F069-15",
+      "feature": "F069",
+      "parents": [
+        "RF-P02-F069-INT-05",
+        "RF-P02-F069-NEG-03",
+        "RF-P02-PX-14-AC-01"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "D3 export review for exact F033 filters/app owner, dirty or changed target; cancel or inspect without executing",
+      "oracle": "Preview/conflict/cancel produces zero export/import/migrate/write; qualified explicit export delegated F006 only with fresh authorization and changed-file oracle.",
+      "qualification": "Planned fixture. Qualify actual artifact serialization, live coverage/revision and permissions, native diff, endpoint routing/binding/override, transport/principal/effects, redaction and resources as applicable. NOT RUN."
+    },
+    {
+      "id": "RB09-F069-16",
+      "feature": "F069",
+      "parents": [
+        "RF-P02-F069-PERF-08",
+        "RF-P02-F069-EDGE-04"
+      ],
+      "mode": "pinned resource workload",
+      "input": "Dburst 201 metadata items, one item 1048577 bytes, 33 continuations and expired cursor",
+      "oracle": "B06 whole-record <=200 items/1 MiB, typed oversized, cap and expiry; explicit continuation/narrower scope, no complete claim from prefix.",
+      "qualification": "Planned fixture. Qualify actual artifact serialization, live coverage/revision and permissions, native diff, endpoint routing/binding/override, transport/principal/effects, redaction and resources as applicable. NOT RUN."
+    },
+    {
+      "id": "RB09-F069-17",
+      "feature": "F069",
+      "parents": [
+        "RF-P02-F069-PERF-08",
+        "RF-P02-F069-INT-05"
+      ],
+      "mode": "pinned resource workload",
+      "input": "Dburst two host reads A/B, third read or second A; 30 s metadata timeout; cancellation delayed actual exit",
+      "oracle": "B13 busy without queue/retry; timeout distinct from empty; no release until terminal receipt; discard late current result.",
+      "qualification": "Planned fixture. Qualify actual artifact serialization, live coverage/revision and permissions, native diff, endpoint routing/binding/override, transport/principal/effects, redaction and resources as applicable. NOT RUN."
+    },
+    {
+      "id": "RB09-F069-18",
+      "feature": "F069",
+      "parents": [
+        "RF-P02-F069-PERF-08",
+        "RF-P02-F069-SEC-06"
+      ],
+      "mode": "pinned resource workload",
+      "input": "Dburst 5 views ×4 MiB, envelope 262145 bytes, source 2000001 bytes, 1000 open/hide/close/switch cycles",
+      "oracle": "B09 aggregate/B10/B25 bounds, B24 owner cleanup and settled target, no retained raw live mirror or credentials; B30 no new work during drain.",
+      "qualification": "Planned fixture. Qualify actual artifact serialization, live coverage/revision and permissions, native diff, endpoint routing/binding/override, transport/principal/effects, redaction and resources as applicable. NOT RUN."
+    },
+    {
+      "id": "RB09-F069-19",
+      "feature": "F069",
+      "parents": [
+        "RF-P02-F069-E2E-09",
+        "RF-P02-F069-INT-05",
+        "RF-P02-F069-SEC-06",
+        "RF-P02-PX-14-AC-01"
+      ],
+      "mode": "installed VSIX / disposable qualified host",
+      "input": "Installed qualified VSIX, two disposable sites with known source/live artifact variants, independent permission/metadata and before/after file+DB witness",
+      "oracle": "Compare exact differences, provenance, denial/stale and native Desk route; all compare/preview/cancel operations zero writes; export separately verified via F006 only.",
+      "qualification": "Planned fixture. Qualify actual artifact serialization, live coverage/revision and permissions, native diff, endpoint routing/binding/override, transport/principal/effects, redaction and resources as applicable. NOT RUN."
+    },
+    {
+      "id": "RB09-F080-01",
+      "feature": "F080",
+      "parents": [
+        "RF-P02-F080-UNIT-01",
+        "RF-P02-F080-POS-02",
+        "RF-P02-C042-A"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "H0 preview qualified synthetic dotted endpoint, POST, args customer=C1, limit=2, A/alice",
+      "oracle": "Canonical authorized route, exact typed args and redacted target preview, potential effect; zero transport before explicit send.",
+      "qualification": "Planned fixture. Qualify actual artifact serialization, live coverage/revision and permissions, native diff, endpoint routing/binding/override, transport/principal/effects, redaction and resources as applicable. NOT RUN."
+    },
+    {
+      "id": "RB09-F080-02",
+      "feature": "F080",
+      "parents": [
+        "RF-P02-F080-UNIT-01",
+        "RF-P02-F080-EDGE-04"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "H0 required customer missing, optional limit omitted vs explicit null or wrong type, unsupported extra args",
+      "oracle": "Use qualified binder only; reject missing/invalid/unqualified extras, preserve omission/null distinctions; no fabricated defaults or coercion.",
+      "qualification": "Planned fixture. Qualify actual artifact serialization, live coverage/revision and permissions, native diff, endpoint routing/binding/override, transport/principal/effects, redaction and resources as applicable. NOT RUN."
+    },
+    {
+      "id": "RB09-F080-03",
+      "feature": "F080",
+      "parents": [
+        "RF-P02-F080-UNIT-01",
+        "RF-P02-F080-NEG-03",
+        "RF-P02-PX-17-AC-01"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "H1 proven non-whitelisted source or unsupported verb, unknown override or stale effective contract",
+      "oracle": "Read-only inspection still possible; send blocked with typed reason; no guest or method fallback.",
+      "qualification": "Planned fixture. Qualify actual artifact serialization, live coverage/revision and permissions, native diff, endpoint routing/binding/override, transport/principal/effects, redaction and resources as applicable. NOT RUN."
+    },
+    {
+      "id": "RB09-F080-04",
+      "feature": "F080",
+      "parents": [
+        "RF-P02-F080-UNIT-01",
+        "RF-P02-F080-POS-02",
+        "RF-P02-PX-17-AC-01"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "H1 qualified controller method with record context vs dotted callable; known override from original→replacement, qualified supported verb",
+      "oracle": "Distinct exact route/args descriptor from independent qualification receipt; display original/effective provenance, no invocation during preview.",
+      "qualification": "Planned fixture. Qualify actual artifact serialization, live coverage/revision and permissions, native diff, endpoint routing/binding/override, transport/principal/effects, redaction and resources as applicable. NOT RUN."
+    },
+    {
+      "id": "RB09-F080-05",
+      "feature": "F080",
+      "parents": [
+        "RF-P02-F080-NEG-03",
+        "RF-P02-F080-EDGE-04",
+        "RF-P02-PX-17-AC-01",
+        "RF-P02-C042-B"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "H1 disabled/unknown Server Script override, ambiguous controller forwarding or unresolved document key",
+      "oracle": "Resolve only with qualified evidence; otherwise no send, no guessed dotted route or automatic exposure.",
+      "qualification": "Planned fixture. Qualify actual artifact serialization, live coverage/revision and permissions, native diff, endpoint routing/binding/override, transport/principal/effects, redaction and resources as applicable. NOT RUN."
+    },
+    {
+      "id": "RB09-F080-06",
+      "feature": "F080",
+      "parents": [
+        "RF-P02-F080-NEG-03",
+        "RF-P02-F080-SEC-06"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "H0 untrusted workspace, wrong host/site/principal, revoked credential or unqualified TLS separately",
+      "oracle": "Deny without transport; no impersonation, insecure fallback or guest escalation.",
+      "qualification": "Planned fixture. Qualify actual artifact serialization, live coverage/revision and permissions, native diff, endpoint routing/binding/override, transport/principal/effects, redaction and resources as applicable. NOT RUN."
+    },
+    {
+      "id": "RB09-F080-07",
+      "feature": "F080",
+      "parents": [
+        "RF-P02-F080-NEG-03",
+        "RF-P02-F080-SEC-06",
+        "RF-P02-C042-B"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "H0 raw URL, host/header/auth override, path traversal or raw redirect target input",
+      "oracle": "Reject unqualified descriptor; only exact authorized origin/qualified route, validated encoding; no arbitrary request.",
+      "qualification": "Planned fixture. Qualify actual artifact serialization, live coverage/revision and permissions, native diff, endpoint routing/binding/override, transport/principal/effects, redaction and resources as applicable. NOT RUN."
+    },
+    {
+      "id": "RB09-F080-08",
+      "feature": "F080",
+      "parents": [
+        "RF-P02-F080-INT-05",
+        "RF-P02-F080-POS-02",
+        "RF-P02-F080-FIXTURE-10",
+        "RF-P02-PX-17-AC-01"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "H0 fresh confirmation once with A/alice, approved dispatcher observes exact bytes and effect sentinel E1",
+      "oracle": "Exactly one authorized request matching independent expected origin/verb/body/principal/route; observed status and redacted result, only E1 attributable; no B effect.",
+      "qualification": "Planned fixture. Qualify actual artifact serialization, live coverage/revision and permissions, native diff, endpoint routing/binding/override, transport/principal/effects, redaction and resources as applicable. NOT RUN."
+    },
+    {
+      "id": "RB09-F080-09",
+      "feature": "F080",
+      "parents": [
+        "RF-P02-F080-NEG-03",
+        "RF-P02-F080-EDGE-04",
+        "RF-P02-F080-SEC-06",
+        "RF-P02-C042-B"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "H0 duplicate confirm/double click, expired/consumed intent, changed argument, source revision, override, epoch or credential before dispatch",
+      "oracle": "Reject stale/replayed intent; zero additional dispatch; require fresh preview/confirmation.",
+      "qualification": "Planned fixture. Qualify actual artifact serialization, live coverage/revision and permissions, native diff, endpoint routing/binding/override, transport/principal/effects, redaction and resources as applicable. NOT RUN."
+    },
+    {
+      "id": "RB09-F080-10",
+      "feature": "F080",
+      "parents": [
+        "RF-P02-F080-UNIT-01",
+        "RF-P02-F080-SEC-06"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "H0 method GET with unknown effect class vs qualified independently read-only capability",
+      "oracle": "GET alone potential mutation uses B14; only qualified read-only uses B13, not inferred from name/verb; preview zero effect.",
+      "qualification": "Planned fixture. Qualify actual artifact serialization, live coverage/revision and permissions, native diff, endpoint routing/binding/override, transport/principal/effects, redaction and resources as applicable. NOT RUN."
+    },
+    {
+      "id": "RB09-F080-11",
+      "feature": "F080",
+      "parents": [
+        "RF-P02-F080-INT-05",
+        "RF-P02-F080-SEC-06",
+        "RF-P02-F080-FIXTURE-10"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "H2 two sites/principals; A allowed and B denied server policy, request with selected authorized B identity",
+      "oracle": "Only selected request, actual server denial displayed; no A or Administrator fallback; no unauthorized result/effect and no retry.",
+      "qualification": "Planned fixture. Qualify actual artifact serialization, live coverage/revision and permissions, native diff, endpoint routing/binding/override, transport/principal/effects, redaction and resources as applicable. NOT RUN."
+    },
+    {
+      "id": "RB09-F080-12",
+      "feature": "F080",
+      "parents": [
+        "RF-P02-F080-EDGE-04",
+        "RF-P02-F080-INT-05"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "H2 redirect 301/302/307/308 (same or other origin), auth challenge, permission denial",
+      "oracle": "Do not follow/retry automatically or forward auth; display observed status/redacted target or omit sensitive value; distinguish denial from transport failure.",
+      "qualification": "Planned fixture. Qualify actual artifact serialization, live coverage/revision and permissions, native diff, endpoint routing/binding/override, transport/principal/effects, redaction and resources as applicable. NOT RUN."
+    },
+    {
+      "id": "RB09-F080-13",
+      "feature": "F080",
+      "parents": [
+        "RF-P02-F080-EDGE-04",
+        "RF-P02-F080-INT-05"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "H2 cancel before dispatch, cancel after dispatch, timeout/lost response after E1 observed",
+      "oracle": "Before zero request; after possible effect indeterminate until independent reconciliation; no rollback claim/retry, actual terminal receipt before lease release.",
+      "qualification": "Planned fixture. Qualify actual artifact serialization, live coverage/revision and permissions, native diff, endpoint routing/binding/override, transport/principal/effects, redaction and resources as applicable. NOT RUN."
+    },
+    {
+      "id": "RB09-F080-14",
+      "feature": "F080",
+      "parents": [
+        "RF-P02-F080-EDGE-04",
+        "RF-P02-F080-INT-05"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "H2 site switch A→B, edit args or hide/dispose while A pending",
+      "oracle": "No late response in current B/new view, old operation separately attributable; no implicit request to B; release on actual terminal.",
+      "qualification": "Planned fixture. Qualify actual artifact serialization, live coverage/revision and permissions, native diff, endpoint routing/binding/override, transport/principal/effects, redaction and resources as applicable. NOT RUN."
+    },
+    {
+      "id": "RB09-F080-15",
+      "feature": "F080",
+      "parents": [
+        "RF-P02-F080-EDGE-04"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "H2 valid 200 structured payload with application error, 204 empty, malformed JSON, HTTP 500 with effect marker",
+      "oracle": "Separate HTTP/status, payload coverage and effect status; not automatic business success or no-effect claim; no replay.",
+      "qualification": "Planned fixture. Qualify actual artifact serialization, live coverage/revision and permissions, native diff, endpoint routing/binding/override, transport/principal/effects, redaction and resources as applicable. NOT RUN."
+    },
+    {
+      "id": "RB09-F080-16",
+      "feature": "F080",
+      "parents": [
+        "RF-P02-F080-SEC-06",
+        "RF-P02-F080-UI-07",
+        "RF-P02-C042-B"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "H2 secret marker in response, split stream marker, exception or header, hostile HTML and remote MIME URL",
+      "oracle": "Redact before retained output/log/history; unsafe content inert/omitted, no external fetch, no credentials in URL/history/preview; refuse unsupported safe parsing.",
+      "qualification": "Planned fixture. Qualify actual artifact serialization, live coverage/revision and permissions, native diff, endpoint routing/binding/override, transport/principal/effects, redaction and resources as applicable. NOT RUN."
+    },
+    {
+      "id": "RB09-F080-17",
+      "feature": "F080",
+      "parents": [
+        "RF-P02-F080-UI-07",
+        "RF-P02-F080-POS-02"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "H0 open source contract preview, review masked args, explicit Send/Cancel, bounded response/status",
+      "oracle": "Site/identity/verb/effect/coverage accessible; no send on panel open/reconnect; no CRUD, generic URL or guest exposure control.",
+      "qualification": "Planned fixture. Qualify actual artifact serialization, live coverage/revision and permissions, native diff, endpoint routing/binding/override, transport/principal/effects, redaction and resources as applicable. NOT RUN."
+    },
+    {
+      "id": "RB09-F080-18",
+      "feature": "F080",
+      "parents": [
+        "RF-P02-F080-PERF-08",
+        "RF-P02-F080-EDGE-04"
+      ],
+      "mode": "pinned resource workload",
+      "input": "Hburst envelope/body 262145 bytes; response 1048577 bytes; invalid oversized encoded body",
+      "oracle": "Reject oversize pre-dispatch where controllable, stream bounded <=1 MiB retained and report omission/partial, never parse truncated body as complete.",
+      "qualification": "Planned fixture. Qualify actual artifact serialization, live coverage/revision and permissions, native diff, endpoint routing/binding/override, transport/principal/effects, redaction and resources as applicable. NOT RUN."
+    },
+    {
+      "id": "RB09-F080-19",
+      "feature": "F080",
+      "parents": [
+        "RF-P02-F080-PERF-08",
+        "RF-P02-F080-INT-05"
+      ],
+      "mode": "pinned resource workload",
+      "input": "Hburst five finite effects, second same canonical Bench potential mutation, qualified third read and same-site second read",
+      "oracle": "Respect B14 4 finite/1 mutation per Bench, B13 2 reads/1 per site; explicit busy no auto queue; lease held through actual terminal.",
+      "qualification": "Planned fixture. Qualify actual artifact serialization, live coverage/revision and permissions, native diff, endpoint routing/binding/override, transport/principal/effects, redaction and resources as applicable. NOT RUN."
+    },
+    {
+      "id": "RB09-F080-20",
+      "feature": "F080",
+      "parents": [
+        "RF-P02-F080-PERF-08",
+        "RF-P02-F080-SEC-06"
+      ],
+      "mode": "pinned resource workload",
+      "input": "Hburst 5 views ×4 MiB, 1000 hide/close/switch cycles and shutdown with owned pending request",
+      "oracle": "B09 aggregate/B24 settled and ownership checks; B30 drain no new work, no late publication; release credential refs only when safe, no secret sink.",
+      "qualification": "Planned fixture. Qualify actual artifact serialization, live coverage/revision and permissions, native diff, endpoint routing/binding/override, transport/principal/effects, redaction and resources as applicable. NOT RUN."
+    },
+    {
+      "id": "RB09-F080-21",
+      "feature": "F080",
+      "parents": [
+        "RF-P02-F080-E2E-09",
+        "RF-P02-F080-INT-05",
+        "RF-P02-F080-SEC-06",
+        "RF-P02-F080-FIXTURE-10",
+        "RF-P02-PX-17-AC-01",
+        "RF-P02-C042-A",
+        "RF-P02-C042-B"
+      ],
+      "mode": "installed VSIX / disposable qualified host",
+      "input": "Installed qualified VSIX, two disposable sites, actual endpoint variants including controller and qualified override, distinct permissions and independent request/effect observer",
+      "oracle": "Observe exact origin/method/user/args/response/redaction and server permission; verify denial, missing args/wrong verb, replay/cancel/timeout and no unintended site effects; all sends explicit; no production execution.",
+      "qualification": "Planned fixture. Qualify actual artifact serialization, live coverage/revision and permissions, native diff, endpoint routing/binding/override, transport/principal/effects, redaction and resources as applicable. NOT RUN."
+    }
+  ]
+}

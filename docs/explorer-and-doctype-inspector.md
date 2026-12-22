@@ -1,0 +1,81 @@
+# Explore apps and inspect DocTypes
+
+[User guide](index.md) · [Bench and sites](bench-and-sites.md)
+
+The Explorer helps you find source files without searching the whole repository manually. The DocType Inspector brings fields, hooks, files, tests and relationships into one read-only view. Neither view requires a live database read.
+
+**In this guide**
+
+- [Explore the source workspace](#explore-the-source-workspace)
+- [Inspect a DocType](#inspect-a-doctype)
+- [Explore report source](#explore-report-source)
+- [Compare live metadata only on request](#compare-live-metadata-only-on-request)
+- [Troubleshooting](#troubleshooting)
+- [Large workspaces](#large-workspaces)
+
+
+## Explore the source workspace
+
+1. Open the Frappe Explorer and expand an app or module. Search for a DocType or report by name; search includes eligible entries you have not expanded.
+2. Choose the intended app and DocType when names overlap. The extension uses app/root identity, not just a label.
+3. Open the schema, controller, report or other verified source location. Dynamic, missing and ambiguous targets are shown as unresolved.
+
+**Desk Quick-Open** opens a supported native list, form, Customize Form or Role Permissions destination for your selected site. A form needs an actual record identity or a supported native route. Singles use their own route; child tables do not automatically get standalone pages. A verified origin and remote mapping are required. Opening the browser does not prove login, record existence or permission.
+
+## Inspect a DocType
+
+Open the Inspector from a supported source location or Explorer entry (the **Open DocType Inspector** command). It keeps the same DocType and source revision as you switch tabs.
+
+| Tab | Use it to |
+|---|---|
+| Fields | Compare the base schema with source-effective fields, including Custom Fields and Property Setters; see field types, options, required flags, labels, order and source. |
+| Hooks | Follow registrations and execution chains; inspect unresolved ordering and definitions. |
+| Files | Open the actual related source artifacts. |
+| Tests | See native Test Explorer discovery and status. Run or debug only through a separately selected test action. |
+| Graph | Inspect relationships in a visual graph or accessible list. |
+
+The base schema and source-effective schema are different views. Missing, explicit null and actual values stay distinct. If app order or merge precedence cannot be determined, the effective schema is marked incomplete. A required field, Link or permission hook does not prove live permission. Switching tabs never changes sites or queries live records.
+
+### Follow execution chains
+
+Use Hooks to trace controller inheritance, overrides/extensions, `doc_events`, client form handlers and permission hooks. Registration locations and actual function/class definitions are separate links. Local registration order is not the same as active app order or observed runtime execution. Conflicting overrides, cycles, imports or dynamic registrations may leave the chain incomplete.
+
+Workflow and role-related source links are for inspection, not evaluating permission or running workflow transitions.
+
+### Inspect relationships
+
+The graph shows Link, Table, Table MultiSelect and supported Dynamic Link relationships. For example, a `customer` Link and an `items` Table are separate edges to their respective schemas. Incoming links use the same source relationships in reverse. Parallel fields retain separate provenance; cycles, including a child referring to its parent, are shown without expanding forever.
+
+A Dynamic Link with an unknown selector stays unresolved; a declared default is not a live record target. Dashboard and other nonstandard relationships have their own kind. Focus, expand, search and inspect nodes, or use the list with the same filters. A bounded partial graph does not mean there are no more relationships.
+
+Opening a node checks the current source and authorized target; switching context discards old results.
+
+## Explore report source
+
+Select the exact app, module and report. Inspect report metadata, literal JavaScript filter definitions and the Python or SQL source associated with the report type. A Script Report without Python is incomplete; a Query Report need not have a Python file. Known filter types, required flags and defaults are separated from dynamic or unresolved filters.
+
+A prepared-report flag does not mean a report was run.
+
+Review any suggested code insertion against the current source. The Explorer does not create companion files, run SQL or implement a report builder. Open the native Desk report creation or run destination separately when available.
+
+## Compare live metadata only on request
+
+The Inspector is source-only by default. Choose an explicit comparison through the [live-site workbench](live-site-workbench.md) to read authorized metadata from the selected site. The diff preserves typed values, identity and meaningful order. Missing data cannot be inferred from denied, unknown or incomplete access.
+
+The comparison cannot apply changes, sync files, import or migrate. Fixture export is a separate reviewed [maintenance operation](bench-and-sites.md#maintenance-build-and-console).
+
+## Troubleshooting
+
+| What you see | What it means |
+|---|---|
+| No source target | The target may be missing, ambiguous or unresolved; don't guess a file. |
+| Partial effective schema | A source contributor or its ordering is unknown. |
+| Stale graph or tab | Refresh the selected source; don't reuse a previous site's result. |
+| Desk link unavailable | Check the selected origin, remote mapping and supported route. |
+| Live side denied or incomplete | Equality, additions and removals cannot be established for that scope. |
+
+## Large workspaces
+
+The Explorer loads children on demand from the SQLite source index. The Inspector uses the same source information for all five tabs. Active unsaved changes appear only in their authorized editor context. A stale response cannot replace your current selection. Opening these views does not query site records.
+
+See [developer documentation](../developer-docs/bench-and-explorer.md) for query, lifecycle and resource details.

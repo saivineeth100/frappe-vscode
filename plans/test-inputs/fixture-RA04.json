@@ -1,0 +1,1069 @@
+{
+  "metadata": {
+    "app": "alpha",
+    "doctype": "Alpha Order",
+    "fields": [
+      "name",
+      "status",
+      "customer"
+    ],
+    "single": "Alpha Settings",
+    "single_fields": [
+      "status"
+    ],
+    "child": "Alpha Item",
+    "child_parent": "Alpha Order",
+    "other_doctype": "Beta Order",
+    "versions": [
+      "frozen Frappe v15 shape, installed version qualification required",
+      "unknown",
+      "unsupported"
+    ]
+  },
+  "snippets": {
+    "auth": {
+      "text": "@frappe.whitelist()\ndef get_summary(name: str) -> dict:\n\t\"\"\"Whitelisted API endpoint.\"\"\"\n\tfrappe.has_permission(\"ToDo\", ptype=\"read\", throw=True)\n\treturn {\"ok\": True, \"name\": name}\n",
+      "tab_order": [
+        "function",
+        "parameter",
+        "annotation",
+        "body",
+        "final"
+      ]
+    },
+    "guest": {
+      "text": "@frappe.whitelist(allow_guest=True)\ndef get_summary(name: str) -> dict:\n\t\"\"\"Whitelisted API endpoint.\"\"\"\n\t# Guest-accessible endpoint: validate all inputs strictly\n\treturn {\"ok\": True, \"name\": name}\n",
+      "tab_order": [
+        "function",
+        "parameter",
+        "annotation",
+        "body",
+        "final"
+      ]
+    },
+    "get_list": {
+      "text": "rows = frappe.get_list(\"Alpha Order\", fields=[\"name\", \"status\"], filters={\"status\": \"Open\"}, limit_page_length=20)",
+      "tab_order": [
+        "doctype",
+        "fields",
+        "filters",
+        "limit",
+        "result",
+        "final"
+      ]
+    },
+    "get_all": {
+      "text": "rows = frappe.get_all(\"Alpha Order\", fields=[\"name\", \"status\"], filters={\"status\": \"Open\"}, limit_page_length=20)",
+      "tab_order": [
+        "doctype",
+        "fields",
+        "filters",
+        "limit",
+        "result",
+        "final"
+      ]
+    },
+    "qb": {
+      "text": "query = frappe.qb.get_query(\"Alpha Order\", fields=[\"name\", \"status\"], filters={\"status\": \"Open\"}, limit=20)",
+      "tab_order": [
+        "doctype",
+        "fields",
+        "filters",
+        "limit",
+        "query",
+        "final"
+      ]
+    },
+    "get_value": {
+      "text": "value = frappe.db.get_value(\"Alpha Order\", name, \"status\")",
+      "tab_order": [
+        "doctype",
+        "name",
+        "field",
+        "result",
+        "final"
+      ]
+    },
+    "get_dict": {
+      "text": "values = frappe.db.get_value(\"Alpha Order\", name, [\"status\", \"customer\"], as_dict=True)",
+      "tab_order": [
+        "doctype",
+        "name",
+        "fields",
+        "result",
+        "final"
+      ]
+    },
+    "get_filter": {
+      "text": "value = frappe.db.get_value(\"Alpha Order\", {\"name\": name}, \"status\")",
+      "tab_order": [
+        "doctype",
+        "filters",
+        "field",
+        "result",
+        "final"
+      ]
+    },
+    "get_single": {
+      "text": "value = frappe.db.get_value(\"Alpha Settings\", None, \"status\")",
+      "tab_order": [
+        "doctype",
+        "field",
+        "result",
+        "final"
+      ]
+    },
+    "set_value": {
+      "text": "frappe.db.set_value(\"Alpha Order\", name, \"status\", \"Closed\")",
+      "tab_order": [
+        "doctype",
+        "name",
+        "field",
+        "value",
+        "final"
+      ]
+    },
+    "set_dict": {
+      "text": "frappe.db.set_value(\"Alpha Order\", name, {\"status\": \"Closed\", \"customer\": customer})",
+      "tab_order": [
+        "doctype",
+        "name",
+        "values",
+        "final"
+      ]
+    },
+    "set_single": {
+      "text": "frappe.db.set_single_value(\"Alpha Settings\", \"status\", \"Closed\")",
+      "tab_order": [
+        "doctype",
+        "field",
+        "value",
+        "final"
+      ]
+    },
+    "doc_existing": {
+      "text": "doc = frappe.get_doc(\"Alpha Order\", name)",
+      "tab_order": [
+        "doctype",
+        "name",
+        "doc",
+        "final"
+      ]
+    },
+    "doc_single": {
+      "text": "doc = frappe.get_doc(\"Alpha Settings\")",
+      "tab_order": [
+        "doctype",
+        "doc",
+        "final"
+      ]
+    },
+    "doc_dict": {
+      "text": "doc = frappe.get_doc({\"doctype\": \"Alpha Order\", \"status\": \"Open\"})",
+      "tab_order": [
+        "doctype",
+        "fields",
+        "doc",
+        "final"
+      ]
+    },
+    "doc_kwargs": {
+      "text": "doc = frappe.get_doc(doctype=\"Alpha Order\", status=\"Open\")",
+      "tab_order": [
+        "doctype",
+        "fields",
+        "doc",
+        "final"
+      ]
+    },
+    "new_doc": {
+      "text": "doc = frappe.new_doc(\"Alpha Order\", status=\"Open\")",
+      "tab_order": [
+        "doctype",
+        "fields",
+        "doc",
+        "final"
+      ]
+    }
+  },
+  "editor": {
+    "base": "import frappe\n# sentinel before\nPLACE\n# sentinel after\n",
+    "existing_function": "import frappe\n\n@frappe.whitelist()\ndef get_summary(name: str):\n    return name\n",
+    "existing_api": "import frappe\n\n# preserve existing bytes\n",
+    "selection_marker": "PLACE",
+    "identifiers": [
+      "get_summary",
+      "class",
+      "1invalid",
+      "same_name",
+      ""
+    ],
+    "literal": "Review \"₹\" ${1} \\ 🧾",
+    "newlines": [
+      "\n",
+      "\r\n"
+    ],
+    "indentations": [
+      "    ",
+      "\t"
+    ],
+    "outside_selection_oracle": "Prefix/suffix byte identical except native indentation on inserted lines; no additional save or file writes. F026 separate guarded app-file mode only if qualified, explicit preview/confirmation and actual outcome; no implicit effect."
+  },
+  "performance": {
+    "corpus": "Inherited RF-P04/P22 qualified large corpus, 100000 eligible files where applicable",
+    "warmup": 5,
+    "repetitions": 30,
+    "measurement": "Fresh disposable buffer per repetition; capture p50/p95/max, scans, parse counts, memory, retained data, cancellation, exact projection; use applicable approved thresholds only; missing metric threshold remains qualification task before execution."
+  },
+  "global": "All candidate examples and scenarios NOT RUN. Synthetic fixture, no live site. Instrument source writes, network/DB, terminal, diagnostics persistence and API execution; zero calls except explicit native insertion and qualified F026 guarded source effect. No new production paths or action identities. Qualification of actual runtime versions and host is mandatory.",
+  "scenarios": [
+    {
+      "id": "RA04-F026-01",
+      "feature": "F026",
+      "mode": "exact rendered text",
+      "parents": [
+        "RF-P02-F026-UNIT-01",
+        "RF-P02-F026-POS-02"
+      ],
+      "input": "Fixture snippets.auth, editor.base, qualified Python API and explicit choice.",
+      "oracle": "Exact selected resolved text and native tab order; independent syntax/argument shape oracle; no effects in pure projection.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-01–04; P01-B1 F026; P09-A/B; P15-A/B; P17-A/P20-B; A02 F040; F071 separate"
+    },
+    {
+      "id": "RA04-F026-02",
+      "feature": "F026",
+      "mode": "native insertion",
+      "parents": [
+        "RF-P02-F026-INT-05",
+        "RF-P02-F026-UI-07"
+      ],
+      "input": "Insert snippets.auth at PLACE, run LF/CRLF and four-space/tab independently; native stops.",
+      "oracle": "Only captured replacement span changes; indentation/newline follows native editor; actual stops select declared roles and final cursor; surrounding bytes and undo retained.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-01–04; P01-B1 F026; P09-A/B; P15-A/B; P17-A/P20-B; A02 F040; F071 separate"
+    },
+    {
+      "id": "RA04-F026-03",
+      "feature": "F026",
+      "mode": "cancel and stale selection",
+      "parents": [
+        "RF-P02-F026-NEG-03",
+        "RF-P02-F026-EDGE-04",
+        "RF-P02-F026-UI-07"
+      ],
+      "input": "Cancel chooser, change active document or revision after preview, repeat stale delivery independently.",
+      "oracle": "No insertion, save, extra edit or silent success; stale requires fresh selection.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-01–04; P01-B1 F026; P09-A/B; P15-A/B; P17-A/P20-B; A02 F040; F071 separate"
+    },
+    {
+      "id": "RA04-F026-04",
+      "feature": "F026",
+      "mode": "authority and target",
+      "parents": [
+        "RF-P02-F026-NEG-03",
+        "RF-P02-F026-SEC-06"
+      ],
+      "input": "Run untrusted workspace, out-of-root file, symlink escaping root and read-only editor independently.",
+      "oracle": "No unauthorized mutation; host/effect gates control actual write, no weaker fallback.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-01–04; P01-B1 F026; P09-A/B; P15-A/B; P17-A/P20-B; A02 F040; F071 separate"
+    },
+    {
+      "id": "RA04-F026-05",
+      "feature": "F026",
+      "mode": "unsupported source context",
+      "parents": [
+        "RF-P02-F026-NEG-03",
+        "RF-P02-F026-EDGE-04"
+      ],
+      "input": "Wrong language; Python comment/string; incomplete statement; unknown API version independently.",
+      "oracle": "No context-specific false offer, no version-unsupported arguments, no auto repair; explicit generic qualified insertion only at valid location.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-01–04; P01-B1 F026; P09-A/B; P15-A/B; P17-A/P20-B; A02 F040; F071 separate"
+    },
+    {
+      "id": "RA04-F026-06",
+      "feature": "F026",
+      "mode": "bounded native projection",
+      "parents": [
+        "RF-P02-F026-PERF-08"
+      ],
+      "input": "Apply fixture.performance to snippets.auth, with cancellation midway.",
+      "oracle": "No redundant global scan or duplicate semantic service; existing applicable budgets and measured counters, release all owned resources. Unqualified threshold stays open.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-01–04; P01-B1 F026; P09-A/B; P15-A/B; P17-A/P20-B; A02 F040; F071 separate"
+    },
+    {
+      "id": "RA04-F026-07",
+      "feature": "F026",
+      "mode": "installed VSIX disposable app",
+      "parents": [
+        "RF-P02-F026-E2E-09"
+      ],
+      "input": "Qualified VSIX + pinned framework, choose snippets.auth, insert, inspect exact source diff and syntax.",
+      "oracle": "Only selected insertion; unchanged unrelated files and no terminal/network/DB execution. Record actual host evidence, not a fabricated pass.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-01–04; P01-B1 F026; P09-A/B; P15-A/B; P17-A/P20-B; A02 F040; F071 separate"
+    },
+    {
+      "id": "RA04-F026-08",
+      "feature": "F026",
+      "mode": "explicit guest",
+      "parents": [
+        "RF-P02-F026-UNIT-01",
+        "RF-P02-F026-POS-02",
+        "RF-P02-F026-UI-07"
+      ],
+      "input": "Choose guest only after authenticated recommendation; fixture.guest.",
+      "oracle": "Exact allow_guest=True stub; visible exposure warning; no implicit selection or automatic rate-limit addition.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-01–04; P01-B1 F026; P09-A/B; P15-A/B; P17-A/P20-B; A02 F040; F071 separate"
+    },
+    {
+      "id": "RA04-F026-09",
+      "feature": "F026",
+      "mode": "name legality",
+      "parents": [
+        "RF-P02-F026-NEG-03",
+        "RF-P02-F026-EDGE-04"
+      ],
+      "input": "editor.identifiers: class, 1invalid, empty; existing same_name; Unicode unsupported under retained ASCII policy.",
+      "oracle": "Reject invalid/keyword/collision or cancel; no overwrite or duplicate declaration.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-01–04; P01-B1 F026; P09-A/B; P15-A/B; P17-A/P20-B; A02 F040; F071 separate"
+    },
+    {
+      "id": "RA04-F026-10",
+      "feature": "F026",
+      "mode": "existing decorators/signatures",
+      "parents": [
+        "RF-P02-F026-NEG-03",
+        "RF-P02-F026-EDGE-04",
+        "RF-P02-F026-INT-05"
+      ],
+      "input": "editor.existing_function; selection at decorator, function signature, inside body independently; incomplete decorator.",
+      "oracle": "No second decorator, automatic signature rewrite or body insertion as declaration; show conflict/unknown, existing bytes preserved.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-01–04; P01-B1 F026; P09-A/B; P15-A/B; P17-A/P20-B; A02 F040; F071 separate"
+    },
+    {
+      "id": "RA04-F026-11",
+      "feature": "F026",
+      "mode": "security diagnostics",
+      "parents": [
+        "RF-P02-F026-EDGE-04",
+        "RF-P02-F026-SEC-06"
+      ],
+      "input": "Generated auth and guest with existing approved guest-safeguard/annotation/HTTP effects fixtures, validate separately through existing service.",
+      "oracle": "Same approved predicates and suppression behavior; guest comment never proof of safeguards or safety; no diagnostic identities or defaults changed.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-01–04; P01-B1 F026; P09-A/B; P15-A/B; P17-A/P20-B; A02 F040; F071 separate"
+    },
+    {
+      "id": "RA04-F026-12",
+      "feature": "F026",
+      "mode": "clipboard route",
+      "parents": [
+        "RF-P02-F026-POS-02",
+        "RF-P02-F026-UI-07"
+      ],
+      "input": "No Python editor and no app; explicit user chooses copy.",
+      "oracle": "Clipboard contains exact reviewed stub, status copied not created; cancel no clipboard mutation.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-01–04; P01-B1 F026; P09-A/B; P15-A/B; P17-A/P20-B; A02 F040; F071 separate"
+    },
+    {
+      "id": "RA04-F026-13",
+      "feature": "F026",
+      "mode": "new api file conditional",
+      "parents": [
+        "RF-P02-F026-POS-02",
+        "RF-P02-F026-INT-05"
+      ],
+      "input": "Qualified host, indexed authorized alpha app, absent api.py; explicit preview confirms exact import frappe and reviewed stub.",
+      "oracle": "Only exact qualified target created; no execution; if guard unavailable no file effect, do not repurpose patch transport.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-01–04; P01-B1 F026; P09-A/B; P15-A/B; P17-A/P20-B; A02 F040; F071 separate"
+    },
+    {
+      "id": "RA04-F026-14",
+      "feature": "F026",
+      "mode": "append existing file conditional",
+      "parents": [
+        "RF-P02-F026-EDGE-04",
+        "RF-P02-F026-INT-05"
+      ],
+      "input": "editor.existing_api with LF/CRLF and no trailing newline variants, proven import binding.",
+      "oracle": "Preview exact append preserving existing bytes/newline; no unrelated import rewrite; confirmed effect status actual, not success inferred from plan.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-01–04; P01-B1 F026; P09-A/B; P15-A/B; P17-A/P20-B; A02 F040; F071 separate"
+    },
+    {
+      "id": "RA04-F026-15",
+      "feature": "F026",
+      "mode": "app append conflict",
+      "parents": [
+        "RF-P02-F026-NEG-03",
+        "RF-P02-F026-SEC-06"
+      ],
+      "input": "Existing api.py has same-name function, shadowed/missing frappe binding, untrusted root or changed source after confirmation independently.",
+      "oracle": "Deny or explicit review; no raw fs append, wrong target, automatic import repair or stale mutation.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-01–04; P01-B1 F026; P09-A/B; P15-A/B; P17-A/P20-B; A02 F040; F071 separate"
+    },
+    {
+      "id": "RA04-F026-16",
+      "feature": "F026",
+      "mode": "host failure",
+      "parents": [
+        "RF-P02-F026-EDGE-04",
+        "RF-P02-F026-INT-05"
+      ],
+      "input": "Qualified app-file apply reports failed/unknown after guarded attempt.",
+      "oracle": "Report actual partial/unknown effect, no silent retry or success; preserve existing approved host obligations.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-01–04; P01-B1 F026; P09-A/B; P15-A/B; P17-A/P20-B; A02 F040; F071 separate"
+    },
+    {
+      "id": "RA04-F026-17",
+      "feature": "F026",
+      "mode": "stub annotations and access",
+      "parents": [
+        "RF-P02-F026-UNIT-01",
+        "RF-P02-F026-EDGE-04"
+      ],
+      "input": "User chooses annotation/body edits after insertion; compare original auth example vs guest.",
+      "oracle": "No inferred parameter type, automatic access policy or proof of authorization; editable review only.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-01–04; P01-B1 F026; P09-A/B; P15-A/B; P17-A/P20-B; A02 F040; F071 separate"
+    },
+    {
+      "id": "RA04-F027-01",
+      "feature": "F027",
+      "mode": "exact rendered text",
+      "parents": [
+        "RF-P02-F027-UNIT-01",
+        "RF-P02-F027-POS-02"
+      ],
+      "input": "Fixture snippets.get_list, editor.base, qualified Python API and explicit choice.",
+      "oracle": "Exact selected resolved text and native tab order; independent syntax/argument shape oracle; no effects in pure projection.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-03,05–08; P01-B1 F027; A01 F018–020; P09/P13/P15; VCP current scope"
+    },
+    {
+      "id": "RA04-F027-02",
+      "feature": "F027",
+      "mode": "native insertion",
+      "parents": [
+        "RF-P02-F027-INT-05",
+        "RF-P02-F027-UI-07"
+      ],
+      "input": "Insert snippets.get_list at PLACE, run LF/CRLF and four-space/tab independently; native stops.",
+      "oracle": "Only captured replacement span changes; indentation/newline follows native editor; actual stops select declared roles and final cursor; surrounding bytes and undo retained.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-03,05–08; P01-B1 F027; A01 F018–020; P09/P13/P15; VCP current scope"
+    },
+    {
+      "id": "RA04-F027-03",
+      "feature": "F027",
+      "mode": "cancel and stale selection",
+      "parents": [
+        "RF-P02-F027-NEG-03",
+        "RF-P02-F027-EDGE-04",
+        "RF-P02-F027-UI-07"
+      ],
+      "input": "Cancel chooser, change active document or revision after preview, repeat stale delivery independently.",
+      "oracle": "No insertion, save, extra edit or silent success; stale requires fresh selection.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-03,05–08; P01-B1 F027; A01 F018–020; P09/P13/P15; VCP current scope"
+    },
+    {
+      "id": "RA04-F027-04",
+      "feature": "F027",
+      "mode": "authority and target",
+      "parents": [
+        "RF-P02-F027-NEG-03",
+        "RF-P02-F027-SEC-06"
+      ],
+      "input": "Run untrusted workspace, out-of-root file, symlink escaping root and read-only editor independently.",
+      "oracle": "No unauthorized mutation; host/effect gates control actual write, no weaker fallback.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-03,05–08; P01-B1 F027; A01 F018–020; P09/P13/P15; VCP current scope"
+    },
+    {
+      "id": "RA04-F027-05",
+      "feature": "F027",
+      "mode": "unsupported source context",
+      "parents": [
+        "RF-P02-F027-NEG-03",
+        "RF-P02-F027-EDGE-04"
+      ],
+      "input": "Wrong language; Python comment/string; incomplete statement; unknown API version independently.",
+      "oracle": "No context-specific false offer, no version-unsupported arguments, no auto repair; explicit generic qualified insertion only at valid location.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-03,05–08; P01-B1 F027; A01 F018–020; P09/P13/P15; VCP current scope"
+    },
+    {
+      "id": "RA04-F027-06",
+      "feature": "F027",
+      "mode": "bounded native projection",
+      "parents": [
+        "RF-P02-F027-PERF-08"
+      ],
+      "input": "Apply fixture.performance to snippets.get_list, with cancellation midway.",
+      "oracle": "No redundant global scan or duplicate semantic service; existing applicable budgets and measured counters, release all owned resources. Unqualified threshold stays open.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-03,05–08; P01-B1 F027; A01 F018–020; P09/P13/P15; VCP current scope"
+    },
+    {
+      "id": "RA04-F027-07",
+      "feature": "F027",
+      "mode": "installed VSIX disposable app",
+      "parents": [
+        "RF-P02-F027-E2E-09"
+      ],
+      "input": "Qualified VSIX + pinned framework, choose snippets.get_list, insert, inspect exact source diff and syntax.",
+      "oracle": "Only selected insertion; unchanged unrelated files and no terminal/network/DB execution. Record actual host evidence, not a fabricated pass.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-03,05–08; P01-B1 F027; A01 F018–020; P09/P13/P15; VCP current scope"
+    },
+    {
+      "id": "RA04-F027-08",
+      "feature": "F027",
+      "mode": "explicit all variant",
+      "parents": [
+        "RF-P02-F027-UNIT-01",
+        "RF-P02-F027-POS-02",
+        "RF-P02-F027-UI-07"
+      ],
+      "input": "Choose get_all with same schema and finite limit.",
+      "oracle": "Exact get_all fixture, warning before selection; default remains get_list; no pretend permission check.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-03,05–08; P01-B1 F027; A01 F018–020; P09/P13/P15; VCP current scope"
+    },
+    {
+      "id": "RA04-F027-09",
+      "feature": "F027",
+      "mode": "QB read construction",
+      "parents": [
+        "RF-P02-F027-UNIT-01",
+        "RF-P02-F027-POS-02"
+      ],
+      "input": "Choose qb for frozen v15 known signature.",
+      "oracle": "Exact qb fixture, no .run, no ignore_permissions, no update/into/delete/locking; distinguish direct query from permission-filtered list.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-03,05–08; P01-B1 F027; A01 F018–020; P09/P13/P15; VCP current scope"
+    },
+    {
+      "id": "RA04-F027-10",
+      "feature": "F027",
+      "mode": "broader registry mismatch",
+      "parents": [
+        "RF-P02-F027-NEG-03",
+        "RF-P02-F027-EDGE-04"
+      ],
+      "input": "Registry has ignore_permissions=False and or_filters, db_query_compat; frozen v15 target.",
+      "oracle": "Omit unsupported options; do not emit syntactically valid but unsupported keyword arguments. Unknown version withhold variant.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-03,05–08; P01-B1 F027; A01 F018–020; P09/P13/P15; VCP current scope"
+    },
+    {
+      "id": "RA04-F027-11",
+      "feature": "F027",
+      "mode": "permission defaults",
+      "parents": [
+        "RF-P02-F027-EDGE-04",
+        "RF-P02-F027-SEC-06"
+      ],
+      "input": "Select get_all, attempt ignore_permissions=False or omit limit.",
+      "oracle": "Warn get_all bypasses check regardless of False in frozen v15; generated explicit finite limit. No policy or runtime proof.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-03,05–08; P01-B1 F027; A01 F018–020; P09/P13/P15; VCP current scope"
+    },
+    {
+      "id": "RA04-F027-12",
+      "feature": "F027",
+      "mode": "structured filters",
+      "parents": [
+        "RF-P02-F027-UNIT-01",
+        "RF-P02-F027-POS-02",
+        "RF-P02-F027-EDGE-04"
+      ],
+      "input": "Use dict {\"status\": \"Open\"} or list [[\"status\", \"=\", \"Open\"]]; explicit supported operator selection.",
+      "oracle": "Valid literal/filter shape in qualified role, no SQL string construction, independent exact expected tree.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-03,05–08; P01-B1 F027; A01 F018–020; P09/P13/P15; VCP current scope"
+    },
+    {
+      "id": "RA04-F027-13",
+      "feature": "F027",
+      "mode": "schema ambiguity",
+      "parents": [
+        "RF-P02-F027-NEG-03",
+        "RF-P02-F027-EDGE-04"
+      ],
+      "input": "Same status field in two DocTypes, unknown child/linked field, partial overlay or dynamic filter.",
+      "oracle": "A01 provenance; no unrelated field suggestion, no fake schema; generic value only when role/API proven.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-03,05–08; P01-B1 F027; A01 F018–020; P09/P13/P15; VCP current scope"
+    },
+    {
+      "id": "RA04-F027-14",
+      "feature": "F027",
+      "mode": "escaping",
+      "parents": [
+        "RF-P02-F027-UNIT-01",
+        "RF-P02-F027-EDGE-04"
+      ],
+      "input": "editor.literal as filter value; quotes, backslashes, snippet metacharacters and Unicode.",
+      "oracle": "Decoded Python literal exactly equals input; native placeholder escaping distinct; no injected source or SQL.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-03,05–08; P01-B1 F027; A01 F018–020; P09/P13/P15; VCP current scope"
+    },
+    {
+      "id": "RA04-F027-15",
+      "feature": "F027",
+      "mode": "query effects",
+      "parents": [
+        "RF-P02-F027-NEG-03",
+        "RF-P02-F027-SEC-06"
+      ],
+      "input": "No live site, user selects qb read; attempt mutation keywords or direct SQL template.",
+      "oracle": "No DB/network/terminal calls on insertion; mutation variants not silently generated; no privileges inferred.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-03,05–08; P01-B1 F027; A01 F018–020; P09/P13/P15; VCP current scope"
+    },
+    {
+      "id": "RA04-F028-01",
+      "feature": "F028",
+      "mode": "exact rendered text",
+      "parents": [
+        "RF-P02-F028-UNIT-01",
+        "RF-P02-F028-POS-02"
+      ],
+      "input": "Fixture snippets.get_value, editor.base, qualified Python API and explicit choice.",
+      "oracle": "Exact selected resolved text and native tab order; independent syntax/argument shape oracle; no effects in pure projection.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-09–11; P01-B1 F028; A01 F018–020; P09/P15 security and transactions"
+    },
+    {
+      "id": "RA04-F028-02",
+      "feature": "F028",
+      "mode": "native insertion",
+      "parents": [
+        "RF-P02-F028-INT-05",
+        "RF-P02-F028-UI-07"
+      ],
+      "input": "Insert snippets.get_value at PLACE, run LF/CRLF and four-space/tab independently; native stops.",
+      "oracle": "Only captured replacement span changes; indentation/newline follows native editor; actual stops select declared roles and final cursor; surrounding bytes and undo retained.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-09–11; P01-B1 F028; A01 F018–020; P09/P15 security and transactions"
+    },
+    {
+      "id": "RA04-F028-03",
+      "feature": "F028",
+      "mode": "cancel and stale selection",
+      "parents": [
+        "RF-P02-F028-NEG-03",
+        "RF-P02-F028-EDGE-04",
+        "RF-P02-F028-UI-07"
+      ],
+      "input": "Cancel chooser, change active document or revision after preview, repeat stale delivery independently.",
+      "oracle": "No insertion, save, extra edit or silent success; stale requires fresh selection.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-09–11; P01-B1 F028; A01 F018–020; P09/P15 security and transactions"
+    },
+    {
+      "id": "RA04-F028-04",
+      "feature": "F028",
+      "mode": "authority and target",
+      "parents": [
+        "RF-P02-F028-NEG-03",
+        "RF-P02-F028-SEC-06"
+      ],
+      "input": "Run untrusted workspace, out-of-root file, symlink escaping root and read-only editor independently.",
+      "oracle": "No unauthorized mutation; host/effect gates control actual write, no weaker fallback.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-09–11; P01-B1 F028; A01 F018–020; P09/P15 security and transactions"
+    },
+    {
+      "id": "RA04-F028-05",
+      "feature": "F028",
+      "mode": "unsupported source context",
+      "parents": [
+        "RF-P02-F028-NEG-03",
+        "RF-P02-F028-EDGE-04"
+      ],
+      "input": "Wrong language; Python comment/string; incomplete statement; unknown API version independently.",
+      "oracle": "No context-specific false offer, no version-unsupported arguments, no auto repair; explicit generic qualified insertion only at valid location.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-09–11; P01-B1 F028; A01 F018–020; P09/P15 security and transactions"
+    },
+    {
+      "id": "RA04-F028-06",
+      "feature": "F028",
+      "mode": "bounded native projection",
+      "parents": [
+        "RF-P02-F028-PERF-08"
+      ],
+      "input": "Apply fixture.performance to snippets.get_value, with cancellation midway.",
+      "oracle": "No redundant global scan or duplicate semantic service; existing applicable budgets and measured counters, release all owned resources. Unqualified threshold stays open.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-09–11; P01-B1 F028; A01 F018–020; P09/P15 security and transactions"
+    },
+    {
+      "id": "RA04-F028-07",
+      "feature": "F028",
+      "mode": "installed VSIX disposable app",
+      "parents": [
+        "RF-P02-F028-E2E-09"
+      ],
+      "input": "Qualified VSIX + pinned framework, choose snippets.get_value, insert, inspect exact source diff and syntax.",
+      "oracle": "Only selected insertion; unchanged unrelated files and no terminal/network/DB execution. Record actual host evidence, not a fabricated pass.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-09–11; P01-B1 F028; A01 F018–020; P09/P15 security and transactions"
+    },
+    {
+      "id": "RA04-F028-08",
+      "feature": "F028",
+      "mode": "value result contracts",
+      "parents": [
+        "RF-P02-F028-UNIT-01",
+        "RF-P02-F028-POS-02",
+        "RF-P02-F028-EDGE-04"
+      ],
+      "input": "get_value scalar, get_dict as_dict, no result fixtures None and falsey 0, empty string independently.",
+      "oracle": "Distinct expected scalar/dict/None; no unchecked destructuring or truthiness conflation; expansion does not fetch.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-09–11; P01-B1 F028; A01 F018–020; P09/P15 security and transactions"
+    },
+    {
+      "id": "RA04-F028-09",
+      "feature": "F028",
+      "mode": "filtered lookup",
+      "parents": [
+        "RF-P02-F028-UNIT-01",
+        "RF-P02-F028-POS-02"
+      ],
+      "input": "Choose get_filter with explicit name predicate.",
+      "oracle": "Exact fixture; no raw SQL, first-match semantics not uniqueness proof.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-09–11; P01-B1 F028; A01 F018–020; P09/P15 security and transactions"
+    },
+    {
+      "id": "RA04-F028-10",
+      "feature": "F028",
+      "mode": "Single read",
+      "parents": [
+        "RF-P02-F028-POS-02",
+        "RF-P02-F028-EDGE-04"
+      ],
+      "input": "Known Alpha Settings, get_single.",
+      "oracle": "Exact None second argument; known Single required; ordinary DocType missing name not reclassified.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-09–11; P01-B1 F028; A01 F018–020; P09/P15 security and transactions"
+    },
+    {
+      "id": "RA04-F028-11",
+      "feature": "F028",
+      "mode": "regular mutation",
+      "parents": [
+        "RF-P02-F028-UNIT-01",
+        "RF-P02-F028-POS-02",
+        "RF-P02-F028-UI-07"
+      ],
+      "input": "Explicitly choose set_value, review direct-update warning.",
+      "oracle": "Exact fixture, nonempty editable name and selected field, no implicit commit/save; warning documents document-event bypass.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-09–11; P01-B1 F028; A01 F018–020; P09/P15 security and transactions"
+    },
+    {
+      "id": "RA04-F028-12",
+      "feature": "F028",
+      "mode": "dictionary update",
+      "parents": [
+        "RF-P02-F028-UNIT-01",
+        "RF-P02-F028-POS-02"
+      ],
+      "input": "Select set_dict for exact named row.",
+      "oracle": "Exact field map, no extra value argument; no field guesses or update_modified override.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-09–11; P01-B1 F028; A01 F018–020; P09/P15 security and transactions"
+    },
+    {
+      "id": "RA04-F028-13",
+      "feature": "F028",
+      "mode": "Single mutation qualified",
+      "parents": [
+        "RF-P02-F028-POS-02",
+        "RF-P02-F028-EDGE-04"
+      ],
+      "input": "Known Alpha Settings, qualified set_single_value; compare unsupported runtime.",
+      "oracle": "Exact set_single in supported case; withhold otherwise; no deprecated fallback or regular write with None.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-09–11; P01-B1 F028; A01 F018–020; P09/P15 security and transactions"
+    },
+    {
+      "id": "RA04-F028-14",
+      "feature": "F028",
+      "mode": "bulk and missing identity",
+      "parents": [
+        "RF-P02-F028-NEG-03",
+        "RF-P02-F028-EDGE-04",
+        "RF-P02-F028-SEC-06"
+      ],
+      "input": "Regular target name empty/None, empty dict filter, broad filter, unknown Single status independently.",
+      "oracle": "Do not produce unrestricted mutation or substitute Single target; explicit correction/review; no DB effects.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-09–11; P01-B1 F028; A01 F018–020; P09/P15 security and transactions"
+    },
+    {
+      "id": "RA04-F028-15",
+      "feature": "F028",
+      "mode": "typed value",
+      "parents": [
+        "RF-P02-F028-UNIT-01",
+        "RF-P02-F028-EDGE-04"
+      ],
+      "input": "Set status to explicit None, quoted text, numeric zero, and False separately in fixture editing.",
+      "oracle": "Respect selected Python expression/value (None distinct from missing); literal escape correctly; no accidental stringification.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-09–11; P01-B1 F028; A01 F018–020; P09/P15 security and transactions"
+    },
+    {
+      "id": "RA04-F028-16",
+      "feature": "F028",
+      "mode": "bypass and transaction boundary",
+      "parents": [
+        "RF-P02-F028-NEG-03",
+        "RF-P02-F028-SEC-06"
+      ],
+      "input": "Attempt auto commit, ignore_permissions, update_modified=False or execute after insertion.",
+      "oracle": "None generated by default; no runtime writes; approved security/transaction predicates unchanged.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-09–11; P01-B1 F028; A01 F018–020; P09/P15 security and transactions"
+    },
+    {
+      "id": "RA04-F028-17",
+      "feature": "F028",
+      "mode": "set_value return",
+      "parents": [
+        "RF-P02-F028-EDGE-04"
+      ],
+      "input": "Choose mutation template then inspect generated assignment/consumer.",
+      "oracle": "No assignment to Document or success flag inferred from return; no guarantee row exists or was updated.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-09–11; P01-B1 F028; A01 F018–020; P09/P15 security and transactions"
+    },
+    {
+      "id": "RA04-F029-01",
+      "feature": "F029",
+      "mode": "exact rendered text",
+      "parents": [
+        "RF-P02-F029-UNIT-01",
+        "RF-P02-F029-POS-02"
+      ],
+      "input": "Fixture snippets.doc_existing, editor.base, qualified Python API and explicit choice.",
+      "oracle": "Exact selected resolved text and native tab order; independent syntax/argument shape oracle; no effects in pure projection.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-12–14; P01-B1 F029; A01 F018–020; P09/P15"
+    },
+    {
+      "id": "RA04-F029-02",
+      "feature": "F029",
+      "mode": "native insertion",
+      "parents": [
+        "RF-P02-F029-INT-05",
+        "RF-P02-F029-UI-07"
+      ],
+      "input": "Insert snippets.doc_existing at PLACE, run LF/CRLF and four-space/tab independently; native stops.",
+      "oracle": "Only captured replacement span changes; indentation/newline follows native editor; actual stops select declared roles and final cursor; surrounding bytes and undo retained.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-12–14; P01-B1 F029; A01 F018–020; P09/P15"
+    },
+    {
+      "id": "RA04-F029-03",
+      "feature": "F029",
+      "mode": "cancel and stale selection",
+      "parents": [
+        "RF-P02-F029-NEG-03",
+        "RF-P02-F029-EDGE-04",
+        "RF-P02-F029-UI-07"
+      ],
+      "input": "Cancel chooser, change active document or revision after preview, repeat stale delivery independently.",
+      "oracle": "No insertion, save, extra edit or silent success; stale requires fresh selection.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-12–14; P01-B1 F029; A01 F018–020; P09/P15"
+    },
+    {
+      "id": "RA04-F029-04",
+      "feature": "F029",
+      "mode": "authority and target",
+      "parents": [
+        "RF-P02-F029-NEG-03",
+        "RF-P02-F029-SEC-06"
+      ],
+      "input": "Run untrusted workspace, out-of-root file, symlink escaping root and read-only editor independently.",
+      "oracle": "No unauthorized mutation; host/effect gates control actual write, no weaker fallback.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-12–14; P01-B1 F029; A01 F018–020; P09/P15"
+    },
+    {
+      "id": "RA04-F029-05",
+      "feature": "F029",
+      "mode": "unsupported source context",
+      "parents": [
+        "RF-P02-F029-NEG-03",
+        "RF-P02-F029-EDGE-04"
+      ],
+      "input": "Wrong language; Python comment/string; incomplete statement; unknown API version independently.",
+      "oracle": "No context-specific false offer, no version-unsupported arguments, no auto repair; explicit generic qualified insertion only at valid location.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-12–14; P01-B1 F029; A01 F018–020; P09/P15"
+    },
+    {
+      "id": "RA04-F029-06",
+      "feature": "F029",
+      "mode": "bounded native projection",
+      "parents": [
+        "RF-P02-F029-PERF-08"
+      ],
+      "input": "Apply fixture.performance to snippets.doc_existing, with cancellation midway.",
+      "oracle": "No redundant global scan or duplicate semantic service; existing applicable budgets and measured counters, release all owned resources. Unqualified threshold stays open.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-12–14; P01-B1 F029; A01 F018–020; P09/P15"
+    },
+    {
+      "id": "RA04-F029-07",
+      "feature": "F029",
+      "mode": "installed VSIX disposable app",
+      "parents": [
+        "RF-P02-F029-E2E-09"
+      ],
+      "input": "Qualified VSIX + pinned framework, choose snippets.doc_existing, insert, inspect exact source diff and syntax.",
+      "oracle": "Only selected insertion; unchanged unrelated files and no terminal/network/DB execution. Record actual host evidence, not a fabricated pass.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-12–14; P01-B1 F029; A01 F018–020; P09/P15"
+    },
+    {
+      "id": "RA04-F029-08",
+      "feature": "F029",
+      "mode": "known Single retrieval",
+      "parents": [
+        "RF-P02-F029-UNIT-01",
+        "RF-P02-F029-POS-02"
+      ],
+      "input": "Known Alpha Settings, select doc_single.",
+      "oracle": "Exact one-argument retrieval; receiver Document only for qualified role.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-12–14; P01-B1 F029; A01 F018–020; P09/P15"
+    },
+    {
+      "id": "RA04-F029-09",
+      "feature": "F029",
+      "mode": "unknown or regular no name",
+      "parents": [
+        "RF-P02-F029-NEG-03",
+        "RF-P02-F029-EDGE-04"
+      ],
+      "input": "Regular Alpha Order with omitted name, unknown effective schema, dynamic DocType independently.",
+      "oracle": "No claim Single retrieval; require name or clear explicit generic construction choice; no live lookup.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-12–14; P01-B1 F029; A01 F018–020; P09/P15"
+    },
+    {
+      "id": "RA04-F029-10",
+      "feature": "F029",
+      "mode": "dictionary construction",
+      "parents": [
+        "RF-P02-F029-UNIT-01",
+        "RF-P02-F029-POS-02"
+      ],
+      "input": "Select doc_dict.",
+      "oracle": "Exact fixture, required doctype key, distinct new-document intent, no insert/save.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-12–14; P01-B1 F029; A01 F018–020; P09/P15"
+    },
+    {
+      "id": "RA04-F029-11",
+      "feature": "F029",
+      "mode": "kwargs construction",
+      "parents": [
+        "RF-P02-F029-UNIT-01",
+        "RF-P02-F029-POS-02"
+      ],
+      "input": "Select doc_kwargs.",
+      "oracle": "Exact qualified keyword construction, labeled not preferred over new_doc; no incorrect name retrieval.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-12–14; P01-B1 F029; A01 F018–020; P09/P15"
+    },
+    {
+      "id": "RA04-F029-12",
+      "feature": "F029",
+      "mode": "preferred new_doc",
+      "parents": [
+        "RF-P02-F029-UNIT-01",
+        "RF-P02-F029-POS-02",
+        "RF-P02-F029-UI-07"
+      ],
+      "input": "Select new_doc for known regular new record.",
+      "oracle": "Exact fixture and stops; editable proven fields; no persistence, no automatic execution.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-12–14; P01-B1 F029; A01 F018–020; P09/P15"
+    },
+    {
+      "id": "RA04-F029-13",
+      "feature": "F029",
+      "mode": "as_dict and receiver",
+      "parents": [
+        "RF-P02-F029-UNIT-01",
+        "RF-P02-F029-EDGE-04"
+      ],
+      "input": "Explicit supported as_dict role vs default Document; compare A01 context.",
+      "oracle": "No Document attribute inference for dictionary, preserve result kind or unknown when unqualified.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-12–14; P01-B1 F029; A01 F018–020; P09/P15"
+    },
+    {
+      "id": "RA04-F029-14",
+      "feature": "F029",
+      "mode": "child context",
+      "parents": [
+        "RF-P02-F029-NEG-03",
+        "RF-P02-F029-EDGE-04"
+      ],
+      "input": "Child Alpha Item with missing or unrelated parent_doc/parentfield, unknown parentfield, unsupported version.",
+      "oracle": "Withhold child attachment variant without proven relationship and qualification; no implicit parent edits.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-12–14; P01-B1 F029; A01 F018–020; P09/P15"
+    },
+    {
+      "id": "RA04-F029-15",
+      "feature": "F029",
+      "mode": "literal and scope",
+      "parents": [
+        "RF-P02-F029-UNIT-01",
+        "RF-P02-F029-EDGE-04"
+      ],
+      "input": "editor.literal as field value, duplicate field names from unrelated schema, invalid kwargs identifier.",
+      "oracle": "Exact escaped value, no accidental snippet expansion, use only valid field role/qualified shape or review.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-12–14; P01-B1 F029; A01 F018–020; P09/P15"
+    },
+    {
+      "id": "RA04-F029-16",
+      "feature": "F029",
+      "mode": "persistence and permission",
+      "parents": [
+        "RF-P02-F029-NEG-03",
+        "RF-P02-F029-SEC-06"
+      ],
+      "input": "Attempt insert/save/submit/commit/ignore_permissions/for_update by generation; retrieval of unauthorized document.",
+      "oracle": "No automatic effects, no DB call, no permission guarantee or lock; source-only contract and diagnostics unchanged.",
+      "qualification": "Actual qualified source/host and relevant proof gates; NOT RUN.",
+      "evidence": "SA04-12–14; P01-B1 F029; A01 F018–020; P09/P15"
+    }
+  ]
+}
