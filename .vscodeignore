@@ -37,3 +37,5 @@ noxfile.py
 **/requirements.txt
 **/requirements.in
 runtime.txt
+.agents/**
+.frappe-bench/**
