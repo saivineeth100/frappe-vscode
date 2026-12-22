@@ -1,3 +1,3 @@
 {
-  "install": "npm ci --no-audit --no-fund && python3 -m pip install --disable-pip-version-check --no-input -t ./bundled/libs --no-cache-dir --implementation py --no-deps --upgrade -r ./python/requirements.txt && python3 -m pip install --disable-pip-version-check --no-input -r ./python/requirements.txt -r ./python/tests/requirements.txt"
+  "install": "bash .agents/setup.sh"
 }
