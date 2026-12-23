@@ -10,7 +10,7 @@ Single concise traceability matrix mapping every feature (`F001`–`F087`) and p
 | 02 | `WP-02` Shared Parsers, Facts & Versioned Registry (`F021`, `F083`) | Plan 01 | DONE (`feat/plan-02-parsers-and-index`: Tree-sitter JS, `patches.py`, positional JSON, `v15`/`v17` deltas, `FactStore` + `.frappe-bench` smoke verified) |
 | 03-A | `WP-03` ValidationService, Policy, Suppression & `FR-SYS-001/002` | Plan 02 | DONE (`feat/plan-03-engine-and-storage`: `test_policy`, `test_suppression`, `test_registry`, `test_service`, `rules/test_system` — 47 passed) |
 | 03-B | `WP-04-A` Lean SQLite v7 + FTS5 Store, Stat Fast-Path & Query Ports | Plan 02 | DONE (`feat/plan-03-engine-and-storage`: `test_sqlite_store`, `test_query_ports`, `test_perf_smoke` + `.frappe-bench` 6,848-file telemetry: Phase 1 DocTypes/Reports/Patches 1.068s, full cold 1.727s, warm 0.176s / 0 hashes, FTS5 p95 1.04ms, 76.9 MiB peak RSS) |
-| 04 | `WP-R01`–`WP-R13` All 13 Diagnostic Rule Categories (84 rules, parallel) | Plan 03-A & 03-B | PENDING |
+| 04 | `WP-R01`–`WP-R13` All 13 Diagnostic Rule Categories (84 rules, parallel) | Plan 03-A & 03-B | DONE (`feat/plan-04-diagnostic-rules`: all 86 rules = 74 On + 12 Opt-in across 14 OCP modules, 20 rule/integrity/golden tests passing, `.frappe-bench` 164 real files validated with 0 rule/schema errors, 124.9 MiB peak RSS) |
 | 05 | `WP-04-B` Prospective Proof & `WP-05` 55 Quick-Action Planners | Plan 04 | PENDING |
 | 06 | `WP-06` LSP/MCP Cutover, Cache Cmds (`F086`), Headless CI (`F078`) & `WP-07` Packaging | Plan 05 | PENDING |
 | 07-S | `S01` Session Manager, `S02` Tiered Effect Gateway, `S03` Webview Shell | Plan 03-B & 06 | PENDING |
@@ -50,9 +50,9 @@ Single concise traceability matrix mapping every feature (`F001`–`F087`) and p
 | `F021` | Supported Methods Specification (Registry-Backed) | 02/08 | `C06 C12` | `docs/editor-intelligence.md` | `developer-docs/registry.md`, `developer-docs/editor-intelligence.md` | PENDING |
 | `F022`–`F033` | Native Python, JS, Hooks & Fixtures Snippets (12 templates) | 08 | `C19` | `docs/snippets-and-scaffolding.md` | `developer-docs/snippets-and-scaffolding.md` | PENDING |
 | `F034` | Dotted Path Autocomplete (`hooks.py`) | 08 | `C12 C06 C07` | `docs/editor-intelligence.md` | `developer-docs/editor-intelligence.md` | PENDING |
-| `F035` | Expanded Hook Validation & Signature Checks | 04 | `C09 C07` | `docs/diagnostics/rules/hooks.md` | `developer-docs/diagnostics/rules/hooks.md` | PENDING |
+| `F035` | Expanded Hook Validation & Signature Checks | 04 | `C09 C07` | `docs/diagnostics/rules/hooks.md` | `developer-docs/diagnostics/rules/hooks.md` | DONE (`feat/plan-04-diagnostic-rules`: `FR-HK-001`–`FR-HK-016` in `rules/hooks.py`) |
 | `F036` | `patches.txt` Section & Module Autocomplete | 08 | `C12 C06 C07` | `docs/editor-intelligence.md` | `developer-docs/editor-intelligence.md` | PENDING |
-| `F037` | `patches.txt` Duplicate & `execute()` Validation | 04 | `C09 C06 C07` | `docs/diagnostics/rules/patches.md` | `developer-docs/diagnostics/rules/patches.md` | PENDING |
+| `F037` | `patches.txt` Duplicate & `execute()` Validation | 04 | `C09 C06 C07` | `docs/diagnostics/rules/patches.md` | `developer-docs/diagnostics/rules/patches.md` | DONE (`feat/plan-04-diagnostic-rules`: `FR-PT-001`–`FR-PT-004` in `rules/patches.py`) |
 | `F038` | `patches.txt` Registration Navigation | 08 | `C12 C06 C07` | `docs/editor-intelligence.md` | `developer-docs/editor-intelligence.md` | PENDING |
 | `F039` | `hooks.py` Registration & Target Navigation | 08 | `C12 C06 C07` | `docs/editor-intelligence.md` | `developer-docs/editor-intelligence.md` | PENDING |
 | `F040` | Whitelisted Methods in JS Navigation | 08 | `C12 C06 C07` | `docs/editor-intelligence.md` | `developer-docs/editor-intelligence.md` | PENDING |
