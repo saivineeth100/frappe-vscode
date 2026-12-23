@@ -18,7 +18,12 @@ from frappe_engine.dependency_tracking import (
     DependencyStore,
 )
 from frappe_engine.storage.cache_store import DiagnosticCacheStore
-from frappe_engine.storage.discovery import diff_discovered_files, scan_app_directory
+from frappe_engine.storage.discovery import (
+    IndexedFileKind,
+    diff_discovered_files,
+    partition_discovery_phases,
+    scan_app_directory,
+)
 from frappe_engine.storage.invalidation import SqliteDependencyStore
 from frappe_engine.storage.sqlite_store import (
     SCHEMA_VERSION,
@@ -33,6 +38,7 @@ from frappe_engine.storage.sqlite_store import (
     ParseStatus,
     PatchRow,
     ReferenceRow,
+    ReportRow,
     SqliteStore,
     SymbolRow,
 )
@@ -325,6 +331,80 @@ class TestSqliteStore(unittest.TestCase):
             self.assertEqual(len(store.get_file_stat_map()), 20)
         finally:
             store.close()
+
+    def test_reports_indexing_and_two_phase_discovery_partitioning(self) -> None:
+        store = SqliteStore(self.db_path)
+        try:
+            store.upsert_app(AppRow("my_app", "my_app", "/b/apps/my_app", "custom", None, 0))
+            rp = "/b/apps/my_app/my_app/accounts/report/sales_register/sales_register.json"
+            contrib = FileContribution(
+                file=FileRow(rp, "my_app", "report_json", "my_app/accounts/report/sales_register/sales_register.json", 1, 5, 10, 100, "r1"),
+                reports=(
+                    ReportRow(
+                        file_path=rp,
+                        report_name="Sales Register",
+                        app_id="my_app",
+                        module="Accounts",
+                        report_type="Script Report",
+                        ref_doctype="Sales Invoice",
+                        is_standard=True,
+                        payload_json="{}",
+                    ),
+                ),
+            )
+            store.upsert_file_contribution(contrib)
+            hits = store.search_fts("Sales Register", entity_kind=EntitySearchKind.REPORT)
+            self.assertEqual(len(hits), 1)
+            self.assertEqual(hits[0]["entity_key"], "Sales Register")
+
+            # Overwriting with a renamed report removes the stale FTS row cleanly
+            contrib2 = FileContribution(
+                file=FileRow(rp, "my_app", "report_json", "my_app/accounts/report/sales_register/sales_register.json", 1, 5, 20, 110, "r2"),
+                reports=(
+                    ReportRow(
+                        file_path=rp,
+                        report_name="Updated Sales Register",
+                        app_id="my_app",
+                        module="Accounts",
+                        report_type="Script Report",
+                        ref_doctype="Sales Invoice",
+                        is_standard=True,
+                        payload_json="{}",
+                    ),
+                ),
+            )
+            store.upsert_file_contribution(contrib2)
+            self.assertEqual(store.search_fts("Updated Sales Register", entity_kind=EntitySearchKind.REPORT)[0]["entity_key"], "Updated Sales Register")
+            store.delete_file(rp)
+            self.assertEqual(store.search_fts("Updated Sales Register", entity_kind=EntitySearchKind.REPORT), [])
+        finally:
+            store.close()
+
+        # Two-phase discovery puts metadata (DocTypes, Reports, Customizations, Hooks, Patches) first
+        app_root = pathlib.Path(self._tmp.name) / "phase_app"
+        (app_root / "phase_app" / "doctype" / "order").mkdir(parents=True)
+        (app_root / "phase_app" / "report" / "sales_rep").mkdir(parents=True)
+        (app_root / "phase_app" / "doctype" / "order" / "order.json").write_text("{}", encoding="utf-8")
+        (app_root / "phase_app" / "report" / "sales_rep" / "sales_rep.json").write_text("{}", encoding="utf-8")
+        (app_root / "phase_app" / "hooks.py").write_text("app_name = 'phase_app'\n", encoding="utf-8")
+        (app_root / "phase_app" / "patches.txt").write_text("phase_app.p1\n", encoding="utf-8")
+        (app_root / "phase_app" / "utils.py").write_text("x = 1\n", encoding="utf-8")
+        (app_root / "phase_app" / "client.js").write_text("console.log(1);\n", encoding="utf-8")
+
+        discovered = scan_app_directory("phase_app", str(app_root))
+        meta_phase, source_phase = partition_discovery_phases(discovered)
+        meta_kinds = {f.kind for f in meta_phase}
+        source_kinds = {f.kind for f in source_phase}
+        self.assertEqual(
+            meta_kinds,
+            {
+                IndexedFileKind.DOCTYPE_JSON,
+                IndexedFileKind.REPORT_JSON,
+                IndexedFileKind.HOOKS_PY,
+                IndexedFileKind.PATCHES_TXT,
+            },
+        )
+        self.assertEqual(source_kinds, {IndexedFileKind.PYTHON, IndexedFileKind.JAVASCRIPT})
 
 
 if __name__ == "__main__":

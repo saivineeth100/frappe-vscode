@@ -55,6 +55,15 @@ class FileChangeKind(StrEnum):
 
 
 _SKIP_DIRS = frozenset(SkipDirName)
+METADATA_FILE_KINDS = frozenset(
+    {
+        IndexedFileKind.DOCTYPE_JSON,
+        IndexedFileKind.REPORT_JSON,
+        IndexedFileKind.CUSTOMIZATION_JSON,
+        IndexedFileKind.HOOKS_PY,
+        IndexedFileKind.PATCHES_TXT,
+    }
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,39 +121,43 @@ def scan_app_directory(
     *,
     max_file_bytes: int = MAX_INDEXED_FILE_BYTES,
 ) -> list[DiscoveredFileStat]:
-    """Walk *app_root* with bounded stat-only traversal (rejecting symlink escapes)."""
+    """Walk *app_root* with bounded ``os.scandir`` stat-only traversal (rejecting symlink escapes)."""
     root_path = pathlib.Path(app_root).resolve()
     if not root_path.is_dir():
         return []
     root_str = str(root_path)
     results: list[DiscoveredFileStat] = []
 
-    for dirpath, dirnames, filenames in os.walk(root_str, followlinks=False):
-        # Prune skipped/hidden/egg-info directories in place.
-        dirnames[:] = sorted(
-            d
-            for d in dirnames
-            if d not in _SKIP_DIRS
-            and not d.endswith(".egg-info")
-            and not os.path.islink(os.path.join(dirpath, d))
-        )
-        for fname in sorted(filenames):
-            full_path = os.path.join(dirpath, fname)
-            if os.path.islink(full_path):
-                continue
-            rel_posix = os.path.relpath(full_path, root_str).replace(os.sep, "/")
-            kind = _classify_file(rel_posix, fname)
-            if kind is None:
-                continue
+    def _walk(dir_path: str, rel_prefix: str) -> None:
+        try:
+            with os.scandir(dir_path) as it:
+                entries = sorted(it, key=lambda e: e.name)
+        except OSError:
+            return
+        subdirs: list[tuple[str, str]] = []
+        for entry in entries:
+            name = entry.name
             try:
-                st = os.stat(full_path, follow_symlinks=False)
+                if entry.is_symlink():
+                    continue
+                if entry.is_dir(follow_symlinks=False):
+                    if name in _SKIP_DIRS or name.endswith(".egg-info"):
+                        continue
+                    rel_sub = f"{rel_prefix}/{name}" if rel_prefix else name
+                    subdirs.append((entry.path, rel_sub))
+                    continue
+                rel_posix = f"{rel_prefix}/{name}" if rel_prefix else name
+                kind = _classify_file(rel_posix, name)
+                if kind is None:
+                    continue
+                st = entry.stat(follow_symlinks=False)
             except OSError:
                 continue
             if st.st_size > max_file_bytes:
                 continue
             results.append(
                 DiscoveredFileStat(
-                    file_path=os.path.normpath(full_path),
+                    file_path=os.path.normpath(entry.path),
                     app_id=app_id,
                     rel_path=rel_posix,
                     kind=kind,
@@ -154,6 +167,10 @@ def scan_app_directory(
                     size_bytes=int(st.st_size),
                 )
             )
+        for sub_path, sub_rel in subdirs:
+            _walk(sub_path, sub_rel)
+
+    _walk(root_str, "")
     return results
 
 
@@ -218,3 +235,23 @@ def diff_discovered_files(
         hashed_count=hashed_count,
         stat_fast_path_hits=stat_fast_path_hits,
     )
+
+
+def partition_discovery_phases(
+    discovered: Sequence[DiscoveredFileStat],
+) -> tuple[tuple[DiscoveredFileStat, ...], tuple[DiscoveredFileStat, ...]]:
+    """Split discovered files into ``(metadata_phase, source_phase)`` for progressive indexing.
+
+    Phase 1 (metadata_phase) contains DocTypes, Reports, Customizations, ``hooks.py``,
+    and ``patches.txt`` so user-visible Explorer, Inspector, and DocType/Report
+    completions become ready in sub-second time before Phase 2 indexes general
+    Python/JS/JSON sources in the background.
+    """
+    meta: list[DiscoveredFileStat] = []
+    source: list[DiscoveredFileStat] = []
+    for item in discovered:
+        if item.kind in METADATA_FILE_KINDS:
+            meta.append(item)
+        else:
+            source.append(item)
+    return tuple(meta), tuple(source)

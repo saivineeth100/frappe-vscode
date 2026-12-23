@@ -190,6 +190,18 @@ class ReferenceRow:
 
 
 @dataclass(frozen=True, slots=True)
+class ReportRow:
+    file_path: str
+    report_name: str
+    app_id: str
+    module: str
+    report_type: str | None
+    ref_doctype: str | None
+    is_standard: bool
+    payload_json: str = "{}"
+
+
+@dataclass(frozen=True, slots=True)
 class FileContribution:
     """Atomic per-file bundle of normalized rows committed in one transaction."""
 
@@ -201,6 +213,7 @@ class FileContribution:
     hooks: tuple[HookRow, ...] = ()
     patches: tuple[PatchRow, ...] = ()
     references: tuple[ReferenceRow, ...] = ()
+    reports: tuple[ReportRow, ...] = ()
 
 
 # ---------------------------------------------------------------------------
@@ -361,9 +374,30 @@ _DDL_STATEMENTS: tuple[str, ...] = (
         tokenize='unicode61'
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS reports (
+        file_path TEXT NOT NULL,
+        report_name TEXT NOT NULL,
+        app_id TEXT NOT NULL,
+        module TEXT NOT NULL,
+        report_type TEXT,
+        ref_doctype TEXT,
+        is_standard INTEGER NOT NULL DEFAULT 0,
+        payload_json TEXT NOT NULL DEFAULT '{}',
+        PRIMARY KEY (file_path, report_name)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS search_fts_map (
+        file_path TEXT NOT NULL,
+        fts_rowid INTEGER NOT NULL,
+        PRIMARY KEY (file_path, fts_rowid)
+    ) WITHOUT ROWID
+    """,
     "CREATE INDEX IF NOT EXISTS idx_files_app ON files(app_id, kind)",
     "CREATE INDEX IF NOT EXISTS idx_files_diag_seq ON files(diagnostics_write_seq, file_path)",
     "CREATE INDEX IF NOT EXISTS idx_doctypes_name ON doctypes(doctype_name COLLATE NOCASE)",
+    "CREATE INDEX IF NOT EXISTS idx_reports_name ON reports(report_name COLLATE NOCASE)",
     "CREATE INDEX IF NOT EXISTS idx_fields_dt_name ON fields(doctype_name, fieldname)",
     "CREATE INDEX IF NOT EXISTS idx_custom_target ON customizations(target_doctype, record_role)",
     "CREATE INDEX IF NOT EXISTS idx_symbols_dotted ON symbols(dotted_path)",
@@ -378,6 +412,7 @@ _DDL_STATEMENTS: tuple[str, ...] = (
 
 _CHILD_TABLES: tuple[str, ...] = (
     "doctypes",
+    "reports",
     "fields",
     "customizations",
     "symbols",
@@ -652,90 +687,74 @@ class SqliteStore:
     def _delete_file_children(self, conn: sqlite3.Connection, file_path: str) -> None:
         for tbl in _CHILD_TABLES:
             conn.execute(f"DELETE FROM {tbl} WHERE file_path = ?", (file_path,))
-        conn.execute("DELETE FROM search_fts WHERE file_path = ?", (file_path,))
+        conn.execute(
+            "DELETE FROM search_fts WHERE rowid IN (SELECT fts_rowid FROM search_fts_map WHERE file_path = ?)",
+            (file_path,),
+        )
+        conn.execute("DELETE FROM search_fts_map WHERE file_path = ?", (file_path,))
 
     def upsert_file_contribution(self, contrib: FileContribution) -> None:
         """Atomically replace one file's metadata, normalized rows, and FTS5 entries."""
         self.upsert_file_contributions_batch((contrib,))
 
     def upsert_file_contributions_batch(self, contribs: Sequence[FileContribution]) -> None:
-        """Atomically upsert a batch of file contributions in a single SQLite transaction."""
+        """Atomically upsert a batch of file contributions using bulk ``executemany`` per table."""
         if not contribs:
             return
         with self.write_transaction() as conn:
-            for contrib in contribs:
-                self._upsert_one_in_tx(conn, contrib)
-            self._bump_index_revision(conn)
+            # 1. Check which file paths already exist in one chunked query.
+            existing_map: dict[str, tuple[str, int]] = {}
+            paths = [c.file.file_path for c in contribs]
+            for i in range(0, len(paths), 500):
+                chunk = paths[i : i + 500]
+                placeholders = ",".join("?" for _ in chunk)
+                for row in conn.execute(
+                    f"SELECT file_path, content_digest, diagnostics_size FROM files WHERE file_path IN ({placeholders})",
+                    chunk,
+                ).fetchall():
+                    existing_map[str(row["file_path"])] = (
+                        str(row["content_digest"]),
+                        int(row["diagnostics_size"] or 0),
+                    )
 
-    def _upsert_one_in_tx(self, conn: sqlite3.Connection, contrib: FileContribution) -> None:
-        f = contrib.file
-        if True:
-            # Adjust diagnostic total bytes if replacing a file whose content changed.
-            existing = conn.execute(
-                "SELECT content_digest, diagnostics_size FROM files WHERE file_path = ?",
-                (f.file_path,),
-            ).fetchone()
-            clear_diag = existing is not None and existing["content_digest"] != f.content_digest
-            if clear_diag and existing["diagnostics_size"]:
-                total_row = conn.execute(
-                    "SELECT value FROM meta WHERE key = ?",
-                    (MetaKey.DIAGNOSTICS_TOTAL_BYTES.value,),
-                ).fetchone()
-                prev_total = int(total_row[0]) if total_row else 0
-                new_total = max(0, prev_total - int(existing["diagnostics_size"]))
-                conn.execute(
-                    "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-                    (MetaKey.DIAGNOSTICS_TOTAL_BYTES.value, str(new_total)),
-                )
-
-            conn.execute(
-                """
-                INSERT INTO files (
-                    file_path, app_id, kind, rel_path, dev, ino, mtime_ns,
-                    size_bytes, content_digest, parse_status,
-                    diagnostics_json, diagnostics_size, diagnostics_write_seq
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, NULL)
-                ON CONFLICT(file_path) DO UPDATE SET
-                    app_id = excluded.app_id,
-                    kind = excluded.kind,
-                    rel_path = excluded.rel_path,
-                    dev = excluded.dev,
-                    ino = excluded.ino,
-                    mtime_ns = excluded.mtime_ns,
-                    size_bytes = excluded.size_bytes,
-                    content_digest = excluded.content_digest,
-                    parse_status = excluded.parse_status,
-                    diagnostics_json = CASE WHEN files.content_digest != excluded.content_digest THEN NULL ELSE files.diagnostics_json END,
-                    diagnostics_size = CASE WHEN files.content_digest != excluded.content_digest THEN 0 ELSE files.diagnostics_size END,
-                    diagnostics_write_seq = CASE WHEN files.content_digest != excluded.content_digest THEN NULL ELSE files.diagnostics_write_seq END
-                """,
-                (
-                    f.file_path,
-                    f.app_id,
-                    f.kind,
-                    f.rel_path,
-                    f.dev,
-                    f.ino,
-                    f.mtime_ns,
-                    f.size_bytes,
-                    f.content_digest,
-                    f.parse_status.value,
-                ),
-            )
-
-            self._delete_file_children(conn, f.file_path)
-
+            diag_bytes_delta = 0
+            file_rows: list[tuple[Any, ...]] = []
+            dt_rows: list[tuple[Any, ...]] = []
+            rep_rows: list[tuple[Any, ...]] = []
+            field_rows: list[tuple[Any, ...]] = []
+            cust_rows: list[tuple[Any, ...]] = []
+            sym_rows: list[tuple[Any, ...]] = []
+            hook_rows: list[tuple[Any, ...]] = []
+            patch_rows: list[tuple[Any, ...]] = []
+            ref_rows: list[tuple[Any, ...]] = []
             fts_rows: list[tuple[str, str, str, str, str, str]] = []
 
-            if contrib.doctypes:
-                conn.executemany(
-                    """
-                    INSERT INTO doctypes (
-                        file_path, doctype_name, app_id, module,
-                        issingle, istable, is_submittable, is_virtual, payload_json
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    [
+            for contrib in contribs:
+                f = contrib.file
+                prev = existing_map.get(f.file_path)
+                if prev is not None:
+                    prev_digest, prev_diag_size = prev
+                    if prev_digest != f.content_digest and prev_diag_size:
+                        diag_bytes_delta += prev_diag_size
+                    self._delete_file_children(conn, f.file_path)
+
+                file_rows.append(
+                    (
+                        f.file_path,
+                        f.app_id,
+                        f.kind,
+                        f.rel_path,
+                        f.dev,
+                        f.ino,
+                        f.mtime_ns,
+                        f.size_bytes,
+                        f.content_digest,
+                        f.parse_status.value,
+                    )
+                )
+
+                for d in contrib.doctypes:
+                    dt_rows.append(
                         (
                             d.file_path,
                             d.doctype_name,
@@ -747,10 +766,7 @@ class SqliteStore:
                             int(d.is_virtual),
                             d.payload_json,
                         )
-                        for d in contrib.doctypes
-                    ],
-                )
-                for d in contrib.doctypes:
+                    )
                     fts_rows.append(
                         (
                             EntitySearchKind.DOCTYPE.value,
@@ -762,15 +778,32 @@ class SqliteStore:
                         )
                     )
 
-            if contrib.fields:
-                conn.executemany(
-                    """
-                    INSERT INTO fields (
-                        file_path, doctype_name, field_ordinal, fieldname,
-                        fieldtype, label, options, reqd, fetch_from, meta_json
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    [
+                for rep in contrib.reports:
+                    rep_rows.append(
+                        (
+                            rep.file_path,
+                            rep.report_name,
+                            rep.app_id,
+                            rep.module,
+                            rep.report_type,
+                            rep.ref_doctype,
+                            int(rep.is_standard),
+                            rep.payload_json,
+                        )
+                    )
+                    fts_rows.append(
+                        (
+                            EntitySearchKind.REPORT.value,
+                            rep.report_name,
+                            rep.report_name,
+                            f"{rep.app_id} {rep.module} {rep.ref_doctype or ''}".strip(),
+                            f.file_path,
+                            rep.app_id,
+                        )
+                    )
+
+                for fl in contrib.fields:
+                    field_rows.append(
                         (
                             fl.file_path,
                             fl.doctype_name,
@@ -783,10 +816,7 @@ class SqliteStore:
                             fl.fetch_from,
                             fl.meta_json,
                         )
-                        for fl in contrib.fields
-                    ],
-                )
-                for fl in contrib.fields:
+                    )
                     fts_rows.append(
                         (
                             EntitySearchKind.FIELD.value,
@@ -798,15 +828,8 @@ class SqliteStore:
                         )
                     )
 
-            if contrib.customizations:
-                conn.executemany(
-                    """
-                    INSERT INTO customizations (
-                        file_path, ordinal, target_doctype, record_role,
-                        fieldname, property, value_json
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    [
+                for c in contrib.customizations:
+                    cust_rows.append(
                         (
                             c.file_path,
                             c.ordinal,
@@ -816,20 +839,10 @@ class SqliteStore:
                             c.property,
                             c.value_json,
                         )
-                        for c in contrib.customizations
-                    ],
-                )
+                    )
 
-            if contrib.symbols:
-                conn.executemany(
-                    """
-                    INSERT INTO symbols (
-                        file_path, ordinal, module_name, dotted_path, qualname,
-                        owner_class, kind, line, end_line, signature,
-                        is_whitelisted, allow_guest, meta_json
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    [
+                for s in contrib.symbols:
+                    sym_rows.append(
                         (
                             s.file_path,
                             s.ordinal,
@@ -845,10 +858,7 @@ class SqliteStore:
                             int(s.allow_guest),
                             s.meta_json,
                         )
-                        for s in contrib.symbols
-                    ],
-                )
-                for s in contrib.symbols:
+                    )
                     fts_rows.append(
                         (
                             EntitySearchKind.SYMBOL.value,
@@ -871,15 +881,8 @@ class SqliteStore:
                             )
                         )
 
-            if contrib.hooks:
-                conn.executemany(
-                    """
-                    INSERT INTO hooks (
-                        file_path, ordinal, hook_name, doctype_key, event_name,
-                        target_path, target_kind, line, is_opaque
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    [
+                for h in contrib.hooks:
+                    hook_rows.append(
                         (
                             h.file_path,
                             h.ordinal,
@@ -891,10 +894,7 @@ class SqliteStore:
                             h.line,
                             int(h.is_opaque),
                         )
-                        for h in contrib.hooks
-                    ],
-                )
-                for h in contrib.hooks:
+                    )
                     fts_rows.append(
                         (
                             EntitySearchKind.HOOK.value,
@@ -906,15 +906,8 @@ class SqliteStore:
                         )
                     )
 
-            if contrib.patches:
-                conn.executemany(
-                    """
-                    INSERT INTO patches (
-                        file_path, ordinal, app_id, phase, execution_key,
-                        module_identity, line, is_inline
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    [
+                for p in contrib.patches:
+                    patch_rows.append(
                         (
                             p.file_path,
                             p.ordinal,
@@ -925,19 +918,10 @@ class SqliteStore:
                             p.line,
                             int(p.is_inline),
                         )
-                        for p in contrib.patches
-                    ],
-                )
+                    )
 
-            if contrib.references:
-                conn.executemany(
-                    """
-                    INSERT INTO references_and_relations (
-                        file_path, ordinal, source_entity, target_kind,
-                        target_key, role, certainty, span_start, span_end
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    [
+                for r in contrib.references:
+                    ref_rows.append(
                         (
                             r.file_path,
                             r.ordinal,
@@ -949,20 +933,149 @@ class SqliteStore:
                             r.span_start,
                             r.span_end,
                         )
-                        for r in contrib.references
-                    ],
+                    )
+
+            if diag_bytes_delta:
+                total_row = conn.execute(
+                    "SELECT value FROM meta WHERE key = ?",
+                    (MetaKey.DIAGNOSTICS_TOTAL_BYTES.value,),
+                ).fetchone()
+                prev_total = int(total_row[0]) if total_row else 0
+                conn.execute(
+                    "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                    (MetaKey.DIAGNOSTICS_TOTAL_BYTES.value, str(max(0, prev_total - diag_bytes_delta))),
                 )
 
+            conn.executemany(
+                """
+                INSERT INTO files (
+                    file_path, app_id, kind, rel_path, dev, ino, mtime_ns,
+                    size_bytes, content_digest, parse_status,
+                    diagnostics_json, diagnostics_size, diagnostics_write_seq
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, NULL)
+                ON CONFLICT(file_path) DO UPDATE SET
+                    app_id = excluded.app_id,
+                    kind = excluded.kind,
+                    rel_path = excluded.rel_path,
+                    dev = excluded.dev,
+                    ino = excluded.ino,
+                    mtime_ns = excluded.mtime_ns,
+                    size_bytes = excluded.size_bytes,
+                    content_digest = excluded.content_digest,
+                    parse_status = excluded.parse_status,
+                    diagnostics_json = CASE WHEN files.content_digest != excluded.content_digest THEN NULL ELSE files.diagnostics_json END,
+                    diagnostics_size = CASE WHEN files.content_digest != excluded.content_digest THEN 0 ELSE files.diagnostics_size END,
+                    diagnostics_write_seq = CASE WHEN files.content_digest != excluded.content_digest THEN NULL ELSE files.diagnostics_write_seq END
+                """,
+                file_rows,
+            )
+
+            if dt_rows:
+                conn.executemany(
+                    """
+                    INSERT INTO doctypes (
+                        file_path, doctype_name, app_id, module,
+                        issingle, istable, is_submittable, is_virtual, payload_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    dt_rows,
+                )
+            if rep_rows:
+                conn.executemany(
+                    """
+                    INSERT INTO reports (
+                        file_path, report_name, app_id, module,
+                        report_type, ref_doctype, is_standard, payload_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    rep_rows,
+                )
+            if field_rows:
+                conn.executemany(
+                    """
+                    INSERT INTO fields (
+                        file_path, doctype_name, field_ordinal, fieldname,
+                        fieldtype, label, options, reqd, fetch_from, meta_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    field_rows,
+                )
+            if cust_rows:
+                conn.executemany(
+                    """
+                    INSERT INTO customizations (
+                        file_path, ordinal, target_doctype, record_role,
+                        fieldname, property, value_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    cust_rows,
+                )
+            if sym_rows:
+                conn.executemany(
+                    """
+                    INSERT INTO symbols (
+                        file_path, ordinal, module_name, dotted_path, qualname,
+                        owner_class, kind, line, end_line, signature,
+                        is_whitelisted, allow_guest, meta_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    sym_rows,
+                )
+            if hook_rows:
+                conn.executemany(
+                    """
+                    INSERT INTO hooks (
+                        file_path, ordinal, hook_name, doctype_key, event_name,
+                        target_path, target_kind, line, is_opaque
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    hook_rows,
+                )
+            if patch_rows:
+                conn.executemany(
+                    """
+                    INSERT INTO patches (
+                        file_path, ordinal, app_id, phase, execution_key,
+                        module_identity, line, is_inline
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    patch_rows,
+                )
+            if ref_rows:
+                conn.executemany(
+                    """
+                    INSERT INTO references_and_relations (
+                        file_path, ordinal, source_entity, target_kind,
+                        target_key, role, certainty, span_start, span_end
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    ref_rows,
+                )
             if fts_rows:
+                base_rowid = int(
+                    conn.execute("SELECT COALESCE(MAX(rowid), 0) FROM search_fts").fetchone()[0]
+                )
+                fts_with_id = [
+                    (base_rowid + idx + 1, *row) for idx, row in enumerate(fts_rows)
+                ]
+                map_rows = [
+                    (row[4], base_rowid + idx + 1) for idx, row in enumerate(fts_rows)
+                ]
                 conn.executemany(
                     """
                     INSERT INTO search_fts (
-                        entity_kind, entity_key, display_name,
+                        rowid, entity_kind, entity_key, display_name,
                         secondary_text, file_path, app_id
-                    ) VALUES (?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
                     """,
-                    fts_rows,
+                    fts_with_id,
                 )
+                conn.executemany(
+                    "INSERT INTO search_fts_map (file_path, fts_rowid) VALUES (?, ?)",
+                    map_rows,
+                )
+
+            self._bump_index_revision(conn)
 
     def delete_file(self, file_path: str) -> None:
         """Atomically remove a file and all its normalized/FTS/dependency rows."""
@@ -1047,6 +1160,7 @@ class SqliteStore:
                     "apps",
                     "files",
                     "doctypes",
+                    "reports",
                     "fields",
                     "customizations",
                     "symbols",

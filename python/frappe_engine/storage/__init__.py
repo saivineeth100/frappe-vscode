@@ -6,11 +6,13 @@ from .cache_store import (
     DiagnosticCacheStore,
 )
 from .discovery import (
+    METADATA_FILE_KINDS,
     DiscoveredFileStat,
     DiscoveryDiff,
     FileChangeKind,
     IndexedFileKind,
     diff_discovered_files,
+    partition_discovery_phases,
     scan_app_directory,
 )
 from .invalidation import SqliteDependencyStore
@@ -29,6 +31,7 @@ from .sqlite_store import (
     ParseStatus,
     PatchRow,
     ReferenceRow,
+    ReportRow,
     SqliteStore,
     SymbolRow,
 )
@@ -37,6 +40,7 @@ __all__ = [
     "SCHEMA_VERSION",
     "DEFAULT_MAX_SLOT_BYTES",
     "DEFAULT_MAX_TOTAL_BYTES",
+    "METADATA_FILE_KINDS",
     "AppRow",
     "CustomizationRow",
     "DiagnosticCacheStore",
@@ -55,9 +59,11 @@ __all__ = [
     "ParseStatus",
     "PatchRow",
     "ReferenceRow",
+    "ReportRow",
     "SqliteDependencyStore",
     "SqliteStore",
     "SymbolRow",
     "diff_discovered_files",
+    "partition_discovery_phases",
     "scan_app_directory",
 ]

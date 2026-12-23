@@ -9,7 +9,7 @@ Single concise traceability matrix mapping every feature (`F001`–`F087`) and p
 | 01 | `WP-00` Local Environment & `WP-01` Leaf Contracts | — | DONE (`feat/plan-01-foundation`: `test_spans`, `test_dependency_tracking`, `test_models`, `test_security_reads` + full CI suite passing) |
 | 02 | `WP-02` Shared Parsers, Facts & Versioned Registry (`F021`, `F083`) | Plan 01 | DONE (`feat/plan-02-parsers-and-index`: Tree-sitter JS, `patches.py`, positional JSON, `v15`/`v17` deltas, `FactStore` + `.frappe-bench` smoke verified) |
 | 03-A | `WP-03` ValidationService, Policy, Suppression & `FR-SYS-001/002` | Plan 02 | DONE (`feat/plan-03-engine-and-storage`: `test_policy`, `test_suppression`, `test_registry`, `test_service`, `rules/test_system` — 47 passed) |
-| 03-B | `WP-04-A` Lean SQLite v7 + FTS5 Store, Stat Fast-Path & Query Ports | Plan 02 | DONE (`feat/plan-03-engine-and-storage`: `test_sqlite_store`, `test_query_ports`, `test_perf_smoke` + `.frappe-bench` 6,848-file telemetry: warm 1.715s / 0 hashes, FTS5 p95 4.19ms, 19.84 MiB DB, 101.1 MiB peak RSS) |
+| 03-B | `WP-04-A` Lean SQLite v7 + FTS5 Store, Stat Fast-Path & Query Ports | Plan 02 | DONE (`feat/plan-03-engine-and-storage`: `test_sqlite_store`, `test_query_ports`, `test_perf_smoke` + `.frappe-bench` 6,848-file telemetry: Phase 1 DocTypes/Reports/Patches 1.068s, full cold 1.727s, warm 0.176s / 0 hashes, FTS5 p95 1.04ms, 76.9 MiB peak RSS) |
 | 04 | `WP-R01`–`WP-R13` All 13 Diagnostic Rule Categories (84 rules, parallel) | Plan 03-A & 03-B | PENDING |
 | 05 | `WP-04-B` Prospective Proof & `WP-05` 55 Quick-Action Planners | Plan 04 | PENDING |
 | 06 | `WP-06` LSP/MCP Cutover, Cache Cmds (`F086`), Headless CI (`F078`) & `WP-07` Packaging | Plan 05 | PENDING |
