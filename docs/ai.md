@@ -6,9 +6,37 @@ MCP lets a supported AI coding assistant ask the extension for Frappe-specific i
 
 ## Use an AI client
 
-Open the AI & MCP view to inspect the available connection. In the VS Code Command Palette, use the extension's Copy / Generate MCP Config command for a supported external client. Follow that client's MCP setup instructions. Keep connection details and credentials private.
+Open the **AI & MCP** view (`frappe_ai_mcp`) to inspect the embedded server status (`frappe-vscode.mcp.enabled`, enabled by default). In the Command Palette, run **Frappe: Copy / Generate MCP Config** (`frappe-vscode.copyMcpConfig`) for external clients such as Claude Code and Cursor. Keep connection details and credentials private.
 
-You can also use the Sync AI Agent Skills to Workspace command to copy the provided Frappe/ERPNext guidance into supported agent directories. Review the files and decide what to commit.
+## Bundled VS Code Chat Skills & Workspace Sync
+
+The extension automatically registers workspace-aware chat guidance in Frappe benches:
+
+- **Workspace instructions (`chatInstructions`):** `skills/frappe-workspace.instructions.md`
+- **5 Chat Skills (`chatSkills`):** `frappe-controllers`, `erpnext-safe-extensions`, `frappe-queries-and-perf`, `frappe-client-scripts`, `frappe-patches-and-fixtures`
+
+To export these skills for external AI agents, run **Frappe: Sync AI Agent Skills to Workspace** (`frappe-vscode.syncSkills`). Review the previewed target paths and decide what to commit; canceling writes nothing.
+
+## Available MCP tools, resources and prompts
+
+| Kind | Name | Purpose |
+|---|---|---|
+| Tool (read-only) | `get_effective_doctype` | Inspect base + Custom Field + Property Setter effective schema for a DocType. |
+| Tool (read-only) | `trace_doctype_hooks` | Trace `doc_events`, controller overrides/mixins, and hooks registered for a DocType. |
+| Tool (read-only) | `resolve_frappe_symbol` | Resolve a dotted Python symbol to its source definition, signature and metadata. |
+| Tool (read-only) | `search_whitelisted_apis` | Search indexed `@frappe.whitelist()` endpoints and guest exposure metadata. |
+| Tool (read-only) | `find_doctype_references` | Find proven source references to a DocType across Python, JS, JSON, hooks and templates. |
+| Tool (read-only) | `find_field_usages` | Find owner-scoped source usages of a specific DocType field. |
+| Tool (read-only) | `explain_permission_chain` | Summarize static permission definitions, `has_permission` and `permission_query_conditions` hooks. |
+| Tool (read-only) | `validate_frappe_file` | Run the shared static diagnostic engine on an authorized file or snippet (never writes cache). |
+| Tool (opt-in) | `run_frappe_tests` | Run allowlisted Bench tests (requires `frappe-vscode.mcp.allowBenchExecution: true`). |
+| Tool (opt-in) | `inspect_live_customizations` | Inspect live site customizations via opt-in bridge (requires `frappe-vscode.mcp.allowBenchExecution: true`). |
+| Resource | `Frappe Bench Overview` | High-level summary of discovered apps, sites and framework version. |
+| Resource | `Merged Bench Hooks` | Merged static hook registrations across apps in site order. |
+| Resource | `Traced frappe.get_hooks Calls` | Indexed `frappe.get_hooks(...)` consumer call sites. |
+| Prompt | `scaffold-safe-override` | Guided prompt for safe controller/method overrides or v16 `extend_doctype_class` mixins. |
+| Prompt | `create-whitelisted-api` | Guided prompt for authenticated whitelisted endpoints with permission checks. |
+| Prompt | `write-idempotent-patch` | Guided prompt for idempotent patches and `patches.txt` registration. |
 
 ## What to ask
 

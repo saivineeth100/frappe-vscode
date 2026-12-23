@@ -626,7 +626,7 @@ Retained reference links (the current scoped contract above governs; mutable bra
 
 A supported v15 legacy Single read has no DT-004 finding to suppress. For a *proven incompatible* read with both native and upstream structural support, `nosemgrep: frappe-single-value-type-safety` removes only upstream support. A canonical `frappe-ignore: FR-DT-004` removes both supports at that occurrence. These outcomes require the current source compatibility-04 applicability proof; they do not turn supported legacy reads into errors.
 
-The following example uses a regular `Customer` DocType. Assuming the reverse Single-only write is proven incompatible, the DT-006 upstream selector does not suppress its independent native DT-004 finding.
+The following example uses a regular `Customer` DocType. Because `frappe.db.set_single_value` is a Single-only write API, passing a regular DocType is reported under **`FR-DT-006`** (write rule, native branch `single-only-write-on-regular`), not `FR-DT-004` (read rule). An upstream `nosemgrep: frappe-set-value-semantics` comment does not suppress the independent native branch.
 
 ```python
 frappe.db.set_single_value("Customer", "customer_name", "X")  # nosemgrep: frappe-set-value-semantics
@@ -682,9 +682,9 @@ Retained reference links (the current scoped contract above governs; mutable bra
 <a id="fr-dt-006"></a>
 ## Incorrect Single DocType write API (FR-DT-006)
 
-A scalar update to a Single should use the supported Single API when its persistence and return semantics are compatible.
+A scalar update to a Single should use the supported Single API when its persistence and return semantics are compatible, and Single-only write APIs (`frappe.db.set_single_value`) must not target regular DocTypes.
 
-**Default:** Error · enabled · configurable. Branch `structural-single-write`: PYTHON, any eligible source.
+**Default:** Error · enabled · configurable. Branches: `structural-single-write` (regular write on Single) and `single-only-write-on-regular` (Single-only write on regular DocType).
 
 ### Example context
 
@@ -696,15 +696,14 @@ These are illustrative static-analysis examples, not a complete live ERPNext sch
 
 ### Algorithm and examples
 
-Match canonical `frappe.db.set_value($DOCTYPE,None,...)` or equal first/second expressions with actual explicit second argument and verified binding. Require a proven Single schema. No read-style explicit list exclusion; mapping/other shapes can be detected but may not support a rewrite. Known normal target is clean for this branch, unknown is partial; an ordinary distinct record name or omitted second operand does not satisfy the pattern.
-
-No broader all-set_value-on-Single rule. Reverse Single-only write on regular is native DT-004 only.
+Match canonical `frappe.db.set_value($DOCTYPE,None,...)` or equal first/second expressions with actual explicit second argument and verified binding against a proven Single schema (`structural-single-write`), or `frappe.db.set_single_value($REGULAR_DOCTYPE, ...)` against a proven non-Single DocType (`single-only-write-on-regular`). Known compatible targets are clean; unknown schema is partial.
 
 | Call | Result |
 |---|---|
 | `frappe.db.set_value("System Settings",None,"country","IN")` | `regular-write-on-single`, `none-name` |
 | `frappe.db.set_value("System Settings","System Settings","country","IN")` | Same reason, `same-expression` |
 | `frappe.db.set_value("System Settings",None,{"country":"IN"})` | Structural finding; no scalar executable rewrite |
+| `frappe.db.set_single_value("Customer","customer_name","X")` | `single-only-write-on-regular` (`FR-DT-006`) |
 | `frappe.db.set_value("Customer","C-1","customer_name","X")` | Clean for branch |
 | `frappe.db.set_single_value("System Settings","country","IN")` | Clean for branch |
 

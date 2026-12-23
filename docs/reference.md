@@ -1,0 +1,114 @@
+# Commands, Settings & Contributions Reference
+
+[User guide](index.md) · [Getting started](getting-started.md) · [Diagnostics configuration](diagnostics/configuration.md)
+
+Single authoritative reference for all commands, settings, views, semantic token scopes, and AI/MCP contributions in Frappe Framework Support for VS Code.
+
+---
+
+## 1. Settings
+
+### Workspace, Bench & Runtime
+| Setting | Type | Default | Scope | Description |
+|---|---|---|---|---|
+| `frappe-vscode.benchPath` | `string` | `""` | `resource` | Absolute path to your Frappe Bench. When empty, the extension auto-detects via upward walk or `bench find`. |
+| `frappe-vscode.benchExecutable` | `string` | `""` | `resource` | Optional path to the `bench` CLI executable used by Bench commands and Test Explorer. |
+| `frappe-vscode.frappeVersion` | `string` | `"auto"` | `resource` | Target Frappe Framework version (`"auto"`, `"15"`, `"16"`, `"17"`, etc.) for the versioned API and hooks registry. |
+| `frappe-vscode.interpreter` | `string[]` | `[]` | `resource` | Explicit Python executable (and optional args) for the language server, overriding `ms-python.python`. |
+| `frappe-vscode.importStrategy` | `"useBundled" \| "fromEnvironment"` | `"useBundled"` | `window` | Load pure-Python server libraries from `bundled/libs` first (`useBundled`) or prefer the active Python environment (`fromEnvironment`). |
+| `frappe-vscode.path` | `string[]` | `[]` | `resource` | Custom executable path overriding the default Python LSP server launch. |
+| `frappe-vscode.args` | `string[]` | `[]` | `resource` | Extra CLI arguments passed to the language server. |
+| `frappe-vscode.showNotifications` | `"off" \| "onError" \| "onWarning" \| "always"` | `"off"` | `machine` | Controls popup notifications emitted by the language server. |
+
+### Editor, Semantic Highlighting & Per-App LSP Toggles
+| Setting | Type | Default | Scope | Description |
+|---|---|---|---|---|
+| `frappe-vscode.semanticHighlighting.enabled` | `boolean` | `true` | `window` | Enable Frappe semantic tokens layered on top of Pylance (Python) and JavaScript highlighting. |
+| `frappe-vscode.semanticHighlighting.mode` | `"auto" \| "frappeOnly" \| "off"` | `"auto"` | `window` | `auto` merges safely with upstream range tokens and yields to full-only providers; `frappeOnly` emits only Frappe tokens; `off` disables them. |
+| `frappe-vscode.lsp.disabledApps` | `string[]` | `[]` | `window` | App names with Frappe editor features muted across this workspace. |
+| `frappe-vscode.lsp.disabledAppsBySite` | `object` | `{}` | `window` | Map of `siteName -> string[]` of additional apps with Frappe editor features muted for that site. |
+
+### Diagnostics
+| Setting | Type | Default | Scope | Description |
+|---|---|---|---|---|
+| `frappe-vscode.diagnostics.enabled` | `boolean` | `true` | `window` | Master switch for Frappe diagnostics. Setting `false` disables all extension diagnostics. |
+| `frappe-vscode.diagnostics.rules` | `object` | `{}` | `resource` | Per-rule overrides keyed by canonical `FR-*` code (`{ "enabled": bool, "severity": "error"\|"warning"\|"info" }`). |
+| `frappe-vscode.diagnostics.suppressions` | `array` | `[]` | `resource` | Workspace-level scoped suppressions (`[{ "paths": [...], "rules": [...], "reason": "..." }]`). |
+| `frappe-vscode.diagnostics.apps` | `object` | `{}` | `resource` | Per-app diagnostic enablement, `severityMap`, and rule overrides. |
+| `frappe-vscode.diagnostics.sites` | `object` | `{}` | `resource` | Per-site diagnostic policies (with optional nested `apps` overrides). |
+
+### AI & MCP
+| Setting | Type | Default | Scope | Description |
+|---|---|---|---|---|
+| `frappe-vscode.mcp.enabled` | `boolean` | `true` | `window` | Start the embedded localhost Streamable HTTP MCP server and register it with VS Code AI tools. |
+| `frappe-vscode.mcp.allowBenchExecution` | `boolean` | `false` | `resource` | Opt-in to allowlisted local Bench MCP tools (`run_frappe_tests`, `inspect_live_customizations`). Disabled by default. |
+
+---
+
+## 2. Commands
+
+Commands marked **Tier 1** run directly against the visible active site; **Tier 2** commands show an explicit confirmation/preview before mutating state.
+
+### Quick Menu, Navigation & Views
+| Command ID | Title | Guide |
+|---|---|---|
+| `frappe-vscode.showQuickMenu` | Frappe: Show Quick Menu | [Bench and sites](bench-and-sites.md) |
+| `frappe-vscode.findDocType` | Frappe: Find DocType | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
+| `frappe-vscode.openDocTypeInspector` | Frappe: Open DocType Inspector | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
+| `frappe-vscode.showDocTypeGraph` | Frappe: Show DocType Relationship Graph | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
+| `frappe-vscode.showBenchDashboard` | Frappe: Show Bench Dashboard | [Bench and sites](bench-and-sites.md) |
+| `frappe-vscode.previewRenameImpact` | Frappe: Preview Rename Impact | [Editor intelligence](editor-intelligence.md) |
+| `frappe-vscode.previewSql` | Frappe: Preview Static SQL | [Editor intelligence](editor-intelligence.md) |
+| `frappe-vscode.refreshApps` | Frappe: Refresh Apps | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
+| `frappe-vscode.restart` | Frappe: Restart Language Server | [Troubleshooting](troubleshooting.md) |
+| `frappe-vscode.showLogs` | Frappe: Show Logs | [Troubleshooting](troubleshooting.md) |
+
+*(Context-menu item actions hidden from Command Palette: `openDocTypeController`, `openDocTypeSchema`, `copyName`.)*
+
+### Bench, Sites, Cache & App Configuration
+| Command ID | Title | Safety | Guide |
+|---|---|---|---|
+| `frappe-vscode.switchSite` | Frappe: Switch Active Site | Tier 0 (editor only) | [Bench and sites](bench-and-sites.md) |
+| `frappe-vscode.configureWorkspaceLspApps` | Frappe: Configure Workspace LSP Apps | Tier 0 | [Bench and sites](bench-and-sites.md) |
+| `frappe-vscode.configureSiteLspApps` | Frappe: Configure Active Site LSP Apps | Tier 0 | [Bench and sites](bench-and-sites.md) |
+| `frappe-vscode.benchClearCache` | Frappe: Bench: Clear Cache | Tier 1 | [Bench and sites](bench-and-sites.md) |
+| `frappe-vscode.benchBuild` | Frappe: Bench: Build Assets | Tier 1 | [Bench and sites](bench-and-sites.md) |
+| `frappe-vscode.benchConsole` | Frappe: Bench: Open Console | Tier 1 | [Bench and sites](bench-and-sites.md) |
+| `frappe-vscode.benchMigrate` | Frappe: Bench: Migrate Active Site | Tier 2 (confirm) | [Bench and sites](bench-and-sites.md) |
+| `frappe-vscode.streamBenchLogs` | Frappe: Stream Bench Logs | Tier 0 | [Testing, debugging and logs](testing-debugging-and-logs.md) |
+| `frappe-vscode.reindexBench` | Frappe: Reindex Bench Cache | Tier 0 | [Troubleshooting](troubleshooting.md) |
+| `frappe-vscode.clearDiagnosticCache` | Frappe: Clear Diagnostic Cache | Tier 0 | [Troubleshooting](troubleshooting.md) |
+| `frappe-vscode.showIndexStatistics` | Frappe: Show Index Statistics | Tier 0 | [Troubleshooting](troubleshooting.md) |
+
+### Diagnostics & Scaffolding
+| Command ID | Title | Guide |
+|---|---|---|
+| `frappe-vscode.applyDiagnosticAction` | Frappe: Apply Diagnostic Action | [Quick fixes](diagnostics/quick-actions.md) |
+| `frappe-vscode.fixAllDiagnostics` | Frappe: Fix All Safe Diagnostics | [Quick fixes](diagnostics/quick-actions.md) |
+| `frappe-vscode.validateWorkspace` | Frappe: Validate Workspace | [Diagnostics](diagnostics/README.md) |
+| `frappe-vscode.cancelWorkspaceValidation` | Frappe: Cancel Workspace Validation | [Diagnostics](diagnostics/README.md) |
+| `frappe-vscode.newPatch` | Frappe: New Patch | [Snippets and scaffolding](snippets-and-scaffolding.md) |
+| `frappe-vscode.newWhitelistedApi` | Frappe: New Whitelisted API / Background Job | [Snippets and scaffolding](snippets-and-scaffolding.md) |
+| `frappe-vscode.newScheduledJob` | Frappe: Create Scheduled Job | [Snippets and scaffolding](snippets-and-scaffolding.md) |
+| `frappe-vscode.generateTypeScriptInterface` | Frappe: Generate TypeScript Interface | [Snippets and scaffolding](snippets-and-scaffolding.md) |
+| `frappe-vscode.generateFixturesSnippet` | Frappe: Generate Fixture Filter Snippet | [Snippets and scaffolding](snippets-and-scaffolding.md) |
+
+### Live-Site Workbench & AI / MCP
+| Command ID | Title | Safety | Guide |
+|---|---|---|---|
+| `frappe-vscode.newSiteNotebook` | Frappe: New Site Notebook (`.frappenb`) | Tier 2 on cell run | [Live-site workbench](live-site-workbench.md) |
+| `frappe-vscode.peekRecords` | Frappe: Quick Record Peeker | Tier 0 (server ACL) | [Live-site workbench](live-site-workbench.md) |
+| `frappe-vscode.compareSiteMetadata` | Frappe: Compare Site Metadata with Workspace | Tier 0 (explicit read) | [Live-site workbench](live-site-workbench.md) |
+| `frappe-vscode.openEndpointWorkbench` | Frappe: Open Endpoint HTTP Workbench | Tier 2 on Send | [Live-site workbench](live-site-workbench.md) |
+| `frappe-vscode.copyMcpConfig` | Frappe: Copy / Generate MCP Config | Tier 0 | [AI and MCP](ai.md) |
+| `frappe-vscode.syncSkills` | Frappe: Sync AI Agent Skills to Workspace | Tier 2 (preview) | [AI and MCP](ai.md) |
+
+---
+
+## 3. Views, Notebooks & Semantic Tokens
+
+- **Activity Bar Views:** `frappe_explorer` (native App Explorer TreeView, replacing legacy `frappe_apps` webview tree) and `frappe_ai_mcp` (AI & MCP view).
+- **Panels & Notebooks:** `frappe.doctypeInspector` (5-tab DocType Inspector), Bench Dashboard, Relationship Graph, and `.frappenb` Notebook (`frappe-vscode.notebook`).
+- **Semantic Token Types:** `frappeDocType` (`class`), `frappeField` (`property`), `frappeEndpoint` (`function`), `frappeHook` (`event`).
+- **Semantic Token Modifiers:** `frappeCustom` (Custom Field), `frappeWhitelisted` (`@frappe.whitelist`), `frappeGuest` (`allow_guest=True`).
+- **AI Contributions:** `mcpServerDefinitionProviders` (`frappe-vscode.mcp`), `chatInstructions` (`skills/frappe-workspace.instructions.md`), and 5 `chatSkills` (`frappe-controllers`, `erpnext-safe-extensions`, `frappe-queries-and-perf`, `frappe-client-scripts`, `frappe-patches-and-fixtures`).

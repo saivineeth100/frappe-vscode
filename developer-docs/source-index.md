@@ -13,11 +13,11 @@
 
 ## How indexing and validation share source facts
 
-FrappeEngine and CacheStore own the normalized SQLite index and transaction-scoped read leases. Source acquisition verifies authorization, identity and dependency observations; the parser and version registry provide shared prepared facts. The semantic query service supplies schema, hook, controller, symbol, endpoint and graph projections to editor features, diagnostics, MCP, CI and UI.
+`FrappeEngine` and its split `storage/` modules (`sqlite_store.py`, `discovery.py`, `invalidation.py`, `cache_store.py`) own the lean normalized SQLite v7 + FTS5 index, warm-start `(dev, ino, mtime_ns, size_bytes)` stat fast-path, and short-lived pooled read transactions. `dependency_tracking.py` (`C04`) stays a pure, zero-I/O leaf defining the 6-kind `DependencyStore` `Protocol`, implemented by `SqliteDependencyStore` in `C05`. The shared parsers (`C06`) and semantic query ports (`C07`) supply schema, hook, controller, symbol, endpoint and graph projections to editor features, diagnostics, MCP, CI and UI.
 
-Only the LSP diagnostic controller can admit eligible accepted disk results for persistence; MCP may read eligible slots but cannot enqueue writes, and CI has no diagnostic persistence write authority.
+Only the LSP diagnostic controller (`C11`) can admit eligible accepted disk results for persistence; MCP (`C14`) may read eligible slots but cannot enqueue writes, and CI (`C27`) has no diagnostic persistence write authority.
 
-No live records, HTTP bodies, notebook output or logs belong in this index. Retain semantic fields until consumer-equivalence tests prove they can be removed. See [diagnostic architecture](diagnostics/architecture.md#lean-semantic-index) and [validation and caching](diagnostics/validation.md#retention-and-maintenance-lifecycle).
+No live records, HTTP bodies, notebook output or logs belong in this index. See [shared engineering contracts](../implementation-plans/contracts/shared-engineering.md#3-lean-sqlite-storage--indexing-contract-c05), [diagnostic architecture](diagnostics/architecture.md#lean-semantic-index), and [validation and caching](diagnostics/validation.md#retention-and-maintenance-lifecycle).
 
 ```mermaid
 flowchart TB

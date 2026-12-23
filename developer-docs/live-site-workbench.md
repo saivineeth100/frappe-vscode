@@ -4,7 +4,7 @@ The workbench owns these views. It uses the live site bridge, semantic lookups, 
 
 [Developer home](README.md) · [User guide](../docs/live-site-workbench.md)
 
-The site workbench owns notebook, record peeker, static SQL preview, metadata diff and endpoint request presentation. The live-site bridge acquires data only for an explicitly authorized site and principal. The host effect gateway admits operations, the semantic lookup service supplies immutable source facts, and the webview service manages view lifecycle. Live data does not enter the static source index.
+The site workbench (`C23`) owns live-site workflows only: `.frappenb` notebook (`F066`), Quick Record Peeker (`F067`), Live vs. Workspace Metadata Diff (`F069`), and Authorized Endpoint HTTP Workbench (`F080`). (Static SQL Preview `F068` is purely static and owned by [Editor intelligence](editor-intelligence.md#static-sql-preview-f068) under `C12`/`C07`.) The live-site bridge (`C15`) acquires data only for an explicitly authorized site and principal. The host effect gateway (`C16`) admits operations, the semantic lookup service (`C07`) supplies immutable source facts, and the webview shell (`C20`, `retainContextWhenHidden: false`) manages view lifecycle. Live data never enters the static source index.
 
 **In this guide**
 

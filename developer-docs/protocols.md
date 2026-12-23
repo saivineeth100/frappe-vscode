@@ -4,7 +4,7 @@
 
 - [Ownership and representation](#ownership-and-representation)
 - [LSP coordinates and publication](#lsp-coordinates-and-publication)
-- [Command-only diagnostic action flow](#command-only-diagnostic-action-flow)
+- [Native diagnostic action flow](#native-diagnostic-action-flow)
 - [MCP, CI and bounded projection](#mcp-ci-and-bounded-projection)
 - [Webview messages](#webview-messages)
 - [Bounded source projections and private routes](#bounded-source-projections-and-private-routes)
@@ -94,38 +94,20 @@ type EditorContextAck = {session:string,revision:number,status:"accepted"|"inval
 
 Exact notification/method names, payload limits, acknowledgement behavior and preserved editor event paths are defined in diagnostic publication and events sections 4–5 and settings mcp and lifecycle section 1. Existing `frappe/editorContextChanged` follows accepted context, and a policy-only update does not restart the server or disable unrelated IntelliSense. On invalid policy do not silently reuse last good policy; mandatory syntax remains under diagnostic configuration. See [configuration](diagnostics/configuration.md).
 
-## Command-only diagnostic action flow
+## Native diagnostic action flow
 
-Offer `textDocument/codeAction` only for current matching FindingData and selected quickfix context. No `edit`, no standard resolve, no source.fixAll registration or on-save execution, no LSP executeCommand writer. Command `frappe-vscode.applyDiagnosticAction` takes session/offer_ref; manual `frappe-vscode.fixAllDiagnostics` is active eligible document only. Offers and plans share 256 references; 64 selected findings, 20 indexed options/provider, 100 findings for explicit Fix All. Plan preview, confirmation, recheck and single-use ticket are not effects; application capability must be qualified.
+Offer standard LSP `textDocument/codeAction` + `codeAction/resolve` for current matching `DiagnosticFinding` instances:
 
-Below are exact transport declarations and request table from action transport and host capabilities. `GuardedPlanView` is the approved diagnostic/scaffold purpose union, not arbitrary client payload. Final quick-action architecture/quick-action provider contracts schemas govern choice and postcondition fields.
-
-```typescript
-type OfferRef = {session:string,offer_ref:string};
-type ActionOfferView = {offer_ref:string,action_id:string,title:string,risk:string,
-  state:"offered"|"needs-input"|"unavailable"|"stale"|"cancelled"|"failed",
-  choices:ChoiceDescriptor[],reason?:string,preferred:boolean};
-// ChoiceDescriptor = quick-action architecture ParameterField + options [{id,label}], truncated boolean;
-// indexed handles opaque; STRUCTURED records exactly quick-action provider contracts schemas, no arbitrary JSON.
-type Choice = {name:string,value:string|number|boolean|StructuredChoice};
-type PlanRequest = OfferRef & {choices:Choice[]};
-type PlanView = {plan_ref:string,digest:string,risk:string,action_ids:string[],payload:PayloadView,
-  postconditions:PostconditionView[]};
-type PlanResponse = {session:string,status:"planned"|"unavailable"|"stale"|"cancelled"|"failed",
-  plan?:GuardedPlanView,reason?:string};
-type ConfirmRequest = {session:string,plan_ref:string,digest:string,confirmed:boolean};
-type TicketResponse = {session:string,status:"current"|"stale"|"cancelled"|"unavailable"|"failed",
-  ticket?:string,reason?:string};
-```
+- **Safe local edits:** Returned as `CodeAction.edit` (`WorkspaceEdit`) guarded by `OptionalVersionedTextDocumentIdentifier`.
+- **Multi-file or risky edits (security, transaction, patch scaffolds):** Returned with `ChangeAnnotation { needsConfirmation: true }` so VS Code opens its native Refactor Preview before writing.
+- **Environment & guidance commands (`install-app`, `open-app-config`, `review-finding`):** Dispatched via `frappe-vscode.applyDiagnosticAction` through the host tiered effect gateway (`C16`) with explicit confirmation.
+- **Manual Fix All (`frappe-vscode.fixAllDiagnostics`):** Active document only, strictly limited to the 3 certified equivalent local actions (`replace-compatible-api`, `replace-compatible-hook`, `rename-keyword`), prospectively verified and applied as one atomic undoable `WorkspaceEdit` (never registered as `source.fixAll` on-save).
 
 | Method | Params | Result / behavior |
 |---|---|---|
-| `frappe/diagnostics/getOffer` | OfferRef | `{session,offer:ActionOfferView}` or `{session,status:"stale" or "unavailable",reason}`; verify current finding before returning descriptors |
-| `frappe/diagnostics/planAction` | PlanRequest | PlanResponse; quick-action architecture planner revalidates current evidence and candidate closure |
-| `frappe/diagnostics/planFixAll` | `{session,uri,document_instance,document_version,text_digest}` | PlanResponse; current authoritative eligible document, 100-finding quick-action architecture cap, no user edit spans |
-| `frappe/diagnostics/recheckAction` | ConfirmRequest | TicketResponse; selected exact digest, current proof and host caps; false confirmation cancels |
-| `frappe/diagnostics/actionOutcome` | ApplicationReceipt or sealed-purpose ScaffoldApplicationReceipt | `{session,accepted:boolean}`; consume ticket, schedule actual refresh, not proof of mutation |
-| `frappe/diagnostics/planPatchInsertion` | `{session,app,module,phase,allow_plain_conversion}` | Server-owned scoped scaffold plan reference from pure patch and fixture contracts insertion planner; validate module/owner/phase, source and parent revision, no arbitrary paths or fabricated diagnostic finding |
+| `textDocument/codeAction` & `codeAction/resolve` | Standard LSP params | Returns `CodeAction` carrying `WorkspaceEdit` (with `needsConfirmation` where risky) or `frappe-vscode.applyDiagnosticAction` command |
+| `frappe/diagnostics/planFixAll` | `{session, uri, document_version}` | Returns single atomic `WorkspaceEdit` for the 3 certified safe-local actions (prospectively verified, max 100 findings) |
+| `frappe/scaffolds/prepare` | `{session, kind, app, target, options}` | Read-only pure scaffold planner (`C28`) returning previewable `WorkspaceEdit` (`needsConfirmation: true`) for `newPatch`, `newWhitelistedApi`, `newScheduledJob`, and `generateTypeScriptInterface` |
 
 ```typescript
 type BufferTarget = {kind:"buffer",uri:string,document_instance:number,document_version:number,
@@ -284,7 +266,25 @@ flowchart LR
 
 ## Bounded source projections and private routes
 
-The existing Apps data transport uses summary, child, search and count queries rather than a complete nested app/DocType/hook DTO. Page state is scoped by host, root, site, index generation and view instance. Whole-record pages follow 200 items / 1 MiB, at most 32 continuations per host session and 60-second idle expiry; retain bounded DTOs, not all loaded descendants. Search covers the authorized index, not just loaded nodes.
+The `frappe/get_data` paginated internal route supplies Explorer, Dashboard and QuickPick queries without materializing a nested all-app DTO:
+
+```typescript
+type GetDataRequest = {
+  dataType: "app-summary" | "children" | "search";
+  parent?: string;
+  filter?: string;
+  cursor?: string;
+};
+type GetDataResponse = {
+  generation: number;
+  items: ProjectedEntity[];
+  nextCursor?: string;
+  coverage: "complete" | "partial" | "unavailable";
+  counts: { total?: number; returned: number };
+};
+```
+
+Page state is scoped by host, root, site, index generation and view instance. Whole-record pages follow 200 items / 1 MiB, at most 32 continuations per host session and 60-second idle expiry; retain bounded DTOs, not all loaded descendants. Search covers the authorized SQLite + FTS5 index, not just loaded nodes.
 
 Resolve navigation through an opaque, session-bound source locator and independently verify authorized ancestry, current identity and span. A renderer path or filesystem existence alone grants no access.
 

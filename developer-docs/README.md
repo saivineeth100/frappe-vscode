@@ -6,6 +6,7 @@ This reference is for maintainers of Frappe VS Code. For using the extension to 
 
 ## Architecture
 
+- [Implementation plan & roadmap](../implementation-plans/IMPLEMENTATION-PLAN.md) · [Agent coding rules](../AGENTS.md)
 - [Whole-product architecture](architecture.md)
 - [Protocols and schemas](protocols.md)
 - [Source index and parsers](source-index.md)

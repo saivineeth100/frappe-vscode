@@ -1,10 +1,18 @@
 # Snippets and scaffolding
 
-[Documentation home](index.md) · [Editor intelligence](editor-intelligence.md) · [Developer contracts](../developer-docs/snippets-and-scaffolding.md)
+[Documentation home](index.md) · [Editor intelligence](editor-intelligence.md) · [Commands and settings](reference.md) · [Developer contracts](../developer-docs/snippets-and-scaffolding.md)
 
-For general templates, use **Insert Frappe Template** from the Frappe Quick Menu or Command Palette once the feature is available. The picker shows only templates supported by the current context. For scheduled handler generation and TypeScript declarations, use the separately reviewed **Create Scheduled Job** and **Generate TypeScript Interface** commands once implemented. Existing patch, API and fixture generators remain separate. Select an applicable native snippet or explicit generator. Review the current language, source context, app and identifiers. Native snippet expansion inserts into the selected range, preserves indentation/newlines and moves through editable stops. Clipboard and source-file effects are separate explicit actions.
+Standard Python, JavaScript, hooks and fixture templates (`F022`–`F033`) are provided as **native VS Code snippets** (`contributes.snippets`): start typing a Frappe snippet prefix inside any supported Python or JavaScript file and press `Tab` to expand inline with native editable tab stops, indentation and newline preservation.
 
-Expansion does not execute the example, save a file, run a migration, install an app, access a live site or certify permissions. The examples below show template shapes you can adapt to your app. Review them before execution. Availability is conditional on the actual version and role.
+For multi-file and schema-driven code generation, run the explicit scaffold commands from the Command Palette or **Frappe: Show Quick Menu** — each shows VS Code's native Refactor Preview (`WorkspaceEdit` with confirmation) before writing:
+
+- **Frappe: New Patch** (`frappe-vscode.newPatch`)
+- **Frappe: New Whitelisted API / Background Job** (`frappe-vscode.newWhitelistedApi`)
+- **Frappe: Create Scheduled Job** (`frappe-vscode.newScheduledJob`)
+- **Frappe: Generate TypeScript Interface** (`frappe-vscode.generateTypeScriptInterface`)
+- **Frappe: Generate Fixture Filter Snippet** (`frappe-vscode.generateFixturesSnippet`)
+
+Expansion or preview never executes code, runs a migration, installs an app, accesses a live site or certifies permissions. Review generated stubs before committing or executing them.
 
 **In this guide**
 

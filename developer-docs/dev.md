@@ -32,7 +32,7 @@ flowchart LR
     B -- "sys.path" --> D["bundled/libs/<br/>(pygls, lsprotocol, attrs, cattrs, packaging)"]
 ```
 
-- **TypeScript client (`typescript/src/`)**: Activates on Python/JS files and Frappe bench markers, locates the Frappe Bench (`frappe-vscode.benchPath`, upward directory walk, `bench find`, or single-app fallback), resolves the Python interpreter via `ms-python.python` (or `frappe-vscode.interpreter`), starts the language server, registers the embedded MCP server (`McpServerDefinitionProvider`), and renders the **Frappe → Apps** TreeView (`frappe_apps`).
+- **TypeScript client (`typescript/src/`)**: Activates on Python/JS files and Frappe bench markers, locates the Frappe Bench (`frappe-vscode.benchPath`, upward directory walk, `bench find`, or single-app fallback), resolves the Python interpreter via `ms-python.python` (or `frappe-vscode.interpreter`), starts the language server, registers the embedded MCP server (`McpServerDefinitionProvider`), and renders the **Frappe → Apps** view (`frappe_apps`, transitioning to native `frappe_explorer` TreeView).
 - **Python language server (`python/`)**: Runs `lsp_server.py` atop headless `frappe_engine/` (pure-Python static parsing via `parso`, SQLite WAL cache, and zero runtime `import frappe`) and hosts the localhost Streamable HTTP MCP server (`mcp_server.py`). Pure-Python dependencies live in `bundled/libs/`.
 
 ---
@@ -50,7 +50,7 @@ The diagram above describes the existing extension. The diagnostics retains the 
 | `typescript/src/` | TypeScript extension host code (`extension.ts`, `tree_view_helper.ts`, `commands/`, `common/`, `models/`, `views/`) |
 | `typescript/tsconfig.json` / `typescript/eslint.config.mjs` | Strict TypeScript and ESLint 10 flat configuration |
 | `python/` | Python LSP server (`lsp_server.py`, `_debug_server.py`, `frappe_engine/`, `frappe_vscode/`, `lsp_common/`) |
-| `python/frappe_engine/registry/` | Modular version-aware API, hooks, and lifecycle registry (see [docs/registry.md](registry.md)) |
+| `python/frappe_engine/registry/` | Modular version-aware API, hooks, and lifecycle registry (see [registry.md](registry.md)) |
 | `python/tests/` | Python test suite (`pytest` / `unittest`) |
 | `python/pyproject.toml` | Python tooling config (`black`, `isort`, `pytest`) |
 | `python/requirements.in` / `python/requirements.txt` | Top-level and pinned runtime Python dependencies bundled into `bundled/libs/` |
@@ -227,18 +227,21 @@ Launch configurations are defined in .vscode/launch.json:
 | Setting | Type | Default | Scope | Description |
 | --- | --- | --- | --- | --- |
 | `frappe-vscode.benchPath` | `string` | `""` | `resource` | Absolute path to the Frappe Bench. When empty, the extension runs `bench find`. |
+| `frappe-vscode.benchExecutable` | `string` | `""` | `resource` | Optional path to the `bench` CLI executable used by Test Explorer and bench task commands. |
 | `frappe-vscode.frappeVersion` | `string` | `"auto"` | `resource` | Target Frappe Framework version for the API & hooks registry (`"auto"`, `"16"`, `"15"`, etc.). When `"auto"`, detects from the installed `frappe` app. |
 | `frappe-vscode.interpreter` | `string[]` | `[]` | `resource` | Path (and optional args) to the Python executable used to run `lsp_server.py`. Overrides `ms-python.python`. |
 | `frappe-vscode.importStrategy` | `"useBundled" \| "fromEnvironment"` | `"useBundled"` | `window` | Whether to load `pygls`/`lsprotocol` from `bundled/libs` first (`useBundled`) or prefer packages installed in the Python environment (`fromEnvironment`). |
 | `frappe-vscode.path` | `string[]` | `[]` | `resource` | Path to a custom `frappe-vscode` executable instead of running via Python. |
 | `frappe-vscode.args` | `string[]` | `[]` | `resource` | Extra CLI arguments passed to the language server. |
 | `frappe-vscode.showNotifications` | `"off" \| "onError" \| "onWarning" \| "always"` | `"off"` | `machine` | Controls popup notifications emitted by the language server. |
+| `frappe-vscode.mcp.enabled` | `boolean` | `true` | `window` | Start the embedded localhost Frappe MCP server and register it with VS Code AI tools. |
+| `frappe-vscode.mcp.allowBenchExecution` | `boolean` | `false` | `resource` | Opt-in to allowlisted local bench execution MCP tools (`run_frappe_tests`, `inspect_live_customizations`). |
+| `frappe-vscode.lsp.disabledApps` | `string[]` | `[]` | `window` | Apps with Frappe editor features disabled in this workspace. |
+| `frappe-vscode.lsp.disabledAppsBySite` | `object` | `{}` | `window` | Additional apps with Frappe editor features disabled per site. |
+| `frappe-vscode.semanticHighlighting.enabled` | `boolean` | `true` | `window` | Enable Frappe semantic tokens layered on top of Pylance (Python) and JavaScript highlighting. |
+| `frappe-vscode.semanticHighlighting.mode` | `"auto" \| "frappeOnly" \| "off"` | `"auto"` | `window` | Controls how Frappe semantic tokens coexist with upstream language servers. |
 
-Commands:
-- **`Frappe: Refresh Apps`** (`frappe-vscode.refreshApps`): Re-indexes Frappe apps, modules, DocTypes, and Reports on the running language server without restarting the Python process.
-- **`Frappe: Restart Language Server`** (`frappe-vscode.restart`): Reloads configuration and restarts the language server process.
-- **`Frappe: Find DocType`** (`frappe-vscode.findDocType`): Opens a QuickPick across all indexed DocTypes to jump directly to a DocType controller.
-- **`Frappe: Open Python Controller`** / **`Open JSON Schema`** / **`Copy Name`**: TreeView item actions for DocTypes, Reports, and Fields.
+See [Commands and settings reference](../docs/reference.md) for the complete command and diagnostic setting catalog.
 
 ---
 
@@ -294,11 +297,7 @@ Preserve pure and native package metadata required by the manifest and verify lo
 
 ## 14. Publishing to the Visual Studio Marketplace
 
-The publisher is `saivineeth` (`saivineeth.frappe-vscode`). Follow [publishing](publish.md) and the [release procedure](release-procedure.md). Update the version and changelog before immutable staging. Validate the tag, channel, version, exact artifact hashes and owner authorization. CI never publishes.
-
-Use a qualified scoped credential only in the authorized publication job; do not log or embed credentials. Publish the exact qualified per-target VSIX with the package-path option and correct channel; attach those same artifacts and manifest to the release.
-
-Do not invoke a publish command that builds or bumps a version, rebuild at promotion time or fall back to a universal package.
+The publisher is `saivineeth` (`saivineeth.frappe-vscode`). Follow [publishing](publish.md) and the [release procedure](release-procedure.md). Regular CI (`ci.yml`) never publishes; only an explicit owner-approved `tag-*` release push matching `package.json` and passing all verification gates triggers `.github/workflows/release.yml`.
 
 ## 15. Updating Dependencies
 
@@ -308,10 +307,10 @@ Do not invoke a publish command that builds or bumps a version, rebuild at promo
 | --- | --- | --- |
 | `typescript` | `~6.0.3` (keep `<6.1.0`) | `typescript-eslint` v8 (`peer typescript >=4.8.4 <6.1.0`) and `ts-loader` v9 rely on the JS compiler API removed in TypeScript 7 (Go rewrite). Revisit only when both tools release TS 7 support. |
 | `typescript-eslint` | `^8.74.0` | Pinned in `noxfile.py` alongside `typescript`. |
-| `@types/vscode` | Exact match to `engines.vscode` (`1.109.0`) | Guarantees you do not accidentally call VS Code APIs newer than the declared minimum version. |
+| `@types/vscode` | Compatible with `engines.vscode` (`^1.109.0`) | Guarantees you do not accidentally call VS Code APIs newer than the declared minimum version. |
 | `@types/node` | `22.x` | Must match the Node.js version shipped inside the minimum supported VS Code (`1.109.0` uses Node 22). |
-| `vscode-languageclient` | `^12.0.0` | Must stay compatible with `engines.vscode` (`12.0.0` requires VS Code `>=1.91.0`). |
-| `requirements.in` → `requirements.txt` | Lock on **Python 3.11** | All bundled deps must work across Python `3.11`–`3.14` (Frappe v15 and v16). Locking on the oldest supported Python ensures compatible versions are selected. |
+| `vscode-languageclient` | `^12.0.0` | Must stay compatible with `engines.vscode`. |
+| `python/requirements.in` → `python/requirements.txt` | Lock on **Python 3.11** | All bundled deps must work across Python `3.11`–`3.14` (Frappe v15 and v16). Locking on the oldest supported Python ensures compatible versions are selected. |
 
 ### Updating npm dependencies
 
@@ -333,22 +332,22 @@ Do not invoke a publish command that builds or bumps a version, rebuild at promo
 
 ### Updating Python dependencies
 
-1. Edit `requirements.in` (or `src/test/python_tests/requirements.in` for test deps).
+1. Edit `python/requirements.in` (or `python/tests/requirements.in` for test deps).
 2. Using a **Python 3.11** environment with `pip-tools`:
 
    ```bash
-   python -m pip install -r requirements-dev.txt
-   pip-compile --generate-hashes --resolver=backtracking --upgrade ./requirements.in
+   python -m pip install -r python/requirements-dev.txt
+   pip-compile --generate-hashes --resolver=backtracking --upgrade ./python/requirements.in
    ```
 
-   *(Note: if installing in CI or a container without `--require-hashes`, `pip install -r requirements.txt` works with both hashed and unhashed lockfiles.)*
+   *(Note: if installing in CI or a container without `--require-hashes`, `pip install -r python/requirements.txt` works with both hashed and unhashed lockfiles.)*
 
 3. Reinstall `bundled/libs/` cleanly and verify imports:
 
    ```bash
    rm -rf bundled/libs
-   python -m pip install -t ./bundled/libs --no-cache-dir --implementation py --no-deps --upgrade -r ./requirements.txt
-   python -m compileall -q bundled/tool
+   python -m pip install -t ./bundled/libs --no-cache-dir --implementation py --no-deps --upgrade -r ./python/requirements.txt
+   python -m compileall -q python
    ```
 
 You can also run `nox --session update_packages` (which respects the `pinned` set in `noxfile.py`).
@@ -359,9 +358,9 @@ You can also run `nox --session update_packages` (which respects the `pinned` se
 
 GitHub Actions (`.github/workflows/ci.yml`) runs on every push and pull request to `main` / `master`:
 
-1. Sets up Node (from `.nvmrc`) and runs `npm ci`, `npm run lint`, `npm run typecheck`, `npm run package`.
-2. Matrix-tests Python `3.11` and `3.14`: installs `requirements.txt` into `bundled/libs/`, compiles `bundled/tool/`, and smoke-tests importing `pygls`, `lsprotocol`, `cattrs`, `attrs`, and `packaging`.
-3. The required release workflow stages and verifies per-target artifacts from exact immutable pins and uploads those exact hashes with qualification evidence; CI never publishes.
+1. Sets up Node (from `.nvmrc`) and runs `npm ci`, `npm run lint`, `npm run typecheck`, `npm test`, `npm run package`.
+2. Matrix-tests Python `3.11` and `3.14`: installs `python/requirements.txt` into `bundled/libs/`, compiles `python/`, runs Python unit tests, and smoke-tests importing `pygls`, `lsprotocol`, `cattrs`, `attrs`, `packaging`, and `parso`.
+3. Builds `frappe-vscode.vsix` and uploads it as a CI build artifact without publishing.
 
 ---
 
@@ -369,14 +368,15 @@ GitHub Actions (`.github/workflows/ci.yml`) runs on every push and pull request 
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| `ModuleNotFoundError: No module named 'lsprotocol'` (or `'pygls'`) | `bundled/libs/` is empty or stale | Re-run `python -m pip install -t ./bundled/libs --implementation py --no-deps --upgrade -r ./requirements.txt` (or rebuild the Dev Container). |
+| `ModuleNotFoundError: No module named 'lsprotocol'` (or `'pygls'`) | `bundled/libs/` is empty or stale | Re-run `python -m pip install -t ./bundled/libs --implementation py --no-deps --upgrade -r ./python/requirements.txt` (or rebuild the Dev Container). |
 | `Python version 3.x is not supported` in Output logs | Bench interpreter is older than Python 3.11 | Select an independently qualified interpreter on the owning host; no unqualified fallback. |
-| Extension activates but **Frappe → Apps** view stays empty | `bench find` failed from workspace root | Set `"frappe-vscode.benchPath"` to the absolute path of your `frappe-bench` directory and run `Frappe: Restart Server`. |
+| Extension activates but **Frappe → Apps** view stays empty | `bench find` failed from workspace root | Set `"frappe-vscode.benchPath"` to the absolute path of your `frappe-bench` directory and run **Frappe: Restart Language Server**. |
 | `npm ci` / `vsce` fails with Node engine error | Node `<22` active | Switch to Node 22+ (`nvm use` reads `.nvmrc`). |
-| `git` reports `detected dubious ownership in repository` on Windows | Repo owned by `BUILTIN\Administrators` | Run `git config --global --add safe.directory D:/SourceCode/OpenSource/Frappe/frappe-vscode`. |
+| `git` reports `detected dubious ownership in repository` on Windows | Repo owned by another Windows account | Run `git config --global --add safe.directory <path-to-your-checkout>`. |
 
 ## Related documentation
 
+- [Implementation plans](../implementation-plans/IMPLEMENTATION-PLAN.md)
 - [Diagnostics reference](diagnostics/README.md)
 - [Diagnostics testing, performance and packaging](diagnostics/testing.md) (verification and release gates)
 - [Publishing](publish.md)

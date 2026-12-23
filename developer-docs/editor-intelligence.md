@@ -11,7 +11,10 @@ Editor features share the source parser, semantic registry, effective schema and
 - [Qualified DocType completion](#qualified-doctype-completion)
 - [Owner-aware field completion, hover and inlays](#owner-aware-field-completion-hover-and-inlays)
 - [Reversible embedded-source editor projection](#reversible-embedded-source-editor-projection)
-- [Method availability](#method-availability)
+- [Method availability (`F021`)](#method-availability-f021)
+- [Semantic highlighting (`F081`)](#semantic-highlighting-f081)
+- [Hover, signature help, inlay hints and outline (`F082`)](#hover-signature-help-inlay-hints-and-outline-f082)
+- [Static SQL preview (`F068`)](#static-sql-preview-f068)
 - [Role-qualified dotted-path completion](#role-qualified-dotted-path-completion)
 - [Patch grammar-aware completion and outline](#patch-grammar-aware-completion-and-outline)
 - [Patch registration-to-source navigation](#patch-registration-to-source-navigation)
@@ -81,9 +84,25 @@ Recognize exact verified field/property contexts in the shared JSON and embedded
 Compose inner/outer mappings, exclude synthetic text, reject malformed escapes and unpaired surrogates, keep unrelated escapes unchanged. If recovery cannot prove context or range, no edit; unknown/partial explicit. JSON autocomplete does not change diagnostic coverage for embedded expressions, DocType fields or translations.
 
 
-### Method availability
+### Method availability (`F021`)
 
-Method suggestions are restricted to version-qualified registry entries and proven argument roles. Unsupported or unknown forwarding and method availability remain unknown.
+Method completion, argument roles and keyword suggestions are driven directly by the versioned API & hooks registry (`python/frappe_engine/registry/`, `F083`), which serves as the single authoritative method inventory across Python, Document (`doc.*`) and JavaScript APIs. Unsupported or unknown forwarding remains explicitly unknown.
+
+### Semantic highlighting (`F081`)
+
+`python/frappe_engine/semantic_tokens.py` (`C12`) emits verified semantic tokens (`frappeDocType`, `frappeField`, `frappeEndpoint`, `frappeHook` + modifiers `frappeCustom`, `frappeWhitelisted`, `frappeGuest`) via `frappe/semanticTokens`. On the host (`C25`), `typescript/src/semantic/semanticTokensProvider.ts` layers tokens safely over Pylance/JS respecting `frappe-vscode.semanticHighlighting.enabled` and `frappe-vscode.semanticHighlighting.mode` (`auto` | `frappeOnly` | `off`), yielding to full-only upstream providers in `auto` mode so upstream highlighting is never lost.
+
+### Hover, signature help, inlay hints and outline (`F082`)
+
+Owned cleanly in `C12` (`editor_service.py` and `signature_help.py`) rather than bundled into field completion (`F019`):
+- **Hover:** Effective/base DocType & field metadata, registry signatures, aliases and version notices.
+- **Signature help:** Active parsed argument/keyword tracking with nested-call isolation via `VersionedRegistry`.
+- **Inlay hints:** Configurable inferred DocType/field hints for bound document variables.
+- **Outline:** Structured symbols for DocType JSON sections/fields and `patches.txt` phases/entries.
+
+### Static SQL preview (`F068`)
+
+Owned strictly by Editor Intelligence (`C12` / `C07`, `python/frappe_engine/sql_preview.py`) via read-only `frappe/sqlPreview` — **never** routed through Live-Site Bridge (`C15`) or Live-Site Workbench (`C23`). Compiles qualified literal `frappe.get_all` and `frappe.qb` AST expressions statically into dialect-quoted SQL + redacted bound parameters, returning explicit `unsupported` for dynamic expressions or unknown dialects.
 
 ### Role-qualified dotted-path completion
 

@@ -71,37 +71,7 @@ A qualified native Desk link remains a separate explicit action.
 
 ## Static SQL preview
 
-SQL preview is static; it does not execute a query. Select the exact current source expression in the editor. The preview must resolve the actual Frappe binding, schema, dialect and version. The supported initial structured subset is qualified literal `get_all` DocType/field list/equality filters/bounded literal limit and known DocType/field references in `qb` select/from/where equality construction.
-
-No runtime import or evaluation of user code, arbitrary object/property execution, raw SQL preview by guessing, query dispatch, EXPLAIN or automatic connection. A separately authorized metadata read can inform context, not execute the query. A supported construction prefix may be labelled as such; `.run()` is never executed by preview.
-
-For example, select this expression:
-
-```python
-frappe.get_all("Sales Invoice", fields=["name"], filters={"customer": "CUST-1"}, limit_page_length=2)
-```
-
-A compiler for a supported dialect might produce the following SQL (the exact installed compiler determines the output):
-
-```sql
-SELECT `name` FROM `tabSales Invoice` WHERE `customer` = %s LIMIT 2
-```
-
-Bound values separately: `["CUST-1"]`. A different dialect may quote identifiers differently:
-
-```sql
-SELECT "name" FROM "tabSales Invoice" WHERE "customer" = %s LIMIT 2
-```
-
-The exact installed compiler/dialect requires independent qualification; parameter placeholder spelling is illustrative. You can also preview a supported Query Builder expression:
-
-```python
-frappe.qb.from_(Invoice).select(Invoice.name).where(Invoice.customer == "CUST-1")
-```
-
-Unknown identifiers, dynamic filter expressions, shadowed bindings, unsupported operators, mutation chains and unknown dialect return unsupported/unknown rather than speculative SQL. Values stay separate from SQL text (including a hostile-looking value); sensitive values are redacted/omitted before display. `get_all` bypasses permission filtering and QB is not equivalent to permission-filtered `get_list`.
-
-A preview does not establish authorization or semantic equivalence on the target database. It cannot run the query, benchmark it, automatically copy secrets or fall back to a notebook.
+Static `frappe.get_all` / `frappe.qb` SQL preview (`frappe-vscode.previewSql`) is a **purely static editor feature** — it never connects to a live site, imports user code or runs SQL. See [Editor intelligence — Static SQL preview](editor-intelligence.md#static-sql-preview) for supported expressions, dialect quoting and safety boundaries.
 
 ## Compare active site metadata with workspace source
 

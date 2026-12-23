@@ -15,8 +15,8 @@
 ## Review a suggested fix
 
 1. Select a diagnostic in the editor and open Quick Fix (the lightbulb menu).
-2. Read the proposed change. Some actions need you to choose a name, target or policy scope.
-3. Review any preview and confirm only if the change matches your intention.
+2. Safe local edits apply via standard VS Code `CodeAction` / `WorkspaceEdit`; multi-file or risky edits (such as security, transaction or patch-creation changes) open VS Code's native Refactor Preview (`needsConfirmation`) so you can review every diff before applying.
+3. Environment or guidance actions dispatch through **Frappe: Apply Diagnostic Action** (`frappe-vscode.applyDiagnosticAction`) with explicit confirmation.
 4. Check the updated code and rerun relevant application tests before committing.
 
 A warning may have no automatic fix. Some checks only provide guidance because changing the code could alter permissions, data, transaction timing or behavior. If you edit the file while reviewing a fix, request a fresh proposal.
@@ -39,9 +39,13 @@ For rule-specific guidance, open its entry in the [diagnostic catalog](README.md
 
 ## Fix All is deliberately limited
 
-The planned manual Fix All command operates only on the active document and certified equivalent local variants of compatible API replacement, compatible hook replacement and keyword renaming. It excludes other actions, including commands, security or transaction changes, resource creation and policy edits. It is not an automatic save action or a workspace-wide fix.
+Run **Frappe: Fix All Safe Diagnostics** (`frappe-vscode.fixAllDiagnostics`) to apply certified behavior-preserving local fixes in the active document only:
 
-Review the combined preview before confirming. Conflicting edits are skipped; if validation fails or no eligible change remains, nothing is applied. A confirmed edit is one undo operation and does not automatically save the document.
+- `frappe.fix.replace-compatible-api`
+- `frappe.fix.replace-compatible-hook`
+- `frappe.fix.rename-keyword`
+
+It excludes commands, security or transaction changes, resource creation and policy edits, and is never an automatic save action or workspace-wide rewrite. Review the combined preview before confirming; confirmed edits apply as one undo step without saving automatically.
 
 ## When no fix appears
 
@@ -49,11 +53,11 @@ The available source or metadata may be incomplete, the intended replacement may
 
 ## Available quick-fix reference
 
-The following list explains the 55 planned actions. These are possible offers, not promises that a fix exists for every matching diagnostic. The rule-specific conditions, your framework version and the actual source determine availability. Only the three certified equivalent variants described above are eligible for manual Fix All.
+The following reference covers all **55 planned actions** (47 code/environment fixes + 8 settings and guidance actions). Every action has a canonical `frappe.fix.<slug>` identifier matching its heading (for example, **Replace DocType** → `frappe.fix.replace-doctype`; **Suppress occurrence** → `frappe.fix.suppress-occurrence`; full ID list in [developer quick-actions reference](../../developer-docs/diagnostics/quick-actions.md)). Only the three certified variants listed above are eligible for manual Fix All.
 
 ### Replace DocType
 
-Choose the intended existing DocType. No app installation or guessed name.
+**ID:** `frappe.fix.replace-doctype` · Choose the intended existing DocType. No app installation or guessed name.
 
 Related diagnostics: [FR-DT-001](rules/doctype.md#fr-dt-001).
 

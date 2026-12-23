@@ -22,7 +22,14 @@
 
 ## Server ownership and scope
 
-The MCP router authenticates and routes requests. The semantic lookup service and shared editor facts supply authorized workspace context; the same validation service serves LSP and MCP. The live-site bridge handles separately authorized live operations, while skills and AI configuration are owned by the extension host. A context bundle is a bounded, read-only projection and grants no execution authority.
+The MCP router (`C14`, `python/mcp_protocol.py`, `python/mcp_server.py`, `python/mcp_stdio.py`) authenticates and routes requests. The semantic lookup service (`C07`) and shared editor facts supply authorized workspace context; the same `ValidationService` (`C08`) serves LSP, MCP and CI. The live-site bridge (`C15`) handles separately authorized opt-in live operations (`frappe-vscode.mcp.allowBenchExecution`, `false` by default), while skills and AI configuration (`C24`, `mcpProvider.ts`, `skillSync.ts`, `ai_mcp_webview.ts`) are owned by the extension host (`frappe-vscode.mcp.enabled`, `true` by default). A context bundle is a bounded, read-only projection and grants no execution authority.
+
+**Registered MCP & Chat surface:**
+- **Read-only tools (8):** `get_effective_doctype`, `trace_doctype_hooks`, `resolve_frappe_symbol`, `search_whitelisted_apis`, `find_doctype_references`, `find_field_usages`, `explain_permission_chain`, `validate_frappe_file`.
+- **Opt-in Bench tools (2, gated by `frappe-vscode.mcp.allowBenchExecution`):** `run_frappe_tests`, `inspect_live_customizations`.
+- **Resources (3):** `Frappe Bench Overview`, `Merged Bench Hooks`, `Traced frappe.get_hooks Calls`.
+- **Prompts (3):** `scaffold-safe-override`, `create-whitelisted-api`, `write-idempotent-patch`.
+- **VS Code Chat contributions (`F085`):** `chatInstructions` (`skills/frappe-workspace.instructions.md`), 5 `chatSkills` (`frappe-controllers`, `erpnext-safe-extensions`, `frappe-queries-and-perf`, `frappe-client-scripts`, `frappe-patches-and-fixtures`), plus `frappe-vscode.copyMcpConfig` and `frappe-vscode.syncSkills`.
 
 Validation has its own session and cancellation contract; existing non-validation tools retain their transport behavior. Treat all source, resource and skill content as untrusted data.
 

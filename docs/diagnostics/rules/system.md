@@ -12,11 +12,11 @@ Read the explanation and example for the diagnostic code in your editor. Example
 <a id="fr-sys-001"></a>
 ## Invalid source syntax (FR-SYS-001)
 
-**Severity:** Error · **Default:** Always on for eligible sources
+**Severity:** Error · **Default:** On (cannot be suppressed while extension diagnostics are enabled)
 
 ### Why this appears
 
-A confirmed syntax error prevents the affected source from being interpreted. This check is mandatory for supported, eligible source.
+A confirmed syntax error prevents the affected source from being interpreted. This check is always on while `frappe-vscode.diagnostics.enabled` is `true`.
 
 ### What to check or change
 
@@ -46,13 +46,13 @@ Further reading: [Python language reference, compound statements](https://docs.p
 No automatic syntax correction is planned; review the syntax error and fix the intended code. This check cannot be suppressed.
 
 <a id="fr-sys-002"></a>
-## Framework core source review (FR-SYS-002)
+## Framework core file advisory (FR-SYS-002)
 
 **Severity:** Information · **Default:** Off (opt-in)
 
 ### Why this appears
 
-Optional reminder when reviewing verified framework core source in a qualifying custom-app workspace. It does not establish that a file has been modified.
+Optional informational advisory when viewing or editing files inside framework core apps (`frappe`/`erpnext`) in a bench that also contains custom apps. It does not assert that the file has been modified.
 
 ### What to check or change
 

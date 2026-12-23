@@ -67,20 +67,38 @@ Failed or partial operations are not automatically retried or rolled back.
 
 ## Maintenance, build and console
 
-Choose a supported operation and review its target before confirming:
+Bench operations follow a **tiered safety model** so everyday development stays fast while mutating actions remain explicit:
 
-| Task | What to check |
-|---|---|
-| Migrate, reload a document, clear cache or website cache | Exact site. Reload can change schema; it is not an Inspector read. Review known patch registrations and observed migration history. Unknown history does not establish a pending patch. |
-| Build or watch assets | Selected app or Bench. |
-| Export fixtures | Registered app, filters, expected files and conflicts. Inspect the actual file changes afterward. |
-| Open Python or database console | Correct host, site and backend. A console can modify data; opening it does not prove a connection and no statements are sent automatically. |
+- **Direct execution (Tier 1 — routine non-destructive dev):** `bench clear-cache`, website cache clear, `bench build`, asset watch, opening an interactive Python/DB console, and starting/stopping/restarting extension-owned dev servers run directly against the visible active site shown in the status bar.
+- **Explicit confirmation (Tier 2 — mutating or destructive):** `new-site`, `drop-site`, `bench migrate`, `reload-doc`, `export-fixtures`, `install-app`/`uninstall-app`, backup/restore/clone, and CodeLens `bench execute` always show a confirmation preview with exact host, Bench, site and command before running.
+
+| Task | Safety | What to check |
+|---|---|---|
+| Clear cache, clear website cache, build or watch assets | Tier 1 (direct) | Active Bench/site in the status bar. |
+| Open Python or database console | Tier 1 (direct) | Correct host, site and backend. Opening a terminal never sends statements automatically. |
+| Migrate or reload a document | Tier 2 (confirm) | Exact site. Reload can change schema; review known patch registrations and migration history. |
+| Export fixtures | Tier 2 (confirm) | Registered app, filters, expected files and conflicts. Inspect the actual file changes afterward. |
 
 Previewing does not execute a command. Later steps do not run after a failed, canceled or uncertain prerequisite. Switching sites cannot retarget a running command or open console.
 
 When a supported **Run with Bench execute** CodeLens is available, review the exact callable and site before authorizing execution. Navigating to source or displaying a lens does not execute it. Unresolved targets cannot be guessed.
 
 Save-related cache and build suggestions are advisory. Saving a file never runs a build, cache clear, reload or migration automatically; repeated or stale notices do not duplicate operations.
+
+### Per-workspace and per-site LSP app toggles
+
+To mute Frappe editor noise in specific apps (for example, large upstream apps) while keeping their DocType schemas indexed:
+
+- **Frappe: Configure Workspace LSP Apps** (`frappe-vscode.configureWorkspaceLspApps`) updates `frappe-vscode.lsp.disabledApps`.
+- **Frappe: Configure Active Site LSP Apps** (`frappe-vscode.configureSiteLspApps`) updates `frappe-vscode.lsp.disabledAppsBySite` for the active site.
+
+### Index and diagnostic cache commands
+
+- **Frappe: Reindex Bench Cache** (`frappe-vscode.reindexBench`) — force a full SHA-256 reconciliation of the SQLite source index.
+- **Frappe: Clear Diagnostic Cache** (`frappe-vscode.clearDiagnosticCache`) — clear cached diagnostic results without wiping the semantic index.
+- **Frappe: Show Index Statistics** (`frappe-vscode.showIndexStatistics`) — view indexed file/DocType/symbol counts, DB+WAL size, coverage status and parser availability.
+
+Use **Frappe: Show Quick Menu** (`frappe-vscode.showQuickMenu`) to reach routine Bench, site, explorer and cache actions without cluttering the Command Palette.
 
 ## Backup, restore and clone
 
@@ -99,4 +117,4 @@ If recovery is interrupted, inspect the actual target before taking further acti
 | Site changed during an operation | Inspect the outcome under the original site; it must not overwrite the new site's view. |
 | Unsupported command, version or backend | Do not guess a replacement command or use another host. |
 
-For engineering details, see [Bench and Explorer](../developer-docs/bench-and-explorer.md).
+See [Commands and settings reference](reference.md) for all command IDs, and [Bench and Explorer](../developer-docs/bench-and-explorer.md) for engineering details.

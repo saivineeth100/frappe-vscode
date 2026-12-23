@@ -8,6 +8,7 @@ Build Frappe and ERPNext applications with workspace-aware completion, navigatio
 
 - [Getting started](getting-started.md) — open a workspace and configure the environment.
 - [Features](features.md) — explore the extension's capabilities.
+- [Commands and settings reference](reference.md) — complete list of settings, commands, views and semantic tokens.
 - [Troubleshooting](troubleshooting.md) — resolve common setup and workspace problems.
 
 ## Development workflows

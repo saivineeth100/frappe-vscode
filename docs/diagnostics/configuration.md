@@ -16,11 +16,11 @@ In your VS Code workspace `settings.json`, for example, enable the optional sing
 }
 ```
 
-Available severity values are `error`, `warning` and `info`. To turn an ordinary rule off, use `"enabled": false`. There is no separate named-profile setting: a team or security-review preference is a set of ordinary rule overrides. The syntax check `FR-SYS-001` cannot be disabled, suppressed or downgraded.
+Available severity values are `error`, `warning` and `info`. To turn an ordinary rule off, use `"enabled": false`. There is no separate named-profile setting: a team or security-review preference is a set of ordinary rule overrides. `FR-SYS-001` cannot be suppressed or downgraded while diagnostics are enabled.
 
 ## Focus on your app
 
-For example, turn off ordinary diagnostics in the framework app while keeping metadata available for your own app:
+For example, turn off diagnostics in the framework app while keeping metadata available for your own app:
 
 ```json
 {
@@ -30,7 +30,21 @@ For example, turn off ordinary diagnostics in the framework app while keeping me
 }
 ```
 
-Use `frappe-vscode.diagnostics.sites` for site-specific policies, with an optional `apps` map inside each site. Settings apply to the app owning the file, not the app defining a referenced DocType. `frappe-vscode.diagnostics.enabled: false` disables ordinary checks globally; a local rule cannot override this master switch.
+Use `frappe-vscode.diagnostics.sites` for site-specific policies (with an optional `apps` map inside each site), and `frappe-vscode.diagnostics.suppressions` for workspace-level scoped suppressions:
+
+```json
+{
+  "frappe-vscode.diagnostics.suppressions": [
+    {
+      "paths": ["apps/my_app/my_app/legacy/**/*.js"],
+      "rules": ["FR-CR-008"],
+      "reason": "Legacy form scripts scheduled for migration"
+    }
+  ]
+}
+```
+
+Settings apply to the app owning the file, not the app defining a referenced DocType. Setting `frappe-vscode.diagnostics.enabled: false` disables all Frappe extension diagnostics globally (VS Code's built-in Python/JS servers continue reporting language syntax errors). To mute non-diagnostic editor features per app, see [Per-workspace and per-site LSP app toggles](../bench-and-sites.md#per-workspace-and-per-site-lsp-app-toggles).
 
 ## Share settings with your team
 

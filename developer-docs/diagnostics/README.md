@@ -48,7 +48,7 @@ The catalogue contains 86 rules across 14 categories. All 14 public rule guides 
 
 ## Rule links
 
-Each documented rule uses a Markdown heading containing only its canonical ID, for example `## FR-DT-001`, producing the stable fragment `rules/doctype.md#fr-dt-001`. The descriptive title is displayed immediately beneath the heading. No raw HTML anchors are needed. These are the intended permanent destinations for the VS Code diagnostic help links.
+Each documented rule defines a stable lowercase HTML anchor (`<a id="fr-dt-001"></a>`) immediately above its descriptive heading (`## Unknown DocType (FR-DT-001)`), producing the permanent fragment `rules/doctype.md#fr-dt-001` used by VS Code diagnostic help links across both `docs/` and `developer-docs/`.
 
 ## Coding-standard references
 

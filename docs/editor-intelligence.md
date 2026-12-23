@@ -73,9 +73,26 @@ A same-named field on a different owner is not a reference. Uncertain candidates
 
 ### Rename-impact preview
 
-Choose the exact DocType or field identity and proposed name; inspect known usages, uncertain dynamic candidates, generated artifacts and migration consequences. The preview is read-only, not a workspace rename or schema migration.
+Run **Frappe: Preview Rename Impact** (`frappe-vscode.previewRenameImpact`) on a DocType or field identity and enter a proposed name to inspect known usages, uncertain dynamic candidates, generated artifacts and migration consequences. The preview is strictly read-only and intentionally separate from VS Code's mutating `F2` Rename Symbol workflow.
 
 For example, changing `Alpha Order.status` does not implicitly rename `Alpha Item.status`. Stale or unauthorized source invalidates the preview. Actual edits and native Desk schema administration require their own authorized workflows.
+
+### Semantic highlighting
+
+Verified Frappe references are highlighted cleanly on top of Pylance (Python) and JavaScript semantic highlighting without clobbering upstream tokens:
+
+- **Token types:** `frappeDocType` (`class`), `frappeField` (`property`), `frappeEndpoint` (`function`), `frappeHook` (`event`).
+- **Token modifiers:** `frappeCustom` (Custom Field), `frappeWhitelisted` (`@frappe.whitelist`), `frappeGuest` (`allow_guest=True`).
+
+Control behavior with `frappe-vscode.semanticHighlighting.enabled` (`true` by default) and `frappe-vscode.semanticHighlighting.mode` (`"auto"` merges safely with upstream range tokens and yields to full-only providers; `"frappeOnly"` emits Frappe tokens only; `"off"` disables semantic highlighting).
+
+### Static SQL preview
+
+Run **Frappe: Preview Static SQL** (`frappe-vscode.previewSql`) on a supported `frappe.get_all(...)` or `frappe.qb` expression in Python to inspect the compiled SQL shape and separate redacted bound parameters statically — with **zero database connection, zero runtime `import frappe`, and zero query execution**.
+
+- Supports qualified literal `frappe.get_all` (DocType, field list, equality filters, bounded literal limit) and known DocType/field `frappe.qb` select/from/where equality chains.
+- Dynamic filters, shadowed bindings, mutation chains and unknown dialects return an explicit `unsupported` status instead of speculative SQL.
+- Remember that `frappe.get_all` and `frappe.qb` bypass `get_list` permission filtering; static preview does not authorize or benchmark execution.
 
 ### Source translation catalogue
 
@@ -93,10 +110,10 @@ See [Bench and sites](bench-and-sites.md) and [Explorer and Inspector](explorer-
 
 | Observation | Response |
 |---|---|
-| Missing or ambiguous candidate | Check authorized app/root, active version, proven role and indexing coverage. Do not choose a guessed winner. |
+| Missing or ambiguous candidate | Check authorized app/root, active version, per-app LSP toggles, proven role and indexing coverage. Do not choose a guessed winner. |
 | Field belongs to another DocType | Check parent/child or linked-owner context rather than matching spelling. |
 | Stale result after editing or switching context | Request a fresh result against the captured current source. |
 | Embedded source has invalid escaping | Repair the source explicitly; no uncertain-range insertion. |
 | Signature or export is unknown | Review qualified registry and source; no import, execution or live query fallback. |
 
-Method suggestions are limited to version-specific registry entries.
+Method suggestions, signatures and keyword arguments are powered by the versioned Frappe API & hooks registry (`frappe-vscode.frappeVersion`). See [Commands and settings reference](reference.md).

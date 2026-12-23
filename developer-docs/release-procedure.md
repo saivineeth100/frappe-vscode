@@ -25,7 +25,7 @@ Existing Node direct locks (not installed proof):
 | Package | Exact version in supplied lock |
 |---|---|
 | `@vscode/python-extension` | 1.0.6 |
-| `dotenv` | 17.4.2 |
+| `dotenv` | 18.0.10 |
 | `fs-extra` | 11.4.1 |
 | `vscode-languageclient` | 12.0.0 |
 | `@types/fs-extra` | 11.0.4 |

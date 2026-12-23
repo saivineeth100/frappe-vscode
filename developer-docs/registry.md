@@ -20,7 +20,7 @@ This guide explains how `frappe-vscode` manages Frappe Python APIs, Document ins
 
 ## 1. Architecture Overview
 
-The registry is the **single source of truth** for deterministic language intelligence across the extension. Consumers never maintain hardcoded method lists, hook names, or version checks—instead, they resolve a cached, immutable `VersionedRegistry` via `engine.get_registry()`.
+The registry is the **single source of truth** for deterministic language intelligence across the extension — including the version-qualified method completion inventory (`F021`) and diagnostic metadata. Consumers never maintain hardcoded method lists, hook names, or version checks—instead, they resolve a cached, immutable `VersionedRegistry` via `engine.get_registry()`.
 
 ```mermaid
 flowchart TD
@@ -53,7 +53,7 @@ flowchart TD
     ENG --> HE["hooks_evaluator.py"]
     ENG --> SM["schema_merger.py"]
     ENG --> ST["semantic_tokens.py"]
-    ENG --> VAL["validator.py"]
+    ENG --> VAL["diagnostics/service.py"]
     ENG --> LSP["lsp_server.py & completion handlers"]
 ```
 
