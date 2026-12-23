@@ -54,7 +54,7 @@ from frappe_engine import (
     extract_python_attribute_context,
     get_doctype_hooks,
 )
-from frappe_engine.diagnostic_cache import collect_inputs, input_signature
+from frappe_engine.dependency_tracking import collect_inputs, input_signature
 from frappe_engine.models import BenchSnapshot, DiagnosticItem
 from frappe_engine.site_context import SiteContext
 from frappe_engine.schema_index import changed_doctypes

@@ -23,7 +23,7 @@ from .registry import (
     TREE_DOC_FIELDS,
 )
 from .schema_merger import SchemaMerger
-from .diagnostic_cache import depend_on
+from .dependency_tracking import depend_on
 from .security import FileTooLargeError, SensitivePathError, is_sensitive_path, normalize_path
 
 if TYPE_CHECKING:

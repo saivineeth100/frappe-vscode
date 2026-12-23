@@ -9,7 +9,7 @@ from collections import OrderedDict
 from typing import TYPE_CHECKING, Any
 
 from .dep_inspector import DepInspector
-from .diagnostic_cache import depend_on
+from .dependency_tracking import depend_on
 from .hooks_evaluator import evaluate_bench_hooks
 from .models import (
     DocTypeField,

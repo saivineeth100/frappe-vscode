@@ -8,7 +8,7 @@ import pathlib
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
-from .diagnostic_cache import depend_on
+from .dependency_tracking import depend_on
 from .parso_analyzer import analyze_python
 from .security import FileTooLargeError, SensitivePathError, normalize_path, safe_read_text
 

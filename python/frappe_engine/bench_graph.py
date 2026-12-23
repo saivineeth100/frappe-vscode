@@ -23,7 +23,7 @@ from contextvars import ContextVar
 from dataclasses import asdict, replace
 from typing import Any, Literal
 
-from .diagnostic_cache import depend_on
+from .dependency_tracking import depend_on
 from .hook_index import FileHooks, HookTraceIndex
 from .index import NameIndex, SnapshotMap, TextIndex
 from .python_source import PythonSource, python_source
