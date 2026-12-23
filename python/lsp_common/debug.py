@@ -30,6 +30,11 @@ def _discover_vscode_debugpy_parent() -> str | None:
         home / ".vscode-server-insiders" / "extensions",
         home / ".vscode" / "extensions",
         home / ".vscode-insiders" / "extensions",
+        home / ".vscode-oss" / "extensions",
+        home / ".cursor-server" / "extensions",
+        home / ".cursor" / "extensions",
+        home / ".antigravity-server" / "extensions",
+        home / ".antigravity" / "extensions",
     ]
     for root in ext_roots:
         if not root.is_dir():
@@ -84,14 +89,16 @@ def setup_debugpy(port: int = 5678, *, require_opt_in: bool = True) -> None:
     if debugger_path:
         parent = _normalize_debugpy_parent(debugger_path)
         if parent:
-            update_sys_path(parent, "fromEnvironment")
+            # Prepend so VS Code's ms-python.debugpy matches the adapter protocol
+            # even if the bench venv has an older/incompatible debugpy installed.
+            update_sys_path(parent, "useBundled")
 
     try:
         import debugpy  # noqa: E402
     except ModuleNotFoundError:
         discovered = _discover_vscode_debugpy_parent()
         if discovered:
-            update_sys_path(discovered, "fromEnvironment")
+            update_sys_path(discovered, "useBundled")
             import debugpy  # noqa: E402
         else:
             raise

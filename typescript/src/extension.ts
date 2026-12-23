@@ -580,6 +580,16 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                             FRAPPE_BENCH_PATH: resolvedBenchLocation ?? '',
                             // eslint-disable-next-line @typescript-eslint/naming-convention
                             FRAPPE_VSCODE_STORAGE_DIR: storageDir,
+                            // VS Code does not forward launch.json `env` across Remote SSH / DevContainer
+                            // extension hosts. Default USE_DEBUGPY=True in Development mode so `_debug_server.py`
+                            // attaches to port 5678 when listening (and safely skips on ConnectionRefused).
+                            ...(context.extensionMode === vscode.ExtensionMode.Development &&
+                            process.env.USE_DEBUGPY === undefined
+                                ? {
+                                      // eslint-disable-next-line @typescript-eslint/naming-convention
+                                      USE_DEBUGPY: 'True',
+                                  }
+                                : {}),
                         }),
                         configureClient: ({ client, registerDisposable }) => {
                             treeViewHelper?.attachClient(client, registerDisposable, () => {

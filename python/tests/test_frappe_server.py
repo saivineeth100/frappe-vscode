@@ -103,6 +103,40 @@ class TestPythonCommonLayout(unittest.TestCase):
             self.assertEqual(_normalize_debugpy_parent(valid_pkg), str(root / "libs"))
             self.assertEqual(_normalize_debugpy_parent(root / "libs"), str(root / "libs"))
 
+    def test_setup_debugpy_prepends_debugger_path(self) -> None:
+        import os
+        import sys
+        import tempfile
+        import types
+        from unittest import mock
+        from lsp_common.debug import setup_debugpy
+
+        with tempfile.TemporaryDirectory() as tmp:
+            libs_dir = pathlib.Path(tmp) / "libs"
+            pkg_dir = libs_dir / "debugpy"
+            pkg_dir.mkdir(parents=True)
+            (pkg_dir / "__init__.py").write_text("", encoding="utf-8")
+
+            fake_debugpy = types.ModuleType("debugpy")
+            connected: list[tuple[str, int]] = []
+            fake_debugpy.connect = lambda addr: connected.append(addr)  # type: ignore[attr-defined]
+
+            orig_path = list(sys.path)
+            try:
+                with (
+                    mock.patch.dict(
+                        os.environ,
+                        {"USE_DEBUGPY": "True", "DEBUGPY_PATH": str(pkg_dir)},
+                        clear=False,
+                    ),
+                    mock.patch.dict(sys.modules, {"debugpy": fake_debugpy}),
+                ):
+                    setup_debugpy(port=5678, require_opt_in=True)
+                    self.assertEqual(sys.path[0], str(libs_dir))
+                    self.assertEqual(connected, [("127.0.0.1", 5678)])
+            finally:
+                sys.path[:] = orig_path
+
 
 if __name__ == "__main__":
     unittest.main()
