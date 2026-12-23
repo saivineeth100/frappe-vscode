@@ -291,7 +291,9 @@ other.frappe.db.get_list("Sales Invoice");
 frappe.call({args: {method: "my_app.api.get_summary"}, method: "no.such"});
 """
         path = str(self.path.with_suffix(".js"))
-        with patch.object(js_analyzer, "_tokenize_js", wraps=js_analyzer._tokenize_js) as scan:
+        with patch.object(
+            js_analyzer, "_extract_tree_sitter_facts", wraps=js_analyzer._extract_tree_sitter_facts
+        ) as scan:
             spans = self.tokenizer.tokenize_js(js, path)
             analysis = js_analyzer.analyze_js(js, path, registry=self.engine.get_registry())
             js_analyzer.extract_js_cursor_context(
