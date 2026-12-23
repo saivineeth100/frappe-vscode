@@ -1,0 +1,220 @@
+"""Bounded workspace file discovery with (dev, ino, mtime_ns, size_bytes) stat fast-path (C05)."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from enum import StrEnum
+import os
+import pathlib
+
+from ..models import digest_source_bytes
+
+MAX_INDEXED_FILE_BYTES = 2_000_000
+
+
+class SkipDirName(StrEnum):
+    """Directories skipped during bounded app discovery."""
+
+    GIT = ".git"
+    HG = ".hg"
+    SVN = ".svn"
+    NODE_MODULES = "node_modules"
+    PYCACHE = "__pycache__"
+    VENV = ".venv"
+    VENV_PLAIN = "venv"
+    DIST = "dist"
+    BUILD = "build"
+    MYPY_CACHE = ".mypy_cache"
+    PYTEST_CACHE = ".pytest_cache"
+    RUFF_CACHE = ".ruff_cache"
+    EGG_INFO = ".eggs"
+    LOCALE = "locale"
+
+
+class IndexedFileKind(StrEnum):
+    """Classified file kinds produced by bounded app discovery."""
+
+    DOCTYPE_JSON = "doctype_json"
+    CUSTOMIZATION_JSON = "customization_json"
+    REPORT_JSON = "report_json"
+    JSON = "json"
+    HOOKS_PY = "hooks_py"
+    PYTHON = "python"
+    JAVASCRIPT = "javascript"
+    PATCHES_TXT = "patches_txt"
+
+
+class FileChangeKind(StrEnum):
+    """Change classification produced by the warm-start stat fast-path diff."""
+
+    ADDED = "added"
+    MODIFIED = "modified"
+    UNCHANGED = "unchanged"
+    DELETED = "deleted"
+
+
+_SKIP_DIRS = frozenset(SkipDirName)
+
+
+@dataclass(frozen=True, slots=True)
+class DiscoveredFileStat:
+    """Stat-only file entry captured during directory discovery (zero content read)."""
+
+    file_path: str
+    app_id: str
+    rel_path: str
+    kind: IndexedFileKind
+    dev: int | None
+    ino: int | None
+    mtime_ns: int
+    size_bytes: int
+
+
+@dataclass(frozen=True, slots=True)
+class DiscoveryDiff:
+    """Result of comparing discovered file stats against SQLite's cached stat map."""
+
+    added: tuple[DiscoveredFileStat, ...]
+    modified: tuple[DiscoveredFileStat, ...]
+    unchanged: tuple[DiscoveredFileStat, ...]
+    deleted: tuple[str, ...]
+    hashed_count: int
+    stat_fast_path_hits: int
+
+
+def _classify_file(rel_posix: str, name: str) -> IndexedFileKind | None:
+    if name == "patches.txt":
+        return IndexedFileKind.PATCHES_TXT
+    if name == "hooks.py":
+        return IndexedFileKind.HOOKS_PY
+    if name.endswith(".py"):
+        return IndexedFileKind.PYTHON
+    if name.endswith(".js"):
+        return IndexedFileKind.JAVASCRIPT
+    if name.endswith(".json"):
+        parts = rel_posix.split("/")
+        if "doctype" in parts:
+            stem = name[:-5]
+            if len(parts) >= 2 and parts[-2] == stem:
+                return IndexedFileKind.DOCTYPE_JSON
+        if "custom" in parts or "fixtures" in parts:
+            return IndexedFileKind.CUSTOMIZATION_JSON
+        if "report" in parts:
+            return IndexedFileKind.REPORT_JSON
+        return IndexedFileKind.JSON
+    return None
+
+
+def scan_app_directory(
+    app_id: str,
+    app_root: str | os.PathLike[str],
+    *,
+    max_file_bytes: int = MAX_INDEXED_FILE_BYTES,
+) -> list[DiscoveredFileStat]:
+    """Walk *app_root* with bounded stat-only traversal (rejecting symlink escapes)."""
+    root_path = pathlib.Path(app_root).resolve()
+    if not root_path.is_dir():
+        return []
+    root_str = str(root_path)
+    results: list[DiscoveredFileStat] = []
+
+    for dirpath, dirnames, filenames in os.walk(root_str, followlinks=False):
+        # Prune skipped/hidden/egg-info directories in place.
+        dirnames[:] = sorted(
+            d
+            for d in dirnames
+            if d not in _SKIP_DIRS
+            and not d.endswith(".egg-info")
+            and not os.path.islink(os.path.join(dirpath, d))
+        )
+        for fname in sorted(filenames):
+            full_path = os.path.join(dirpath, fname)
+            if os.path.islink(full_path):
+                continue
+            rel_posix = os.path.relpath(full_path, root_str).replace(os.sep, "/")
+            kind = _classify_file(rel_posix, fname)
+            if kind is None:
+                continue
+            try:
+                st = os.stat(full_path, follow_symlinks=False)
+            except OSError:
+                continue
+            if st.st_size > max_file_bytes:
+                continue
+            results.append(
+                DiscoveredFileStat(
+                    file_path=os.path.normpath(full_path),
+                    app_id=app_id,
+                    rel_path=rel_posix,
+                    kind=kind,
+                    dev=int(st.st_dev) if hasattr(st, "st_dev") else None,
+                    ino=int(st.st_ino) if hasattr(st, "st_ino") else None,
+                    mtime_ns=int(st.st_mtime_ns),
+                    size_bytes=int(st.st_size),
+                )
+            )
+    return results
+
+
+def diff_discovered_files(
+    discovered: Sequence[DiscoveredFileStat],
+    cached_stats: Mapping[str, tuple[int | None, int | None, int, int, str]],
+    *,
+    force_hash: bool = False,
+) -> DiscoveryDiff:
+    """Diff discovered files against SQLite's ``get_file_stat_map()`` using the stat fast-path.
+
+    Checks ``(dev, ino, mtime_ns, size_bytes)`` first and computes SHA-256 ONLY
+    when the stat tuple differs or ``force_hash=True`` (SLA-1 warm start).
+    """
+    added: list[DiscoveredFileStat] = []
+    modified: list[DiscoveredFileStat] = []
+    unchanged: list[DiscoveredFileStat] = []
+    seen_paths: set[str] = set()
+    hashed_count = 0
+    stat_fast_path_hits = 0
+
+    for item in discovered:
+        seen_paths.add(item.file_path)
+        prev = cached_stats.get(item.file_path)
+        if prev is None:
+            added.append(item)
+            continue
+
+        prev_dev, prev_ino, prev_mtime_ns, prev_size, prev_digest = prev
+        stat_matches = (
+            not force_hash
+            and prev_dev == item.dev
+            and prev_ino == item.ino
+            and prev_mtime_ns == item.mtime_ns
+            and prev_size == item.size_bytes
+        )
+        if stat_matches:
+            stat_fast_path_hits += 1
+            unchanged.append(item)
+            continue
+
+        # Stat mismatch or explicit reindex: verify content digest via SHA-256.
+        try:
+            with open(item.file_path, "rb") as fh:
+                raw = fh.read(MAX_INDEXED_FILE_BYTES + 1)
+        except OSError:
+            modified.append(item)
+            continue
+        hashed_count += 1
+        new_digest = digest_source_bytes(raw)
+        if new_digest == prev_digest:
+            unchanged.append(item)
+        else:
+            modified.append(item)
+
+    deleted = tuple(sorted(p for p in cached_stats if p not in seen_paths))
+    return DiscoveryDiff(
+        added=tuple(added),
+        modified=tuple(modified),
+        unchanged=tuple(unchanged),
+        deleted=deleted,
+        hashed_count=hashed_count,
+        stat_fast_path_hits=stat_fast_path_hits,
+    )

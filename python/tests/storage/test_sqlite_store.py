@@ -1,0 +1,331 @@
+"""Unit & concurrency tests for lean SQLite v7 + FTS5 storage layer (Plan 03-B.1)."""
+
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+import os
+import pathlib
+import sqlite3
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
+
+from frappe_engine.dependency_tracking import (
+    DependencyKind,
+    DependencyObservation,
+    DependencyStore,
+)
+from frappe_engine.storage.cache_store import DiagnosticCacheStore
+from frappe_engine.storage.discovery import diff_discovered_files, scan_app_directory
+from frappe_engine.storage.invalidation import SqliteDependencyStore
+from frappe_engine.storage.sqlite_store import (
+    SCHEMA_VERSION,
+    AppRow,
+    DocTypeRow,
+    EntitySearchKind,
+    FieldRow,
+    FileContribution,
+    FileRow,
+    HookRow,
+    IncompatibleSchemaError,
+    ParseStatus,
+    PatchRow,
+    ReferenceRow,
+    SqliteStore,
+    SymbolRow,
+)
+
+
+def _sample_contribution(file_path: str, app_id: str = "my_app", dt_name: str = "Sales Invoice") -> FileContribution:
+    return FileContribution(
+        file=FileRow(
+            file_path=file_path,
+            app_id=app_id,
+            kind="doctype_json",
+            rel_path="my_app/doctype/sales_invoice/sales_invoice.json",
+            dev=1,
+            ino=100,
+            mtime_ns=123456789,
+            size_bytes=512,
+            content_digest="abc123",
+            parse_status=ParseStatus.OK,
+        ),
+        doctypes=(
+            DocTypeRow(
+                file_path=file_path,
+                doctype_name=dt_name,
+                app_id=app_id,
+                module="Accounts",
+                issingle=False,
+                istable=False,
+                is_submittable=True,
+                is_virtual=False,
+                payload_json='{"name": "Sales Invoice"}',
+            ),
+        ),
+        fields=(
+            FieldRow(
+                file_path=file_path,
+                doctype_name=dt_name,
+                field_ordinal=0,
+                fieldname="customer",
+                fieldtype="Link",
+                label="Customer",
+                options="Customer",
+                reqd=True,
+                fetch_from=None,
+                meta_json="{}",
+            ),
+        ),
+        symbols=(
+            SymbolRow(
+                file_path=file_path,
+                ordinal=0,
+                module_name="my_app.api",
+                dotted_path="my_app.api.get_invoice",
+                qualname="get_invoice",
+                owner_class=None,
+                kind="function",
+                line=10,
+                end_line=20,
+                signature="(name: str)",
+                is_whitelisted=True,
+                allow_guest=False,
+                meta_json="{}",
+            ),
+        ),
+        hooks=(
+            HookRow(
+                file_path=file_path,
+                ordinal=0,
+                hook_name="doc_events",
+                doctype_key=dt_name,
+                event_name="validate",
+                target_path="my_app.events.validate_invoice",
+                target_kind="function",
+                line=5,
+                is_opaque=False,
+            ),
+        ),
+        patches=(
+            PatchRow(
+                file_path=file_path,
+                ordinal=0,
+                app_id=app_id,
+                phase="post_model_sync",
+                execution_key="my_app.patches.v1.fix_invoices",
+                module_identity="my_app.patches.v1.fix_invoices",
+                line=2,
+                is_inline=False,
+            ),
+        ),
+        references=(
+            ReferenceRow(
+                file_path=file_path,
+                ordinal=0,
+                source_entity=dt_name,
+                target_kind="doctype",
+                target_key="Customer",
+                role="link_field",
+                certainty="exact",
+                span_start=0,
+                span_end=10,
+            ),
+        ),
+    )
+
+
+class TestSqliteStore(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.db_path = pathlib.Path(self._tmp.name) / "index.sqlite"
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_schema_v7_creation_atomic_upsert_fts5_search_and_delete(self) -> None:
+        store = SqliteStore(self.db_path)
+        try:
+            self.assertEqual(store.schema_version, SCHEMA_VERSION)
+            store.upsert_app(
+                AppRow(
+                    app_id="my_app",
+                    name="my_app",
+                    root_path="/bench/apps/my_app",
+                    kind="custom",
+                    version="1.0.0",
+                    discovered_order=0,
+                )
+            )
+            fpath = "/bench/apps/my_app/my_app/doctype/sales_invoice/sales_invoice.json"
+            store.upsert_file_contribution(_sample_contribution(fpath))
+
+            # FTS5 search finds DocType, field, and whitelisted symbol
+            dt_hits = store.search_fts("Sales Invoice", entity_kind=EntitySearchKind.DOCTYPE)
+            self.assertEqual(len(dt_hits), 1)
+            self.assertEqual(dt_hits[0]["entity_key"], "Sales Invoice")
+
+            sym_hits = store.search_fts("get_invoice", entity_kind=EntitySearchKind.SYMBOL)
+            self.assertEqual(len(sym_hits), 1)
+            self.assertEqual(sym_hits[0]["entity_key"], "my_app.api.get_invoice")
+
+            # Delete file removes all child rows and FTS entries atomically
+            store.delete_file(fpath)
+            self.assertEqual(store.search_fts("Sales Invoice"), [])
+            self.assertEqual(store.get_file_stat_map(), {})
+        finally:
+            store.close()
+
+    def test_safe_migration_rebuilds_v6_and_refuses_unknown_v99(self) -> None:
+        # 1. Obsolete extension v6 database is rebuilt cleanly to v7
+        conn = sqlite3.connect(self.db_path)
+        conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+        conn.execute("INSERT INTO meta (key, value) VALUES ('schema_version', '6')")
+        conn.execute("CREATE TABLE files (path TEXT PRIMARY KEY)")
+        conn.commit()
+        conn.close()
+
+        store = SqliteStore(self.db_path)
+        try:
+            self.assertEqual(store.schema_version, 7)
+        finally:
+            store.close()
+
+        # 2. Future v99 schema is refused cleanly WITHOUT destructive deletion
+        future_db = pathlib.Path(self._tmp.name) / "future.sqlite"
+        conn = sqlite3.connect(future_db)
+        conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+        conn.execute("INSERT INTO meta (key, value) VALUES ('schema_version', '99')")
+        conn.execute("CREATE TABLE keep_me (id INTEGER PRIMARY KEY)")
+        conn.execute("INSERT INTO keep_me (id) VALUES (42)")
+        conn.commit()
+        conn.close()
+
+        with self.assertRaises(IncompatibleSchemaError):
+            SqliteStore(future_db)
+
+        # Verify untouched
+        conn = sqlite3.connect(future_db)
+        val = conn.execute("SELECT id FROM keep_me").fetchone()
+        conn.close()
+        self.assertEqual(val, (42,))
+
+    def test_stat_fast_path_skips_hashing_unchanged_files_and_detects_edits(self) -> None:
+        app_root = pathlib.Path(self._tmp.name) / "my_app"
+        (app_root / "my_app").mkdir(parents=True)
+        py_file = app_root / "my_app" / "api.py"
+        py_file.write_text("def hello():\n    return 1\n", encoding="utf-8")
+
+        discovered = scan_app_directory("my_app", str(app_root))
+        self.assertEqual(len(discovered), 1)
+        fstat = discovered[0]
+
+        # Cold scan: file is added
+        cold = diff_discovered_files(discovered, {})
+        self.assertEqual(len(cold.added), 1)
+        self.assertEqual(cold.stat_fast_path_hits, 0)
+
+        # Warm scan with matching (dev, ino, mtime_ns, size_bytes): ZERO hashing!
+        cached = {
+            fstat.file_path: (fstat.dev, fstat.ino, fstat.mtime_ns, fstat.size_bytes, "digest-1")
+        }
+        warm = diff_discovered_files(discovered, cached)
+        self.assertEqual(warm.stat_fast_path_hits, 1)
+        self.assertEqual(warm.hashed_count, 0)
+        self.assertEqual(len(warm.unchanged), 1)
+        self.assertEqual(len(warm.modified), 0)
+
+        # Modify content -> size/mtime changes -> hashed and marked modified
+        py_file.write_text("def hello():\n    return 2222\n", encoding="utf-8")
+        discovered2 = scan_app_directory("my_app", str(app_root))
+        edited = diff_discovered_files(discovered2, cached)
+        self.assertEqual(edited.stat_fast_path_hits, 0)
+        self.assertEqual(edited.hashed_count, 1)
+        self.assertEqual(len(edited.modified), 1)
+
+    def test_sqlite_dependency_store_implements_c04_protocol(self) -> None:
+        store = SqliteStore(self.db_path)
+        try:
+            dep_store = SqliteDependencyStore(store)
+            self.assertIsInstance(dep_store, DependencyStore)
+
+            obs = (
+                DependencyObservation(DependencyKind.DOCTYPE, "Sales Invoice", "present", "sig1"),
+                DependencyObservation(DependencyKind.SYMBOL, "my_app.api.fn", "absent", None),
+            )
+            dep_store.replace_dependencies("/a.py", obs)
+            self.assertEqual(dep_store.get_observers(DependencyKind.DOCTYPE, "Sales Invoice"), frozenset({"/a.py"}))
+            self.assertEqual(len(dep_store.get_dependencies("/a.py")), 2)
+
+            # Replacing dependencies removes stale edges atomically
+            dep_store.replace_dependencies(
+                "/a.py",
+                (DependencyObservation(DependencyKind.HOOK, "doc_events", "present", "h1"),),
+            )
+            self.assertEqual(dep_store.get_observers(DependencyKind.DOCTYPE, "Sales Invoice"), frozenset())
+            self.assertEqual(dep_store.get_observers(DependencyKind.HOOK, "doc_events"), frozenset({"/a.py"}))
+
+            dep_store.remove_observer("/a.py")
+            self.assertEqual(dep_store.get_dependencies("/a.py"), ())
+        finally:
+            store.close()
+
+    def test_diagnostic_cache_slot_caps_and_lru_pruning(self) -> None:
+        store = SqliteStore(self.db_path)
+        try:
+            store.upsert_app(AppRow("my_app", "my_app", "/b/apps/my_app", "custom", None, 0))
+            for idx in range(3):
+                fp = f"/b/apps/my_app/f{idx}.py"
+                store.upsert_file_contribution(_sample_contribution(fp))
+
+            # Configure small 200-byte total cap and 120-byte per-slot cap to test pruning
+            cache = DiagnosticCacheStore(store, max_slot_bytes=120, max_total_bytes=200)
+
+            # Oversized slot (> 120 bytes) is rejected cleanly
+            self.assertFalse(cache.write_slot("/b/apps/my_app/f0.py", "x" * 150))
+
+            p1 = '{"d":"' + "a" * 80 + '"}'  # ~88 bytes
+            p2 = '{"d":"' + "b" * 80 + '"}'  # ~88 bytes
+            p3 = '{"d":"' + "c" * 80 + '"}'  # ~88 bytes
+
+            self.assertTrue(cache.write_slot("/b/apps/my_app/f0.py", p1, expected_content_digest="abc123"))
+            self.assertTrue(cache.write_slot("/b/apps/my_app/f1.py", p2, expected_content_digest="abc123"))
+            # Third write exceeds 200 bytes -> prunes oldest slot (f0.py) deterministically!
+            self.assertTrue(cache.write_slot("/b/apps/my_app/f2.py", p3, expected_content_digest="abc123"))
+
+            self.assertIsNone(cache.read_slot("/b/apps/my_app/f0.py", expected_content_digest="abc123"))
+            self.assertEqual(cache.read_slot("/b/apps/my_app/f1.py", expected_content_digest="abc123"), p2)
+            self.assertEqual(cache.read_slot("/b/apps/my_app/f2.py", expected_content_digest="abc123"), p3)
+            # Wrong content digest -> cache miss
+            self.assertIsNone(cache.read_slot("/b/apps/my_app/f2.py", expected_content_digest="stale"))
+        finally:
+            store.close()
+
+    def test_concurrent_wal_reads_and_writes_are_safe(self) -> None:
+        store = SqliteStore(self.db_path)
+        try:
+            store.upsert_app(AppRow("my_app", "my_app", "/b/apps/my_app", "custom", None, 0))
+
+            def writer(i: int) -> None:
+                fp = f"/b/apps/my_app/dt_{i}.json"
+                store.upsert_file_contribution(_sample_contribution(fp, dt_name=f"DocType {i}"))
+
+            def reader(_: int) -> int:
+                return len(store.search_fts("DocType"))
+
+            with ThreadPoolExecutor(max_workers=6) as pool:
+                futs = [pool.submit(writer, i) for i in range(20)] + [
+                    pool.submit(reader, i) for i in range(20)
+                ]
+                for fut in futs:
+                    fut.result()
+
+            self.assertEqual(len(store.get_file_stat_map()), 20)
+        finally:
+            store.close()
+
+
+if __name__ == "__main__":
+    unittest.main()
