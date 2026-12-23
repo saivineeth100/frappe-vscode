@@ -1,0 +1,83 @@
+"""Unit tests for FR-SEC-001..015 security review rules (WP-R10)."""
+
+from __future__ import annotations
+
+import pathlib
+import sys
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3]))
+
+from frappe_engine.diagnostics.context import ValidationRequest
+from frappe_engine.diagnostics.policy import HostDiagnosticConfig, RuleOverride
+from frappe_engine.diagnostics.service import ValidationService
+from frappe_engine.models import AnalysisSource, BufferRevision, SourceLanguage, digest_source_text
+
+
+def _src(text: str, lang: SourceLanguage, path: str) -> AnalysisSource:
+    return AnalysisSource(
+        canonical_path=path,
+        origin="live_editor",
+        language=lang,
+        text=text,
+        revision=BufferRevision(1, 1, 1, digest_source_text(text)),
+        source_generation=1,
+    )
+
+
+class TestSecurityRules(unittest.TestCase):
+    def test_sec_001_through_015(self) -> None:
+        svc = ValidationService()
+        cfg = HostDiagnosticConfig(enabled=True, rules={"FR-SEC-014": RuleOverride(enabled=True)})
+
+        py_code = (
+            "@frappe.whitelist(allow_guest=True)\n"
+            "def bad_endpoint(name):\n"
+            "    frappe.db.sql(f'SELECT * FROM tabToDo WHERE name={name}')\n"
+            "    frappe.db.truncate('ToDo')\n"
+            "    frappe.has_permission('ToDo')\n"
+            "    frappe.get_all('ToDo')\n"
+            "    frappe.publish_realtime('ev', {'a': 1})\n"
+            "    frappe.set_user('Administrator')\n"
+            "    open('/tmp/x')\n"
+            "    err = frappe.get_traceback()\n"
+            "    eval('1+1')\n"
+            "    frappe.render_template(name, {})\n"
+            "    frappe.db.set_value('ToDo', name, 'status', 'Closed')\n"
+        )
+        res = svc.validate(
+            ValidationRequest(
+                source=_src(py_code, SourceLanguage.PYTHON, "/b/apps/my_app/my_app/api.py"),
+                app_name="my_app",
+                rel_path="my_app/api.py",
+                host_config=cfg,
+            )
+        )
+        ids = {f.rule_id for f in res.findings}
+        expected = {
+            "FR-SEC-001", "FR-SEC-002", "FR-SEC-003", "FR-SEC-004", "FR-SEC-005",
+            "FR-SEC-006", "FR-SEC-009", "FR-SEC-010", "FR-SEC-011", "FR-SEC-012",
+            "FR-SEC-013", "FR-SEC-014", "FR-SEC-015",
+        }
+        self.assertTrue(expected.issubset(ids), msg=f"Missing: {expected - ids}")
+
+        # FR-SEC-007: @frappe.whitelist() inside test_*.py
+        res_t = svc.validate(
+            ValidationRequest(
+                source=_src("@frappe.whitelist()\ndef helper():\n    pass\n", SourceLanguage.PYTHON, "/b/apps/my_app/my_app/test_api.py"),
+                app_name="my_app",
+                rel_path="my_app/test_api.py",
+            )
+        )
+        self.assertTrue(any(f.rule_id == "FR-SEC-007" for f in res_t.findings))
+
+        # FR-SEC-008: Broad 'All' role permission in DocType JSON
+        bad_json = '{"doctype": "DocType", "name": "Note", "permissions": [{"role": "All", "write": 1}]}'
+        res_j = svc.validate(
+            ValidationRequest(source=_src(bad_json, SourceLanguage.JSON, "/b/apps/my_app/my_app/doctype/note/note.json"))
+        )
+        self.assertTrue(any(f.rule_id == "FR-SEC-008" for f in res_j.findings))
+
+
+if __name__ == "__main__":
+    unittest.main()
