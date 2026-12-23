@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field, fields
+from enum import Enum
 from functools import cached_property
+import hashlib
+import json
+import struct
 from typing import TYPE_CHECKING, Any, Literal
 
 from .index import NameIndex, TextIndex
@@ -656,5 +660,256 @@ class DiagnosticItem:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+# ---------------------------------------------------------------------------
+# C04: Domain-separated digests & immutable source revision/identity contracts
+# ---------------------------------------------------------------------------
+
+Digest = str
+
+DOMAIN_SOURCE_BYTES = "frappe.source.bytes.v1"
+DOMAIN_SOURCE_TEXT = "frappe.source.text.v1"
+DOMAIN_CONTEXT = "frappe.context.v1"
+DOMAIN_DEPENDENCY = "frappe.dependency.v1"
+DOMAIN_POLICY = "frappe.policy.v1"
+DOMAIN_CACHE = "frappe.cache.v1"
+
+NewlineKind = Literal["lf", "crlf", "cr", "mixed", "none"]
+SourceOrigin = Literal["disk", "live_editor", "snippet", "candidate"]
+
+_VALID_NEWLINE_KINDS = frozenset({"lf", "crlf", "cr", "mixed", "none"})
+_VALID_ORIGINS = frozenset({"disk", "live_editor", "snippet", "candidate"})
+
+
+class SourceLanguage(str, Enum):
+    """Canonical static-analysis source classification (never raw extension alone)."""
+
+    PYTHON = "python"
+    JAVASCRIPT = "javascript"
+    JSON = "json"
+    PATCHES = "patches"
+
+
+def _normalize_canonical_value(value: Any) -> Any:
+    """Validate and convert *value* into a strict canonical JSON structure.
+
+    Rejects floats (including NaN/Infinity) and arbitrary objects to prevent
+    nondeterministic digest serialization.
+    """
+    if value is None or isinstance(value, (bool, int, str)):
+        return value
+    if isinstance(value, Enum):
+        return value.value
+    if isinstance(value, float):
+        raise TypeError("Floats are forbidden in canonical structured digests")
+    if isinstance(value, (list, tuple)):
+        return [_normalize_canonical_value(item) for item in value]
+    if isinstance(value, dict):
+        normalized: dict[str, Any] = {}
+        for k, v in value.items():
+            if not isinstance(k, str):
+                raise TypeError(f"Canonical JSON keys must be str, got {type(k).__name__}")
+            normalized[k] = _normalize_canonical_value(v)
+        return normalized
+    if isinstance(value, (set, frozenset)):
+        encoded_items = [
+            (canonical_json_bytes(item), _normalize_canonical_value(item)) for item in value
+        ]
+        encoded_items.sort(key=lambda pair: pair[0])
+        return [item for _, item in encoded_items]
+    raise TypeError(f"Unsupported type for canonical structured digest: {type(value).__name__}")
+
+
+def canonical_json_bytes(value: Any) -> bytes:
+    """Serialize *value* to canonical compact UTF-8 JSON bytes with sorted keys."""
+    normalized = _normalize_canonical_value(value)
+    return json.dumps(
+        normalized,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        allow_nan=False,
+    ).encode("utf-8")
+
+
+def domain_digest_bytes(domain: str, payload: bytes) -> Digest:
+    """Return lowercase 64-hex SHA-256 over length-delimited ``(domain, payload)``."""
+    domain_bytes = domain.encode("utf-8")
+    hasher = hashlib.sha256()
+    hasher.update(struct.pack(">Q", len(domain_bytes)))
+    hasher.update(domain_bytes)
+    hasher.update(struct.pack(">Q", len(payload)))
+    hasher.update(payload)
+    return hasher.hexdigest()
+
+
+def digest_source_bytes(raw_bytes: bytes) -> Digest:
+    """Return the domain-separated SHA-256 digest of exact raw source bytes."""
+    return domain_digest_bytes(DOMAIN_SOURCE_BYTES, raw_bytes)
+
+
+def digest_source_text(text: str) -> Digest:
+    """Return the domain-separated SHA-256 digest of exact UTF-8 source text."""
+    return domain_digest_bytes(DOMAIN_SOURCE_TEXT, text.encode("utf-8", errors="strict"))
+
+
+def domain_digest_structured(domain: str, value: Any) -> Digest:
+    """Return the domain-separated SHA-256 digest of a canonical structured value."""
+    return domain_digest_bytes(domain, canonical_json_bytes(value))
+
+
+@dataclass(frozen=True, slots=True)
+class DiskRevision:
+    """Immutable identity for an authorized regular file read from disk."""
+
+    canonical_path: str
+    dev: int | None
+    ino: int | None
+    mtime_ns: int
+    size_bytes: int
+    byte_digest: Digest
+    text_digest: Digest
+    encoding: str = "utf-8"
+    newline_kind: NewlineKind = "none"
+
+    def __post_init__(self) -> None:
+        if (self.dev is None) != (self.ino is None):
+            raise ValueError("DiskRevision dev and ino must either both be set or both be None")
+        if self.size_bytes < 0:
+            raise ValueError(f"size_bytes must be >= 0, got {self.size_bytes}")
+        if self.newline_kind not in _VALID_NEWLINE_KINDS:
+            raise ValueError(f"Invalid newline_kind: {self.newline_kind!r}")
+
+    @property
+    def kind(self) -> Literal["disk"]:
+        return "disk"
+
+    @property
+    def file_identity(self) -> tuple[int, int] | None:
+        """Return ``(dev, ino)`` when available, otherwise ``None``."""
+        if self.dev is None or self.ino is None:
+            return None
+        return (self.dev, self.ino)
+
+
+@dataclass(frozen=True, slots=True)
+class BufferRevision:
+    """Immutable identity for an authoritative live editor buffer.
+
+    ``document_instance`` advances on every close/reopen within an engine epoch
+    so equal text or matching editor versions never alias across lifecycles.
+    """
+
+    document_instance: int
+    editor_version: int | None
+    change_generation: int
+    text_digest: Digest
+
+    @property
+    def kind(self) -> Literal["buffer"]:
+        return "buffer"
+
+
+@dataclass(frozen=True, slots=True)
+class SnippetRevision:
+    """Immutable identity for an explicit inline analysis snippet."""
+
+    request_nonce: str
+    text_digest: Digest
+
+    @property
+    def kind(self) -> Literal["snippet"]:
+        return "snippet"
+
+
+@dataclass(frozen=True, slots=True)
+class AbsenceProof:
+    """Immutable proof that a target path was absent under an authorized parent."""
+
+    canonical_path: str
+    parent_identity: tuple[int, int] | None
+    observed_generation: int
+
+    @property
+    def kind(self) -> Literal["absent"]:
+        return "absent"
+
+
+@dataclass(frozen=True, slots=True)
+class HostConfigRevision:
+    """Immutable edit-precondition identity for trusted host configuration."""
+
+    scope: str
+    raw_digest: Digest
+    ack_generation: int
+
+    @property
+    def kind(self) -> Literal["host_config"]:
+        return "host_config"
+
+
+@dataclass(frozen=True, slots=True)
+class CandidateRevision:
+    """Immutable request-local prospective overlay identity (never persisted)."""
+
+    overlay_nonce: str
+    base_revision: DiskRevision | BufferRevision | AbsenceProof
+    text_digest: Digest
+
+    @property
+    def kind(self) -> Literal["candidate"]:
+        return "candidate"
+
+
+SourceRevision = DiskRevision | BufferRevision | SnippetRevision | CandidateRevision
+RawRevision = DiskRevision | BufferRevision | HostConfigRevision | AbsenceProof
+
+
+@dataclass(frozen=True, slots=True)
+class AnalysisSource:
+    """Request-local captured source pairing exact text with its typed revision."""
+
+    canonical_path: str | None
+    origin: SourceOrigin
+    language: SourceLanguage
+    text: str
+    revision: SourceRevision
+    source_generation: int
+
+    def __post_init__(self) -> None:
+        if self.origin not in _VALID_ORIGINS:
+            raise ValueError(f"Invalid source origin: {self.origin!r}")
+        if not isinstance(self.language, SourceLanguage):
+            raise ValueError(f"language must be SourceLanguage, got {type(self.language).__name__}")
+        expected_types: dict[str, type[Any]] = {
+            "disk": DiskRevision,
+            "live_editor": BufferRevision,
+            "snippet": SnippetRevision,
+            "candidate": CandidateRevision,
+        }
+        expected = expected_types[self.origin]
+        if not isinstance(self.revision, expected):
+            raise ValueError(
+                f"origin {self.origin!r} requires {expected.__name__}, got {type(self.revision).__name__}"
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class IndexIdentity:
+    """Immutable identity token pinned at the start of a coherent index read."""
+
+    bench_identity: Digest
+    authorized_roots: tuple[str, ...]
+    engine_epoch: int
+    store_epoch: int
+    index_seq: int
+    coverage_generation: int
+    overlay_generation: int
+    scope_kind: Literal["bench", "site"]
+    site_name: str | None
+    registry_identity: str
+    parser_identity: str
+    policy_identity: str
 
 
