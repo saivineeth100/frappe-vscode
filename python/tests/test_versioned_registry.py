@@ -1245,11 +1245,11 @@ class TestLspCompletionsHoverQuickFixesAndEdgeCases(unittest.TestCase):
         self.assertIsNone(self.lsp_server._resolve_frappe_version({}))  # pylint: disable=protected-access
 
     def test_older_unregistered_version_clamps_gracefully_without_future_deprecation_noise(self) -> None:
-        # Simulate opening a Frappe v14 bench while only v16 registry is registered
+        # Simulate opening a Frappe v14 bench while v15/v16 registries are registered
         self.engine.set_frappe_version("14.50.0")
         reg = self.engine.get_registry()
         self.assertTrue(reg.clamped)
-        self.assertEqual(reg.resolved_major, 16)
+        self.assertEqual(reg.resolved_major, min(reg.supported_majors))
         self.assertEqual(self.engine.get_frappe_major_version(), 14)
 
         validator = FrappeValidator(self.engine)
@@ -1304,6 +1304,68 @@ class TestLspCompletionsHoverQuickFixesAndEdgeCases(unittest.TestCase):
         self.assertIsNotNone(h_v13)
         assert h_v13 is not None
         self.assertNotIn("Deprecated", h_v13.contents.value)
+
+
+class TestRegistryQualificationAndF021(unittest.TestCase):
+    """Verify v15/v16/v17 deltas, diagnostic version qualification, and F021 inventory."""
+
+    def test_v15_backward_delta_and_v17_forward_delta(self) -> None:
+        from frappe_engine.registry.versions.v15 import DELTA as V15_DELTA
+        from frappe_engine.registry.versions.v17 import DELTA as V17_DELTA
+
+        reg15 = get_registry("15.40.0")
+        reg16 = get_registry("16.0.0")
+
+        self.assertFalse(reg15.clamped)
+        self.assertEqual(reg15.resolved_major, 15)
+        self.assertTrue(reg15.version_qualified)
+        self.assertTrue(reg16.version_qualified)
+
+        # v16-only APIs/hooks/events are absent in v15 with explicit RemovalInfo tombstones.
+        self.assertNotIn("frappe.get_lazy_doc", reg15.py_methods)
+        self.assertIn("frappe.get_lazy_doc", reg15.removed_py_methods)
+        self.assertNotIn("extend_doctype_class", reg15.hooks)
+        self.assertIn("extend_doctype_class", reg15.removed_hooks)
+        self.assertNotIn("before_discard", reg15.doc_events)
+        self.assertIn("before_discard", reg15.removed_doc_events)
+        self.assertIn("frappe.get_lazy_doc", reg16.py_methods)
+        self.assertIn("extend_doctype_class", reg16.hooks)
+
+        # Forward v17 delta resolves cleanly when supplied.
+        reg17 = build_registry("17.0.0", deltas=(V15_DELTA, V17_DELTA))
+        self.assertEqual(reg17.resolved_major, 17)
+        self.assertFalse(reg17.clamped)
+        self.assertTrue(reg17.version_qualified)
+
+    def test_diagnostic_version_qualification_vs_editor_clamping(self) -> None:
+        reg_unknown = get_registry(None)
+        self.assertFalse(reg_unknown.clamped)
+        self.assertFalse(reg_unknown.version_qualified)
+
+        reg_v14 = get_registry("14.0.0")
+        self.assertTrue(reg_v14.clamped)
+        self.assertFalse(reg_v14.version_qualified)
+
+        reg_v15 = get_registry("15")
+        reg_v16 = get_registry("16")
+        self.assertEqual(len(reg_v15.semantic_digest), 64)
+        self.assertNotEqual(reg_v15.semantic_digest, reg_v16.semantic_digest)
+
+    def test_f021_authoritative_inventory_consistency(self) -> None:
+        reg = DEFAULT_REGISTRY
+        summary = reg.inventory_summary()
+        self.assertGreater(summary["py_methods"], 50)
+        self.assertGreater(summary["doc_methods"], 15)
+        self.assertGreater(summary["js_methods"], 20)
+        self.assertGreater(summary["hooks"], 30)
+        for name, spec in reg.py_methods.items():
+            self.assertEqual(spec.name, name)
+            for arg in spec.args:
+                self.assertIsInstance(arg.role, ArgRole)
+        for name, spec in reg.js_methods.items():
+            self.assertEqual(spec.name, name)
+            for arg in spec.args:
+                self.assertIsInstance(arg.role, ArgRole)
 
 
 if __name__ == "__main__":

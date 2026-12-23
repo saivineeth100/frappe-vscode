@@ -256,6 +256,52 @@ class VersionedRegistry:
     js_tracked_calls: frozenset[str]
 
     @property
+    def version_qualified(self) -> bool:
+        """Return True when the requested Frappe version resolved directly without clamping.
+
+        Diagnostic version-specific rules check ``version_qualified`` so unknown
+        or clamped versions withhold speculative version-mismatch findings while
+        editor completion continues using the nearest supported registry.
+        """
+        return self.requested_version is not None and not self.clamped
+
+    @property
+    def semantic_digest(self) -> str:
+        """Return a deterministic domain-separated SHA-256 digest of this resolved registry."""
+        from ..models import DOMAIN_CONTEXT, domain_digest_structured
+
+        return domain_digest_structured(
+            DOMAIN_CONTEXT,
+            {
+                "resolved_major": self.resolved_major,
+                "baseline_major": self.baseline_major,
+                "clamped": self.clamped,
+                "version_qualified": self.version_qualified,
+                "py_methods": sorted(self.py_methods.keys()),
+                "doc_methods": sorted(self.doc_methods.keys()),
+                "js_methods": sorted(self.js_methods.keys()),
+                "hooks": sorted(self.hooks.keys()),
+                "doc_events": sorted(self.doc_events.keys()),
+                "scheduler_events": sorted(self.scheduler_events.keys()),
+                "removed_py_methods": sorted(self.removed_py_methods.keys()),
+                "removed_hooks": sorted(self.removed_hooks.keys()),
+                "removed_doc_events": sorted(self.removed_doc_events.keys()),
+            },
+        )
+
+    def inventory_summary(self) -> dict[str, int]:
+        """Return counts of active specifications across the authoritative F021 inventory."""
+        return {
+            "py_methods": len(self.py_methods),
+            "doc_methods": len(self.doc_methods),
+            "js_methods": len(self.js_methods),
+            "hooks": len(self.hooks),
+            "doc_events": len(self.doc_events),
+            "scheduler_events": len(self.scheduler_events),
+            "js_lifecycle_hooks": len(self.js_lifecycle_hooks),
+        }
+
+    @property
     def py_method_aliases(self):
         return MappingProxyType({n: s.alias_of for n, s in self.py_methods.items() if s.alias_of})
 
