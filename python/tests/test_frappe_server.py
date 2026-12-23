@@ -25,6 +25,7 @@ class TestPythonCommonLayout(unittest.TestCase):
     def test_resolve_bundle_path_adds_python_and_libs(self) -> None:
         original = sys.path[:]
         try:
+            sys.path[:] = [p for p in sys.path if p != str(PYTHON_DIR)]
             root = resolve_bundle_path(str(PYTHON_DIR / "lsp_server.py"))
             self.assertEqual(pathlib.Path(root), PYTHON_DIR.parent)
             self.assertEqual(sys.path[0], str(PYTHON_DIR))

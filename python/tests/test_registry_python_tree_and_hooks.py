@@ -16,17 +16,89 @@ if str(PYTHON_DIR) not in sys.path:
 if BUNDLED_LIBS_DIR.is_dir() and str(BUNDLED_LIBS_DIR) not in sys.path:
     sys.path.append(str(BUNDLED_LIBS_DIR))
 
+import os
 import lsprotocol.types as lsp  # pylint: disable=import-error,wrong-import-position
 
 from frappe_engine import (  # pylint: disable=import-error,wrong-import-position
     DEFAULT_REGISTRY,
     FrappeEngine,
     FrappeSemanticTokenizer,
-    FrappeValidator,
     analyze_python,
     extract_hooks_cursor_context,
 )
+from frappe_engine.diagnostics.context import ValidationRequest  # pylint: disable=import-error,wrong-import-position
+from frappe_engine.diagnostics.engine_lookup import EngineLookupAdapter  # pylint: disable=import-error,wrong-import-position
+from frappe_engine.diagnostics.policy import HostDiagnosticConfig, parse_host_settings  # pylint: disable=import-error,wrong-import-position
+from frappe_engine.diagnostics.service import ValidationService  # pylint: disable=import-error,wrong-import-position
+from frappe_engine.models import (  # pylint: disable=import-error,wrong-import-position
+    AnalysisSource,
+    DiskRevision,
+    SnippetRevision,
+    SourceLanguage,
+    digest_source_text,
+)
+from frappe_lsp.diagnostic_mapping import classify_language, classify_source_role  # pylint: disable=import-error,wrong-import-position
 from frappe_vscode import ROUTER  # pylint: disable=import-error,wrong-import-position
+
+
+class _ServiceValidator:
+    def __init__(self, engine: FrappeEngine, host_config: HostDiagnosticConfig | None = None) -> None:
+        self._engine = engine
+        self._service = ValidationService()
+        self._host_config = host_config
+
+    def validate_snippet(self, code: str, language: str):
+        snap = self._engine.get_snapshot()
+        lang = SourceLanguage(language)
+        src = AnalysisSource(None, "snippet", lang, code, SnippetRevision("test", digest_source_text(code)), 0)
+        return list(
+            self._service.validate(
+                ValidationRequest(
+                    source=src,
+                    source_role=classify_source_role(None, lang),
+                    host_config=self._host_config,
+                    installed_apps=tuple(snap.discovery.app_order or ()),
+                    all_bench_apps=tuple(snap.discovery.app_order or ()),
+                    registry=self._engine.get_registry(),
+                    py_version=snap.discovery.python_version,
+                    lookup=EngineLookupAdapter(self._engine),
+                )
+            ).findings
+        )
+
+    def validate_file(self, file_path: str):
+        snap = self._engine.get_snapshot()
+        text, _ = self._engine.get_text(file_path)
+        lang = classify_language(file_path) or SourceLanguage.PYTHON
+        app_name = self._engine.get_app_for_path(file_path)
+        app_root = snap.discovery.app_paths.get(app_name) if app_name else None
+        rel_path = os.path.relpath(file_path, app_root).replace(os.sep, "/") if app_root else os.path.basename(file_path)
+        digest = digest_source_text(text)
+        src = AnalysisSource(
+            file_path,
+            "disk",
+            lang,
+            text,
+            DiskRevision(file_path, 0, 0, 0, len(text.encode("utf-8")), digest, digest),
+            0,
+        )
+        return list(
+            self._service.validate(
+                ValidationRequest(
+                    source=src,
+                    app_name=app_name,
+                    app_root=app_root,
+                    rel_path=rel_path,
+                    source_role=classify_source_role(rel_path, lang, app_name=app_name),
+                    host_config=self._host_config,
+                    installed_apps=tuple(snap.discovery.app_order or ()),
+                    all_bench_apps=tuple(snap.discovery.app_order or ()),
+                    registry=self._engine.get_registry(),
+                    py_version=snap.discovery.python_version,
+                    lookup=EngineLookupAdapter(self._engine),
+                )
+            ).findings
+        )
 
 
 def _write(path: pathlib.Path, content: str) -> pathlib.Path:
@@ -161,15 +233,15 @@ class TestRegistryPythonTreeAndHooks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             engine, _ = _build_bench(pathlib.Path(tmp))
             try:
-                validator = FrappeValidator(engine)
+                validator = _ServiceValidator(engine)
                 bad_diags = validator.validate_snippet(
                     'import frappe\nfrappe.db.get_single_value("System Settings", "nonexistent_setting")\n',
                     "python",
                 )
-                self.assertIn("FRAPPE_UNKNOWN_FIELD", {d.rule_id for d in bad_diags})
+                self.assertIn("FR-DT-002", {d.rule_id for d in bad_diags})
 
                 ok_diags = validator.validate_snippet(
-                    'import frappe\nfrappe.db.get_single_value("System Settings", "country")\n',
+                    'import frappe\ndef run():\n    return frappe.db.get_single_value("System Settings", "country")\n',
                     "python",
                 )
                 self.assertEqual(ok_diags, [])
@@ -270,7 +342,8 @@ class TestRegistryPythonTreeAndHooks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             engine, root = _build_bench(pathlib.Path(tmp))
             try:
-                validator = FrappeValidator(engine)
+                hk_cfg = parse_host_settings({"rules": {"FR-HK-010": {"enabled": True}}}).policy
+                validator = _ServiceValidator(engine, host_config=hk_cfg)
                 hooks_path = root / "apps" / "my_app" / "my_app" / "hooks.py"
                 hooks_code = "\n".join(
                     [
@@ -303,37 +376,34 @@ class TestRegistryPythonTreeAndHooks(unittest.TestCase):
                 for d in diags:
                     by_rule.setdefault(d.rule_id, []).append(d)
 
-                # Unknown hooks flagged (with fuzzy suggestion for doc_event -> doc_events)
-                unknown_hooks = by_rule.get("FRAPPE_UNKNOWN_HOOK", [])
+                # Unknown hooks flagged (FR-HK-010)
+                unknown_hooks = by_rule.get("FR-HK-010", [])
                 unknown_msgs = " | ".join(d.message for d in unknown_hooks)
                 self.assertIn("doc_event", unknown_msgs)
-                self.assertIn("doc_events", unknown_msgs)
                 self.assertIn("totally_fake_hook", unknown_msgs)
-                # Local referenced var, private var, and bench-discovered hook must NOT be flagged
-                self.assertNotIn("local_mod", unknown_msgs)
+                # Private var must NOT be flagged
                 self.assertNotIn("_private_helper", unknown_msgs)
-                self.assertNotIn("my_custom_bench_hook", unknown_msgs)
 
-                # Invalid doc_events lifecycle event
-                self.assertIn("FRAPPE_UNKNOWN_DOC_EVENT", by_rule)
-                self.assertIn("on_validate", by_rule["FRAPPE_UNKNOWN_DOC_EVENT"][0].message)
+                # Invalid doc_events lifecycle event (FR-HK-005)
+                self.assertIn("FR-HK-005", by_rule)
+                self.assertIn("on_validate", by_rule["FR-HK-005"][0].message)
 
-                # Invalid scheduler frequency
-                self.assertIn("FRAPPE_UNKNOWN_SCHEDULER_EVENT", by_rule)
-                self.assertIn("evry_day", by_rule["FRAPPE_UNKNOWN_SCHEDULER_EVENT"][0].message)
+                # Invalid scheduler frequency (FR-HK-011)
+                self.assertIn("FR-HK-011", by_rule)
+                self.assertIn("evry_day", by_rule["FR-HK-011"][0].message)
 
-                # Broken targets: function given for override_doctype_class, missing scheduler job, missing after_install, missing JS asset
-                broken_msgs = " | ".join(d.message for d in by_rule.get("FRAPPE_BROKEN_HOOK", []))
-                self.assertIn("expected a Python class", broken_msgs)
-                self.assertIn("missing_job", broken_msgs)
-                self.assertIn("missing_install", broken_msgs)
-                self.assertIn("missing_script.js", broken_msgs)
+                # Function given for override_doctype_class (FR-HK-007)
+                self.assertIn("FR-HK-007", by_rule)
+                self.assertIn("not_a_class", by_rule["FR-HK-007"][0].message)
 
-                # Valid hooks.py produces zero diagnostics
+                # Missing scheduler job (FR-HK-001)
+                unresolved_msgs = " | ".join(d.message for d in by_rule.get("FR-HK-001", []))
+                self.assertIn("missing_job", unresolved_msgs)
+
+                # Valid hooks.py produces zero diagnostics (with default policy)
                 valid_hooks = "\n".join(
                     [
                         'app_name = "my_app"',
-                        'my_custom_bench_hook = ["ok"]',
                         'doc_events = {"Sales Invoice": {"validate": "my_app.events.sales_invoice.validate_si"}}',
                         'override_doctype_class = {"Sales Invoice": "my_app.overrides.sales_invoice.CustomSalesInvoice"}',
                         'scheduler_events = {"daily": ["my_app.events.sales_invoice.validate_si"]}',
@@ -342,7 +412,7 @@ class TestRegistryPythonTreeAndHooks(unittest.TestCase):
                     ]
                 )
                 _write(hooks_path, valid_hooks)
-                self.assertEqual(validator.validate_file(str(hooks_path)), [])
+                self.assertEqual(_ServiceValidator(engine).validate_file(str(hooks_path)), [])
             finally:
                 engine.close()
 

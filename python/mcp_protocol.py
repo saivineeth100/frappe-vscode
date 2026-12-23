@@ -15,7 +15,6 @@ from frappe_engine import (
     BenchBridge,
     DepInspector,
     FrappeEngine,
-    FrappeValidator,
     SchemaMerger,
     analyze_js,
     analyze_python,
@@ -23,10 +22,28 @@ from frappe_engine import (
     evaluate_bench_hooks,
     get_doctype_hooks,
 )
-from frappe_engine.security import FileTooLargeError, SensitivePathError
+from frappe_engine.diagnostics.context import CancellationToken, ValidationRequest
+from frappe_engine.diagnostics.envelope import (
+    MAX_VALIDATION_ENVELOPE_BYTES,
+    make_terminal_envelope,
+    serialize_validation_envelope,
+)
+from frappe_engine.diagnostics.policy import HostDiagnosticConfig, PolicyStatus
+from frappe_engine.diagnostics.service import ValidationService
+from frappe_engine.models import (
+    AnalysisSource,
+    BufferRevision,
+    DiskRevision,
+    SnippetRevision,
+    SourceLanguage,
+    digest_source_text,
+)
+from frappe_engine.security import FileTooLargeError, SensitivePathError, is_sensitive_path
+from frappe_lsp.diagnostic_mapping import classify_language, classify_source_role
 
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26")
-MAX_TEXT_PAYLOAD_BYTES = 64 * 1024
+MAX_TEXT_PAYLOAD_BYTES = MAX_VALIDATION_ENVELOPE_BYTES
+MAX_CONCURRENT_VALIDATIONS = 4
 
 
 def _load_ext_version() -> str:
@@ -104,6 +121,10 @@ class McpProtocolRouter:
         telemetry_cb: Callable[[dict[str, Any]], None] | None = None,
         allow_bench_execution: bool = False,
         bench_bridge: BenchBridge | None = None,
+        validation_service: ValidationService | None = None,
+        host_config: HostDiagnosticConfig | None = None,
+        policy_status: PolicyStatus = PolicyStatus.VALID,
+        standalone_mode: bool = False,
     ) -> None:
         self.engine = engine
         self.refresh_before_call = refresh_before_call
@@ -112,11 +133,39 @@ class McpProtocolRouter:
         self.bench_bridge = bench_bridge or BenchBridge(
             engine, allow_bench_execution=allow_bench_execution
         )
+        self._validation_service = validation_service or ValidationService()
+        self._host_config = host_config or HostDiagnosticConfig()
+        self._policy_status = policy_status
+        self._standalone_mode = standalone_mode
+        self._validation_sem = threading.BoundedSemaphore(MAX_CONCURRENT_VALIDATIONS)
+        self._active_validations_lock = threading.Lock()
+        self._active_validations: dict[tuple[str, int | str], CancellationToken] = {}
         self._svc_lock = threading.RLock()
         self._cached_revs: tuple[int, int, int, int] | None = None
-        self._cached_services: tuple[Any, DepInspector, SchemaMerger, FrappeValidator] | None = None
+        self._cached_services: tuple[Any, DepInspector, SchemaMerger, ValidationService] | None = None
         self._py_index_cache: dict[str, tuple[tuple[Any, ...], Any, str | None]] = {}
         self._js_index_cache: dict[str, tuple[tuple[Any, ...], Any]] = {}
+
+    def cancel_validation(self, scope: str, request_id: int | str) -> bool:
+        """Cooperatively cancel an active validation matching *(scope, request_id)*."""
+        if isinstance(request_id, bool) or not isinstance(request_id, (int, str)):
+            return False
+        with self._active_validations_lock:
+            tok = self._active_validations.get((scope, request_id))
+            if tok is not None:
+                tok.cancel()
+                return True
+        return False
+
+    def cancel_scope(self, scope: str) -> int:
+        """Cancel all active validations owned by *scope* (e.g. expired/deleted HTTP session)."""
+        count = 0
+        with self._active_validations_lock:
+            for (sc, _rid), tok in list(self._active_validations.items()):
+                if sc == scope:
+                    tok.cancel()
+                    count += 1
+        return count
 
     def _maybe_refresh(self) -> None:
         if self.refresh_before_call:
@@ -137,10 +186,7 @@ class McpProtocolRouter:
             hooks = evaluate_bench_hooks(self.engine)
             dep = DepInspector(self.engine)
             merger = SchemaMerger(self.engine, hooks=hooks, dep_inspector=dep)
-            validator = FrappeValidator(
-                self.engine, schema_merger=merger, hooks=hooks, dep_inspector=dep
-            )
-            self._cached_services = (hooks, dep, merger, validator)
+            self._cached_services = (hooks, dep, merger, self._validation_service)
             self._cached_revs = rev_key
             return self._cached_services
 
@@ -191,7 +237,13 @@ class McpProtocolRouter:
             self._js_index_cache[fpath] = (sig, analysis)
         return analysis
 
-    def handle_request(self, message: dict[str, Any]) -> dict[str, Any] | None:
+    def handle_request(
+        self,
+        message: dict[str, Any],
+        *,
+        request_scope: str | None = None,
+        require_session_for_validation: bool = False,
+    ) -> dict[str, Any] | None:
         """Process a single JSON-RPC 2.0 message; returns None for notifications."""
         msg_id = message.get("id")
         method = message.get("method")
@@ -208,10 +260,27 @@ class McpProtocolRouter:
 
         # Notifications have no id
         if msg_id is None:
+            if method == "notifications/cancelled" and isinstance(params, dict):
+                req_id = params.get("requestId")
+                if request_scope is not None and not isinstance(req_id, bool) and isinstance(req_id, (int, str)):
+                    self.cancel_validation(request_scope, req_id)
             return None
 
+        if isinstance(msg_id, bool) or not isinstance(msg_id, (int, str)):
+            return {
+                "jsonrpc": "2.0",
+                "id": None,
+                "error": {"code": -32600, "message": "Invalid Request: id must be int or string"},
+            }
+
         try:
-            result = self._dispatch(method, params)
+            result = self._dispatch(
+                method,
+                params,
+                request_scope=request_scope,
+                request_id=msg_id,
+                require_session_for_validation=require_session_for_validation,
+            )
             return {"jsonrpc": "2.0", "id": msg_id, "result": result}
         except KeyError as exc:
             return {
@@ -232,7 +301,15 @@ class McpProtocolRouter:
                 "error": {"code": -32603, "message": f"Internal error: {exc}"},
             }
 
-    def _dispatch(self, method: str, params: dict[str, Any]) -> Any:
+    def _dispatch(
+        self,
+        method: str,
+        params: dict[str, Any],
+        *,
+        request_scope: str | None = None,
+        request_id: int | str | None = None,
+        require_session_for_validation: bool = False,
+    ) -> Any:
         if method == "initialize":
             req_ver = params.get("protocolVersion")
             proto = (
@@ -252,7 +329,13 @@ class McpProtocolRouter:
         if method == "tools/list":
             return {"tools": self.list_tools()}
         if method == "tools/call":
-            return self.call_tool(str(params.get("name") or ""), params.get("arguments") or {})
+            return self.call_tool(
+                str(params.get("name") or ""),
+                params.get("arguments") or {},
+                request_scope=request_scope,
+                request_id=request_id,
+                require_session_for_validation=require_session_for_validation,
+            )
         if method == "resources/list":
             return {"resources": self.list_resources()}
         if method == "resources/read":
@@ -382,17 +465,33 @@ class McpProtocolRouter:
             {
                 "name": "validate_frappe_file",
                 "description": (
-                    "Run the deterministic Frappe validator on a workspace file (reading live unsaved "
-                    "editor buffer if open) or an inline code snippet."
+                    "Run the deterministic Frappe validator on an authorized workspace file "
+                    "or an explicit inline code snippet (strictly read-only)."
                 ),
                 "inputSchema": {
                     "type": "object",
-                    "properties": {
-                        "file_path": {"type": "string"},
-                        "code": {"type": "string"},
-                        "language": {"type": "string", "enum": ["python", "javascript", "json"]},
-                        "doctype_context": {"type": "string"},
-                    },
+                    "oneOf": [
+                        {
+                            "properties": {
+                                "file_path": {"type": "string", "minLength": 1},
+                            },
+                            "required": ["file_path"],
+                            "additionalProperties": False,
+                        },
+                        {
+                            "properties": {
+                                "code": {"type": "string"},
+                                "language": {
+                                    "type": "string",
+                                    "enum": ["python", "javascript", "json", "patches"],
+                                },
+                                "context_path": {"type": "string", "minLength": 1},
+                                "doctype_context": {"type": "string", "minLength": 1},
+                            },
+                            "required": ["code", "language"],
+                            "additionalProperties": False,
+                        },
+                    ],
                 },
             },
         ]
@@ -434,9 +533,43 @@ class McpProtocolRouter:
             )
         return tools
 
-    def call_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+    def call_tool(
+        self,
+        name: str,
+        args: dict[str, Any],
+        *,
+        request_scope: str | None = None,
+        request_id: int | str | None = None,
+        require_session_for_validation: bool = False,
+    ) -> dict[str, Any]:
         self._maybe_refresh()
         start = time.perf_counter()
+
+        # Validation bypasses generic _cap_json_text trimming to preserve exact ValidationEnvelope.
+        if name == "validate_frappe_file":
+            env, text, is_error = self._tool_validate_file(
+                args,
+                request_scope=request_scope,
+                request_id=request_id,
+                require_session=require_session_for_validation,
+            )
+            truncated = bool(env.get("transport", {}).get("truncated", False))
+            duration_ms = round((time.perf_counter() - start) * 1000.0, 2)
+            if self.telemetry_cb is not None:
+                self.telemetry_cb(
+                    {
+                        "tool": name,
+                        "durationMs": duration_ms,
+                        "payloadBytes": len(text.encode("utf-8")),
+                        "truncated": truncated,
+                        "error": is_error,
+                    }
+                )
+            return {
+                "content": [{"type": "text", "text": text}],
+                "isError": is_error,
+            }
+
         is_error = False
         payload: Any
         try:
@@ -454,8 +587,6 @@ class McpProtocolRouter:
                 payload, is_error = self._tool_find_field_usages(args)
             elif name == "explain_permission_chain":
                 payload, is_error = self._tool_explain_permission_chain(args)
-            elif name == "validate_frappe_file":
-                payload, is_error = self._tool_validate_file(args)
             elif name == "run_frappe_tests":
                 payload = self.bench_bridge.run_frappe_tests(
                     str(args.get("site") or ""),
@@ -809,45 +940,286 @@ class McpProtocolRouter:
             "references": page,
         }
 
-    def _tool_validate_file(self, args: dict[str, Any]) -> tuple[dict[str, Any], bool]:
-        _, _, _, validator = self._make_services()
-        file_path = args.get("file_path")
-        code = args.get("code")
-        language = args.get("language")
-        doctype_context = args.get("doctype_context")
-
-        if file_path:
-            file_path_str = str(file_path)
-            buffer_source = "disk"
-            try:
-                _, buffer_source = self.engine.get_text(file_path_str)
-            except Exception:  # pylint: disable=broad-except
-                buffer_source = "denied_or_missing"
-            diags = validator.validate_file(file_path_str)
-            has_sec_err = any(d.rule_id == "FRAPPE_SECURITY_DENIED" for d in diags)
-            return {
-                "file_path": file_path_str,
-                "buffer_source": buffer_source,
-                "diagnostic_count": len(diags),
-                "diagnostics": [d.to_dict() for d in diags],
-            }, has_sec_err
-
-        if code is not None:
-            lang = str(language or "python")
-            if lang not in ("python", "javascript", "json"):
-                return {"error": f"Unsupported language: {lang}"}, True
-            diags = validator.validate_snippet(
-                str(code),
-                lang,  # type: ignore[arg-type]
-                doctype_context=str(doctype_context) if doctype_context else None,
+    def _tool_validate_file(
+        self,
+        args: dict[str, Any],
+        *,
+        request_scope: str | None = None,
+        request_id: int | str | None = None,
+        require_session: bool = False,
+    ) -> tuple[dict[str, Any], str, bool]:
+        if require_session and not request_scope:
+            return make_terminal_envelope(
+                "rejected",
+                reason="session_required",
+                message="Validation over HTTP requires an initialized Mcp-Session-Id.",
             )
-            return {
-                "buffer_source": "inline_snippet",
-                "diagnostic_count": len(diags),
-                "diagnostics": [d.to_dict() for d in diags],
-            }, False
 
-        return {"error": "Provide either 'file_path' or 'code'."}, True
+        if not isinstance(args, dict):
+            return make_terminal_envelope(
+                "rejected",
+                reason="invalid_arguments",
+                message="Arguments must be a JSON object.",
+            )
+
+        has_file = "file_path" in args
+        has_code = "code" in args
+        if has_file == has_code:
+            return make_terminal_envelope(
+                "rejected",
+                reason="invalid_arguments",
+                message="Provide exactly one of 'file_path' or ('code' + 'language').",
+            )
+
+        if has_file:
+            allowed_keys = {"file_path"}
+            unknown = set(args.keys()) - allowed_keys
+            if unknown:
+                return make_terminal_envelope(
+                    "rejected",
+                    reason="invalid_arguments",
+                    message=f"Unknown argument(s) for file mode: {sorted(unknown)}",
+                )
+            file_path_raw = args.get("file_path")
+            if not isinstance(file_path_raw, str) or not file_path_raw.strip():
+                return make_terminal_envelope(
+                    "rejected",
+                    reason="invalid_arguments",
+                    message="'file_path' must be a non-empty string.",
+                )
+            if "://" in file_path_raw:
+                return make_terminal_envelope(
+                    "rejected",
+                    reason="invalid_arguments",
+                    message="URI schemes are not permitted in 'file_path'.",
+                )
+        else:
+            allowed_keys = {"code", "language", "context_path", "doctype_context"}
+            unknown = set(args.keys()) - allowed_keys
+            if unknown:
+                return make_terminal_envelope(
+                    "rejected",
+                    reason="invalid_arguments",
+                    message=f"Unknown argument(s) for snippet mode: {sorted(unknown)}",
+                )
+            code_raw = args.get("code")
+            lang_raw = args.get("language")
+            if not isinstance(code_raw, str):
+                return make_terminal_envelope(
+                    "rejected",
+                    reason="invalid_arguments",
+                    message="'code' must be a string.",
+                )
+            if not isinstance(lang_raw, str) or lang_raw not in ("python", "javascript", "json", "patches"):
+                return make_terminal_envelope(
+                    "rejected",
+                    reason="invalid_arguments",
+                    message="'language' must be one of: python, javascript, json, patches.",
+                )
+            if len(code_raw.encode("utf-8")) > 2_000_000:
+                return make_terminal_envelope(
+                    "rejected",
+                    reason="file_too_large",
+                    message="Snippet exceeds 2,000,000 UTF-8 byte limit.",
+                )
+
+        # Bounded validation concurrency admission (no unbounded thread waiting)
+        if not self._validation_sem.acquire(blocking=False):
+            return make_terminal_envelope(
+                "failed",
+                reason="resource_limit",
+                message="Validation worker pool is busy; retry later.",
+            )
+
+        token = CancellationToken()
+        reg_key: tuple[str, int | str] | None = None
+        if request_scope is not None and request_id is not None:
+            reg_key = (request_scope, request_id)
+            with self._active_validations_lock:
+                if reg_key in self._active_validations:
+                    self._validation_sem.release()
+                    return make_terminal_envelope(
+                        "rejected",
+                        reason="duplicate_request_id",
+                        message="Duplicate active validation request ID in session.",
+                    )
+                self._active_validations[reg_key] = token
+
+        try:
+            from frappe_engine.diagnostics.engine_lookup import EngineLookupAdapter
+
+            _, dep, merger, _ = self._make_services()
+            lookup = EngineLookupAdapter(self.engine, merger=merger, dep_inspector=dep)
+            snap = self.engine.get_snapshot()
+            registry = self.engine.get_registry()
+            site_name = self.engine.site_context.site if not self._standalone_mode else None
+            installed_apps = tuple(self.engine.site_context.apps or ())
+            all_bench_apps = tuple(snap.discovery.app_order or ())
+
+            if has_file:
+                file_path_str = str(args["file_path"])
+                allowed_roots = self.engine.allowed_roots()
+                if not allowed_roots:
+                    return make_terminal_envelope(
+                        "rejected",
+                        reason="access_denied",
+                        message="No authorized workspace roots are configured.",
+                    )
+                if is_sensitive_path(file_path_str, allowed_roots):
+                    return make_terminal_envelope(
+                        "rejected",
+                        reason="access_denied",
+                        message="Access to sensitive or unauthorized path denied.",
+                    )
+                try:
+                    text, origin_raw = self.engine.get_text(file_path_str)
+                except (SensitivePathError, PermissionError):
+                    return make_terminal_envelope(
+                        "rejected",
+                        reason="access_denied",
+                        message="Access to requested file path denied.",
+                    )
+                except FileTooLargeError:
+                    return make_terminal_envelope(
+                        "rejected",
+                        reason="file_too_large",
+                        message="File exceeds 2,000,000 UTF-8 byte limit.",
+                    )
+                except OSError:
+                    return make_terminal_envelope(
+                        "failed",
+                        reason="io_error",
+                        message="Requested file could not be read.",
+                    )
+
+                lang = classify_language(file_path_str)
+                if lang is None:
+                    return make_terminal_envelope(
+                        "not_applicable",
+                        reason="unsupported_language",
+                        message="File extension is outside supported Frappe diagnostic languages.",
+                    )
+
+                origin: str = "live_editor" if (origin_raw in ("live", "live_editor") and not self._standalone_mode) else "disk"
+                canonical = os.path.abspath(file_path_str)
+                digest = digest_source_text(text)
+                if origin == "live_editor":
+                    buf = self.engine.get_buffer_info(file_path_str)
+                    rev = BufferRevision(1, buf.version if buf else None, snap.buffer_revision, digest)
+                else:
+                    rev = DiskRevision(
+                        canonical_path=canonical,
+                        dev=0,
+                        ino=0,
+                        mtime_ns=0,
+                        size_bytes=len(text.encode("utf-8")),
+                        byte_digest=digest,
+                        text_digest=digest,
+                    )
+
+                app_name = self.engine.get_app_for_path(canonical)
+                app_root = snap.discovery.app_paths.get(app_name) if app_name else None
+                rel_path: str | None = None
+                if app_root:
+                    try:
+                        rel_path = os.path.relpath(canonical, app_root).replace(os.sep, "/")
+                    except ValueError:
+                        rel_path = None
+
+                source = AnalysisSource(
+                    canonical_path=canonical,
+                    origin=origin,  # type: ignore[arg-type]
+                    language=lang,
+                    text=text,
+                    revision=rev,
+                    source_generation=snap.buffer_revision,
+                )
+                req = ValidationRequest(
+                    source=source,
+                    app_name=app_name,
+                    app_root=app_root,
+                    rel_path=rel_path,
+                    site_name=site_name,
+                    bench_identity=snap.discovery.bench_root or "",
+                    scope_kind="site" if site_name else "bench",
+                    source_role=classify_source_role(rel_path, lang),
+                    host_config=self._host_config,
+                    policy_status=self._policy_status,
+                    installed_apps=installed_apps,
+                    all_bench_apps=all_bench_apps,
+                    registry=registry,
+                    py_version=snap.discovery.python_version,
+                    lookup=lookup,
+                )
+                result = self._validation_service.validate(req, cancellation=token)
+                return serialize_validation_envelope(
+                    result,
+                    text,
+                    policy_state=self._policy_status,
+                    expose_path=True,
+                )
+
+            # Snippet mode
+            code_str = str(args["code"])
+            lang_enum = SourceLanguage(str(args["language"]))
+            context_path = args.get("context_path")
+            app_name = None
+            app_root = None
+            rel_path = None
+            if isinstance(context_path, str) and context_path:
+                allowed_roots = self.engine.allowed_roots()
+                if is_sensitive_path(context_path, allowed_roots):
+                    return make_terminal_envelope(
+                        "rejected",
+                        reason="access_denied",
+                        message="Access to context_path denied.",
+                    )
+                app_name = self.engine.get_app_for_path(context_path)
+                app_root = snap.discovery.app_paths.get(app_name) if app_name else None
+                if app_root:
+                    try:
+                        rel_path = os.path.relpath(os.path.abspath(context_path), app_root).replace(os.sep, "/")
+                    except ValueError:
+                        rel_path = None
+
+            digest = digest_source_text(code_str)
+            source = AnalysisSource(
+                canonical_path=None,
+                origin="snippet",
+                language=lang_enum,
+                text=code_str,
+                revision=SnippetRevision(request_nonce="mcp", text_digest=digest),
+                source_generation=0,
+            )
+            req = ValidationRequest(
+                source=source,
+                app_name=app_name,
+                app_root=app_root,
+                rel_path=rel_path,
+                site_name=site_name,
+                bench_identity=snap.discovery.bench_root or "",
+                scope_kind="site" if site_name else "bench",
+                source_role=classify_source_role(rel_path, lang_enum),
+                host_config=self._host_config,
+                policy_status=self._policy_status,
+                installed_apps=installed_apps,
+                all_bench_apps=all_bench_apps,
+                registry=registry,
+                py_version=snap.discovery.python_version,
+                lookup=lookup,
+            )
+            result = self._validation_service.validate(req, cancellation=token)
+            return serialize_validation_envelope(
+                result,
+                code_str,
+                policy_state=self._policy_status,
+                expose_path=False,
+            )
+        finally:
+            if reg_key is not None:
+                with self._active_validations_lock:
+                    self._active_validations.pop(reg_key, None)
+            self._validation_sem.release()
 
     def list_resources(self) -> list[dict[str, Any]]:
         return [

@@ -180,9 +180,11 @@ class EmbeddedMcpHttpServer:
                 if sid:
                     with owner._sessions_lock:
                         owner._sessions.pop(sid, None)
+                    owner.router.cancel_scope(sid)
                 self._send_empty(204)
 
             def do_POST(self) -> None:  # pylint: disable=invalid-name
+                self.connection.settimeout(10.0)
                 if not self._check_security():
                     return
                 if self.path.split("?", 1)[0] != "/mcp":
@@ -204,7 +206,12 @@ class EmbeddedMcpHttpServer:
                     self._send_json(413, {"error": "Payload exceeds maximum allowed size"})
                     return
 
-                raw = self.rfile.read(content_length)
+                self.connection.settimeout(30.0)
+                try:
+                    raw = self.rfile.read(content_length)
+                except TimeoutError:
+                    self._send_json(408, {"error": "Request body read timed out"})
+                    return
                 try:
                     msg = json.loads(raw.decode("utf-8"))
                 except (UnicodeDecodeError, ValueError):
@@ -238,6 +245,7 @@ class EmbeddedMcpHttpServer:
                     if proto_ver:
                         extra_headers["MCP-Protocol-Version"] = proto_ver
 
+                sid: str | None = None
                 if method == "initialize":
                     sid = secrets.token_urlsafe(24)
                     owner._register_session(sid)
@@ -250,7 +258,11 @@ class EmbeddedMcpHttpServer:
                             return
                         extra_headers["Mcp-Session-Id"] = sid
 
-                response = owner.router.handle_request(msg)
+                response = owner.router.handle_request(
+                    msg,
+                    request_scope=sid,
+                    require_session_for_validation=True,
+                )
                 if response is None:
                     self._send_empty(202, extra_headers)
                     return
@@ -263,6 +275,11 @@ class EmbeddedMcpHttpServer:
         return f"http://127.0.0.1:{self.port}/mcp", self.token
 
     def stop(self) -> None:
+        with self._sessions_lock:
+            active_sids = list(self._sessions.keys())
+            self._sessions.clear()
+        for sid in active_sids:
+            self.router.cancel_scope(sid)
         if self._httpd is not None:
             try:
                 self._httpd.shutdown()
@@ -271,5 +288,3 @@ class EmbeddedMcpHttpServer:
                 pass
             self._httpd = None
         self.port = None
-        with self._sessions_lock:
-            self._sessions.clear()

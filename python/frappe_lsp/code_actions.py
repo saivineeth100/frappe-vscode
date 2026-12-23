@@ -1,0 +1,246 @@
+"""Standard LSP textDocument/codeAction, codeAction/resolve, and Manual Fix All (C17)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import lsprotocol.types as lsp
+
+from frappe_engine.diagnostics.fixes.edits import ActionKind, ActionPlan
+from frappe_engine.diagnostics.fixes.planner import FixPlanner
+from frappe_engine.diagnostics.fixes.registry import FixContext
+from frappe_engine.diagnostics.models import DiagnosticFinding
+from frappe_engine.diagnostics.prospective import ProspectiveValidator
+from frappe_engine.diagnostics.spans import SourceMap
+from .diagnostic_mapping import DIAGNOSTIC_SOURCE, workspace_edit_plan_to_lsp
+from .diagnostics import LspDiagnosticsController, PublishedDocumentState
+
+MAX_FIX_ALL_FINDINGS = 100
+
+
+class LspCodeActionProvider:
+    """Bridges C10 :class:`FixPlanner` to native LSP CodeAction & WorkspaceEdit."""
+
+    def __init__(
+        self,
+        *,
+        controller: LspDiagnosticsController,
+        planner: FixPlanner | None = None,
+        prospective: ProspectiveValidator | None = None,
+    ) -> None:
+        self._controller = controller
+        self._planner = planner or FixPlanner()
+        self._prospective = prospective or ProspectiveValidator(
+            controller.validation_service
+        )
+
+    def provide_code_actions(
+        self,
+        params: lsp.CodeActionParams,
+        *,
+        lookup: Any | None = None,
+        defer_resolve: bool = False,
+    ) -> list[lsp.CodeAction]:
+        """Return standard LSP CodeActions for matching current diagnostics in *params*."""
+        uri = params.text_document.uri
+        state = self._controller.get_published_state(uri)
+        if state is None or not state.result.findings:
+            return []
+
+        smap = SourceMap(state.source.text)
+        actions: list[lsp.CodeAction] = []
+        seen_keys: set[tuple[str, str, int, int]] = set()
+
+        for lsp_diag in params.context.diagnostics:
+            if lsp_diag.source != DIAGNOSTIC_SOURCE or not lsp_diag.code:
+                continue
+            finding = self._match_finding(state, lsp_diag)
+            if finding is None:
+                continue
+            ctx = FixContext(
+                finding=finding,
+                source=state.source,
+                source_map=smap,
+                editor_version=state.document_version,
+                app_name=state.app_name,
+                rel_path=state.rel_path,
+                lookup=lookup,
+            )
+            plans = self._planner.plan_for_finding(
+                ctx,
+                expected_version=state.document_version,
+                prospective=None if defer_resolve else self._prospective,
+            )
+            for plan in plans:
+                dedupe = (
+                    plan.action_id,
+                    finding.key.discriminator,
+                    finding.primary_span.start,
+                    finding.primary_span.end,
+                )
+                if dedupe in seen_keys:
+                    continue
+                seen_keys.add(dedupe)
+                actions.append(
+                    self._plan_to_code_action(
+                        plan,
+                        lsp_diag=lsp_diag,
+                        uri=uri,
+                        state=state,
+                        finding=finding,
+                        defer_resolve=defer_resolve,
+                    )
+                )
+
+        return actions
+
+    def resolve_code_action(
+        self,
+        action: lsp.CodeAction,
+        *,
+        lookup: Any | None = None,
+    ) -> lsp.CodeAction:
+        """Resolve a deferred CodeAction via FixPlanner + ProspectiveValidator."""
+        if action.edit is not None or action.command is not None:
+            return action
+        data = action.data
+        if not isinstance(data, dict):
+            return action
+        uri = data.get("uri")
+        action_id = data.get("action_id")
+        rule_id = data.get("rule_id")
+        discriminator = data.get("discriminator")
+        expected_version = data.get("document_version")
+        if not isinstance(uri, str) or not isinstance(action_id, str):
+            return action
+
+        state = self._controller.get_published_state(uri)
+        if state is None:
+            return action
+        if expected_version is not None and state.document_version != expected_version:
+            return action
+
+        finding = next(
+            (
+                f
+                for f in state.result.findings
+                if f.rule_id == rule_id and f.key.discriminator == discriminator
+            ),
+            None,
+        )
+        if finding is None:
+            return action
+
+        smap = SourceMap(state.source.text)
+        ctx = FixContext(
+            finding=finding,
+            source=state.source,
+            source_map=smap,
+            editor_version=state.document_version,
+            app_name=state.app_name,
+            rel_path=state.rel_path,
+            lookup=lookup,
+        )
+        plans = self._planner.plan_for_finding(
+            ctx,
+            expected_version=state.document_version,
+            prospective=self._prospective,
+        )
+        chosen = next((p for p in plans if p.action_id == action_id), None)
+        if chosen is None:
+            return action
+        return self._attach_plan_payload(action, chosen)
+
+    def plan_fix_all(
+        self,
+        *,
+        uri: str,
+        document_version: int | None = None,
+        lookup: Any | None = None,
+    ) -> lsp.WorkspaceEdit | None:
+        """Build one atomic undoable WorkspaceEdit for the 3 certified safe-local actions."""
+        state = self._controller.get_published_state(uri)
+        if state is None or not state.result.findings:
+            return None
+        if document_version is not None and state.document_version != document_version:
+            return None
+        bounded_findings = state.result.findings[:MAX_FIX_ALL_FINDINGS]
+        plan = self._planner.plan_fix_all(
+            bounded_findings,
+            state.source,
+            editor_version=state.document_version,
+            app_name=state.app_name,
+            rel_path=state.rel_path,
+            prospective=self._prospective,
+            lookup=lookup,
+        )
+        if plan is None or plan.edit is None:
+            return None
+        return workspace_edit_plan_to_lsp(plan.edit)
+
+    def _match_finding(
+        self,
+        state: PublishedDocumentState,
+        lsp_diag: lsp.Diagnostic,
+    ) -> DiagnosticFinding | None:
+        code_str = str(lsp_diag.code)
+        data = lsp_diag.data if isinstance(lsp_diag.data, dict) else {}
+        disc = data.get("discriminator")
+        if isinstance(disc, str):
+            for f in state.result.findings:
+                if f.rule_id == code_str and f.key.discriminator == disc:
+                    return f
+        # Fallback match by rule_id + LSP range equality
+        for f, pub_diag in zip(state.result.findings, state.lsp_diagnostics):
+            if f.rule_id == code_str and pub_diag.range == lsp_diag.range:
+                return f
+        return None
+
+    def _plan_to_code_action(
+        self,
+        plan: ActionPlan,
+        *,
+        lsp_diag: lsp.Diagnostic,
+        uri: str,
+        state: PublishedDocumentState,
+        finding: DiagnosticFinding,
+        defer_resolve: bool,
+    ) -> lsp.CodeAction:
+        action = lsp.CodeAction(
+            title=plan.title,
+            kind=lsp.CodeActionKind.QuickFix,
+            diagnostics=[lsp_diag],
+            is_preferred=plan.is_preferred,
+            data={
+                "uri": uri,
+                "action_id": plan.action_id,
+                "rule_id": finding.rule_id,
+                "discriminator": finding.key.discriminator,
+                "document_version": state.document_version,
+                "risk": plan.risk.value,
+                "needs_confirmation": plan.needs_confirmation,
+            },
+        )
+        if defer_resolve:
+            return action
+        return self._attach_plan_payload(action, plan)
+
+    @staticmethod
+    def _attach_plan_payload(action: lsp.CodeAction, plan: ActionPlan) -> lsp.CodeAction:
+        if plan.kind is ActionKind.EDIT and plan.edit is not None:
+            action.edit = workspace_edit_plan_to_lsp(plan.edit)
+        elif plan.kind is ActionKind.COMMAND and plan.command is not None:
+            action.command = lsp.Command(
+                title=plan.command.title,
+                command=plan.command.command,
+                arguments=[
+                    {
+                        "action_id": plan.action_id,
+                        "rule_id": plan.rule_id,
+                        "risk": plan.risk.value,
+                        "needs_confirmation": plan.needs_confirmation,
+                        **plan.command.arguments,
+                    }
+                ],
+            )
+        return action

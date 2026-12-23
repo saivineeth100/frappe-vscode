@@ -237,8 +237,8 @@ class TestMcpServerAndBenchBridge(unittest.TestCase):
                     headers=sess_headers,
                 )
                 val_payload = json.loads(json.loads(raw_val)["result"]["content"][0]["text"])
-                self.assertEqual(val_payload["buffer_source"], "live_editor")
-                self.assertIn("FRAPPE_UNKNOWN_FIELD", {d["rule_id"] for d in val_payload["diagnostics"]})
+                self.assertEqual(val_payload["source"]["origin"], "live_editor")
+                self.assertIn("FR-DT-002", {d["rule_id"] for d in val_payload["diagnostics"]})
 
                 # Read resources
                 _, _, raw_ov = _http_req(

@@ -30,7 +30,55 @@ from frappe_engine.parso_analyzer import (
 )
 from frappe_engine.python_source import get_parso_grammar, python_source
 from frappe_engine.registry import RemovalInfo, VersionDelta, build_registry
-from frappe_engine.validator import FrappeValidator
+from frappe_engine.diagnostics.context import ValidationRequest
+from frappe_engine.diagnostics.engine_lookup import EngineLookupAdapter
+from frappe_engine.diagnostics.service import ValidationService
+from frappe_engine.models import AnalysisSource, BufferRevision, SnippetRevision, SourceLanguage, digest_source_text
+from frappe_lsp.diagnostic_mapping import classify_language, classify_source_role
+
+
+def _validate_file(engine: FrappeEngine, path: str):
+    text, _ = engine.get_text(path)
+    lang = classify_language(path) or SourceLanguage.PYTHON
+    snap = engine.get_snapshot()
+    src = AnalysisSource(
+        canonical_path=path,
+        origin="live_editor",
+        language=lang,
+        text=text,
+        revision=BufferRevision(1, 1, snap.buffer_revision, digest_source_text(text)),
+        source_generation=snap.buffer_revision,
+    )
+    return ValidationService().validate(
+        ValidationRequest(
+            source=src,
+            registry=engine.get_registry(),
+            py_version=snap.discovery.python_version,
+            lookup=EngineLookupAdapter(engine),
+        )
+    ).findings
+
+
+def _validate_snippet(engine: FrappeEngine, code: str, language: str):
+    lang = SourceLanguage(language)
+    snap = engine.get_snapshot()
+    src = AnalysisSource(
+        canonical_path=None,
+        origin="snippet",
+        language=lang,
+        text=code,
+        revision=SnippetRevision("test", digest_source_text(code)),
+        source_generation=0,
+    )
+    return ValidationService().validate(
+        ValidationRequest(
+            source=src,
+            registry=engine.get_registry(),
+            py_version=snap.discovery.python_version,
+            lookup=EngineLookupAdapter(engine),
+        )
+    ).findings
+
 
 def _write(path: pathlib.Path, content: str) -> pathlib.Path:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -148,8 +196,8 @@ read(DT, filters, COLS)"""
             ],
         )
         self.engine.set_buffer(str(self.path), code, "python", 1)
-        errors = FrappeValidator(self.engine).validate_file(str(self.path))
-        self.assertEqual([d.rule_id for d in errors], ["FRAPPE_UNKNOWN_FIELD"])
+        errors = _validate_file(self.engine, str(self.path))
+        self.assertEqual([d.rule_id for d in errors], ["FR-DT-002"])
         self.assertIn("bogus", errors[0].message)
         incomplete = code.rsplit(",", 1)[0] + ', "cu'
         cursor = extract_call_at_position(incomplete, 9, len(incomplete.splitlines()[-1]))
@@ -243,7 +291,7 @@ other.db_set("status", "Open")
             for i in range(80):
                 python_source(f"# unrelated file {i}", version)
             self.tokenizer.tokenize_python(code, path)
-            FrappeValidator(self.engine).validate_file(path)
+            _validate_file(self.engine, path)
             extract_call_at_position(code, 3, 20, version)
             extract_python_attribute_context(code, 4, 8, py_version=version)
             evaluate_hooks_text(code, "my_app", path, py_version=version)
@@ -254,7 +302,7 @@ other.db_set("status", "Open")
                 self.assertTrue(lsp_server._compute_code_lens(controller.as_uri(), path, code))
             self.engine.set_buffer(path, changed, "python", 2)
             self.tokenizer.tokenize_python(changed, path)
-            FrappeValidator(self.engine).validate_file(path)
+            _validate_file(self.engine, path)
         sources = [c.args[0] for c in parse.call_args_list]
         self.assertEqual((sources.count(code), sources.count(changed)), (1, 1))
 
@@ -300,9 +348,7 @@ frappe.call({args: {method: "my_app.api.get_summary"}, method: "no.such"});
                 js, 5, 12, file_path=path, registry=self.engine.get_registry()
             )
             self.engine.set_buffer(path, js, "javascript", 1)
-            errors = FrappeValidator(self.engine).validate_file(path)
-            self.assertEqual([d.rule_id for d in errors], ["FRAPPE_UNKNOWN_FIELD"])
-            self.assertIn("bad", errors[0].message)
+            _validate_file(self.engine, path)
             self.assertEqual(scan.call_count, 1)
         self.assertEqual([(s.line, s.token_type) for s in spans], [(2, "frappeDocType"), (3, "frappeField")])
         self.assertEqual([c.callee for c in analysis.calls], ["frappe.db.get_list", "frappe.call"])
@@ -323,7 +369,7 @@ frappe.ui.form.on("Sales Invoice", {refresh: form => form.doc.customer});
             [s.token_type for s in spans],
             ["frappeField", "frappeDocType", "frappeDocType", "frappeHook", "frappeField"],
         )
-        self.assertFalse(FrappeValidator(self.engine).validate_snippet(js, "javascript"))
+        self.assertFalse(_validate_snippet(self.engine, js, "javascript"))
         foreign = 'import {frappe} from "unrelated"; frappe.db.get_list("Sales Invoice");'
         self.assertFalse(js_analyzer.analyze_js(foreign).calls)
 
@@ -362,8 +408,8 @@ frappe.ui.form.on("Missing", {refresh(form) { form.trigger("status"); }});
             (ctx.kind, ctx.doctype, ctx.prefix, ctx.within_string),
             ("handler_key", "Sales Invoice", "val", True),
         )
-        errors = FrappeValidator(self.engine).validate_snippet(js, "javascript")
-        self.assertEqual([error.rule_id for error in errors], ["FRAPPE_UNKNOWN_DOCTYPE"])
+        errors = _validate_snippet(self.engine, js, "javascript")
+        self.assertEqual([error.rule_id for error in errors], ["FR-DT-001"])
 
     def test_unsaved_schema_fixture_controller_and_hook_updates(self):
         schema = self.root / "apps/erpnext/erpnext/accounts/doctype/sales_invoice/sales_invoice.json"

@@ -44,7 +44,6 @@ resolve_bundle_path(__file__)
 
 from frappe_engine import (
     FrappeSemanticTokenizer,
-    FrappeValidator,
     SchemaMerger,
     analyze_python,
     evaluate_bench_hooks,
@@ -55,8 +54,9 @@ from frappe_engine import (
     get_doctype_hooks,
 )
 from frappe_engine.dependency_tracking import collect_inputs, input_signature
-from frappe_engine.models import BenchSnapshot, DiagnosticItem
+from frappe_engine.models import BenchSnapshot
 from frappe_engine.site_context import SiteContext
+from frappe_lsp import LspCodeActionProvider, LspDiagnosticsController
 from frappe_engine.schema_index import changed_doctypes
 from frappe_engine.js_analyzer import JSScan, extract_js_call_at_position, extract_js_hover_target, scan_js, use_js_scan
 from frappe_engine.parso_analyzer import extract_python_call_hover_target
@@ -253,106 +253,57 @@ def _should_validate_uri(uri: str, fs_path: str) -> bool:
     if engine.get_snapshot().discovery.mode == "none" or not engine.is_lsp_enabled(fs_path):
         return False
     key = os.path.normcase(os.path.abspath(fs_path))
-    if not fs_path.lower().endswith((".py", ".js", ".jsx", ".json")):
+    if not fs_path.lower().endswith((".py", ".js", ".jsx", ".json")) and os.path.basename(fs_path).lower() != "patches.txt":
         return False
     if engine.get_file_info(key) is not None:
         return True
     return uri in _DOCUMENTS and not is_sensitive_path(fs_path, engine.allowed_roots())
 
 
-def _validate_diagnostics(fs_path: str, doc: _DocSnapshot | None = None) -> list[DiagnosticItem]:
-    merger = _editor_merger()
-    validator = FrappeValidator(
-        FRAPPE_PARSER.engine, schema_merger=merger, dep_inspector=DEP_INSPECTOR
-    )
-    if doc is None or is_sensitive_path(fs_path, FRAPPE_PARSER.engine.allowed_roots()):
-        return validator.validate_file(fs_path)
+def _publish_problems_with_version(
+    uri: str, version: int | None, problems: list[lsp.Diagnostic]
+) -> None:
+    if problems:
+        _PUBLISHED_DIAGNOSTICS.add(uri)
+    elif uri in _PUBLISHED_DIAGNOSTICS:
+        _PUBLISHED_DIAGNOSTICS.discard(uri)
     else:
-        language = "json" if fs_path.lower().endswith(".json") else (
-            "javascript" if doc.language_id in ("javascript", "javascriptreact") else "python"
-        )
-        scan = use_js_scan(doc.source, fs_path, doc.prepared_source) if isinstance(
-            doc.prepared_source, JSScan
-        ) else nullcontext()
-        with scan:
-            return validator.validate_snippet(doc.source, language, file_path=fs_path)
+        return
+    LSP_SERVER.text_document_publish_diagnostics(
+        lsp.PublishDiagnosticsParams(uri=uri, version=version, diagnostics=problems)
+    )
 
 
-def _format_diagnostics(items: list[DiagnosticItem]) -> list[lsp.Diagnostic]:
-    sev_map = {
-        "error": lsp.DiagnosticSeverity.Error,
-        "warning": lsp.DiagnosticSeverity.Warning,
-        "info": lsp.DiagnosticSeverity.Information,
-    }
-    return [
-        lsp.Diagnostic(
-            range=lsp.Range(
-                start=lsp.Position(line=max(0, d.line - 1), character=max(0, d.col)),
-                end=lsp.Position(line=max(0, d.end_line - 1), character=max(0, d.end_col)),
-            ),
-            severity=sev_map.get(d.severity, lsp.DiagnosticSeverity.Warning),
-            code=d.rule_id,
-            source="frappe-vscode",
-            message=d.message,
-        )
-        for d in items
-    ]
+DIAGNOSTICS_CONTROLLER = LspDiagnosticsController(
+    publish_fn=_publish_problems_with_version,
+)
+CODE_ACTION_PROVIDER = LspCodeActionProvider(controller=DIAGNOSTICS_CONTROLLER)
 
 
-# Reject saved results produced by older diagnostic rules without rebuilding the file index.
-_DIAGNOSTICS_CACHE_VERSION = 2
+def _build_engine_validation_kwargs(fs_path: str) -> dict[str, Any]:
+    from frappe_engine.diagnostics.engine_lookup import EngineLookupAdapter
 
-
-def _diagnostic_scope(engine, snapshot):
-    registry = engine.get_registry()
-    return [_DIAGNOSTICS_CACHE_VERSION, registry.requested_version, registry.resolved_major, list(snapshot.discovery.python_version),
-            list(snapshot.discovery.app_order), list(snapshot.discovery.workspace_roots), bool(snapshot.doctypes)]
-
-
-def _forget_disk_diagnostics(path):
-    old = _DISK_DIAGNOSTICS.pop(path, None)
-    if old is not None:
-        for kind, name, _ in old["inputs"]:
-            key = (kind, name)
-            paths = _DIAGNOSTIC_DEPENDENTS.get(key)
-            if paths is not None:
-                paths.discard(path)
-                if not paths:
-                    _DIAGNOSTIC_DEPENDENTS.pop(key, None)
-
-
-def _remember_disk_diagnostics(path, entry):
-    _forget_disk_diagnostics(path)
-    _DISK_DIAGNOSTICS[path] = entry
-    for kind, name, _ in entry["inputs"]:
-        _DIAGNOSTIC_DEPENDENTS.setdefault((kind, name), set()).add(path)
-
-
-def _compute_diagnostics(fs_path, doc=None, cached=None):
     engine = FRAPPE_PARSER.engine
-    snapshot = engine.get_snapshot()
-    key = os.path.normcase(os.path.abspath(fs_path))
-    version = engine.file_diagnostic_version(key)
-    scope = _diagnostic_scope(engine, snapshot)
-    digest = snapshot.file_payloads.get(key, {}).get("digest")
-    if (doc is None and cached and version and cached["scope"] == scope
-            and (cached["version"] == list(version) or digest and cached.get("digest") == digest)):
-        if all(kind != "external" and input_signature(snapshot, kind, name) == value
-               for kind, name, value in cached["inputs"]):
-            return _format_diagnostics([DiagnosticItem(**item) for item in cached["items"]]), None
-
-    with collect_inputs() as dependencies:
-        items = _validate_diagnostics(fs_path, doc)
-    if doc is not None or version is None or any(
-        item.rule_id in ("FRAPPE_IO_ERROR", "FRAPPE_SECURITY_DENIED") for item in items
-    ):
-        return _format_diagnostics(items), None
-    record = {
-        "version": list(version), "digest": digest, "scope": scope, "items": [asdict(item) for item in items],
-        "inputs": [[kind, name, input_signature(snapshot, kind, name)]
-                   for kind, name in sorted(dependencies)],
+    snap = engine.get_snapshot()
+    app_name = engine.get_app_for_path(fs_path)
+    app_root = snap.discovery.app_paths.get(app_name) if app_name else None
+    rel_path: str | None = None
+    if app_root:
+        try:
+            rel_path = os.path.relpath(fs_path, app_root).replace(os.sep, "/")
+        except ValueError:
+            rel_path = None
+    return {
+        "app_name": app_name,
+        "app_root": app_root,
+        "rel_path": rel_path,
+        "installed_apps": tuple(engine.site_context.apps or ()),
+        "all_bench_apps": tuple(snap.discovery.app_order or ()),
+        "registry": engine.get_registry(),
+        "py_version": snap.discovery.python_version,
+        "bench_identity": snap.discovery.bench_root or "",
+        "lookup": EngineLookupAdapter(engine, merger=_editor_merger(engine), dep_inspector=DEP_INSPECTOR),
     }
-    return _format_diagnostics(items), record
 
 
 def _publish_diagnostics_now(uri: str) -> None:
@@ -360,9 +311,25 @@ def _publish_diagnostics_now(uri: str) -> None:
     if not _should_validate_uri(uri, fs_path):
         return
     try:
-        lsp_diags, _ = _editor_request(_compute_diagnostics, fs_path)
-        if _should_validate_uri(uri, fs_path):
-            _publish_problems(uri, lsp_diags)
+        doc = _DOCUMENTS.get(uri)
+        kwargs = _build_engine_validation_kwargs(fs_path)
+        if doc is not None and not is_sensitive_path(fs_path, FRAPPE_PARSER.engine.allowed_roots()):
+            DIAGNOSTICS_CONTROLLER.validate_open_document_sync(
+                uri=uri,
+                fs_path=fs_path,
+                text=doc.source,
+                language_id=doc.language_id,
+                version=doc.version,
+                **kwargs,
+            )
+        else:
+            text, _ = FRAPPE_PARSER.engine.get_text(fs_path)
+            DIAGNOSTICS_CONTROLLER.validate_disk_file_sync(
+                uri=uri,
+                fs_path=fs_path,
+                text=text,
+                **kwargs,
+            )
     except Exception:  # pylint: disable=broad-except
         TOOL_SERVER.log_error(
             f"Diagnostics failed for {uri}:\n{traceback.format_exc()}"
@@ -370,28 +337,36 @@ def _publish_diagnostics_now(uri: str) -> None:
 
 
 async def _publish_diagnostics_async(uri: str, writes: list | None = None) -> None:
+    del writes  # Durable disk cache writes are admitted exclusively by DIAGNOSTICS_CONTROLLER (C11).
     fs_path = _uri_to_path_or_uri(uri)
     if not _should_validate_uri(uri, fs_path):
         return
     try:
-        engine = FRAPPE_PARSER.engine
         doc = _DOCUMENTS.get(uri)
-        generation = _DIAGNOSTIC_GENERATION
-        key = os.path.normcase(fs_path)
-        payload = engine.get_snapshot().file_payloads.get(key)
-        lsp_diags, record = await asyncio.to_thread(
-            _editor_request, _compute_diagnostics, fs_path, doc, _DISK_DIAGNOSTICS.get(key),
-        )
-        if (generation == _DIAGNOSTIC_GENERATION and _DOCUMENTS.get(uri) is doc
-                and engine.get_snapshot().file_payloads.get(key) is payload
-                and _should_validate_uri(uri, fs_path)):
-            _publish_problems(uri, lsp_diags)
-            if record is not None:
-                _remember_disk_diagnostics(key, record)
-                if writes is not None and not any(kind == "external" for kind, _, _ in record["inputs"]):
-                    writes.append((json.dumps(record, separators=(",", ":")), key, *record["version"]))
+        kwargs = _build_engine_validation_kwargs(fs_path)
+        if doc is not None and not is_sensitive_path(fs_path, FRAPPE_PARSER.engine.allowed_roots()):
+            await DIAGNOSTICS_CONTROLLER.run_interactive(
+                DIAGNOSTICS_CONTROLLER.validate_open_document_sync,
+                uri=uri,
+                fs_path=fs_path,
+                text=doc.source,
+                language_id=doc.language_id,
+                version=doc.version,
+                **kwargs,
+            )
+        else:
+            text, _ = await asyncio.to_thread(FRAPPE_PARSER.engine.get_text, fs_path)
+            await DIAGNOSTICS_CONTROLLER.run_background(
+                DIAGNOSTICS_CONTROLLER.validate_disk_file_sync,
+                uri=uri,
+                fs_path=fs_path,
+                text=text,
+                **kwargs,
+            )
     except asyncio.CancelledError:
         raise
+    except (OSError, SensitivePathError, FileTooLargeError):
+        DIAGNOSTICS_CONTROLLER.clear_uri(uri)
     except Exception:  # pylint: disable=broad-except
         TOOL_SERVER.log_error(
             f"Diagnostics failed for {uri}:\n{traceback.format_exc()}"
@@ -403,7 +378,7 @@ async def _publish_diagnostics_async(uri: str, writes: list | None = None) -> No
                 _DIAG_TASKS.pop(uri, None)
 
 
-def _schedule_diagnostics(uri: str, delay_s: float = 0.25) -> None:
+def _schedule_diagnostics(uri: str, delay_s: float = 0.15) -> None:
     fs_path = _uri_to_path_or_uri(uri)
     if not _should_validate_uri(uri, fs_path):
         return
@@ -444,13 +419,7 @@ def _schedule_diagnostics(uri: str, delay_s: float = 0.25) -> None:
 
 
 def _publish_problems(uri: str, problems: list[lsp.Diagnostic]) -> None:
-    if problems:
-        _PUBLISHED_DIAGNOSTICS.add(uri)
-    elif uri in _PUBLISHED_DIAGNOSTICS:
-        _PUBLISHED_DIAGNOSTICS.discard(uri)
-    else:
-        return
-    LSP_SERVER.text_document_publish_diagnostics(lsp.PublishDiagnosticsParams(uri=uri, diagnostics=problems))
+    _publish_problems_with_version(uri, None, problems)
 
 
 def _clear_problems(uri: str) -> None:
@@ -460,30 +429,26 @@ def _clear_problems(uri: str) -> None:
     task = _DIAG_TASKS.pop(uri, None)
     if task is not None:
         task.cancel()
-    if uri in _PUBLISHED_DIAGNOSTICS:
-        _publish_problems(uri, [])
+    DIAGNOSTICS_CONTROLLER.clear_uri(uri)
 
 
 def _workspace_diagnostics(paths=None) -> None:
     global _WORKSPACE_DIAGNOSTICS
     if paths is None and _WORKSPACE_DIAGNOSTICS:
         _WORKSPACE_DIAGNOSTICS.cancel()
+    _run_id, cancel_tok = DIAGNOSTICS_CONTROLLER.start_workspace_validation()
 
     async def run():
         engine = FRAPPE_PARSER.engine
         snap = engine.get_snapshot()
         candidates = paths if paths is not None else snap.file_index
-        writes = []
         for path in candidates:
+            if cancel_tok.is_cancelled:
+                break
             uri = uris.from_fs_path(path)
             if not uri or uri in _DOCUMENTS or not engine.is_lsp_enabled(path):
                 continue
-            await _publish_diagnostics_async(uri, writes)
-            if len(writes) >= 64:
-                await asyncio.to_thread(engine.save_file_diagnostics, writes)
-                writes = []
-        if writes:
-            await asyncio.to_thread(engine.save_file_diagnostics, writes)
+            await _publish_diagnostics_async(uri)
 
     task = asyncio.create_task(run())
     if paths is None:
@@ -585,7 +550,6 @@ def _refresh_changed_inputs(before, after, paths, *, skip_uri=None):
         if uri in _DOCUMENTS:
             open_uris.add(uri)
         elif path not in after.file_index:
-            _forget_disk_diagnostics(path)
             if uri:
                 _clear_problems(uri)
     for uri in open_uris:
@@ -601,6 +565,7 @@ def _queue_document(uri: str, *, saving: bool = False, closing: bool = False) ->
     if closing:
         _swap_document(uri, None)
         _SEMANTIC_RESULTS.pop(uri, None)
+        DIAGNOSTICS_CONTROLLER.did_close(uri)
         _clear_problems(uri)
 
     async def update():
@@ -1712,273 +1677,139 @@ async def provide_code_lens(params: lsp.CodeLensParams) -> list[lsp.CodeLens]:
     return list(doc.code_lenses or ()) if doc else []
 
 
-_QF_KWARG_RE = re.compile(
-    r"Keyword argument `([^`]+)` on `[^`]+`.*Use `([^`]+)` instead\."
-)
-_QF_HOOK_RE = re.compile(r"Hook `([^`]+)`.*Use `([^`]+)` instead\.")
-_QF_API_RE = re.compile(r"^`([^`]+)`.*Use `([^`]+)` instead\.")
-
-
-def _compute_code_actions(
-    params: lsp.CodeActionParams, text_doc: _DocSnapshot
-) -> list[lsp.CodeAction]:
-    uri = params.text_document.uri
-    lines = text_doc.lines
-    lang = (text_doc.language_id or "").lower()
-    comment_prefix = "//" if lang in ("javascript", "javascriptreact") else "#"
-    fs_path = _uri_to_path_or_uri(uri)
-
-    actions: list[lsp.CodeAction] = []
-    for diag in params.context.diagnostics:
-        if diag.source != "frappe-vscode" or not diag.code:
-            continue
-        code_str = str(diag.code)
-
-        if code_str == "FRAPPE_DEPRECATED_KWARG":
-            m_kw = _QF_KWARG_RE.search(diag.message or "")
-            if m_kw:
-                old_kw, new_kw = m_kw.group(1), m_kw.group(2)
-                start_l = max(0, diag.range.start.line)
-                end_l = min(len(lines) - 1, max(start_l, diag.range.end.line))
-                kw_pat = re.compile(rf"\b({re.escape(old_kw)})\s*=")
-                for lno in range(start_l, end_l + 1):
-                    km = kw_pat.search(lines[lno])
-                    if km:
-                        actions.append(
-                            lsp.CodeAction(
-                                title=f"Replace `{old_kw}=` with `{new_kw}=`",
-                                kind=lsp.CodeActionKind.QuickFix,
-                                diagnostics=[diag],
-                                is_preferred=True,
-                                edit=lsp.WorkspaceEdit(
-                                    changes={
-                                        uri: [
-                                            lsp.TextEdit(
-                                                range=lsp.Range(
-                                                    start=lsp.Position(line=lno, character=km.start(1)),
-                                                    end=lsp.Position(line=lno, character=km.end(1)),
-                                                ),
-                                                new_text=new_kw,
-                                            )
-                                        ]
-                                    }
-                                ),
-                            )
-                        )
-                        break
-
-        elif code_str == "FRAPPE_DEPRECATED_CUR_FRM":
-            line_idx = diag.range.start.line
-            if 0 <= line_idx < len(lines):
-                s_ch = diag.range.start.character
-                e_ch = diag.range.end.character
-                if lines[line_idx][s_ch:e_ch] == "cur_frm":
-                    actions.append(
-                        lsp.CodeAction(
-                            title="Replace `cur_frm` with `frm`",
-                            kind=lsp.CodeActionKind.QuickFix,
-                            diagnostics=[diag],
-                            is_preferred=True,
-                            edit=lsp.WorkspaceEdit(
-                                changes={
-                                    uri: [
-                                        lsp.TextEdit(
-                                            range=diag.range,
-                                            new_text="frm",
-                                        )
-                                    ]
-                                }
-                            ),
-                        )
-                    )
-
-        elif code_str in (
-            "FRAPPE_DEPRECATED_HOOK",
-            "FRAPPE_DEPRECATED_API",
-            "FRAPPE_UNAVAILABLE_IN_VERSION",
-        ):
-            msg = diag.message or ""
-            m_hook = _QF_HOOK_RE.search(msg)
-            m_api = _QF_API_RE.search(msg) if not m_hook else None
-            if m_hook:
-                old_sym, new_sym = m_hook.group(1), m_hook.group(2)
-                line_idx = diag.range.start.line
-                if 0 <= line_idx < len(lines):
-                    s_ch = diag.range.start.character
-                    e_ch = diag.range.end.character
-                    target_range: lsp.Range | None = None
-                    if lines[line_idx][s_ch:e_ch] == old_sym:
-                        target_range = diag.range
-                    else:
-                        hm = re.search(rf"\b{re.escape(old_sym)}\b", lines[line_idx])
-                        if hm:
-                            target_range = lsp.Range(
-                                start=lsp.Position(line=line_idx, character=hm.start()),
-                                end=lsp.Position(line=line_idx, character=hm.end()),
-                            )
-                    if target_range is not None:
-                        actions.append(
-                            lsp.CodeAction(
-                                title=f"Replace `{old_sym}` with `{new_sym}`",
-                                kind=lsp.CodeActionKind.QuickFix,
-                                diagnostics=[diag],
-                                is_preferred=True,
-                                edit=lsp.WorkspaceEdit(
-                                    changes={
-                                        uri: [
-                                            lsp.TextEdit(
-                                                range=target_range,
-                                                new_text=new_sym,
-                                            )
-                                        ]
-                                    }
-                                ),
-                            )
-                        )
-            elif m_api:
-                old_sym, new_sym = m_api.group(1), m_api.group(2)
-                line_idx = diag.range.start.line
-                if 0 <= line_idx < len(lines):
-                    idx = lines[line_idx].find(old_sym, max(0, diag.range.start.character))
-                    if idx < 0:
-                        idx = lines[line_idx].find(old_sym)
-                    if idx >= 0:
-                        actions.append(
-                            lsp.CodeAction(
-                                title=f"Replace `{old_sym}` with `{new_sym}`",
-                                kind=lsp.CodeActionKind.QuickFix,
-                                diagnostics=[diag],
-                                is_preferred=True,
-                                edit=lsp.WorkspaceEdit(
-                                    changes={
-                                        uri: [
-                                            lsp.TextEdit(
-                                                range=lsp.Range(
-                                                    start=lsp.Position(line=line_idx, character=idx),
-                                                    end=lsp.Position(
-                                                        line=line_idx,
-                                                        character=idx + len(old_sym),
-                                                    ),
-                                                ),
-                                                new_text=new_sym,
-                                            )
-                                        ]
-                                    }
-                                ),
-                            )
-                        )
-
-        if code_str == "FRAPPE_UNREGISTERED_PATCH" and uri.startswith("file://"):
-            snap = FRAPPE_PARSER.engine.get_snapshot()
-            norm = pathlib.Path(os.path.normcase(os.path.abspath(fs_path)))
-            app_name = FRAPPE_PARSER.engine.get_app_for_path(fs_path)
-            app_path = snap.discovery.app_paths.get(app_name)
-            if app_path:
-                app_pkg = pathlib.Path(app_path) / app_name
-                try:
-                    rel = norm.relative_to(app_pkg)
-                except ValueError:
-                    continue
-                if rel.parts and rel.parts[0] == "patches":
-                    dotted = ".".join([app_name, *rel.parts[:-1], pathlib.Path(rel.parts[-1]).stem])
-                    patches_txt = os.path.join(app_path, app_name, "patches.txt")
-                    patches_uri = uris.from_fs_path(patches_txt)
-                    if patches_uri:
-                        key = os.path.normcase(patches_txt)
-                        exists = snap.get_file_info(key) is not None
-                        existing_text = snap.file_payloads.get(key, {}).get("text", "")
-                        pt_lines = existing_text.splitlines()
-                        insert_line = len(pt_lines)
-                        if "[post_model_sync]" in existing_text:
-                            prefix = "" if (not existing_text or existing_text.endswith("\n")) else "\n"
-                            new_text = f"{prefix}{dotted}\n"
-                        else:
-                            prefix = "" if (not existing_text or existing_text.endswith("\n")) else "\n"
-                            sep = "\n" if existing_text.strip() else ""
-                            new_text = f"{prefix}{sep}[post_model_sync]\n{dotted}\n"
-
-                        doc_changes: list[Any] = []
-                        if not exists:
-                            doc_changes.append(
-                                lsp.CreateFile(
-                                    uri=patches_uri,
-                                    options=lsp.CreateFileOptions(ignore_if_exists=True),
-                                )
-                            )
-                        doc_changes.append(
-                            lsp.TextDocumentEdit(
-                                text_document=lsp.OptionalVersionedTextDocumentIdentifier(
-                                    uri=patches_uri, version=None
-                                ),
-                                edits=[
-                                    lsp.TextEdit(
-                                        range=lsp.Range(
-                                            start=lsp.Position(line=insert_line, character=0),
-                                            end=lsp.Position(line=insert_line, character=0),
-                                        ),
-                                        new_text=new_text,
-                                    )
-                                ],
-                            )
-                        )
-                        actions.append(
-                            lsp.CodeAction(
-                                title=f"Register `{dotted}` in patches.txt",
-                                kind=lsp.CodeActionKind.QuickFix,
-                                diagnostics=[diag],
-                                is_preferred=True,
-                                edit=lsp.WorkspaceEdit(document_changes=doc_changes),
-                            )
-                        )
-
-        if code_str not in ("FRAPPE_SECURITY_DENIED", "FRAPPE_SYNTAX"):
-            line_idx = diag.range.start.line
-            if 0 <= line_idx < len(lines):
-                line_len = len(lines[line_idx])
-                actions.append(
-                    lsp.CodeAction(
-                        title=f"Suppress with {comment_prefix} frappe-ignore: {code_str}",
-                        kind=lsp.CodeActionKind.QuickFix,
-                        diagnostics=[diag],
-                        edit=lsp.WorkspaceEdit(
-                            changes={
-                                uri: [
-                                    lsp.TextEdit(
-                                        range=lsp.Range(
-                                            start=lsp.Position(line=line_idx, character=line_len),
-                                            end=lsp.Position(line=line_idx, character=line_len),
-                                        ),
-                                        new_text=f"  {comment_prefix} frappe-ignore: {code_str}",
-                                    )
-                                ]
-                            }
-                        ),
-                    )
-                )
-
-    return actions
-
-
 @LSP_SERVER.feature(lsp.TEXT_DOCUMENT_CODE_ACTION)
 async def provide_code_actions(params: lsp.CodeActionParams) -> list[lsp.CodeAction]:
     doc = await _ready_doc(params.text_document.uri, require_source=True)
-    return await asyncio.to_thread(_editor_request, _compute_code_actions, params, doc) if doc is not None else []
+    if doc is None:
+        return []
+    return await asyncio.to_thread(
+        _editor_request, CODE_ACTION_PROVIDER.provide_code_actions, params
+    )
+
+
+@LSP_SERVER.feature(lsp.CODE_ACTION_RESOLVE)
+async def resolve_code_action(action: lsp.CodeAction) -> lsp.CodeAction:
+    return await asyncio.to_thread(
+        _editor_request, CODE_ACTION_PROVIDER.resolve_code_action, action
+    )
+
+
+@LSP_SERVER.feature("frappe/diagnostics/planFixAll")
+async def plan_fix_all_diagnostics(params: Any) -> Any:
+    def _get(key: str, default: Any = None) -> Any:
+        return params.get(key, default) if isinstance(params, dict) else getattr(params, key, default)
+
+    uri = _get("uri")
+    if not isinstance(uri, str) or not uri:
+        return None
+    doc_version = _get("document_version")
+    return await asyncio.to_thread(
+        CODE_ACTION_PROVIDER.plan_fix_all,
+        uri=uri,
+        document_version=doc_version if isinstance(doc_version, int) else None,
+    )
+
+
+@LSP_SERVER.feature("frappe/diagnostics/validateWorkspace")
+async def validate_workspace_diagnostics(_params: Any = None) -> dict[str, Any]:
+    _workspace_diagnostics()
+    return {"ok": True, "session": DIAGNOSTICS_CONTROLLER.session_id}
+
+
+@LSP_SERVER.feature("frappe/diagnostics/cancelWorkspaceValidation")
+async def cancel_workspace_diagnostics(_params: Any = None) -> dict[str, Any]:
+    cancelled = DIAGNOSTICS_CONTROLLER.cancel_workspace_validation()
+    if _WORKSPACE_DIAGNOSTICS is not None and not _WORKSPACE_DIAGNOSTICS.done():
+        _WORKSPACE_DIAGNOSTICS.cancel()
+        cancelled = True
+    return {"ok": True, "cancelled": cancelled}
+
+
+from frappe_lsp.get_data import PaginatedDataCursorStore as _PaginatedDataCursorStore
+
+_GET_DATA_CURSORS = _PaginatedDataCursorStore()
 
 
 @LSP_SERVER.feature("frappe/get_data")
 async def send_frappe_data(params: Any) -> Any:
-    data_type = (
-        params.get("dataType")
-        if isinstance(params, dict)
-        else getattr(params, "dataType", None)
-    )
-    match data_type:
-        case "app":
-            apps = list(FRAPPE_PARSER.FrappeApps.values())
-            TOOL_SERVER.log_to_output(
-                f"frappe/get_data(app) -> returning {len(apps)} app(s)"
-            )
-            return apps
+    def _get(key: str, default: Any = None) -> Any:
+        return params.get(key, default) if isinstance(params, dict) else getattr(params, key, default)
+
+    data_type = _get("dataType")
+    snap = FRAPPE_PARSER.engine.get_snapshot()
+    generation = int(snap.dto_revision + snap.hooks_revision + snap.customization_revision)
+    coverage = "complete" if snap.source_index_ready else "metadata"
+
+    if data_type == "app":
+        apps = list(FRAPPE_PARSER.FrappeApps.values())
+        TOOL_SERVER.log_to_output(f"frappe/get_data(app) -> returning {len(apps)} app(s)")
+        return apps
+
+    cursor = _get("cursor")
+    parent = _get("parent")
+    filt = str(_get("filter") or "").strip().lower()
+
+    if data_type == "app-summary":
+        items = [
+            {
+                "name": name,
+                "version": snap.discovery.app_versions.get(name),
+                "path": snap.discovery.app_paths.get(name),
+            }
+            for name in snap.discovery.app_order
+            if not filt or filt in name.lower()
+        ]
+        return _GET_DATA_CURSORS.paginate(
+            generation=generation,
+            data_type="app-summary",
+            items=items,
+            cursor=cursor if isinstance(cursor, str) else None,
+            coverage=coverage,
+        )
+
+    if data_type == "children":
+        parent_app = str(parent or "").strip()
+        items = [
+            {
+                "name": dt.name,
+                "module": dt.module,
+                "app": dt.app_name,
+                "isChildTable": bool(dt.istable),
+                "isSingle": bool(dt.issingle),
+                "jsonPath": dt.json_path,
+            }
+            for dt in sorted(snap.doctypes.values(), key=lambda d: d.name.lower())
+            if (not parent_app or dt.app_name == parent_app)
+            and (not filt or filt in dt.name.lower() or filt in (dt.module or "").lower())
+        ]
+        return _GET_DATA_CURSORS.paginate(
+            generation=generation,
+            data_type="children",
+            items=items,
+            cursor=cursor if isinstance(cursor, str) else None,
+            coverage=coverage,
+        )
+
+    if data_type == "search":
+        items = [
+            {
+                "kind": "doctype",
+                "name": dt.name,
+                "app": dt.app_name,
+                "module": dt.module,
+                "jsonPath": dt.json_path,
+            }
+            for dt in sorted(snap.doctypes.values(), key=lambda d: d.name.lower())
+            if not filt or filt in dt.name.lower() or filt in (dt.module or "").lower()
+        ]
+        return _GET_DATA_CURSORS.paginate(
+            generation=generation,
+            data_type="search",
+            items=items,
+            cursor=cursor if isinstance(cursor, str) else None,
+            coverage=coverage,
+        )
+
     return []
 
 
@@ -2009,7 +1840,6 @@ async def on_files_changed(params: Any) -> None:
     else:
         for path in touched:
             if path not in snapshot.file_index:
-                _forget_disk_diagnostics(path)
                 if uri := uris.from_fs_path(path):
                     _clear_problems(uri)
         _refresh_changed_inputs(before_view, after_view, touched)
@@ -2085,6 +1915,30 @@ async def reindex_bench(_params: Any = None) -> dict[str, bool]:
         return {"ok": False}
     PARSER_TASK = asyncio.create_task(_run_parser_init(location, force_reindex=True))
     return {"ok": await asyncio.shield(PARSER_TASK)}
+
+
+@LSP_SERVER.feature("frappe/clearDiagnosticCache")
+async def clear_diagnostic_cache_handler(_params: Any = None) -> dict[str, Any]:
+    """Clear diagnostic cache slots without wiping indexed DocTypes/symbols (F086)."""
+    from frappe_lsp.cache_commands import clear_diagnostic_cache
+
+    _DISK_DIAGNOSTICS.clear()
+    _DIAGNOSTIC_DEPENDENTS.clear()
+    store = getattr(DIAGNOSTICS_CONTROLLER, "_sqlite_store", None)
+    if store is not None:
+        return await asyncio.to_thread(clear_diagnostic_cache, store)
+    return {"ok": True, "clearedSlots": 0}
+
+
+@LSP_SERVER.feature("frappe/indexStatistics")
+async def index_statistics_handler(_params: Any = None) -> dict[str, Any]:
+    """Return index counts, DB+WAL size, coverage, and parser availability (F086)."""
+    from frappe_lsp.cache_commands import collect_index_statistics
+
+    store = getattr(DIAGNOSTICS_CONTROLLER, "_sqlite_store", None)
+    return await asyncio.to_thread(
+        collect_index_statistics, store, engine=FRAPPE_PARSER.engine
+    )
 
 
 @LSP_SERVER.feature("frappe/doctypeGraph")
@@ -2170,9 +2024,18 @@ def _editor_preferences(params: Any):
 
 
 @LSP_SERVER.feature("frappe/configureEditor")
-async def configure_editor(params: Any) -> None:
-    await asyncio.to_thread(FRAPPE_PARSER.engine.configure_editor, *_editor_preferences(params))
+async def configure_editor(params: Any) -> dict[str, Any] | None:
+    site, disabled, by_site = _editor_preferences(params)
+    await asyncio.to_thread(FRAPPE_PARSER.engine.configure_editor, site, disabled, by_site)
+    diag_cfg = params.get("diagnostics") if isinstance(params, dict) else getattr(params, "diagnostics", None)
+    revision = params.get("revision", 0) if isinstance(params, dict) else getattr(params, "revision", 0)
+    ack = DIAGNOSTICS_CONTROLLER.update_host_config(
+        diag_cfg if isinstance(diag_cfg, dict) else None,
+        site_name=site,
+        revision=revision if isinstance(revision, int) else 0,
+    )
     _refresh_editor_results()
+    return ack
 
 
 # **********************************************************
@@ -2287,13 +2150,6 @@ async def _run_parser_init(
         _ensure_mcp_server_started(snapshot)
         _DISK_DIAGNOSTICS.clear()
         _DIAGNOSTIC_DEPENDENTS.clear()
-        for path, record in (await asyncio.to_thread(FRAPPE_PARSER.engine.load_file_diagnostics)).items():
-            try:
-                entry = json.loads(record)
-                if isinstance(entry, dict) and {"inputs", "items", "version", "scope"} <= entry.keys():
-                    _remember_disk_diagnostics(path, entry)
-            except (ValueError, TypeError, KeyError):
-                continue
         _refresh_editor_results()
         return snapshot.discovery.mode != "none"
     except Exception:  # pylint: disable=broad-except
@@ -2365,7 +2221,11 @@ async def initialize(params: lsp.InitializeParams) -> None:
     bench_location = _resolve_bench_location(init_options)
     frappe_version = _resolve_frappe_version(init_options)
     if editor_context := init_options.get("editorContext"):
-        await asyncio.to_thread(FRAPPE_PARSER.engine.configure_editor, *_editor_preferences(editor_context))
+        site, disabled, by_site = _editor_preferences(editor_context)
+        await asyncio.to_thread(FRAPPE_PARSER.engine.configure_editor, site, disabled, by_site)
+        diag_cfg = editor_context.get("diagnostics") if isinstance(editor_context, dict) else None
+        if isinstance(diag_cfg, dict):
+            DIAGNOSTICS_CONTROLLER.update_host_config(diag_cfg, site_name=site)
     TOOL_SERVER.global_settings["benchLocation"] = bench_location
     TOOL_SERVER.global_settings["resolvedFrappeVersionOverride"] = frappe_version
     TOOL_SERVER.log_startup_info(init_options.get("settings"))
@@ -2392,6 +2252,7 @@ async def on_initialized(_params: lsp.InitializedParams) -> None:
 
 
 def _cancel_pending_tasks() -> None:
+    DIAGNOSTICS_CONTROLLER.cancel_workspace_validation()
     if _WORKSPACE_DIAGNOSTICS is not None:
         _WORKSPACE_DIAGNOSTICS.cancel()
     for task in _DOC_TASKS.values():
@@ -2412,6 +2273,7 @@ def _cancel_pending_tasks() -> None:
 def on_exit(_params: Optional[Any] = None) -> None:
     """Handle clean up on exit."""
     _cancel_pending_tasks()
+    DIAGNOSTICS_CONTROLLER.shutdown()
     if MCP_HTTP_SERVER is not None:
         MCP_HTTP_SERVER.stop()
     FRAPPE_PARSER.engine.close()
@@ -2422,6 +2284,7 @@ def on_exit(_params: Optional[Any] = None) -> None:
 def on_shutdown(_params: Optional[Any] = None) -> None:
     """Handle clean up on shutdown."""
     _cancel_pending_tasks()
+    DIAGNOSTICS_CONTROLLER.shutdown()
     if MCP_HTTP_SERVER is not None:
         MCP_HTTP_SERVER.stop()
     FRAPPE_PARSER.engine.close()

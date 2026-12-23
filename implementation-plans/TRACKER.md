@@ -12,7 +12,7 @@ Single concise traceability matrix mapping every feature (`F001`–`F087`) and p
 | 03-B | `WP-04-A` Lean SQLite v7 + FTS5 Store, Stat Fast-Path & Query Ports | Plan 02 | DONE (`feat/plan-03-engine-and-storage`: `test_sqlite_store`, `test_query_ports`, `test_perf_smoke` + `.frappe-bench` 6,848-file telemetry: Phase 1 DocTypes/Reports/Patches 1.068s, full cold 1.727s, warm 0.176s / 0 hashes, FTS5 p95 1.04ms, 76.9 MiB peak RSS) |
 | 04 | `WP-R01`–`WP-R13` All 13 Diagnostic Rule Categories (84 rules, parallel) | Plan 03-A & 03-B | DONE (`feat/plan-04-diagnostic-rules`: all 86 rules = 74 On + 12 Opt-in across 14 OCP modules, 20 rule/integrity/golden tests passing, `.frappe-bench` 164 real files validated with 0 rule/schema errors, 124.9 MiB peak RSS) |
 | 05 | `WP-04-B` Prospective Proof & `WP-05` 55 Quick-Action Planners | Plan 04 | DONE (`feat/plan-05-prospective-and-actions`: `ProspectiveValidator`, `FixPlanner`, 55/55 `frappe.fix.*` providers, 3-action Fix All whitelist — 14 tests passing in 1.72s) |
-| 06 | `WP-06` LSP/MCP Cutover, Cache Cmds (`F086`), Headless CI (`F078`) & `WP-07` Packaging | Plan 05 | PENDING |
+| 06 | `WP-06` LSP/MCP Cutover, Cache Cmds (`F086`), Headless CI (`F078`) & `WP-07` Packaging | Plan 05 | DONE (`feat/plan-06-diagnostics-integration`: `LspDiagnosticsController`, `LspCodeActionProvider`, `validator.py` retired, MCP cutover + paginated `frappe/get_data`, `F086` cache commands, `F078` `validate_ci.py`, `WP-07` native wheel packaging + Semgrep parity + SLA-2/SLA-3 perf gate — 236 Python + 24 Node tests passing, `typecheck`/`lint`/`package`/`verify_package` green) |
 | 07-S | `S01` Session Manager, `S02` Tiered Effect Gateway, `S03` Webview Shell | Plan 03-B & 06 | PENDING |
 | 07 | Bench, Sites, Apps, Dashboard, Backup/Restore & LSP App Toggles | `S01`–`S03` | PENDING |
 | 08 | Editor Intelligence, Semantic Tokens, Static SQL (`F068`), Jinja, Native Snippets & Scaffolds | `S01`–`S03` | PENDING |
@@ -78,7 +78,7 @@ Single concise traceability matrix mapping every feature (`F001`–`F087`) and p
 | `F075` | Site Backup, Restore & Clone | 07 | `C18 C16` | `docs/bench-and-sites.md` | `developer-docs/bench-and-explorer.md` | PENDING |
 | `F076` | Safe Source Rename-Impact Preview (`Frappe: Preview Rename Impact`) | 08 | `C12 C07` | `docs/editor-intelligence.md` | `developer-docs/editor-intelligence.md` | PENDING |
 | `F077` | Report Source Explorer & Coding Assistance | 09 | `C26 C18 C21` | `docs/explorer-and-doctype-inspector.md` | `developer-docs/bench-and-explorer.md` | PENDING |
-| `F078` | Headless CI Validation (`python/validate_ci.py`) | 06 | `C27 C08 C05` | `docs/ci-validation.md` | `developer-docs/ci-validation.md` | PENDING |
+| `F078` | Headless CI Validation (`python/validate_ci.py`) | 06 | `C27 C08 C05` | `docs/ci-validation.md` | `developer-docs/ci-validation.md` | DONE (`feat/plan-06-diagnostics-integration`: `python/validate_ci.py`, `test_validate_ci.py`) |
 | `F079` | Source Translation Catalogue Tooling | 08 | `C26 C12 C07` | `docs/editor-intelligence.md` | `developer-docs/editor-intelligence.md` | PENDING |
 | `F080` | Authorized Endpoint HTTP Request Workbench | 09 | `C23 C15 C16 C20` | `docs/live-site-workbench.md` | `developer-docs/live-site-workbench.md` | PENDING |
 | `F081` | Semantic Highlighting & Semantic Tokens | 08 | `C12 C25` | `docs/editor-intelligence.md`, `docs/reference.md` | `developer-docs/editor-intelligence.md` | PENDING |
@@ -86,5 +86,5 @@ Single concise traceability matrix mapping every feature (`F001`–`F087`) and p
 | `F083` | Versioned API & Hooks Registry (`frappeVersion`, v15/v16/v17 deltas) | 02 | `C06` | `docs/getting-started.md`, `docs/reference.md` | `developer-docs/registry.md`, `developer-docs/registry-maintenance.md` | DONE |
 | `F084` | Per-Workspace & Per-Site LSP App Toggles | 07 | `C01 C18` | `docs/bench-and-sites.md`, `docs/diagnostics/configuration.md` | `developer-docs/diagnostics/configuration.md` | PENDING |
 | `F085` | VS Code Chat Skills, Instructions & Workspace Skill Sync | 09 | `C24 C16` | `docs/ai.md` | `developer-docs/ai.md` | PENDING |
-| `F086` | Cache & Index Management Commands (`reindexBench`, `clearDiagnosticCache`, `showIndexStatistics`) | 06 | `C05 C11 C18` | `docs/bench-and-sites.md`, `docs/troubleshooting.md`, `docs/reference.md` | `developer-docs/diagnostics/validation.md`, `developer-docs/source-index.md` | PENDING |
+| `F086` | Cache & Index Management Commands (`reindexBench`, `clearDiagnosticCache`, `showIndexStatistics`) | 06 | `C05 C11 C18` | `docs/bench-and-sites.md`, `docs/troubleshooting.md`, `docs/reference.md` | `developer-docs/diagnostics/validation.md`, `developer-docs/source-index.md` | DONE (`feat/plan-06-diagnostics-integration`: `cache_commands.py`, `cache_commands.ts`, `test_cache_commands.py`) |
 | `F087` | Core Utility Commands, Quick Menu & Extension Settings | 07 | `C01 C18 C22` | `docs/getting-started.md`, `docs/reference.md` | `developer-docs/dev.md` | PENDING |

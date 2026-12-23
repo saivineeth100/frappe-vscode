@@ -121,7 +121,6 @@ from .security import (
     normalize_path,
     safe_read_text,
 )
-from .validator import FrappeValidator
 
 __all__ = [
     "ParsedParam",
@@ -197,7 +196,6 @@ __all__ = [
     "FrappeCallSite",
     "FrappeEngine",
     "FrappeSemanticTokenizer",
-    "FrappeValidator",
     "FunctionSymbol",
     "HookCallSite",
     "HookEntry",

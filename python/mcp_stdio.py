@@ -24,7 +24,27 @@ def _bootstrap_paths() -> None:
 _bootstrap_paths()
 
 from frappe_engine import FrappeEngine  # pylint: disable=wrong-import-position,import-error
+from frappe_engine.diagnostics.policy import (  # pylint: disable=wrong-import-position,import-error
+    HostDiagnosticConfig,
+    PolicyStatus,
+    parse_host_settings,
+)
 from mcp_protocol import McpProtocolRouter  # pylint: disable=wrong-import-position,import-error
+
+MAX_STDIO_LINE_BYTES = 2 * 1024 * 1024
+
+
+def _load_diagnostics_settings(path_str: str | None) -> tuple[HostDiagnosticConfig, PolicyStatus]:
+    if not path_str:
+        return HostDiagnosticConfig(), PolicyStatus.VALID
+    p = pathlib.Path(path_str)
+    if not p.is_absolute() or not p.is_file():
+        raise ValueError("--diagnostics-settings must be an existing absolute file path")
+    raw = p.read_bytes()
+    if len(raw) > MAX_STDIO_LINE_BYTES:
+        raise ValueError("--diagnostics-settings exceeds 2 MiB limit")
+    parsed = parse_host_settings(raw)
+    return (parsed.policy if parsed.policy is not None else HostDiagnosticConfig()), parsed.status
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -32,6 +52,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--bench", default=os.getenv("FRAPPE_BENCH_PATH") or None)
     parser.add_argument("--storage-dir", default=os.getenv("FRAPPE_VSCODE_STORAGE_DIR") or None)
     parser.add_argument("--workspace", action="append", default=[])
+    parser.add_argument("--site", default=None)
+    parser.add_argument("--diagnostics-settings", default=None)
     parser.add_argument(
         "--allow-bench-execution",
         action="store_true",
@@ -39,17 +61,37 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    try:
+        host_cfg, pol_status = _load_diagnostics_settings(args.diagnostics_settings)
+    except (OSError, ValueError) as exc:
+        sys.stderr.write(f"Invalid --diagnostics-settings: {exc}\n")
+        return 2
+
     roots = args.workspace or ([args.bench] if args.bench else [os.getcwd()])
     engine = FrappeEngine(storage_dir=args.storage_dir)
     engine.initialize(roots, configured_bench_path=args.bench)
+    if args.site:
+        engine.configure_editor(args.site, [], {})
     router = McpProtocolRouter(
         engine,
         refresh_before_call=True,
         allow_bench_execution=bool(args.allow_bench_execution),
+        host_config=host_cfg,
+        policy_status=pol_status,
+        standalone_mode=True,
     )
 
     try:
         for raw_line in sys.stdin:
+            if len(raw_line.encode("utf-8")) > MAX_STDIO_LINE_BYTES:
+                err = {
+                    "jsonrpc": "2.0",
+                    "id": None,
+                    "error": {"code": -32600, "message": "Request line exceeds 2 MiB limit"},
+                }
+                sys.stdout.write(json.dumps(err) + "\n")
+                sys.stdout.flush()
+                continue
             line = raw_line.strip()
             if not line:
                 continue
@@ -67,11 +109,12 @@ def main(argv: list[str] | None = None) -> int:
 
             if not isinstance(msg, dict):
                 continue
-            resp = router.handle_request(msg)
+            resp = router.handle_request(msg, request_scope="stdio", require_session_for_validation=False)
             if resp is not None:
                 sys.stdout.write(json.dumps(resp, separators=(",", ":"), ensure_ascii=False) + "\n")
                 sys.stdout.flush()
     finally:
+        router.cancel_scope("stdio")
         engine.close()
 
     return 0

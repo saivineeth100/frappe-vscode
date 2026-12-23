@@ -159,7 +159,8 @@ def _detect_deprecated_kwarg(ctx: ValidationContext, branch: RuleBranch) -> Bran
         spec = reg.py_methods.get(call.callee)
         if spec is None or not getattr(spec, "deprecated_kwargs", None):
             continue
-        dep_kwargs = spec.deprecated_kwargs
+        dep_kwargs_raw = spec.deprecated_kwargs
+        dep_kwargs = dict(dep_kwargs_raw) if not isinstance(dep_kwargs_raw, dict) else dep_kwargs_raw
         for kw_name in call.passed_kwarg_names:
             if kw_name in dep_kwargs:
                 candidates += 1
@@ -175,7 +176,7 @@ def _detect_deprecated_kwarg(ctx: ValidationContext, branch: RuleBranch) -> Bran
                         sorted_fields(
                             callee=call.callee,
                             target=kw_name,
-                            replacement=getattr(dep, "replacement", None),
+                            replacement=getattr(dep, "replaced_by", None) or getattr(dep, "replacement", None),
                             reason="deprecated_keyword_argument",
                         ),
                     )

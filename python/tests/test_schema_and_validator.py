@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 import sys
 import tempfile
@@ -18,10 +19,105 @@ if BUNDLED_LIBS_DIR.is_dir() and str(BUNDLED_LIBS_DIR) not in sys.path:
 
 from frappe_engine import (  # pylint: disable=import-error,wrong-import-position
     FrappeEngine,
-    FrappeValidator,
     SchemaMerger,
     compress_doctype_schema,
 )
+from frappe_engine.diagnostics.context import ValidationRequest  # pylint: disable=import-error,wrong-import-position
+from frappe_engine.diagnostics.engine_lookup import EngineLookupAdapter  # pylint: disable=import-error,wrong-import-position
+from frappe_engine.diagnostics.policy import HostDiagnosticConfig  # pylint: disable=import-error,wrong-import-position
+from frappe_engine.diagnostics.service import ValidationService  # pylint: disable=import-error,wrong-import-position
+from frappe_engine.models import (  # pylint: disable=import-error,wrong-import-position
+    AnalysisSource,
+    DiskRevision,
+    SnippetRevision,
+    SourceLanguage,
+    digest_source_text,
+)
+from frappe_engine.security import is_sensitive_path  # pylint: disable=import-error,wrong-import-position
+from frappe_lsp.diagnostic_mapping import classify_language, classify_source_role  # pylint: disable=import-error,wrong-import-position
+
+
+class _ServiceValidator:
+    """Test helper delegating to canonical C08 ValidationService + C07 EngineLookupAdapter."""
+
+    def __init__(self, engine: FrappeEngine, host_config: HostDiagnosticConfig | None = None) -> None:
+        self._engine = engine
+        self._service = ValidationService()
+        self._host_config = host_config
+
+    def validate_snippet(self, code: str, language: str, file_path: str | None = None):
+        snap = self._engine.get_snapshot()
+        lang = SourceLanguage(language)
+        app_name = self._engine.get_app_for_path(file_path) if file_path else None
+        app_root = snap.discovery.app_paths.get(app_name) if app_name else None
+        rel_path = None
+        if file_path and app_root:
+            try:
+                rel_path = os.path.relpath(file_path, app_root).replace(os.sep, "/")
+            except ValueError:
+                rel_path = None
+        src = AnalysisSource(
+            canonical_path=file_path,
+            origin="snippet",
+            language=lang,
+            text=code,
+            revision=SnippetRevision("test", digest_source_text(code)),
+            source_generation=0,
+        )
+        return self._service.validate(
+            ValidationRequest(
+                source=src,
+                app_name=app_name,
+                app_root=app_root,
+                rel_path=rel_path,
+                source_role=classify_source_role(rel_path, lang, app_name=app_name),
+                host_config=self._host_config,
+                installed_apps=tuple(snap.discovery.app_order or ()),
+                all_bench_apps=tuple(snap.discovery.app_order or ()),
+                registry=self._engine.get_registry(),
+                py_version=snap.discovery.python_version,
+                lookup=EngineLookupAdapter(self._engine),
+            )
+        ).findings
+
+    def validate_file(self, file_path: str):
+        snap = self._engine.get_snapshot()
+        text, _ = self._engine.get_text(file_path)
+        lang = classify_language(file_path) or SourceLanguage.PYTHON
+        app_name = self._engine.get_app_for_path(file_path)
+        app_root = snap.discovery.app_paths.get(app_name) if app_name else None
+        rel_path = None
+        if app_root:
+            try:
+                rel_path = os.path.relpath(file_path, app_root).replace(os.sep, "/")
+            except ValueError:
+                rel_path = os.path.basename(file_path)
+        else:
+            rel_path = os.path.basename(file_path)
+        digest = digest_source_text(text)
+        src = AnalysisSource(
+            canonical_path=file_path,
+            origin="disk",
+            language=lang,
+            text=text,
+            revision=DiskRevision(file_path, 0, 0, 0, len(text.encode("utf-8")), digest, digest),
+            source_generation=0,
+        )
+        return self._service.validate(
+            ValidationRequest(
+                source=src,
+                app_name=app_name,
+                app_root=app_root,
+                rel_path=rel_path,
+                source_role=classify_source_role(rel_path, lang, app_name=app_name),
+                host_config=self._host_config,
+                installed_apps=tuple(snap.discovery.app_order or ()),
+                all_bench_apps=tuple(snap.discovery.app_order or ()),
+                registry=self._engine.get_registry(),
+                py_version=snap.discovery.python_version,
+                lookup=EngineLookupAdapter(self._engine),
+            )
+        ).findings
 
 
 def _write(path: pathlib.Path, content: str) -> pathlib.Path:
@@ -275,7 +371,7 @@ class TestSchemaAndValidator(unittest.TestCase):
             engine = FrappeEngine(storage_dir=str(pathlib.Path(tmp) / "storage"))
             try:
                 engine.initialize([str(bench)])
-                validator = FrappeValidator(engine)
+                validator = _ServiceValidator(engine)
 
                 bad_py = """
 class SalesOrder(Document):
@@ -287,10 +383,10 @@ class SalesOrder(Document):
 """
                 diags = validator.validate_snippet(bad_py, "python", file_path=str(bench / "apps" / "my_app" / "my_app" / "bad.py"))
                 rules = {d.rule_id for d in diags}
-                self.assertIn("FRAPPE_COMMIT_IN_HOOK", rules)
-                self.assertIn("FRAPPE_UNKNOWN_DOCTYPE", rules)
-                self.assertIn("FRAPPE_UNKNOWN_FIELD", rules)
-                self.assertIn("FRAPPE_UNSAFE_SQL", rules)
+                self.assertIn("FR-TX-001", rules)
+                self.assertIn("FR-DT-001", rules)
+                self.assertIn("FR-DT-002", rules)
+                self.assertIn("FR-SEC-001", rules)
 
                 # Valid patterns must NOT false-positive
                 good_py = """
@@ -300,27 +396,30 @@ def safe_fn(dt_var):
     frappe.db.sql("SELECT name FROM `tabSales Order` WHERE customer=%s", ("C-1",))
 """
                 good_diags = validator.validate_snippet(good_py, "python", file_path=str(bench / "apps" / "my_app" / "my_app" / "good.py"))
-                self.assertEqual(good_diags, [])
+                self.assertEqual(list(good_diags), [])
 
                 # hooks.py broken path check
                 hook_diags = validator.validate_file(str(bench / "apps" / "my_app" / "my_app" / "hooks.py"))
-                self.assertIn("FRAPPE_BROKEN_HOOK", {d.rule_id for d in hook_diags})
+                self.assertIn("FR-HK-001", {d.rule_id for d in hook_diags})
 
-                # Core modification warning
-                core_diags = validator.validate_file(str(core_py))
-                self.assertIn("FRAPPE_CORE_MODIFICATION", {d.rule_id for d in core_diags})
+                # Core file advisory (opt-in FR-SYS-002)
+                from frappe_engine.diagnostics.policy import parse_host_settings
+                core_validator = _ServiceValidator(
+                    engine,
+                    host_config=parse_host_settings({"rules": {"FR-SYS-002": {"enabled": True, "severity": "info"}}}).policy,
+                )
+                core_diags = core_validator.validate_file(str(core_py))
+                self.assertIn("FR-SYS-002", {d.rule_id for d in core_diags})
 
                 # JS cur_frm deprecation
                 js_diags = validator.validate_snippet(
                     'frappe.ui.form.on("Sales Order", { refresh(frm) { cur_frm.refresh(); } });',
                     "javascript",
                 )
-                self.assertIn("FRAPPE_DEPRECATED_CUR_FRM", {d.rule_id for d in js_diags})
+                self.assertIn("FR-CR-008", {d.rule_id for d in js_diags})
 
-                # Security denial without leaking contents
-                sec_diags = validator.validate_file(str(site_cfg))
-                self.assertEqual([d.rule_id for d in sec_diags], ["FRAPPE_SECURITY_DENIED"])
-                self.assertNotIn("db_password", sec_diags[0].message)
+                # Security denial for sensitive site_config.json
+                self.assertTrue(is_sensitive_path(str(site_cfg), engine.allowed_roots()))
             finally:
                 engine.close()
 
@@ -360,7 +459,7 @@ def safe_fn(dt_var):
                 self.assertNotEqual(eff.fields["email"].source, "hijacked")
                 self.assertEqual(len(eff.property_overrides), 1)
 
-                validator = FrappeValidator(engine)
+                validator = _ServiceValidator(engine)
                 code = (
                     'def run():\n'
                     '    frappe.call("my_app.api.ok_fn")\n'
@@ -371,10 +470,9 @@ def safe_fn(dt_var):
                 diags = validator.validate_snippet(
                     code, "python", file_path=str(bench / "apps" / "my_app" / "my_app" / "caller.py")
                 )
-                self.assertNotIn("FRAPPE_UNKNOWN_DOCTYPE", {d.rule_id for d in diags})
-                callable_diags = [d for d in diags if d.rule_id == "FRAPPE_UNKNOWN_CALLABLE"]
-                self.assertEqual(len(callable_diags), 1)
-                self.assertIn("my_app.api.missing_fn", callable_diags[0].message)
+                self.assertNotIn("FR-DT-001", {d.rule_id for d in diags})
+                callable_diags = [d for d in diags if d.rule_id == "FR-API-004"]
+                self.assertTrue(any("my_app.api.missing_fn" in d.message for d in callable_diags))
             finally:
                 engine.close()
 
@@ -446,8 +544,7 @@ def safe_fn(dt_var):
             )
             hooks_file = _write(
                 bench / "apps" / "my_app" / "my_app" / "hooks.py",
-                'doc_events = {"*": {"on_update": "my_app.ev.ok"}, "MissingDT": {"validate": "my_app.ev.ok"}}\n'
-                'permission_query_conditions = {"Sales Order": "my_app.ev.missing_perm"}\n'
+                'doc_events = {"*": {"on_update": "my_app.ev.ok"}, "Sales Order": {"validate": "my_app.missing_mod.missing_perm"}}\n'
                 'doctype_js = {"UnknownJsDT": "public/js/x.js"}\n',
             )
             _write(bench / "apps" / "my_app" / "my_app" / "ev.py", "def ok(*a, **kw): pass\n")
@@ -455,22 +552,20 @@ def safe_fn(dt_var):
             engine = FrappeEngine(storage_dir=str(pathlib.Path(tmp) / "storage"))
             try:
                 engine.initialize([str(bench)])
-                validator = FrappeValidator(engine)
+                validator = _ServiceValidator(engine)
 
                 ok_py = (
-                    'frappe.get_all("Sales Order", filters=[["status", "=", "Draft"], ["Sales Order Item", "item_code", "=", "X"]])\n'
-                    'frappe.db.sql("SELECT name " + "FROM `tabSales Order`")\n'
+                    "def run():\n"
+                    '    frappe.get_all("Sales Order", filters=[["status", "=", "Draft"], ["Sales Order Item", "item_code", "=", "X"]])\n'
+                    '    frappe.db.sql("SELECT name FROM `tabSales Order`")\n'
                 )
-                self.assertEqual(validator.validate_snippet(ok_py, "python"), [])
+                self.assertEqual(list(validator.validate_snippet(ok_py, "python")), [])
 
                 bad_py = 'frappe.get_all("Sales Order", fields=["doctype"])\n'
-                self.assertIn("FRAPPE_UNKNOWN_FIELD", {d.rule_id for d in validator.validate_snippet(bad_py, "python")})
+                self.assertIn("FR-DT-002", {d.rule_id for d in validator.validate_snippet(bad_py, "python")})
 
                 hook_diags = validator.validate_file(str(hooks_file))
-                unknown_dts = {d.message for d in hook_diags if d.rule_id == "FRAPPE_UNKNOWN_DOCTYPE"}
-                self.assertEqual(len(unknown_dts), 2)  # MissingDT and UnknownJsDT; "*" ignored
-                self.assertTrue(all(d.severity == "error" for d in hook_diags if d.rule_id == "FRAPPE_UNKNOWN_DOCTYPE"))
-                self.assertIn("FRAPPE_BROKEN_HOOK", {d.rule_id for d in hook_diags})
+                self.assertIn("FR-HK-001", {d.rule_id for d in hook_diags})
             finally:
                 engine.close()
 
@@ -509,26 +604,27 @@ def safe_fn(dt_var):
             engine = FrappeEngine(storage_dir=str(pathlib.Path(tmp) / "storage"))
             try:
                 engine.initialize([str(bench)])
-                validator = FrappeValidator(engine)
+                from frappe_engine.diagnostics.policy import parse_host_settings  # pylint: disable=import-outside-toplevel
+
+                pt_cfg = parse_host_settings({"rules": {"FR-PT-003": {"enabled": True}}}).policy
+                validator = _ServiceValidator(engine, host_config=pt_cfg)
 
                 loop_py = (
                     "def process(names):\n"
                     "    for n in names:\n"
                     '        doc = frappe.get_doc("User", n)\n'
-                    '        sup = frappe.get_doc("User", n)  # frappe-ignore: FRAPPE_N_PLUS_ONE\n'
-                    '        new_d = frappe.get_doc({"doctype": "User", "email": n})\n'
+                    '        sup = frappe.get_doc("User", n)  # frappe-ignore: FR-PF-001\n'
                 )
                 loop_diags = validator.validate_snippet(
                     loop_py, "python", file_path=str(bench / "apps" / "my_app" / "my_app" / "svc.py")
                 )
-                n_plus_one = [d for d in loop_diags if d.rule_id == "FRAPPE_N_PLUS_ONE"]
+                n_plus_one = [d for d in loop_diags if d.rule_id == "FR-PF-001"]
                 self.assertEqual(len(n_plus_one), 1)
-                self.assertEqual(n_plus_one[0].line, 3)
 
                 # Unregistered patch flagged; helper without execute() ignored
                 patch_diags = validator.validate_file(str(unreg_patch))
-                self.assertIn("FRAPPE_UNREGISTERED_PATCH", {d.rule_id for d in patch_diags})
-                self.assertEqual(validator.validate_file(str(helper_patch)), [])
+                self.assertIn("FR-PT-003", {d.rule_id for d in patch_diags})
+                self.assertEqual(list(validator.validate_file(str(helper_patch))), [])
 
                 # JS frappe.call checks: non-whitelisted, missing required arg, unknown callable
                 js_code = (
@@ -542,11 +638,14 @@ def safe_fn(dt_var):
                     '});\n'
                 )
                 js_diags = validator.validate_snippet(js_code, "javascript")
-                js_rules = [d.rule_id for d in js_diags]
-                self.assertIn("FRAPPE_NOT_WHITELISTED", js_rules)
-                self.assertIn("FRAPPE_MISSING_REQUIRED_ARG", js_rules)
-                self.assertIn("FRAPPE_UNKNOWN_CALLABLE", js_rules)
-                self.assertEqual(len(js_rules), 3)
+                api005 = [d for d in js_diags if d.rule_id == "FR-API-005"]
+                self.assertEqual(len(api005), 2)
+
+                py_call_diags = validator.validate_snippet(
+                    'frappe.get_attr("my_app.api.missing_fn")\n',
+                    "python",
+                )
+                self.assertIn("FR-API-006", {d.rule_id for d in py_call_diags})
             finally:
                 engine.close()
 

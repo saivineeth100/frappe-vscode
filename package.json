@@ -67,7 +67,7 @@
         "package": "webpack --mode production --devtool source-map --config ./webpack.config.js",
         "typecheck": "tsc -p . --noEmit",
         "lint": "eslint typescript/src --config typescript/eslint.config.mjs",
-        "test": "node --test typescript/test/*.test.ts",
+        "test": "node --test typescript/test/*.test.ts typescript/test/host/*.test.ts",
         "format-check": "prettier --check \"typescript/src/**/*.ts\" \".github/**/*.yml\"",
         "vsce-package": "vsce package -o frappe-vscode.vsix",
         "vsce-publish": "vsce publish"
@@ -202,6 +202,36 @@
                     "default": {},
                     "scope": "window",
                     "description": "Additional apps with Frappe editor features disabled for each site."
+                },
+                "frappe-vscode.diagnostics.enabled": {
+                    "type": "boolean",
+                    "default": true,
+                    "scope": "window",
+                    "description": "Enable Frappe static diagnostics across the workspace."
+                },
+                "frappe-vscode.diagnostics.rules": {
+                    "type": "object",
+                    "default": {},
+                    "scope": "window",
+                    "description": "Per-rule diagnostic severity overrides (off, info, warning, error) keyed by canonical FR-* rule ID."
+                },
+                "frappe-vscode.diagnostics.suppressions": {
+                    "type": "array",
+                    "default": [],
+                    "scope": "window",
+                    "description": "Workspace-level diagnostic suppression records scoped by rule ID and relative path pattern."
+                },
+                "frappe-vscode.diagnostics.apps": {
+                    "type": "object",
+                    "default": {},
+                    "scope": "window",
+                    "description": "Per-app diagnostic participation and rule overrides keyed by app name."
+                },
+                "frappe-vscode.diagnostics.sites": {
+                    "type": "object",
+                    "default": {},
+                    "scope": "window",
+                    "description": "Per-site diagnostic participation and rule overrides keyed by site name."
                 },
                 "frappe-vscode.semanticHighlighting.enabled": {
                     "default": true,
@@ -379,6 +409,41 @@
                 "category": "Frappe",
                 "command": "frappe-vscode.reindexBench",
                 "icon": "$(sync)"
+            },
+            {
+                "title": "Clear Diagnostic Cache",
+                "category": "Frappe",
+                "command": "frappe-vscode.clearDiagnosticCache",
+                "icon": "$(clear-all)"
+            },
+            {
+                "title": "Show Index Statistics",
+                "category": "Frappe",
+                "command": "frappe-vscode.showIndexStatistics",
+                "icon": "$(graph)"
+            },
+            {
+                "title": "Apply Diagnostic Action",
+                "category": "Frappe",
+                "command": "frappe-vscode.applyDiagnosticAction"
+            },
+            {
+                "title": "Fix All Safe Local Diagnostics",
+                "category": "Frappe",
+                "command": "frappe-vscode.fixAllDiagnostics",
+                "icon": "$(wand)"
+            },
+            {
+                "title": "Validate Workspace",
+                "category": "Frappe",
+                "command": "frappe-vscode.validateWorkspace",
+                "icon": "$(checklist)"
+            },
+            {
+                "title": "Cancel Workspace Validation",
+                "category": "Frappe",
+                "command": "frappe-vscode.cancelWorkspaceValidation",
+                "icon": "$(stop-circle)"
             },
             {
                 "title": "Sync AI Agent Skills to Workspace",

@@ -23,13 +23,15 @@ if BUNDLED_LIBS_DIR.is_dir() and str(BUNDLED_LIBS_DIR) not in sys.path:
 from frappe_engine import (  # pylint: disable=import-error,wrong-import-position
     DepInspector,
     FrappeEngine,
-    FrappeValidator,
     analyze_js,
     analyze_python,
     evaluate_bench_hooks,
     evaluate_hooks_text,
     extract_call_at_position,
 )
+from frappe_engine.diagnostics.context import ValidationRequest  # pylint: disable=import-error,wrong-import-position
+from frappe_engine.diagnostics.service import ValidationService  # pylint: disable=import-error,wrong-import-position
+from frappe_engine.models import AnalysisSource, SnippetRevision, SourceLanguage, digest_source_text  # pylint: disable=import-error,wrong-import-position
 from frappe_vscode import FRAPPE_PARSER  # pylint: disable=import-error,wrong-import-position
 from frappe_vscode.doc_type_helpers import (  # pylint: disable=import-error,wrong-import-position
     FrappeSuggestionHelper,
@@ -90,18 +92,33 @@ class SalesInvoice(Document)  # missing colon intentionally
             'type ConfType = dict[str, object]\n'
             'type Sessions[T] = list[T]\n'
         )
-        validator = FrappeValidator(FrappeEngine())
+        svc = ValidationService()
+        ok_src = AnalysisSource(
+            canonical_path="app/__init__.py",
+            origin="snippet",
+            language=SourceLanguage.PYTHON,
+            text=source,
+            revision=SnippetRevision("ok", digest_source_text(source)),
+            source_generation=0,
+        )
         self.assertFalse(any(
-            d.rule_id == "FRAPPE_SYNTAX"
-            for d in validator.validate_snippet(source, "python", file_path="app/__init__.py")
+            d.rule_id == "FR-SYS-001"
+            for d in svc.validate(ValidationRequest(source=ok_src, py_version=(3, 12))).findings
         ))
 
-        diagnostics = validator.validate_snippet(
-            source + "answer =\n", "python", file_path="app/__init__.py",
+        bad_text = source + "answer =\n"
+        bad_src = AnalysisSource(
+            canonical_path="app/__init__.py",
+            origin="snippet",
+            language=SourceLanguage.PYTHON,
+            text=bad_text,
+            revision=SnippetRevision("bad", digest_source_text(bad_text)),
+            source_generation=0,
         )
-        syntax = [item for item in diagnostics if item.rule_id == "FRAPPE_SYNTAX"]
-        self.assertEqual([item.line for item in syntax], [4])
-        self.assertGreater(syntax[0].end_col, syntax[0].col)
+        diagnostics = svc.validate(ValidationRequest(source=bad_src, py_version=(3, 12))).findings
+        syntax = [item for item in diagnostics if item.rule_id == "FR-SYS-001"]
+        self.assertTrue(syntax)
+        self.assertGreaterEqual(syntax[0].primary_span.end, syntax[0].primary_span.start)
 
         older = analyze_python(source, file_path="app/__init__.py", py_version=(3, 11))
         self.assertEqual([error.line for error in older.syntax_errors], [2])

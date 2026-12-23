@@ -26,6 +26,7 @@ import {
     updateStatus,
 } from './common';
 import { discoverBenchLocation } from './commands/bench_commands';
+import { registerCacheCommands } from './commands/cache_commands';
 import { dispatchTerminalCommand, formatBenchCommand } from './commands/bench_terminal_core';
 import {
     generateFixturesSnippetCommand,
@@ -33,6 +34,8 @@ import {
     newWhitelistedApiCommand,
 } from './commands/scaffold_commands';
 import { EXTENSION_ROOT_DIR, TOOL_CONFIG } from './common/constants';
+import { registerDiagnosticsFeature } from './diagnostics/actions';
+import { readDiagnosticSettings } from './diagnostics/settings';
 import { exportMcpConfigCommand, FrappeMcpProvider, McpReadyPayload, ensureMcpStdioLauncher } from './mcp/mcpProvider';
 import { FrappeSemanticTokensManager } from './semantic/semanticTokensProvider';
 import { SkillAppVersion, syncSkillsToWorkspace } from './skills/skillSync';
@@ -362,6 +365,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
             site: site ?? null,
             disabledApps: config.get<string[]>('lsp.disabledApps', []),
             disabledBySite: Object.entries(disabledBySite).map(([siteName, apps]) => ({ site: siteName, apps })),
+            diagnostics: readDiagnosticSettings(config),
         };
     };
 
@@ -712,7 +716,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
             await runServer();
         }),
         onDidChangeConfiguration(async (e: vscode.ConfigurationChangeEvent) => {
-            if (e.affectsConfiguration(serverId + '.lsp')) {
+            if (e.affectsConfiguration(`${serverId}.lsp`) || e.affectsConfiguration(`${serverId}.diagnostics`)) {
                 configureEditor();
             }
             if (e.affectsConfiguration(`${serverId}.semanticHighlighting`)) {
@@ -721,6 +725,16 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
             if (checkIfConfigurationChanged(e, serverId, TOOL_CONFIG.trackedSettings)) {
                 await runServer();
             }
+        }),
+        ...registerDiagnosticsFeature({
+            serverId,
+            getClient: () => lsClient,
+            ensureClientRunning: async () => {
+                if (!lsClient?.isRunning()) {
+                    await runServer();
+                }
+                return lsClient;
+            },
         }),
         registerLanguageStatusItem(serverId, serverName, `${serverId}.showLogs`),
         registerCommand(`${serverId}.showLogs`, () => {
@@ -759,31 +773,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                 interpreterPath: activeInterpreterPath,
             });
         }),
-        registerCommand(`${serverId}.reindexBench`, async () => {
-            if (!lsClient?.isRunning()) {
-                await runServer();
-            }
-            const client = lsClient;
-            if (!client?.isRunning()) {
-                vscode.window.showErrorMessage('Frappe language server is unavailable.');
-                return;
-            }
-            await vscode.window.withProgress(
-                { location: vscode.ProgressLocation.Notification, title: 'Rebuilding Frappe bench cache' },
-                async () => {
-                    try {
-                        const result = await client.sendRequest<{ ok: boolean }>('frappe/reindex', {});
-                        if (!result.ok) {
-                            vscode.window.showErrorMessage('Frappe could not rebuild the cache. Check the Frappe output log.');
-                            return;
-                        }
-                        vscode.window.setStatusBarMessage('Frappe bench cache rebuilt', 5000);
-                    } catch (error) {
-                        vscode.window.showErrorMessage('Frappe cache rebuild failed. Check the Frappe output log.');
-                        traceError(String(error));
-                    }
-                },
-            );
+        ...registerCacheCommands({
+            serverId,
+            getClient: () => lsClient,
+            ensureClientRunning: async () => {
+                if (!lsClient?.isRunning()) {
+                    await runServer();
+                }
+                return lsClient;
+            },
         }),
         registerCommand(`${serverId}.syncSkills`, async () => {
             await syncSkillsToWorkspace({

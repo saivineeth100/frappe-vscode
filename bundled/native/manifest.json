@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "target": "linux-x64",
+  "pins": {
+    "tree-sitter": "0.25.2",
+    "tree-sitter-javascript": "0.25.0"
+  },
+  "python_cells": [
+    {
+      "python_tag": "cp311",
+      "abi_tag": "cp311",
+      "package": "tree-sitter",
+      "version": "0.25.2",
+      "wheel_filename": null,
+      "wheel_sha256": null,
+      "relative_root": "bundled/native/linux-x64/cp311",
+      "status": "unverified",
+      "files": []
+    },
+    {
+      "python_tag": "cp312",
+      "abi_tag": "cp312",
+      "package": "tree-sitter",
+      "version": "0.25.2",
+      "wheel_filename": null,
+      "wheel_sha256": null,
+      "relative_root": "bundled/native/linux-x64/cp312",
+      "status": "unverified",
+      "files": []
+    },
+    {
+      "python_tag": "cp313",
+      "abi_tag": "cp313",
+      "package": "tree-sitter",
+      "version": "0.25.2",
+      "wheel_filename": null,
+      "wheel_sha256": null,
+      "relative_root": "bundled/native/linux-x64/cp313",
+      "status": "unverified",
+      "files": []
+    },
+    {
+      "python_tag": "cp314",
+      "abi_tag": "cp314",
+      "package": "tree-sitter",
+      "version": "0.25.2",
+      "wheel_filename": null,
+      "wheel_sha256": null,
+      "relative_root": "bundled/native/linux-x64/cp314",
+      "status": "unverified",
+      "files": []
+    }
+  ],
+  "grammar": {
+    "python_tag": "cp310",
+    "abi_tag": "abi3",
+    "package": "tree-sitter-javascript",
+    "version": "0.25.0",
+    "wheel_filename": null,
+    "wheel_sha256": null,
+    "relative_root": "bundled/native/linux-x64/grammar",
+    "status": "unverified",
+    "files": []
+  }
+}

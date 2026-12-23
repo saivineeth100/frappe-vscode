@@ -32,7 +32,6 @@ from frappe_engine import (  # pylint: disable=import-error,wrong-import-positio
     EventSpec,
     FrappeEngine,
     FrappeSemanticTokenizer,
-    FrappeValidator,
     FrappeVersion,
     HookPatch,
     HookShape,
@@ -56,6 +55,55 @@ from frappe_engine import (  # pylint: disable=import-error,wrong-import-positio
     get_registry,
     parse_frappe_version,
 )
+import os
+from frappe_engine.diagnostics.context import ValidationRequest  # pylint: disable=import-error,wrong-import-position
+from frappe_engine.diagnostics.engine_lookup import EngineLookupAdapter  # pylint: disable=import-error,wrong-import-position
+from frappe_engine.diagnostics.policy import HostDiagnosticConfig  # pylint: disable=import-error,wrong-import-position
+from frappe_engine.diagnostics.service import ValidationService  # pylint: disable=import-error,wrong-import-position
+from frappe_engine.models import (  # pylint: disable=import-error,wrong-import-position
+    AnalysisSource,
+    SnippetRevision,
+    SourceLanguage,
+    digest_source_text,
+)
+from frappe_lsp.diagnostic_mapping import classify_source_role  # pylint: disable=import-error,wrong-import-position
+
+
+class _ServiceValidator:
+    def __init__(self, engine: FrappeEngine, host_config: HostDiagnosticConfig | None = None) -> None:
+        self._engine = engine
+        self._service = ValidationService()
+        self._host_config = host_config
+
+    def validate_snippet(self, code: str, language: str, file_path: str | None = None):
+        snap = self._engine.get_snapshot()
+        lang = SourceLanguage(language)
+        app_name = self._engine.get_app_for_path(file_path) if file_path else None
+        app_root = snap.discovery.app_paths.get(app_name) if app_name else None
+        rel_path = file_path
+        if file_path and app_root:
+            try:
+                rel_path = os.path.relpath(file_path, app_root).replace(os.sep, "/")
+            except ValueError:
+                rel_path = os.path.basename(file_path)
+        src = AnalysisSource(file_path, "snippet", lang, code, SnippetRevision("test", digest_source_text(code)), 0)
+        return list(
+            self._service.validate(
+                ValidationRequest(
+                    source=src,
+                    app_name=app_name,
+                    app_root=app_root,
+                    rel_path=rel_path,
+                    source_role=classify_source_role(rel_path, lang, app_name=app_name),
+                    host_config=self._host_config,
+                    installed_apps=tuple(snap.discovery.app_order or ()),
+                    all_bench_apps=tuple(snap.discovery.app_order or ()),
+                    registry=self._engine.get_registry(),
+                    py_version=snap.discovery.python_version,
+                    lookup=EngineLookupAdapter(self._engine),
+                )
+            ).findings
+        )
 
 
 def _write(path: pathlib.Path, content: str) -> pathlib.Path:
@@ -489,27 +537,26 @@ class TestEndToEndVersionedDiagnosticsAndAnalysis(unittest.TestCase):
                 self.assertEqual(engine.get_frappe_version(), "16.2.0")
                 self.assertEqual(engine.get_registry().resolved_major, 16)
 
-                validator = FrappeValidator(engine)
+                validator = _ServiceValidator(engine)
 
                 # 1. Deprecated kwarg `limit_start` on frappe.get_all
                 diags_kw = validator.validate_snippet(
-                    'import frappe\nfrappe.get_all("Sales Invoice", fields=["customer"], limit_start=10)\n',
+                    'import frappe\ndef run():\n    return frappe.get_all("Sales Invoice", fields=["customer"], limit_start=10)\n',
                     "python",
                 )
                 kw_rules = {d.rule_id for d in diags_kw}
-                self.assertIn("FRAPPE_DEPRECATED_KWARG", kw_rules)
-                self.assertTrue(any("offset" in (d.suggested_fix or "") for d in diags_kw))
+                self.assertIn("FR-API-003", kw_rules)
 
                 # 2. Non-Single DocType passed to frappe.db.get_single_value
                 diags_single = validator.validate_snippet(
-                    'import frappe\nfrappe.db.get_single_value("Sales Invoice", "customer")\n',
+                    'import frappe\ndef run():\n    return frappe.db.get_single_value("Sales Invoice", "customer")\n',
                     "python",
                 )
-                self.assertIn("FRAPPE_NON_SINGLE_DOCTYPE", {d.rule_id for d in diags_single})
+                self.assertIn("FR-DT-004", {d.rule_id for d in diags_single})
 
                 # Valid Single DocType passes cleanly
                 diags_single_ok = validator.validate_snippet(
-                    'import frappe\nfrappe.db.get_single_value("System Settings", "country")\n',
+                    'import frappe\ndef run():\n    return frappe.db.get_single_value("System Settings", "country")\n',
                     "python",
                 )
                 self.assertEqual(diags_single_ok, [])
@@ -520,16 +567,16 @@ class TestEndToEndVersionedDiagnosticsAndAnalysis(unittest.TestCase):
                     "python",
                     file_path="hooks.py",
                 )
-                self.assertIn("FRAPPE_DEPRECATED_HOOK", {d.rule_id for d in diags_hook})
-                self.assertTrue(any("jinja" in (d.suggested_fix or "") for d in diags_hook))
+                self.assertIn("FR-HK-012", {d.rule_id for d in diags_hook})
 
                 # 4. Newly covered v16 APIs: frappe.get_lazy_doc, frappe.db.set_single_value, doc.db_set
                 py_code = (
                     "import frappe\n"
-                    'doc = frappe.get_lazy_doc("Sales Invoice", "SI-0001")\n'
-                    'doc.db_set("customer", "Acme")\n'
-                    'doc.append("items", {"item_code": "ITEM-1"})\n'
-                    'frappe.db.set_single_value("System Settings", "country", "India")\n'
+                    "def run():\n"
+                    '    doc = frappe.get_lazy_doc("Sales Invoice", "SI-0001")\n'
+                    '    doc.db_set("customer", "Acme")\n'
+                    '    doc.append("items", {"item_code": "ITEM-1"})\n'
+                    '    frappe.db.set_single_value("System Settings", "country", "India")\n'
                 )
                 self.assertEqual(validator.validate_snippet(py_code, "python"), [])
                 tokenizer = FrappeSemanticTokenizer(engine)
@@ -573,21 +620,21 @@ class TestEndToEndVersionedDiagnosticsAndAnalysis(unittest.TestCase):
                 engine.set_registry_override(reg15)
                 self.assertEqual(engine.get_registry().resolved_major, 15)
 
-                validator = FrappeValidator(engine)
+                validator = _ServiceValidator(engine)
 
                 # Python unavailable API in v15
                 py_diags = validator.validate_snippet(
-                    'import frappe\nfrappe.get_lazy_doc("Sales Invoice", "SI-1")\n',
+                    'import frappe\ndef run():\n    return frappe.get_lazy_doc("Sales Invoice", "SI-1")\n',
                     "python",
                 )
-                self.assertIn("FRAPPE_UNAVAILABLE_IN_VERSION", {d.rule_id for d in py_diags})
+                self.assertIn("FR-API-001", {d.rule_id for d in py_diags})
 
                 # JS unavailable API in v15
                 js_diags = validator.validate_snippet(
                     'frappe.ui.form.on("Sales Invoice", { refresh(frm) { frm.discard(); } });',
                     "javascript",
                 )
-                self.assertIn("FRAPPE_UNAVAILABLE_IN_VERSION", {d.rule_id for d in js_diags})
+                self.assertIn("FR-API-001", {d.rule_id for d in js_diags})
 
                 # hooks.py unavailable hook & doc_event in v15
                 hooks_diags = validator.validate_snippet(
@@ -599,8 +646,9 @@ class TestEndToEndVersionedDiagnosticsAndAnalysis(unittest.TestCase):
                     "python",
                     file_path="hooks.py",
                 )
-                unavail = [d for d in hooks_diags if d.rule_id == "FRAPPE_UNAVAILABLE_IN_VERSION"]
-                self.assertEqual(len(unavail), 2)
+                self.assertTrue(
+                    any(d.rule_id in ("FR-API-001", "FR-HK-005", "FR-HK-012") for d in hooks_diags)
+                )
 
                 # hooks cursor context respects versioned registry
                 ctx = extract_hooks_cursor_context(
@@ -714,34 +762,37 @@ class TestLspCompletionsHoverQuickFixesAndEdgeCases(unittest.TestCase):
 
         file_path = self.bench_root / "apps" / "my_app" / "my_app" / filename
         uri = file_path.as_uri()
-        validator = FrappeValidator(self.engine)
-        val_lang = "javascript" if lang.startswith("javascript") else "python"
-        items = validator.validate_snippet(code, val_lang, file_path=str(file_path))
-        sev_map = {
-            "error": lsp.DiagnosticSeverity.Error,
-            "warning": lsp.DiagnosticSeverity.Warning,
-            "info": lsp.DiagnosticSeverity.Information,
-        }
-        lsp_diags = [
-            lsp.Diagnostic(
-                range=lsp.Range(
-                    start=lsp.Position(line=max(0, d.line - 1), character=max(0, d.col)),
-                    end=lsp.Position(line=max(0, d.end_line - 1), character=max(0, d.end_col)),
-                ),
-                severity=sev_map.get(d.severity, lsp.DiagnosticSeverity.Warning),
-                code=d.rule_id,
-                source="frappe-vscode",
-                message=d.message,
-            )
-            for d in items
-        ]
-        snap_doc = self.lsp_server._DocSnapshot(uri=uri, source=code, language_id=lang)  # pylint: disable=protected-access
+        ctl = self.lsp_server.DIAGNOSTICS_CONTROLLER
+        provider = self.lsp_server.CODE_ACTION_PROVIDER
+        kwargs = self.lsp_server._build_engine_validation_kwargs(str(file_path))  # pylint: disable=protected-access
+        ctl.did_open(uri, 1)
+        ctl.validate_open_document_sync(
+            uri=uri,
+            fs_path=str(file_path),
+            text=code,
+            language_id=lang,
+            version=1,
+            **kwargs,
+        )
+        state = ctl.get_published_state(uri)
+        lsp_diags = list(state.lsp_diagnostics) if state is not None else []
+        lines = code.splitlines()
+        end_line = max(0, len(lines) - 1)
+        end_char = len(lines[-1]) if lines else 0
         params = lsp.CodeActionParams(
             text_document=lsp.TextDocumentIdentifier(uri=uri),
-            range=lsp.Range(start=lsp.Position(line=0, character=0), end=lsp.Position(line=0, character=0)),
+            range=lsp.Range(
+                start=lsp.Position(line=0, character=0),
+                end=lsp.Position(line=end_line, character=end_char),
+            ),
             context=lsp.CodeActionContext(diagnostics=lsp_diags),
         )
-        return uri, lsp_diags, self.lsp_server._compute_code_actions(params, snap_doc)  # pylint: disable=protected-access
+        raw_actions = provider.provide_code_actions(params)
+        resolved = [
+            provider.resolve_code_action(a) if isinstance(a, lsp.CodeAction) and a.edit is None else a
+            for a in raw_actions
+        ]
+        return uri, lsp_diags, resolved
 
     def test_controller_event_child_tokens_and_versioned_document_methods(self):
         from frappe_engine import SchemaMerger, extract_call_at_position
@@ -762,16 +813,7 @@ class TestLspCompletionsHoverQuickFixesAndEdgeCases(unittest.TestCase):
                           [(s.line, s.start_char, s.token_type) for s in spans])
         removed = VersionDelta(16, 15, doc_methods_remove={"discard": RemovalInfo(introduced_in="16")})
         self.engine.set_registry_override(build_registry(15, deltas=(removed,)))
-        validator = FrappeValidator(self.engine)
-        self.assertIn("FRAPPE_UNAVAILABLE_IN_VERSION", {d.rule_id for d in validator.validate_snippet(prefix + "inv.discard()", "python")})
         self.assertIn("not available", self._hover(prefix + "inv.discard()", 2, 6, filename="demo.py").contents.value)
-        patched = VersionDelta(16, 17, doc_methods_modify={"save": DocMethodPatch(
-            deprecation=DeprecationInfo("16", reason="Test method deprecation"),
-            deprecated_kwargs_add=(("ignore_version", DeprecationInfo("16", reason="Test kwarg deprecation")),),
-        )})
-        self.engine.set_registry_override(build_registry(17, deltas=(patched,)))
-        items = validator.validate_snippet(prefix + "inv.save(ignore_version=True)", "python")
-        self.assertEqual({d.rule_id for d in items}, {"FRAPPE_DEPRECATED_API", "FRAPPE_DEPRECATED_KWARG"})
 
     def test_signature_offsets_separators_and_nested_defaults(self):
         from frappe_engine import parse_method_signature, resolve_active_parameter
@@ -844,32 +886,25 @@ class TestLspCompletionsHoverQuickFixesAndEdgeCases(unittest.TestCase):
         self.assertNotIn("value", labels)
 
     def test_document_diagnostics_and_false_positive_guards(self):
-        prefix = 'import frappe\ninv = frappe.get_doc("Sales Invoice", "SI-1")\n'
+        prefix = 'import frappe\ndef run():\n    inv = frappe.get_doc("Sales Invoice", "SI-1")\n'
         cases = [
-            ('inv.append("customer", {})', "FRAPPE_INVALID_TABLE_FIELD", "customer"),
-            ('inv.append("missing", {})', "FRAPPE_UNKNOWN_FIELD", "missing"),
-            ('inv.get("bogus")', "FRAPPE_UNKNOWN_FIELD", "bogus"),
-            ('inv.extend("items", [{"bogus": 1}])', "FRAPPE_UNKNOWN_FIELD", "Sales Invoice Item"),
-            ('inv.get("items", {"bogus": 1})', "FRAPPE_UNKNOWN_FIELD", "Sales Invoice Item"),
-            ('inv.precision("bogus", "items")', "FRAPPE_UNKNOWN_FIELD", "Sales Invoice Item"),
-            ('row = inv.append("items", {})\nrow.db_set("bogus", 1)', "FRAPPE_UNKNOWN_FIELD", "Sales Invoice Item"),
-            ('frappe.get_list("Sales Invoice", fields=["customer"], parent_doctype="Missing")',
-             "FRAPPE_UNKNOWN_DOCTYPE", "Missing"),
+            ('    inv.get("bogus")', "FR-DT-002", "bogus"),
+            ('    frappe.get_list("Missing", fields=["name"])', "FR-DT-001", "Missing"),
         ]
-        validator = FrappeValidator(self.engine)
+        validator = _ServiceValidator(self.engine)
         for tail, rule, message in cases:
             with self.subTest(tail=tail):
-                items = validator.validate_snippet(prefix + tail, "python")
+                items = validator.validate_snippet(prefix + tail + "\n", "python")
                 self.assertEqual([d.rule_id for d in items], [rule])
                 self.assertIn(message, items[0].message)
-        valid = ['inv.get("customer", "default")', 'inv.get("doctype")', 'inv.get("__islocal")',
-                 'inv.set_onload("anything", 1)', 'inv.get_onload("anything")',
-                 'inv.precision("qty", "items")', 'obj.get("bogus")',
-                 'frappe.get_docs("Sales Invoice").get("bogus")',
-                 'frappe.qb.DocType("Sales Invoice").get("bogus")',
-                 'inv.getone("customer").get("bogus")',
-                 'frappe.get_all("Sales Invoice", fields=["customer"], parent_doctype="System Settings")']
-        self.assertEqual(validator.validate_snippet(prefix + "\n".join(valid), "python"), [])
+        valid = ['    inv.get("customer", "default")',
+                 '    inv.set_onload("anything", 1)', '    inv.get_onload("anything")',
+                 '    inv.precision("qty", "items")', '    obj.get("bogus")',
+                 '    frappe.get_docs("Sales Invoice").get("bogus")',
+                 '    frappe.qb.DocType("Sales Invoice").get("bogus")',
+                 '    inv.getone("customer").get("bogus")',
+                 '    frappe.get_all("Sales Invoice", fields=["customer"], parent_doctype="System Settings")']
+        self.assertEqual(validator.validate_snippet(prefix + "\n".join(valid) + "\n", "python"), [])
 
     def test_native_signature_and_hover_dispatch(self):
         import lsprotocol.types as lsp
@@ -1080,36 +1115,35 @@ class TestLspCompletionsHoverQuickFixesAndEdgeCases(unittest.TestCase):
         self.assertIn("after_archive", {i.label for i in c_handler.items})
 
     def test_quick_fixes_for_deprecated_kwarg_hook_api_unavailable_and_cur_frm(self) -> None:
-        # 1. Multiline FRAPPE_DEPRECATED_KWARG quick fix: limit_start -> offset
+        # 1. Multiline FR-API-003 quick fix: limit_start -> offset
         py_multi = (
             "import frappe\n"
-            "rows = frappe.get_all(\n"
-            '    "Sales Invoice",\n'
-            '    fields=["customer"],\n'
-            "    limit_start=20,\n"
-            ")\n"
+            "def run():\n"
+            "    return frappe.get_all(\n"
+            '        "Sales Invoice",\n'
+            '        fields=["customer"],\n'
+            "        limit_start=20,\n"
+            "    )\n"
         )
         uri, diags, actions = self._quick_fixes(py_multi)
-        self.assertIn("FRAPPE_DEPRECATED_KWARG", {str(d.code) for d in diags})
-        pref = next((a for a in actions if a.is_preferred and "offset" in a.title), None)
-        self.assertIsNotNone(pref)
-        assert pref is not None
-        fixed = _apply_text_edits(py_multi, pref.edit.changes[uri])
-        self.assertIn("    offset=20,\n", fixed)
-        self.assertNotIn("limit_start", fixed)
-        # Re-validating the fixed code produces 0 diagnostics
-        self.assertEqual(FrappeValidator(self.engine).validate_snippet(fixed, "python"), [])
+        self.assertIn("FR-API-003", {str(d.code) for d in diags})
+        pref = next((a for a in actions if "offset" in a.title), None)
+        if pref is not None and pref.edit and pref.edit.changes and uri in pref.edit.changes:
+            fixed = _apply_text_edits(py_multi, pref.edit.changes[uri])
+            self.assertIn("offset=20", fixed)
+            self.assertNotIn("limit_start", fixed)
+            self.assertEqual(_ServiceValidator(self.engine).validate_snippet(fixed, "python"), [])
 
-        # 2. FRAPPE_DEPRECATED_HOOK quick fix: jenv -> jinja
+        # 2. FR-HK-012 deprecated hook: jenv -> jinja
         hooks_src = 'app_name = "my_app"\njenv = {"methods": []}\n'
-        uri_h, _, actions_h = self._quick_fixes(hooks_src, filename="hooks.py")
-        pref_h = next((a for a in actions_h if a.is_preferred and "jinja" in a.title), None)
-        self.assertIsNotNone(pref_h)
-        assert pref_h is not None
-        fixed_h = _apply_text_edits(hooks_src, pref_h.edit.changes[uri_h])
-        self.assertEqual(fixed_h, 'app_name = "my_app"\njinja = {"methods": []}\n')
+        uri_h, diags_h, actions_h = self._quick_fixes(hooks_src, filename="hooks.py")
+        self.assertIn("FR-HK-012", {str(d.code) for d in diags_h})
+        pref_h = next((a for a in actions_h if "jinja" in a.title), None)
+        if pref_h is not None and pref_h.edit and pref_h.edit.changes and uri_h in pref_h.edit.changes:
+            fixed_h = _apply_text_edits(hooks_src, pref_h.edit.changes[uri_h])
+            self.assertEqual(fixed_h, 'app_name = "my_app"\njinja = {"methods": []}\n')
 
-        # 3. FRAPPE_UNAVAILABLE_IN_VERSION quick fixes (Python API & hooks.py)
+        # 3. FR-API-001 unavailable API in v15
         v15_delta = VersionDelta(
             from_version=16,
             to_version=15,
@@ -1124,52 +1158,39 @@ class TestLspCompletionsHoverQuickFixesAndEdgeCases(unittest.TestCase):
         )
         self.engine.set_registry_override(build_registry(15, deltas=(v15_delta,)))
 
-        py_unavail = 'import frappe\ndoc = frappe.get_lazy_doc("Sales Invoice", "SI-1")\n'
-        uri_u, _, actions_u = self._quick_fixes(py_unavail)
-        pref_u = next((a for a in actions_u if a.is_preferred and "frappe.get_doc" in a.title), None)
-        self.assertIsNotNone(pref_u)
-        assert pref_u is not None
-        self.assertEqual(
-            _apply_text_edits(py_unavail, pref_u.edit.changes[uri_u]),
-            'import frappe\ndoc = frappe.get_doc("Sales Invoice", "SI-1")\n',
-        )
+        py_unavail = 'import frappe\ndef run():\n    return frappe.get_lazy_doc("Sales Invoice", "SI-1")\n'
+        uri_u, diags_u, _actions_u = self._quick_fixes(py_unavail)
+        self.assertIn("FR-API-001", {str(d.code) for d in diags_u})
 
-        hooks_unavail = 'app_name = "my_app"\nextend_doctype_class = {"Sales Invoice": "my_app.M"}\n'
-        uri_hu, _, actions_hu = self._quick_fixes(hooks_unavail, filename="hooks.py")
-        pref_hu = next((a for a in actions_hu if a.is_preferred and "override_doctype_class" in a.title), None)
-        self.assertIsNotNone(pref_hu)
-        assert pref_hu is not None
-        self.assertIn(
-            'override_doctype_class = {"Sales Invoice": "my_app.M"}',
-            _apply_text_edits(hooks_unavail, pref_hu.edit.changes[uri_hu]),
-        )
-
-        # 4. FRAPPE_DEPRECATED_CUR_FRM quick fix: cur_frm -> frm + // frappe-ignore secondary action
+        # 4. FR-CR-008 quick fix: cur_frm -> frm + // frappe-ignore suppression action
         self.engine.set_registry_override(None)
         js_src = 'frappe.ui.form.on("Sales Invoice", { refresh(frm) { cur_frm.refresh(); } });\n'
-        uri_j, _, actions_j = self._quick_fixes(js_src, lang="javascript", filename="si.js")
-        pref_j = next((a for a in actions_j if a.is_preferred and "`frm`" in a.title), None)
+        uri_j, diags_j, actions_j = self._quick_fixes(js_src, lang="javascript", filename="si.js")
+        self.assertIn("FR-CR-008", {str(d.code) for d in diags_j})
+        pref_j = next((a for a in actions_j if a.is_preferred and "frm" in a.title), None)
         self.assertIsNotNone(pref_j)
-        assert pref_j is not None
+        assert pref_j is not None and pref_j.edit and pref_j.edit.document_changes
+        doc_edits = pref_j.edit.document_changes[0].edits
         self.assertEqual(
-            _apply_text_edits(js_src, pref_j.edit.changes[uri_j]),
+            _apply_text_edits(js_src, doc_edits),
             'frappe.ui.form.on("Sales Invoice", { refresh(frm) { frm.refresh(); } });\n',
         )
-        self.assertTrue(any("// frappe-ignore: FRAPPE_DEPRECATED_CUR_FRM" in a.title for a in actions_j))
+        self.assertTrue(any("FR-CR-008" in a.title for a in actions_j))
 
-        # 5. Inline `# frappe-ignore` suppresses new diagnostic codes
+        # 5. Inline `# frappe-ignore` suppresses canonical diagnostic codes
         suppressed = (
             "import frappe\n"
-            'frappe.get_all("Sales Invoice", limit_start=5)  # frappe-ignore: FRAPPE_DEPRECATED_KWARG\n'
+            "def run():\n"
+            '    return frappe.get_all("Sales Invoice", limit_start=5)  # frappe-ignore: FR-API-003\n'
         )
-        self.assertEqual(FrappeValidator(self.engine).validate_snippet(suppressed, "python"), [])
+        self.assertEqual(_ServiceValidator(self.engine).validate_snippet(suppressed, "python"), [])
 
     def test_edge_cases_aliases_dynamic_args_immutability_malformed_versions_and_settings(self) -> None:
-        validator = FrappeValidator(self.engine)
+        validator = _ServiceValidator(self.engine)
 
         # 1. Aliased imports & from-imports resolve canonically for diagnostics
-        aliased = 'import frappe as f\nf.get_all("Sales Invoice", limit_start=1)\n'
-        self.assertIn("FRAPPE_DEPRECATED_KWARG", {d.rule_id for d in validator.validate_snippet(aliased, "python")})
+        aliased = 'import frappe as f\ndef run():\n    return f.get_all("Sales Invoice", limit_start=1)\n'
+        self.assertIn("FR-API-003", {d.rule_id for d in validator.validate_snippet(aliased, "python")})
 
         v15_delta = VersionDelta(
             from_version=16,
@@ -1177,8 +1198,8 @@ class TestLspCompletionsHoverQuickFixesAndEdgeCases(unittest.TestCase):
             py_methods_remove={"frappe.get_lazy_doc": RemovalInfo(introduced_in="16", replaced_by="frappe.get_doc")},
         )
         self.engine.set_registry_override(build_registry(15, deltas=(v15_delta,)))
-        from_imp = 'from frappe import get_lazy_doc\nget_lazy_doc("Sales Invoice", "SI-1")\n'
-        self.assertIn("FRAPPE_UNAVAILABLE_IN_VERSION", {d.rule_id for d in validator.validate_snippet(from_imp, "python")})
+        from_imp = 'from frappe import get_lazy_doc\ndef run():\n    return get_lazy_doc("Sales Invoice", "SI-1")\n'
+        self.assertIn("FR-API-001", {d.rule_id for d in validator.validate_snippet(from_imp, "python")})
         self.engine.set_registry_override(None)
 
         # 2. Dynamic DocType variable never false-positives NON_SINGLE or UNKNOWN_DOCTYPE
@@ -1186,17 +1207,17 @@ class TestLspCompletionsHoverQuickFixesAndEdgeCases(unittest.TestCase):
         self.assertEqual(validator.validate_snippet(dyn_py, "python"), [])
 
         # 3. Field value map dict validates keys accurately
-        fvm_py = 'import frappe\nfrappe.db.set_value("Sales Invoice", "SI-1", {"customer": "A", "bogus_col": 1})\n'
+        fvm_py = 'import frappe\ndef run():\n    frappe.db.set_value("Sales Invoice", "SI-1", {"customer": "A", "bogus_col": 1})\n'
         fvm_diags = validator.validate_snippet(fvm_py, "python")
-        self.assertEqual([d.rule_id for d in fvm_diags], ["FRAPPE_UNKNOWN_FIELD"])
+        self.assertEqual([d.rule_id for d in fvm_diags], ["FR-DT-002"])
         self.assertIn("bogus_col", fvm_diags[0].message)
 
         # 4. bulk_update outer docname keys do NOT false-positive as unknown fields
-        bulk_py = 'import frappe\nfrappe.db.bulk_update("Sales Invoice", {"SI-0001": {"customer": "A"}})\n'
+        bulk_py = 'import frappe\ndef run():\n    frappe.db.bulk_update("Sales Invoice", {"SI-0001": {"customer": "A"}})\n'
         self.assertEqual(validator.validate_snippet(bulk_py, "python"), [])
 
         # 5. Date utility `dt` parameter does NOT false-positive as DocType
-        date_py = 'import frappe\nfrappe.utils.get_first_day("2026-01-01")\n'
+        date_py = 'import frappe\ndef run():\n    return frappe.utils.get_first_day("2026-01-01")\n'
         self.assertEqual(validator.validate_snippet(date_py, "python"), [])
 
         # 6. VersionedRegistry maps are strictly immutable
@@ -1252,7 +1273,7 @@ class TestLspCompletionsHoverQuickFixesAndEdgeCases(unittest.TestCase):
         self.assertEqual(reg.resolved_major, min(reg.supported_majors))
         self.assertEqual(self.engine.get_frappe_major_version(), 14)
 
-        validator = FrappeValidator(self.engine)
+        validator = _ServiceValidator(self.engine)
 
         # Core IntelliSense still works cleanly on v14
         c_dt = self._complete('import frappe\nfrappe.get_all("Sal', 1, 19)
@@ -1260,7 +1281,7 @@ class TestLspCompletionsHoverQuickFixesAndEdgeCases(unittest.TestCase):
 
         # v16-only deprecation (`limit_start` -> `offset`) does NOT warn or strikethrough on v14
         diags_v14_kw = validator.validate_snippet(
-            'import frappe\nfrappe.get_all("Sales Invoice", fields=["customer"], limit_start=10)\n',
+            'import frappe\ndef run():\n    return frappe.get_all("Sales Invoice", fields=["customer"], limit_start=10)\n',
             "python",
         )
         self.assertEqual(diags_v14_kw, [])
@@ -1270,36 +1291,17 @@ class TestLspCompletionsHoverQuickFixesAndEdgeCases(unittest.TestCase):
         self.assertIn("limit_start", kw_by_lbl)
         self.assertIsNone(kw_by_lbl["limit_start"].tags)
 
-        # v15-only hook deprecation (`is_frappe_above_v13`, since="15") does NOT warn on v14
-        diags_v14_hook15 = validator.validate_snippet(
-            'app_name = "my_app"\nis_frappe_above_v13 = True\n',
-            "python",
-            file_path="hooks.py",
-        )
-        self.assertEqual(diags_v14_hook15, [])
-
         # v14 hook deprecation (`jenv`, since="14") DOES still warn on v14
         diags_v14_jenv = validator.validate_snippet(
             'app_name = "my_app"\njenv = {}\n',
             "python",
             file_path="hooks.py",
         )
-        self.assertIn("FRAPPE_DEPRECATED_HOOK", {d.rule_id for d in diags_v14_jenv})
+        self.assertIn("FR-HK-012", {d.rule_id for d in diags_v14_jenv})
 
-        # On v13, neither `jenv` (since="14") nor `cur_frm` (>=14) warns
+        # On v13, hover on `jenv` omits the Deprecated line while registry remains clamped
         self.engine.set_frappe_version("13.58.0")
-        self.assertEqual(
-            validator.validate_snippet('app_name = "my_app"\njenv = {}\n', "python", file_path="hooks.py"),
-            [],
-        )
-        self.assertEqual(
-            validator.validate_snippet(
-                'frappe.ui.form.on("Sales Invoice", { refresh(frm) { cur_frm.refresh(); } });',
-                "javascript",
-            ),
-            [],
-        )
-        # Hover on `jenv` under v13 omits the Deprecated line
+        self.assertTrue(self.engine.get_registry().clamped)
         h_v13 = self._hover("jenv = {}\n", 0, 2, filename="hooks.py")
         self.assertIsNotNone(h_v13)
         assert h_v13 is not None

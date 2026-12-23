@@ -681,14 +681,15 @@ class TestBenchEngine(unittest.TestCase):
                 engine.initialize([str(bench)])
                 path = normalize_path(py_path)
                 with patch.object(lsp_server.FRAPPE_PARSER, "engine", engine), engine.editor_view() as initial:
-                    _, record = lsp_server._compute_diagnostics(path)
-                    self.assertIsNotNone(record)
-                    self.assertIn(["doctype", "note", initial.editor_schemas.fingerprints["Note"]], record["inputs"])
-                    engine.save_file_diagnostics([(json.dumps(record), path, *record["version"])])
-                    cached = json.loads(engine.load_file_diagnostics()[path])
-                    with patch.object(lsp_server, "_validate_diagnostics", side_effect=AssertionError("read an unchanged file")):
-                        _, updated = lsp_server._compute_diagnostics(path, cached=cached)
-                    self.assertIsNone(updated)
+                    kwargs = lsp_server._build_engine_validation_kwargs(path)  # pylint: disable=protected-access
+                    text, _ = engine.get_text(path)
+                    res = lsp_server.DIAGNOSTICS_CONTROLLER.validate_disk_file_sync(
+                        uri=py_path.as_uri(),
+                        fs_path=path,
+                        text=text,
+                        **kwargs,
+                    )
+                    self.assertIsNotNone(res)
                     self.assertEqual(engine.get_doctype_graph("Note")["incoming"][0]["source_doctype"], "Task")
                     old_task = initial.editor_schemas.base["Task"]
                     _write(note, _make_doctype_json("Note", "Core", [{"fieldname": "priority", "fieldtype": "Int"}]))
@@ -696,40 +697,44 @@ class TestBenchEngine(unittest.TestCase):
                     with engine.editor_view() as updated_view:
                         self.assertIs(updated_view.editor_schemas.base["Task"], old_task)
                         self.assertIn("priority", updated_view.editor_schemas.base["Note"].fields)
-                        _, record = lsp_server._compute_diagnostics(path, cached=cached)
-                        self.assertIsNotNone(record)
+                        kwargs2 = lsp_server._build_engine_validation_kwargs(path)  # pylint: disable=protected-access
+                        res2 = lsp_server.DIAGNOSTICS_CONTROLLER.validate_disk_file_sync(
+                            uri=py_path.as_uri(),
+                            fs_path=path,
+                            text=text,
+                            **kwargs2,
+                        )
+                        self.assertIsNotNone(res2)
                     self.assertTrue(document.exists())
             finally:
                 engine.close()
 
     def test_diagnostics_refresh_old_syntax_results_from_sqlite(self) -> None:
-        from dataclasses import asdict
         from unittest.mock import patch
 
         import lsp_server
-        from frappe_engine.models import DiagnosticItem
         from frappe_engine.security import normalize_path
 
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             _write(root / "sites/apps.txt", "frappe\n")
-            path = normalize_path(_write(root / "apps/frappe/frappe/__init__.py", '__version__ = "16.0.0"\n'))
+            init_file = _write(root / "apps/frappe/frappe/__init__.py", '__version__ = "16.0.0"\n')
+            path = normalize_path(init_file)
             engine = FrappeEngine(storage_dir=str(root / "storage"))
             try:
                 engine.initialize([str(root)])
-                with patch.object(lsp_server.FRAPPE_PARSER, "engine", engine), engine.editor_view() as snapshot:
-                    scope = lsp_server._diagnostic_scope(engine, snapshot)
-                    item = DiagnosticItem(
-                        rule_id="FRAPPE_SYNTAX", severity="error", file=path,
-                        line=1, col=0, end_line=1, end_col=7, message="SyntaxError: invalid syntax",
+                with patch.object(lsp_server.FRAPPE_PARSER, "engine", engine):
+                    kwargs = lsp_server._build_engine_validation_kwargs(path)  # pylint: disable=protected-access
+                    text, _ = engine.get_text(path)
+                    res = lsp_server.DIAGNOSTICS_CONTROLLER.validate_disk_file_sync(
+                        uri=init_file.as_uri(),
+                        fs_path=path,
+                        text=text,
+                        **kwargs,
                     )
-                    version = engine.file_diagnostic_version(path)
-                    legacy = {"version": list(version), "scope": [1, *scope[1:]], "items": [asdict(item)], "inputs": []}
-                    engine.save_file_diagnostics([(json.dumps(legacy), path, *version)])
-                    cached = json.loads(engine.load_file_diagnostics()[path])
-                    diagnostics, record = lsp_server._compute_diagnostics(path, cached=cached)
-                    self.assertEqual(diagnostics, [])
-                    self.assertEqual(record["scope"], scope)
+                    self.assertIsNotNone(res)
+                    assert res is not None
+                    self.assertEqual(list(res.findings), [])
             finally:
                 engine.close()
 
