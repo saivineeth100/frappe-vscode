@@ -10,13 +10,14 @@ typed ``unavailable`` scan without falling back to regex heuristics.
 from __future__ import annotations
 
 import ast
-import re
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+from enum import StrEnum
 from functools import lru_cache
-from typing import Any, Literal
+import re
+from typing import Any
 
 from lsp_common.native_bundle import DEFAULT_PARSE_TIMEOUT_MS, load_js_parser
 
@@ -30,11 +31,112 @@ from .models import (
 from .registry import ArgRole, DEFAULT_REGISTRY, JSMethodSpec, VersionedRegistry, get_registry
 
 
+class JSScanStatus(StrEnum):
+    """Parse coverage status of a :class:`JSScan`."""
+
+    COMPLETE = "complete"
+    PARTIAL = "partial"
+    UNAVAILABLE = "unavailable"
+
+
+class JSTokenKind(StrEnum):
+    """Normalized leaf token kinds extracted from Tree-sitter JS CST."""
+
+    IDENT = "ident"
+    STRING = "string"
+    PUNCT = "punct"
+    NUMBER = "number"
+
+
+class JSReferenceRole(StrEnum):
+    """Semantic role of a Frappe reference inside a JS client script."""
+
+    DOCTYPE = "doctype"
+    FIELD = "field"
+    HANDLER = "handler"
+    METHOD = "method"
+    RPC = "rpc"
+
+
+class JSCursorKind(StrEnum):
+    """Completion cursor context kinds inside a Frappe JS client script."""
+
+    FORM_DOCTYPE = "form_doctype"
+    HANDLER_KEY = "handler_key"
+    FRM_FIELD = "frm_field"
+    FRM_TABLE_FIELD = "frm_table_field"
+    DOCFIELD_PROPERTY = "docfield_property"
+    FRM_DOC_ATTR = "frm_doc_attr"
+    CALL_METHOD = "call_method"
+    DB_DOCTYPE = "db_doctype"
+    DB_SINGLE_DOCTYPE = "db_single_doctype"
+    DB_FIELD = "db_field"
+
+
+class TSIdentNodeType(StrEnum):
+    """Tree-sitter JavaScript CST node types that represent identifier leaves."""
+
+    IDENTIFIER = "identifier"
+    PROPERTY_IDENTIFIER = "property_identifier"
+    SHORTHAND_PROPERTY_IDENTIFIER = "shorthand_property_identifier"
+    SHORTHAND_PROPERTY_IDENTIFIER_PATTERN = "shorthand_property_identifier_pattern"
+    PRIVATE_PROPERTY_IDENTIFIER = "private_property_identifier"
+    STATEMENT_IDENTIFIER = "statement_identifier"
+    THIS = "this"
+    SUPER = "super"
+
+
+class JSKeyword(StrEnum):
+    """JavaScript keywords tracked during scope and form-handler analysis."""
+
+    IMPORT = "import"
+    FROM = "from"
+    AS = "as"
+    CONST = "const"
+    LET = "let"
+    VAR = "var"
+    FUNCTION = "function"
+    ASYNC = "async"
+    CLASS = "class"
+    IF = "if"
+    FOR = "for"
+    WHILE = "while"
+    SWITCH = "switch"
+    RETURN = "return"
+    NEW = "new"
+    AWAIT = "await"
+    EXPORT = "export"
+    DEFAULT = "default"
+
+
+class JSPunct(StrEnum):
+    """JavaScript structural punctuation tracked for delimiter/call analysis."""
+
+    LPAREN = "("
+    RPAREN = ")"
+    LBRACKET = "["
+    RBRACKET = "]"
+    LBRACE = "{"
+    RBRACE = "}"
+    COMMA = ","
+    DOT = "."
+    COLON = ":"
+    SEMICOLON = ";"
+    EQUALS = "="
+    GT = ">"
+    STAR = "*"
+
+
+_IDENT_NODE_TYPES: frozenset[str] = frozenset(TSIdentNodeType)
+_KEYWORD_TOKENS: frozenset[str] = frozenset(JSKeyword)
+_PUNCT_TOKENS: frozenset[str] = frozenset(JSPunct)
+
+
 @dataclass(frozen=True)
 class JSCursorContext:
     """Cursor context inside a Frappe JS client script."""
 
-    kind: str  # "form_doctype" | "handler_key" | "frm_field" | "frm_table_field" | "docfield_property" | "frm_doc_attr" | "call_method" | "db_doctype" | "db_single_doctype" | "db_field"
+    kind: JSCursorKind | str
     doctype: str | None
     prefix: str
     within_string: bool
@@ -63,51 +165,12 @@ class JSTranslationFact:
 
 @dataclass(frozen=True)
 class _Tok:
-    kind: str  # "ident" | "string" | "punct" | "number"
+    kind: JSTokenKind
     value: str
     line: int
     col: int
     end_line: int
     end_col: int
-
-
-_IDENT_NODE_TYPES = frozenset(
-    {
-        "identifier",
-        "property_identifier",
-        "shorthand_property_identifier",
-        "shorthand_property_identifier_pattern",
-        "private_property_identifier",
-        "statement_identifier",
-        "this",
-        "super",
-    }
-)
-
-_KEYWORD_TOKENS = frozenset(
-    {
-        "import",
-        "from",
-        "as",
-        "const",
-        "let",
-        "var",
-        "function",
-        "async",
-        "class",
-        "if",
-        "for",
-        "while",
-        "switch",
-        "return",
-        "new",
-        "await",
-        "export",
-        "default",
-    }
-)
-
-_PUNCT_TOKENS = frozenset({"(", ")", "[", "]", "{", "}", ",", ".", ":", ";", "=", ">", "*"})
 
 
 def _decode_js_string_literal(raw: str) -> str:
@@ -163,7 +226,7 @@ def _extract_tree_sitter_facts(
 
     def _emit_punct(val: str, s_line: int, s_col: int, e_line: int, e_col: int) -> None:
         idx = len(tokens)
-        tokens.append(_Tok("punct", val, s_line, s_col, e_line, e_col))
+        tokens.append(_Tok(JSTokenKind.PUNCT, val, s_line, s_col, e_line, e_col))
         if val in matching:
             delim_stack.append((val, idx))
         elif val in closing:
@@ -178,7 +241,7 @@ def _extract_tree_sitter_facts(
 
     def _record_translation(call_node: Any) -> None:
         func_node = call_node.child_by_field_name("function")
-        if func_node is None or func_node.type != "identifier":
+        if func_node is None or func_node.type != TSIdentNodeType.IDENTIFIER:
             return
         callee = raw_bytes[func_node.start_byte : func_node.end_byte].decode("utf-8", errors="strict")
         if callee != "__":
@@ -243,7 +306,7 @@ def _extract_tree_sitter_facts(
             mapped = _node_span_and_coords(smap, node.start_byte, node.end_byte)
             if mapped is not None:
                 span, sl, sc, el, ec = mapped
-                tokens.append(_Tok("string", _decode_js_string_literal(smap.slice(span)), sl, sc, el, ec))
+                tokens.append(_Tok(JSTokenKind.STRING, _decode_js_string_literal(smap.slice(span)), sl, sc, el, ec))
             return
 
         if ntype == "template_string":
@@ -256,7 +319,7 @@ def _extract_tree_sitter_facts(
                     mapped = _node_span_and_coords(smap, child.start_byte, child.end_byte)
                     if mapped is not None:
                         span, sl, sc, el, ec = mapped
-                        tokens.append(_Tok("string", smap.slice(span), sl, sc, el, ec))
+                        tokens.append(_Tok(JSTokenKind.STRING, smap.slice(span), sl, sc, el, ec))
             return
 
         if not node.children:
@@ -266,15 +329,15 @@ def _extract_tree_sitter_facts(
             span, sl, sc, el, ec = mapped
             text = smap.slice(span)
             if ntype in _IDENT_NODE_TYPES or text in _KEYWORD_TOKENS:
-                tokens.append(_Tok("ident", text, sl, sc, el, ec))
+                tokens.append(_Tok(JSTokenKind.IDENT, text, sl, sc, el, ec))
             elif ntype == "number":
-                tokens.append(_Tok("number", text, sl, sc, el, ec))
+                tokens.append(_Tok(JSTokenKind.NUMBER, text, sl, sc, el, ec))
             elif text in ('"', "'"):
                 # Unterminated string literal during typing inside an ERROR node.
-                tokens.append(_Tok("string", "", sl, sc, el, ec))
+                tokens.append(_Tok(JSTokenKind.STRING, "", sl, sc, el, ec))
             elif text == "=>":
-                _emit_punct("=", sl, sc, sl, sc + 1)
-                _emit_punct(">", sl, sc + 1, el, ec)
+                _emit_punct(JSPunct.EQUALS, sl, sc, sl, sc + 1)
+                _emit_punct(JSPunct.GT, sl, sc + 1, el, ec)
             elif text in _PUNCT_TOKENS:
                 _emit_punct(text, sl, sc, el, ec)
             return
@@ -289,7 +352,7 @@ def _extract_tree_sitter_facts(
 @dataclass(frozen=True)
 class JSReference:
     token: _Tok
-    role: str
+    role: JSReferenceRole | str
     doctype: str | None = None
     table: str | None = None
 
@@ -316,26 +379,26 @@ class JSScan:
         self.translations: tuple[JSTranslationFact, ...] = ()
         self.source_map: SourceMap | None = None
         self.tree: Any | None = None
-        self.status: Literal["complete", "partial", "unavailable"] = "complete"
+        self.status: JSScanStatus = JSScanStatus.COMPLETE
         self.unavailable_reason: str | None = None
 
         bundle = load_js_parser()
         if not bundle.available:
-            self.status = "unavailable"
+            self.status = JSScanStatus.UNAVAILABLE
             self.unavailable_reason = bundle.reason or "native_tree_sitter_unavailable"
             return
 
         try:
             smap = SourceMap(code)
         except SourceMapError as exc:
-            self.status = "unavailable"
+            self.status = JSScanStatus.UNAVAILABLE
             self.unavailable_reason = f"invalid_source_text: {exc}"
             return
         self.source_map = smap
 
         tree = bundle.parse_bytes(code.encode("utf-8"), timeout_ms=DEFAULT_PARSE_TIMEOUT_MS)
         if tree is None:
-            self.status = "unavailable"
+            self.status = JSScanStatus.UNAVAILABLE
             self.unavailable_reason = "parse_timeout"
             return
         self.tree = tree
@@ -347,7 +410,7 @@ class JSScan:
         self.translations = tuple(translations)
         self.analysis = JSFileAnalysis(file_path=file_path, syntax_errors=errors)
         if errors:
-            self.status = "partial"
+            self.status = JSScanStatus.PARTIAL
         self._scan()
 
     def punct(self, i: int, value: str) -> bool:
