@@ -32,6 +32,7 @@ Every task in `implementation-plans/plans/01-*.md` through `10-*.md` MUST follow
   - Native `vscode.window.createTreeView` (`frappe_explorer`) and `vscode.tests.createTestController`.
 - Keep the SQLite schema lean (~10–12 normalized tables + SQLite FTS5) and dependency tracking concise (6 kinds: `file`, `doctype`, `symbol`, `hook`, `patch`, `policy`).
 - Do not build speculative abstractions, unused feature flags, or legacy compatibility aliases (`FRAPPE_*` codes are retired at cutover).
+- **Use `StrEnum` instead of raw string `frozenset`s:** Represent closed string taxonomies (AST node types, keywords, punctuation, token/status/role/kind tags) with `enum.StrEnum` (deriving `frozenset(MyEnum)` only when fast membership checks are needed) instead of raw string `frozenset`s or magic string literals.
 
 ### DRY
 - One authoritative definition per concept:
@@ -64,6 +65,11 @@ Every task in `implementation-plans/plans/01-*.md` through `10-*.md` MUST follow
 - **Stat fast-path on warm startup:** Check `(dev, ino, mtime_ns, size_bytes)` first; compute SHA-256 only on stat mismatch, active file edit/save, or explicit reindex.
 - **Short-lived read leases:** Use a bounded read-connection pool with transaction-per-query-batch; never pin connections across idle UI states.
 - **Webviews:** Always set `retainContextWhenHidden: false` and persist lightweight view state via `vscode.getState()`/`setState()`.
+- **Mandatory post-plan `.frappe-bench` verification & telemetry:** After completing **every plan**, run a read-only verification pass against the real `.frappe-bench` apps (`frappe` + `erpnext`) and report actual measurements:
+  - **Elapsed time:** cold/warm wall-clock duration for the plan's pipeline.
+  - **Memory usage:** peak and settled RSS (`resource.getrusage` / `/proc/self/status`) and Python heap (`tracemalloc`).
+  - **SQLite DB footprint:** on-disk `.sqlite`, `-wal`, and `-shm` file sizes (whenever storage/indexing is exercised).
+  - **Coverage & errors:** processed file/entity counts and zero unexpected errors.
 - **Incremental perf verification:** Run domain performance and memory smoke tests at the end of Plans 03, 06, 08, and 09 — never leave all benchmarking until final release.
 
 ---
