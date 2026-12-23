@@ -7,7 +7,7 @@ Single concise traceability matrix mapping every feature (`F001`–`F087`) and p
 | Plan | Milestone | Prerequisite | Status |
 |---:|---|---|---|
 | 01 | `WP-00` Local Environment & `WP-01` Leaf Contracts | — | DONE (`feat/plan-01-foundation`: `test_spans`, `test_dependency_tracking`, `test_models`, `test_security_reads` + full CI suite passing) |
-| 02 | `WP-02` Shared Parsers, Facts & Versioned Registry (`F021`, `F083`) | Plan 01 | PENDING |
+| 02 | `WP-02` Shared Parsers, Facts & Versioned Registry (`F021`, `F083`) | Plan 01 | DONE (`feat/plan-02-parsers-and-index`: Tree-sitter JS, `patches.py`, positional JSON, `v15`/`v17` deltas, `FactStore` + `.frappe-bench` smoke verified) |
 | 03-A | `WP-03` ValidationService, Policy, Suppression & `FR-SYS-001/002` | Plan 02 | PENDING |
 | 03-B | `WP-04-A` Lean SQLite v7 + FTS5 Store, Stat Fast-Path & Query Ports | Plan 02 | PENDING |
 | 04 | `WP-R01`–`WP-R13` All 13 Diagnostic Rule Categories (84 rules, parallel) | Plan 03-A & 03-B | PENDING |
@@ -83,7 +83,7 @@ Single concise traceability matrix mapping every feature (`F001`–`F087`) and p
 | `F080` | Authorized Endpoint HTTP Request Workbench | 09 | `C23 C15 C16 C20` | `docs/live-site-workbench.md` | `developer-docs/live-site-workbench.md` | PENDING |
 | `F081` | Semantic Highlighting & Semantic Tokens | 08 | `C12 C25` | `docs/editor-intelligence.md`, `docs/reference.md` | `developer-docs/editor-intelligence.md` | PENDING |
 | `F082` | Hover, Signature Help, Inlay Hints & Document Outline | 08 | `C12 C06 C07` | `docs/editor-intelligence.md` | `developer-docs/editor-intelligence.md` | PENDING |
-| `F083` | Versioned API & Hooks Registry (`frappeVersion`, v15/v16/v17 deltas) | 02 | `C06` | `docs/getting-started.md`, `docs/reference.md` | `developer-docs/registry.md`, `developer-docs/registry-maintenance.md` | PENDING |
+| `F083` | Versioned API & Hooks Registry (`frappeVersion`, v15/v16/v17 deltas) | 02 | `C06` | `docs/getting-started.md`, `docs/reference.md` | `developer-docs/registry.md`, `developer-docs/registry-maintenance.md` | DONE |
 | `F084` | Per-Workspace & Per-Site LSP App Toggles | 07 | `C01 C18` | `docs/bench-and-sites.md`, `docs/diagnostics/configuration.md` | `developer-docs/diagnostics/configuration.md` | PENDING |
 | `F085` | VS Code Chat Skills, Instructions & Workspace Skill Sync | 09 | `C24 C16` | `docs/ai.md` | `developer-docs/ai.md` | PENDING |
 | `F086` | Cache & Index Management Commands (`reindexBench`, `clearDiagnosticCache`, `showIndexStatistics`) | 06 | `C05 C11 C18` | `docs/bench-and-sites.md`, `docs/troubleshooting.md`, `docs/reference.md` | `developer-docs/diagnostics/validation.md`, `developer-docs/source-index.md` | PENDING |
