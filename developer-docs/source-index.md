@@ -77,13 +77,14 @@ No new wire fields.
 @dataclass(frozen=True, slots=True)
 class DiskRevision:
     canonical_path: str
-    file_identity: tuple[int, int] | None  # device/inode or verified platform equivalent
+    dev: int | None  # device/inode pair (file_identity property returns tuple[int, int] | None)
+    ino: int | None
     mtime_ns: int
     size_bytes: int
     byte_digest: Digest
     text_digest: Digest
-    encoding: str  # verified utf-8
-    newline_kind: Literal['lf','crlf','cr','mixed','none']
+    encoding: str = "utf-8"  # verified utf-8
+    newline_kind: Literal['lf','crlf','cr','mixed','none'] = "none"
 
 @dataclass(frozen=True, slots=True)
 class BufferRevision:

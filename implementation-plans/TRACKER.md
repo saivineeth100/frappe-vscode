@@ -6,7 +6,7 @@ Single concise traceability matrix mapping every feature (`F001`–`F087`) and p
 
 | Plan | Milestone | Prerequisite | Status |
 |---:|---|---|---|
-| 01 | `WP-00` Local Environment & `WP-01` Leaf Contracts | — | PENDING |
+| 01 | `WP-00` Local Environment & `WP-01` Leaf Contracts | — | DONE (`feat/plan-01-foundation`: `test_spans`, `test_dependency_tracking`, `test_models`, `test_security_reads` + full CI suite passing) |
 | 02 | `WP-02` Shared Parsers, Facts & Versioned Registry (`F021`, `F083`) | Plan 01 | PENDING |
 | 03-A | `WP-03` ValidationService, Policy, Suppression & `FR-SYS-001/002` | Plan 02 | PENDING |
 | 03-B | `WP-04-A` Lean SQLite v7 + FTS5 Store, Stat Fast-Path & Query Ports | Plan 02 | PENDING |
