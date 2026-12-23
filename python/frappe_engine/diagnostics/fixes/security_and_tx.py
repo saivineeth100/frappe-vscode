@@ -1,0 +1,241 @@
+"""Transactions & Security quick-action providers (10 actions, all needsConfirmation=True, C10)."""
+
+from __future__ import annotations
+
+import re
+
+from ..spans import SourceSpan
+from .edits import ActionPlan, ActionRisk, make_single_file_edit_plan
+from .registry import FixContext, FixProviderSpec
+
+
+def _plan_remove_manual_commit(ctx: FixContext) -> ActionPlan | None:
+    span = ctx.finding.primary_span
+    line_start = ctx.source.text.rfind("\n", 0, span.start) + 1
+    line_end = ctx.source.text.find("\n", span.end)
+    line_end = len(ctx.source.text) if line_end == -1 else line_end + 1
+    return make_single_file_edit_plan(
+        action_id="frappe.fix.remove-manual-commit",
+        title="Remove manual frappe.db.commit()",
+        risk=ActionRisk.REVIEWED_EDIT,
+        rule_id=ctx.finding.rule_id,
+        file_path=ctx.file_path,
+        version=ctx.editor_version,
+        smap=ctx.source_map,
+        span=SourceSpan(line_start, line_end),
+        new_text="",
+        needs_confirmation=True,
+    )
+
+
+def _plan_enqueue_after_commit(ctx: FixContext) -> ActionPlan | None:
+    span = ctx.finding.primary_span
+    snippet = ctx.source.text[span.start : span.end]
+    if not snippet.endswith(")"):
+        return None
+    insert_pos = span.end - 1
+    prefix = "" if snippet[:-1].rstrip().endswith("(") else ", "
+    return make_single_file_edit_plan(
+        action_id="frappe.fix.enqueue-after-commit",
+        title="Add enqueue_after_commit=True to frappe.enqueue()",
+        risk=ActionRisk.REVIEWED_EDIT,
+        rule_id=ctx.finding.rule_id,
+        file_path=ctx.file_path,
+        version=ctx.editor_version,
+        smap=ctx.source_map,
+        span=SourceSpan(insert_pos, insert_pos),
+        new_text=f"{prefix}enqueue_after_commit=True",
+        needs_confirmation=True,
+    )
+
+
+def _plan_parameterize_sql(ctx: FixContext) -> ActionPlan | None:
+    """frappe.fix.parameterize-sql (FR-SEC-001, F057): rewrite simple f-string SQL to %s params."""
+    span = ctx.finding.primary_span
+    snippet = ctx.source.text[span.start : span.end]
+    m = re.search(r"f(['\"])(.*?)\1", snippet)
+    if not m:
+        return None
+    exprs: list[str] = []
+
+    def _repl(match: re.Match[str]) -> str:
+        exprs.append(match.group(1).strip())
+        return "%s"
+
+    q = m.group(1)
+    template = re.sub(r"\{([^{}]+)\}", _repl, m.group(2))
+    if not exprs:
+        return None
+    params_tuple = f"({', '.join(exprs)},)" if len(exprs) == 1 else f"({', '.join(exprs)})"
+    new_snippet = snippet[: m.start()] + f"{q}{template}{q}, {params_tuple}" + snippet[m.end() :]
+    return make_single_file_edit_plan(
+        action_id="frappe.fix.parameterize-sql",
+        title="Parameterize frappe.db.sql() query",
+        risk=ActionRisk.REVIEWED_EDIT,
+        rule_id=ctx.finding.rule_id,
+        file_path=ctx.file_path,
+        version=ctx.editor_version,
+        smap=ctx.source_map,
+        span=span,
+        new_text=new_snippet,
+        needs_confirmation=True,
+    )
+
+
+def _plan_add_rate_limiter(ctx: FixContext) -> ActionPlan | None:
+    span = ctx.finding.primary_span
+    line_start = ctx.source.text.rfind("\n", 0, span.start) + 1
+    return make_single_file_edit_plan(
+        action_id="frappe.fix.add-rate-limiter",
+        title="Add @rate_limit() decorator to guest endpoint",
+        risk=ActionRisk.REVIEWED_EDIT,
+        rule_id=ctx.finding.rule_id,
+        file_path=ctx.file_path,
+        version=ctx.editor_version,
+        smap=ctx.source_map,
+        span=SourceSpan(line_start, line_start),
+        new_text="@frappe.rate_limiter.rate_limit(limit=20, seconds=60)\n",
+        needs_confirmation=True,
+    )
+
+
+def _plan_enforce_permission_throw(ctx: FixContext) -> ActionPlan | None:
+    span = ctx.finding.primary_span
+    snippet = ctx.source.text[span.start : span.end]
+    if not snippet.endswith(")"):
+        return None
+    insert_pos = span.end - 1
+    prefix = "" if snippet[:-1].rstrip().endswith("(") else ", "
+    return make_single_file_edit_plan(
+        action_id="frappe.fix.enforce-permission-throw",
+        title="Add throw=True to frappe.has_permission()",
+        risk=ActionRisk.REVIEWED_EDIT,
+        rule_id=ctx.finding.rule_id,
+        file_path=ctx.file_path,
+        version=ctx.editor_version,
+        smap=ctx.source_map,
+        span=SourceSpan(insert_pos, insert_pos),
+        new_text=f"{prefix}throw=True",
+        needs_confirmation=True,
+    )
+
+
+def _plan_scope_realtime_event(ctx: FixContext) -> ActionPlan | None:
+    span = ctx.finding.primary_span
+    snippet = ctx.source.text[span.start : span.end]
+    if not snippet.endswith(")"):
+        return None
+    insert_pos = span.end - 1
+    prefix = "" if snippet[:-1].rstrip().endswith("(") else ", "
+    return make_single_file_edit_plan(
+        action_id="frappe.fix.scope-realtime-event",
+        title="Scope frappe.publish_realtime() to user=frappe.session.user",
+        risk=ActionRisk.REVIEWED_EDIT,
+        rule_id=ctx.finding.rule_id,
+        file_path=ctx.file_path,
+        version=ctx.editor_version,
+        smap=ctx.source_map,
+        span=SourceSpan(insert_pos, insert_pos),
+        new_text=f"{prefix}user=frappe.session.user",
+        needs_confirmation=True,
+    )
+
+
+def _plan_use_test_whitelist(ctx: FixContext) -> ActionPlan | None:
+    text = ctx.source.text
+    idx = text.rfind("@frappe.whitelist", 0, ctx.finding.primary_span.start)
+    if idx == -1:
+        return None
+    line_end = text.find("\n", idx)
+    line_end = len(text) if line_end == -1 else line_end + 1
+    return make_single_file_edit_plan(
+        action_id="frappe.fix.use-test-whitelist",
+        title="Remove @frappe.whitelist() from test function",
+        risk=ActionRisk.REVIEWED_EDIT,
+        rule_id=ctx.finding.rule_id,
+        file_path=ctx.file_path,
+        version=ctx.editor_version,
+        smap=ctx.source_map,
+        span=SourceSpan(idx, line_end),
+        new_text="",
+        needs_confirmation=True,
+    )
+
+
+def _plan_stringify_exception(ctx: FixContext) -> ActionPlan | None:
+    span = ctx.finding.primary_span
+    return make_single_file_edit_plan(
+        action_id="frappe.fix.stringify-exception",
+        title="Log traceback via frappe.log_error() instead of returning raw traceback",
+        risk=ActionRisk.REVIEWED_EDIT,
+        rule_id=ctx.finding.rule_id,
+        file_path=ctx.file_path,
+        version=ctx.editor_version,
+        smap=ctx.source_map,
+        span=span,
+        new_text="frappe.log_error(title='Error')",
+        needs_confirmation=True,
+    )
+
+
+def _plan_annotate_endpoint_parameter(ctx: FixContext) -> ActionPlan | None:
+    span = ctx.finding.primary_span
+    param_text = ctx.source.text[span.start : span.end]
+    ann = ctx.candidate_choice or "str"
+    if ":" in param_text:
+        return None
+    if "=" in param_text:
+        name_part, default_part = param_text.split("=", 1)
+        new_text = f"{name_part.strip()}: {ann} = {default_part.strip()}"
+    else:
+        new_text = f"{param_text.strip()}: {ann}"
+    return make_single_file_edit_plan(
+        action_id="frappe.fix.annotate-endpoint-parameter",
+        title=f"Annotate endpoint parameter with `{ann}`",
+        risk=ActionRisk.REVIEWED_EDIT,
+        rule_id=ctx.finding.rule_id,
+        file_path=ctx.file_path,
+        version=ctx.editor_version,
+        smap=ctx.source_map,
+        span=span,
+        new_text=new_text,
+        needs_confirmation=True,
+    )
+
+
+def _plan_restrict_http_methods(ctx: FixContext) -> ActionPlan | None:
+    text = ctx.source.text
+    idx = text.rfind("@frappe.whitelist(", 0, ctx.finding.primary_span.start)
+    if idx == -1:
+        return None
+    close_idx = text.find(")", idx)
+    if close_idx == -1:
+        return None
+    inside = text[idx + len("@frappe.whitelist(") : close_idx].strip()
+    prefix = ", " if inside else ""
+    return make_single_file_edit_plan(
+        action_id="frappe.fix.restrict-http-methods",
+        title="Restrict @frappe.whitelist() to methods=['POST']",
+        risk=ActionRisk.REVIEWED_EDIT,
+        rule_id=ctx.finding.rule_id,
+        file_path=ctx.file_path,
+        version=ctx.editor_version,
+        smap=ctx.source_map,
+        span=SourceSpan(close_idx, close_idx),
+        new_text=f"{prefix}methods=['POST']",
+        needs_confirmation=True,
+    )
+
+
+PROVIDERS: tuple[FixProviderSpec, ...] = (
+    FixProviderSpec("frappe.fix.remove-manual-commit", "Remove manual frappe.db.commit()", ActionRisk.REVIEWED_EDIT, ("FR-TX-001",), planner=_plan_remove_manual_commit),
+    FixProviderSpec("frappe.fix.enqueue-after-commit", "Add enqueue_after_commit=True", ActionRisk.REVIEWED_EDIT, ("FR-TX-003",), planner=_plan_enqueue_after_commit),
+    FixProviderSpec("frappe.fix.parameterize-sql", "Parameterize SQL query", ActionRisk.REVIEWED_EDIT, ("FR-SEC-001",), planner=_plan_parameterize_sql),
+    FixProviderSpec("frappe.fix.add-rate-limiter", "Add rate limiter to guest endpoint", ActionRisk.REVIEWED_EDIT, ("FR-SEC-002",), planner=_plan_add_rate_limiter),
+    FixProviderSpec("frappe.fix.enforce-permission-throw", "Add throw=True to has_permission()", ActionRisk.REVIEWED_EDIT, ("FR-SEC-004",), planner=_plan_enforce_permission_throw),
+    FixProviderSpec("frappe.fix.scope-realtime-event", "Scope publish_realtime() event", ActionRisk.REVIEWED_EDIT, ("FR-SEC-006",), planner=_plan_scope_realtime_event),
+    FixProviderSpec("frappe.fix.use-test-whitelist", "Remove @frappe.whitelist() from test", ActionRisk.REVIEWED_EDIT, ("FR-SEC-007",), planner=_plan_use_test_whitelist),
+    FixProviderSpec("frappe.fix.stringify-exception", "Log traceback safely", ActionRisk.REVIEWED_EDIT, ("FR-SEC-011",), planner=_plan_stringify_exception),
+    FixProviderSpec("frappe.fix.annotate-endpoint-parameter", "Annotate whitelisted parameter", ActionRisk.REVIEWED_EDIT, ("FR-SEC-014",), planner=_plan_annotate_endpoint_parameter),
+    FixProviderSpec("frappe.fix.restrict-http-methods", "Restrict endpoint to POST", ActionRisk.REVIEWED_EDIT, ("FR-SEC-015",), planner=_plan_restrict_http_methods),
+)

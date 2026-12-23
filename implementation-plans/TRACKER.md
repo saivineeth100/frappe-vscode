@@ -11,7 +11,7 @@ Single concise traceability matrix mapping every feature (`F001`–`F087`) and p
 | 03-A | `WP-03` ValidationService, Policy, Suppression & `FR-SYS-001/002` | Plan 02 | DONE (`feat/plan-03-engine-and-storage`: `test_policy`, `test_suppression`, `test_registry`, `test_service`, `rules/test_system` — 47 passed) |
 | 03-B | `WP-04-A` Lean SQLite v7 + FTS5 Store, Stat Fast-Path & Query Ports | Plan 02 | DONE (`feat/plan-03-engine-and-storage`: `test_sqlite_store`, `test_query_ports`, `test_perf_smoke` + `.frappe-bench` 6,848-file telemetry: Phase 1 DocTypes/Reports/Patches 1.068s, full cold 1.727s, warm 0.176s / 0 hashes, FTS5 p95 1.04ms, 76.9 MiB peak RSS) |
 | 04 | `WP-R01`–`WP-R13` All 13 Diagnostic Rule Categories (84 rules, parallel) | Plan 03-A & 03-B | DONE (`feat/plan-04-diagnostic-rules`: all 86 rules = 74 On + 12 Opt-in across 14 OCP modules, 20 rule/integrity/golden tests passing, `.frappe-bench` 164 real files validated with 0 rule/schema errors, 124.9 MiB peak RSS) |
-| 05 | `WP-04-B` Prospective Proof & `WP-05` 55 Quick-Action Planners | Plan 04 | PENDING |
+| 05 | `WP-04-B` Prospective Proof & `WP-05` 55 Quick-Action Planners | Plan 04 | DONE (`feat/plan-05-prospective-and-actions`: `ProspectiveValidator`, `FixPlanner`, 55/55 `frappe.fix.*` providers, 3-action Fix All whitelist — 14 tests passing in 1.72s) |
 | 06 | `WP-06` LSP/MCP Cutover, Cache Cmds (`F086`), Headless CI (`F078`) & `WP-07` Packaging | Plan 05 | PENDING |
 | 07-S | `S01` Session Manager, `S02` Tiered Effect Gateway, `S03` Webview Shell | Plan 03-B & 06 | PENDING |
 | 07 | Bench, Sites, Apps, Dashboard, Backup/Restore & LSP App Toggles | `S01`–`S03` | PENDING |
@@ -43,7 +43,7 @@ Single concise traceability matrix mapping every feature (`F001`–`F087`) and p
 | `F014` | New App Wizard (cohesive with `F004`) | 07 | `C18 C16` | `docs/bench-and-sites.md` | `developer-docs/bench-and-explorer.md` | PENDING |
 | `F015` | Frappe App Explorer (Native TreeView) | 09 | `C18 C07 C02` | `docs/explorer-and-doctype-inspector.md` | `developer-docs/bench-and-explorer.md` | PENDING |
 | `F016` | Desk Quick-Open | 09 | `C18 C07` | `docs/explorer-and-doctype-inspector.md` | `developer-docs/bench-and-explorer.md` | PENDING |
-| `F017` | SQLite Workspace Index & Prospective Proof | 03/05 | `C05 C08 C11` | `docs/getting-started.md`, `docs/diagnostics/README.md` | `developer-docs/source-index.md`, `developer-docs/diagnostics/validation.md` | IN PROGRESS (Plan 03 SQLite v7 + FTS5 + Query Ports DONE; Plan 05 Prospective Proof pending) |
+| `F017` | SQLite Workspace Index & Prospective Proof | 03/05 | `C05 C08 C11` | `docs/getting-started.md`, `docs/diagnostics/README.md` | `developer-docs/source-index.md`, `developer-docs/diagnostics/validation.md` | DONE (`feat/plan-03-engine-and-storage` + `feat/plan-05-prospective-and-actions`) |
 | `F018` | DocType Autocomplete | 08 | `C12 C06 C07` | `docs/editor-intelligence.md` | `developer-docs/editor-intelligence.md` | PENDING |
 | `F019` | Field Autocomplete | 08 | `C12 C06 C07` | `docs/editor-intelligence.md` | `developer-docs/editor-intelligence.md` | PENDING |
 | `F020` | `eval:` Expression & JSON IntelliSense | 08 | `C12 C06 C07` | `docs/editor-intelligence.md` | `developer-docs/editor-intelligence.md` | PENDING |
@@ -61,7 +61,7 @@ Single concise traceability matrix mapping every feature (`F001`–`F087`) and p
 | `F043` | Jinja Document Field Suggestions | 08 | `C13 C12 C07` | `docs/templates.md` | `developer-docs/templates.md` | PENDING |
 | `F044` | Jinja Child Table & Nested Loop Awareness | 08 | `C13 C12 C07` | `docs/templates.md` | `developer-docs/templates.md` | PENDING |
 | `F045`–`F048` | Native Test Explorer (Panel, Auto-Expand, Granular Run, Inline Status) | 09 | `C22 C16` | `docs/testing-debugging-and-logs.md` | `developer-docs/testing-debugging-and-logs.md` | PENDING |
-| `F049`–`F061` | Core Diagnostic Quick Actions (part of 55 `frappe.fix.*` catalog) | 05 | `C10 C11 C17` | `docs/diagnostics/quick-actions.md` | `developer-docs/diagnostics/quick-actions.md` | PENDING |
+| `F049`–`F061` | Core Diagnostic Quick Actions (part of 55 `frappe.fix.*` catalog) | 05 | `C10 C11 C17` | `docs/diagnostics/quick-actions.md` | `developer-docs/diagnostics/quick-actions.md` | DONE (`feat/plan-05-prospective-and-actions`: all 55 `frappe.fix.*` planners in `diagnostics/fixes/`) |
 | `F062` | Effective Execution Chain (CodeLens & Panel) | 09 | `C07 C12 C21` | `docs/explorer-and-doctype-inspector.md`, `docs/editor-intelligence.md` | `developer-docs/bench-and-explorer.md` | PENDING |
 | `F063` | Merged Effective Schema View (5-Tab DocType Inspector) | 09 | `C21 C07 C20` | `docs/explorer-and-doctype-inspector.md` | `developer-docs/bench-and-explorer.md` | PENDING |
 | `F064` | One-Click Debug Configurations (`debugpy`) | 09 | `C22 C16` | `docs/testing-debugging-and-logs.md` | `developer-docs/testing-debugging-and-logs.md` | PENDING |
