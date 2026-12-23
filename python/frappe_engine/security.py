@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import fnmatch
+import hashlib
 import os
 import pathlib
 import stat
+import struct
 from collections.abc import Sequence
+from typing import Literal
+
+_SOURCE_BYTES_DOMAIN = b"frappe.source.bytes.v1"
+_DEFAULT_MAX_SOURCE_BYTES = 2_000_000
 
 
 class SensitivePathError(PermissionError):
@@ -15,6 +22,34 @@ class SensitivePathError(PermissionError):
 
 class FileTooLargeError(ValueError):
     """Raised when a file exceeds the configured static read ceiling."""
+
+
+class SourceDecodeError(ValueError):
+    """Raised when strict UTF-8 decoding rejects malformed source bytes."""
+
+
+class SourceIdentityChangedError(OSError):
+    """Raised when a file's identity or metadata changes during a guarded read."""
+
+
+@dataclass(frozen=True, slots=True)
+class AuthorizedBytes:
+    """Exact bytes and verified stat/digest identity returned by a guarded read."""
+
+    canonical_path: str
+    raw_bytes: bytes
+    dev: int | None
+    ino: int | None
+    mtime_ns: int
+    size_bytes: int
+    byte_digest: str
+
+    @property
+    def file_identity(self) -> tuple[int, int] | None:
+        """Return ``(dev, ino)`` when available, otherwise ``None``."""
+        if self.dev is None or self.ino is None:
+            return None
+        return (self.dev, self.ino)
 
 
 _BLOCKED_BASENAMES = frozenset(
@@ -122,25 +157,158 @@ def assert_path_allowed(
     return validated_path(path, tuple(normalize_path(root) for root in allowed_roots))
 
 
+def _digest_source_bytes(raw: bytes) -> str:
+    """Compute domain-separated SHA-256 matching ``models.digest_source_bytes``."""
+    hasher = hashlib.sha256()
+    hasher.update(struct.pack(">Q", len(_SOURCE_BYTES_DOMAIN)))
+    hasher.update(_SOURCE_BYTES_DOMAIN)
+    hasher.update(struct.pack(">Q", len(raw)))
+    hasher.update(raw)
+    return hasher.hexdigest()
+
+
+def _validate_max_bytes(max_bytes: int) -> int:
+    if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes < 0:
+        raise ValueError(f"max_bytes must be a non-negative integer, got {max_bytes!r}")
+    return max_bytes
+
+
+def _open_regular_readonly(resolved: str) -> int:
+    flags = os.O_RDONLY
+    if hasattr(os, "O_BINARY"):
+        flags |= os.O_BINARY
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    return os.open(resolved, flags)
+
+
+def _stat_identity_tuple(st: os.stat_result) -> tuple[int, int, int, int]:
+    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+
+
+def _read_regular_bytes(
+    resolved: str,
+    *,
+    max_bytes: int,
+    verify_identity: bool,
+) -> tuple[bytes, os.stat_result]:
+    """Perform one bounded read of a regular file with optional pre/post identity verification."""
+    limit = _validate_max_bytes(max_bytes)
+    fd = _open_regular_readonly(resolved)
+    try:
+        before = os.fstat(fd)
+        if not stat.S_ISREG(before.st_mode):
+            raise OSError(f"Not a regular file: {resolved}")
+        if before.st_size > limit:
+            raise FileTooLargeError(
+                f"File exceeds {limit} byte limit ({before.st_size} bytes): {resolved}"
+            )
+        with os.fdopen(fd, "rb", closefd=False) as handle:
+            raw = handle.read(limit + 1)
+        if len(raw) > limit:
+            raise FileTooLargeError(f"File exceeds {limit} byte limit: {resolved}")
+        if verify_identity:
+            after = os.fstat(fd)
+            if not stat.S_ISREG(after.st_mode):
+                raise SourceIdentityChangedError(f"Target ceased to be a regular file: {resolved}")
+            if _stat_identity_tuple(before) != _stat_identity_tuple(after) or len(raw) != after.st_size:
+                raise SourceIdentityChangedError(f"File changed during guarded read: {resolved}")
+            return raw, after
+        return raw, before
+    finally:
+        os.close(fd)
+
+
+def read_authorized_bytes(
+    path: str | os.PathLike[str],
+    roots: Sequence[str | os.PathLike[str]],
+    *,
+    max_bytes: int = _DEFAULT_MAX_SOURCE_BYTES,
+) -> AuthorizedBytes:
+    """Read an authorized regular file once under strict root, size, and identity guards.
+
+    Requires non-empty *roots*. Rejects path traversal, symlinks escaping roots,
+    denylisted secret files, non-regular files, files exceeding *max_bytes*, and
+    files whose identity changes between pre-read and post-read verification.
+    """
+    if not roots:
+        raise SensitivePathError("Authorized roots must be non-empty for guarded source reads")
+    normalized_roots = tuple(normalize_path(root) for root in roots)
+    resolved = validated_path(path, normalized_roots)
+    raw, post_stat = _read_regular_bytes(resolved, max_bytes=max_bytes, verify_identity=True)
+
+    # Recheck path resolution and on-disk identity to detect path swaps after open.
+    rechecked = validated_path(path, normalized_roots)
+    if rechecked != resolved:
+        raise SourceIdentityChangedError(f"Resolved path changed during guarded read: {resolved}")
+    path_stat = os.stat(resolved)
+    if _stat_identity_tuple(path_stat) != _stat_identity_tuple(post_stat):
+        raise SourceIdentityChangedError(f"Target identity changed during guarded read: {resolved}")
+
+    dev = post_stat.st_dev if post_stat.st_ino != 0 else None
+    ino = post_stat.st_ino if post_stat.st_ino != 0 else None
+    return AuthorizedBytes(
+        canonical_path=resolved,
+        raw_bytes=raw,
+        dev=dev,
+        ino=ino,
+        mtime_ns=post_stat.st_mtime_ns,
+        size_bytes=len(raw),
+        byte_digest=_digest_source_bytes(raw),
+    )
+
+
+def decode_strict_utf8(raw: bytes) -> str:
+    """Decode *raw* bytes strictly as UTF-8, raising :class:`SourceDecodeError` on invalid bytes."""
+    try:
+        return raw.decode("utf-8", errors="strict")
+    except UnicodeDecodeError as exc:
+        raise SourceDecodeError("Source bytes are not valid UTF-8") from exc
+
+
+def detect_newline_kind(text: str) -> Literal["lf", "crlf", "cr", "mixed", "none"]:
+    """Classify the exact line-ending convention of *text* without modifying it."""
+    seen_lf = False
+    seen_crlf = False
+    seen_cr = False
+    idx = 0
+    n = len(text)
+    while idx < n:
+        ch = text[idx]
+        if ch == "\r":
+            if idx + 1 < n and text[idx + 1] == "\n":
+                seen_crlf = True
+                idx += 2
+            else:
+                seen_cr = True
+                idx += 1
+        elif ch == "\n":
+            seen_lf = True
+            idx += 1
+        else:
+            idx += 1
+    kinds = int(seen_lf) + int(seen_crlf) + int(seen_cr)
+    if kinds == 0:
+        return "none"
+    if kinds > 1:
+        return "mixed"
+    if seen_crlf:
+        return "crlf"
+    if seen_lf:
+        return "lf"
+    return "cr"
+
+
 def safe_read_text(
     path: str | os.PathLike[str],
     allowed_roots: Sequence[str | os.PathLike[str]] = (),
     *,
-    max_bytes: int = 2_000_000,
+    max_bytes: int = _DEFAULT_MAX_SOURCE_BYTES,
 ) -> str:
-    """Read a UTF-8 text file after enforcing path containment, denylist, and size limits."""
+    """Read a UTF-8 text file after enforcing path containment, denylist, and size limits.
+
+    Preserves tolerant ``errors="replace"`` decoding for existing non-diagnostic callers.
+    """
     resolved = assert_path_allowed(path, allowed_roots)
-    stat_result = os.stat(resolved)
-    if not stat.S_ISREG(stat_result.st_mode):
-        raise OSError(f"Not a regular file: {resolved}")
-    if stat_result.st_size > max_bytes:
-        raise FileTooLargeError(
-            f"File exceeds {max_bytes} byte limit ({stat_result.st_size} bytes): {resolved}"
-        )
-    with open(resolved, "rb") as handle:
-        raw = handle.read(max_bytes + 1)
-    if len(raw) > max_bytes:
-        raise FileTooLargeError(
-            f"File exceeds {max_bytes} byte limit: {resolved}"
-        )
+    raw, _ = _read_regular_bytes(resolved, max_bytes=max_bytes, verify_identity=False)
     return raw.decode("utf-8", errors="replace")
