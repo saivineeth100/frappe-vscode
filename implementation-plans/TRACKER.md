@@ -8,8 +8,8 @@ Single concise traceability matrix mapping every feature (`F001`–`F087`) and p
 |---:|---|---|---|
 | 01 | `WP-00` Local Environment & `WP-01` Leaf Contracts | — | DONE (`feat/plan-01-foundation`: `test_spans`, `test_dependency_tracking`, `test_models`, `test_security_reads` + full CI suite passing) |
 | 02 | `WP-02` Shared Parsers, Facts & Versioned Registry (`F021`, `F083`) | Plan 01 | DONE (`feat/plan-02-parsers-and-index`: Tree-sitter JS, `patches.py`, positional JSON, `v15`/`v17` deltas, `FactStore` + `.frappe-bench` smoke verified) |
-| 03-A | `WP-03` ValidationService, Policy, Suppression & `FR-SYS-001/002` | Plan 02 | PENDING |
-| 03-B | `WP-04-A` Lean SQLite v7 + FTS5 Store, Stat Fast-Path & Query Ports | Plan 02 | PENDING |
+| 03-A | `WP-03` ValidationService, Policy, Suppression & `FR-SYS-001/002` | Plan 02 | DONE (`feat/plan-03-engine-and-storage`: `test_policy`, `test_suppression`, `test_registry`, `test_service`, `rules/test_system` — 47 passed) |
+| 03-B | `WP-04-A` Lean SQLite v7 + FTS5 Store, Stat Fast-Path & Query Ports | Plan 02 | DONE (`feat/plan-03-engine-and-storage`: `test_sqlite_store`, `test_query_ports`, `test_perf_smoke` + `.frappe-bench` 6,848-file telemetry: warm 1.715s / 0 hashes, FTS5 p95 4.19ms, 19.84 MiB DB, 101.1 MiB peak RSS) |
 | 04 | `WP-R01`–`WP-R13` All 13 Diagnostic Rule Categories (84 rules, parallel) | Plan 03-A & 03-B | PENDING |
 | 05 | `WP-04-B` Prospective Proof & `WP-05` 55 Quick-Action Planners | Plan 04 | PENDING |
 | 06 | `WP-06` LSP/MCP Cutover, Cache Cmds (`F086`), Headless CI (`F078`) & `WP-07` Packaging | Plan 05 | PENDING |
@@ -43,7 +43,7 @@ Single concise traceability matrix mapping every feature (`F001`–`F087`) and p
 | `F014` | New App Wizard (cohesive with `F004`) | 07 | `C18 C16` | `docs/bench-and-sites.md` | `developer-docs/bench-and-explorer.md` | PENDING |
 | `F015` | Frappe App Explorer (Native TreeView) | 09 | `C18 C07 C02` | `docs/explorer-and-doctype-inspector.md` | `developer-docs/bench-and-explorer.md` | PENDING |
 | `F016` | Desk Quick-Open | 09 | `C18 C07` | `docs/explorer-and-doctype-inspector.md` | `developer-docs/bench-and-explorer.md` | PENDING |
-| `F017` | SQLite Workspace Index & Prospective Proof | 03/05 | `C05 C08 C11` | `docs/getting-started.md`, `docs/diagnostics/README.md` | `developer-docs/source-index.md`, `developer-docs/diagnostics/validation.md` | PENDING |
+| `F017` | SQLite Workspace Index & Prospective Proof | 03/05 | `C05 C08 C11` | `docs/getting-started.md`, `docs/diagnostics/README.md` | `developer-docs/source-index.md`, `developer-docs/diagnostics/validation.md` | IN PROGRESS (Plan 03 SQLite v7 + FTS5 + Query Ports DONE; Plan 05 Prospective Proof pending) |
 | `F018` | DocType Autocomplete | 08 | `C12 C06 C07` | `docs/editor-intelligence.md` | `developer-docs/editor-intelligence.md` | PENDING |
 | `F019` | Field Autocomplete | 08 | `C12 C06 C07` | `docs/editor-intelligence.md` | `developer-docs/editor-intelligence.md` | PENDING |
 | `F020` | `eval:` Expression & JSON IntelliSense | 08 | `C12 C06 C07` | `docs/editor-intelligence.md` | `developer-docs/editor-intelligence.md` | PENDING |
