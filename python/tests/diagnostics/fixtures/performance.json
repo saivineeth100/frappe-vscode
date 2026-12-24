@@ -1,0 +1,28 @@
+{
+  "category": "performance",
+  "rules": [
+    "FR-PF-001"
+  ],
+  "cases": [
+    {
+      "id": "pf_001_get_doc_inside_for_loop",
+      "kind": "positive",
+      "language": "python",
+      "rel_path": "my_app/batch.py",
+      "code": "for name in names:\n    doc = frappe.get_doc('Sales Invoice', name)\n",
+      "expect_present": [
+        "FR-PF-001"
+      ]
+    },
+    {
+      "id": "pf_001_bulk_get_all_outside_loop",
+      "kind": "negative",
+      "language": "python",
+      "rel_path": "my_app/batch.py",
+      "code": "docs = frappe.get_all('Sales Invoice', filters={'name': ['in', names]})\n",
+      "expect_absent": [
+        "FR-PF-001"
+      ]
+    }
+  ]
+}

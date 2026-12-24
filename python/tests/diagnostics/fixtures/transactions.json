@@ -1,0 +1,31 @@
+{
+  "category": "transactions",
+  "rules": [
+    "FR-TX-001",
+    "FR-TX-002",
+    "FR-TX-003",
+    "FR-TX-004"
+  ],
+  "cases": [
+    {
+      "id": "tx_001_manual_commit_in_controller",
+      "kind": "positive",
+      "language": "python",
+      "rel_path": "my_app/my_mod/doctype/invoice/invoice.py",
+      "code": "class Invoice:\n    def validate(self):\n        frappe.db.commit()\n",
+      "expect_present": [
+        "FR-TX-001"
+      ]
+    },
+    {
+      "id": "tx_001_allowed_in_patch",
+      "kind": "negative",
+      "language": "python",
+      "rel_path": "my_app/patches/v1/fix_data.py",
+      "code": "def execute():\n    frappe.db.commit()\n",
+      "expect_absent": [
+        "FR-TX-001"
+      ]
+    }
+  ]
+}

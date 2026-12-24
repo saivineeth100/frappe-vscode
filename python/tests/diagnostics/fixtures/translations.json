@@ -1,0 +1,35 @@
+{
+  "category": "translations",
+  "rules": [
+    "FR-TR-001",
+    "FR-TR-002",
+    "FR-TR-003",
+    "FR-TR-004",
+    "FR-TR-005",
+    "FR-TR-006",
+    "FR-TR-007"
+  ],
+  "cases": [
+    {
+      "id": "tr_004_fstring_inside_translate",
+      "kind": "positive",
+      "language": "python",
+      "rel_path": "my_app/messages.py",
+      "code": "msg = _(f\"Hello {user}\")\n",
+      "expect_present": [
+        "FR-TR-004"
+      ]
+    },
+    {
+      "id": "tr_001_format_after_translate_clean",
+      "kind": "negative",
+      "language": "python",
+      "rel_path": "my_app/messages.py",
+      "code": "msg = _(\"Hello {0}\").format(user)\n",
+      "expect_absent": [
+        "FR-TR-001",
+        "FR-TR-004"
+      ]
+    }
+  ]
+}

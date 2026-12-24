@@ -120,5 +120,18 @@ class TestHooksRules(unittest.TestCase):
                 store.close()
 
 
+    def test_category_fixture_file(self) -> None:
+        from tests.diagnostics.rules._fixture_loader import load_category_fixture, run_fixture_case
+
+        fixture = load_category_fixture("hooks")
+        for case in fixture["cases"]:
+            with self.subTest(case=case["id"]):
+                res = run_fixture_case(case)
+                found = {f.rule_id for f in res.findings}
+                for rule_id in case.get("expect_present", ()):
+                    self.assertIn(rule_id, found, f"Expected {rule_id} in case {case['id']}; got {found}")
+                for rule_id in case.get("expect_absent", ()):
+                    self.assertNotIn(rule_id, found, f"Unexpected {rule_id} in case {case['id']}; got {found}")
+
 if __name__ == "__main__":
     unittest.main()

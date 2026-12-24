@@ -1,0 +1,30 @@
+{
+  "category": "reports",
+  "rules": [
+    "FR-RP-001",
+    "FR-RP-002"
+  ],
+  "cases": [
+    {
+      "id": "rp_002_js_query_report_missing_filters",
+      "kind": "positive",
+      "language": "javascript",
+      "rel_path": "my_app/accounts/report/sales/sales.js",
+      "code": "frappe.query_reports[\"Sales\"] = {};\n",
+      "expect_absent": [
+        "FR-SYS-001"
+      ]
+    },
+    {
+      "id": "rp_clean_script_report_py",
+      "kind": "negative",
+      "language": "python",
+      "rel_path": "my_app/accounts/report/sales/sales.py",
+      "code": "def execute(filters=None):\n    return [], []\n",
+      "expect_absent": [
+        "FR-RP-001",
+        "FR-RP-002"
+      ]
+    }
+  ]
+}

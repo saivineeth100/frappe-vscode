@@ -1,0 +1,40 @@
+{
+  "category": "ux",
+  "rules": [
+    "FR-UX-001",
+    "FR-UX-002"
+  ],
+  "cases": [
+    {
+      "id": "ux_001_untranslated_throw",
+      "kind": "positive",
+      "language": "python",
+      "rel_path": "my_app/u.py",
+      "code": "frappe.throw(\"Invalid invoice\")\n",
+      "expect_present": [
+        "FR-UX-001"
+      ]
+    },
+    {
+      "id": "ux_002_js_untranslated_button",
+      "kind": "positive",
+      "language": "javascript",
+      "rel_path": "my_app/u.js",
+      "code": "frm.add_custom_button(\"Create\", () => {});\n",
+      "expect_present": [
+        "FR-UX-002"
+      ]
+    },
+    {
+      "id": "ux_clean_translated",
+      "kind": "negative",
+      "language": "python",
+      "rel_path": "my_app/u.py",
+      "code": "frappe.throw(_(\"Invalid invoice\"))\n",
+      "expect_absent": [
+        "FR-UX-001",
+        "FR-UX-002"
+      ]
+    }
+  ]
+}

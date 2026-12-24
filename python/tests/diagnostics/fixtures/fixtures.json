@@ -1,0 +1,28 @@
+{
+  "category": "fixtures",
+  "rules": [
+    "FR-FX-001"
+  ],
+  "cases": [
+    {
+      "id": "fx_001_unfiltered_fixture_string",
+      "kind": "positive",
+      "language": "python",
+      "rel_path": "my_app/hooks.py",
+      "code": "fixtures = [\"Custom Field\"]\n",
+      "expect_present": [
+        "FR-FX-001"
+      ]
+    },
+    {
+      "id": "fx_001_filtered_fixture_dict",
+      "kind": "negative",
+      "language": "python",
+      "rel_path": "my_app/hooks.py",
+      "code": "fixtures = [{\"dt\": \"Custom Field\", \"filters\": [[\"module\", \"=\", \"My Mod\"]]}]\n",
+      "expect_absent": [
+        "FR-FX-001"
+      ]
+    }
+  ]
+}

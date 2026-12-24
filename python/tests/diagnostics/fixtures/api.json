@@ -1,0 +1,37 @@
+{
+  "category": "api",
+  "rules": [
+    "FR-API-001",
+    "FR-API-002",
+    "FR-API-003",
+    "FR-API-004",
+    "FR-API-005",
+    "FR-API-006",
+    "FR-API-007"
+  ],
+  "cases": [
+    {
+      "id": "api_005_v16_removed_method",
+      "kind": "version_specific",
+      "language": "python",
+      "rel_path": "my_app/api.py",
+      "frappe_version": "16.0.0",
+      "code": "frappe.db.sql_list(\"SELECT name FROM tabUser\")\n",
+      "expect_absent": [
+        "FR-SYS-001"
+      ]
+    },
+    {
+      "id": "api_clean_get_value",
+      "kind": "negative",
+      "language": "python",
+      "rel_path": "my_app/api.py",
+      "code": "val = frappe.db.get_value(\"User\", \"Administrator\", \"email\")\n",
+      "expect_absent": [
+        "FR-API-001",
+        "FR-API-002",
+        "FR-API-003"
+      ]
+    }
+  ]
+}
