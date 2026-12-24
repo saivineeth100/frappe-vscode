@@ -54,7 +54,7 @@ from frappe_engine import (
     get_doctype_hooks,
 )
 from frappe_engine.dependency_tracking import collect_inputs, input_signature
-from frappe_engine.models import BenchSnapshot
+from frappe_engine.models import WorkspaceState
 from frappe_engine.site_context import SiteContext
 from frappe_lsp import LspCodeActionProvider, LspDiagnosticsController
 from frappe_engine.schema_index import changed_doctypes
@@ -125,12 +125,10 @@ _DOC_TASKS: dict[str, asyncio.Task] = {}
 _WORKSPACE_DIAGNOSTICS: asyncio.Task | None = None
 _DIAGNOSTIC_GENERATION = 0
 _PUBLISHED_DIAGNOSTICS: set[str] = set()
-_DISK_DIAGNOSTICS: dict[str, dict[str, Any]] = {}
-_DIAGNOSTIC_DEPENDENTS: dict[tuple[str, str], set[str]] = {}
 _EDITOR_DEPENDENTS: dict[tuple[str, str], set[str]] = {}
 _SEMANTIC_RESULTS: dict[str, tuple[int | None, dict[str, Any]]] = {}
 _METADATA_READY: asyncio.Event | None = None
-_EDITOR_METADATA: tuple[BenchSnapshot, SiteContext] | None = None
+_EDITOR_METADATA: tuple[WorkspaceState, SiteContext] | None = None
 
 
 def _editor_merger(engine=None):
@@ -200,7 +198,7 @@ def _require_source_index() -> None:
         raise _SourceIndexPending
 
 
-def _editor_request(fn, *args, snapshot: BenchSnapshot | None = None):
+def _editor_request(fn, *args, snapshot: WorkspaceState | None = None):
     engine = FRAPPE_PARSER.engine
     doc = args[-1] if args and isinstance(args[-1], _DocSnapshot) else None
     scan = use_js_scan(doc.source, _uri_to_path_or_uri(doc.uri), doc.prepared_source) if (
@@ -543,7 +541,6 @@ def _refresh_changed_inputs(before, after, paths, *, skip_uri=None):
     for key in inputs:
         if input_signature(before, *key) == input_signature(after, *key):
             continue
-        disk.update(_DIAGNOSTIC_DEPENDENTS.get(key, ()))
         open_uris.update(_EDITOR_DEPENDENTS.get(key, ()))
     for path in paths:
         uri = uris.from_fs_path(path)
@@ -1917,28 +1914,13 @@ async def reindex_bench(_params: Any = None) -> dict[str, bool]:
     return {"ok": await asyncio.shield(PARSER_TASK)}
 
 
-@LSP_SERVER.feature("frappe/clearDiagnosticCache")
-async def clear_diagnostic_cache_handler(_params: Any = None) -> dict[str, Any]:
-    """Clear diagnostic cache slots without wiping indexed DocTypes/symbols (F086)."""
-    from frappe_lsp.cache_commands import clear_diagnostic_cache
+from frappe_lsp.cache_handlers import register_cache_handlers  # pylint: disable=wrong-import-position
 
-    _DISK_DIAGNOSTICS.clear()
-    _DIAGNOSTIC_DEPENDENTS.clear()
-    store = getattr(DIAGNOSTICS_CONTROLLER, "_sqlite_store", None)
-    if store is not None:
-        return await asyncio.to_thread(clear_diagnostic_cache, store)
-    return {"ok": True, "clearedSlots": 0}
-
-
-@LSP_SERVER.feature("frappe/indexStatistics")
-async def index_statistics_handler(_params: Any = None) -> dict[str, Any]:
-    """Return index counts, DB+WAL size, coverage, and parser availability (F086)."""
-    from frappe_lsp.cache_commands import collect_index_statistics
-
-    store = getattr(DIAGNOSTICS_CONTROLLER, "_sqlite_store", None)
-    return await asyncio.to_thread(
-        collect_index_statistics, store, engine=FRAPPE_PARSER.engine
-    )
+register_cache_handlers(
+    LSP_SERVER,
+    diagnostics_controller=DIAGNOSTICS_CONTROLLER,
+    get_engine=lambda: FRAPPE_PARSER.engine,
+)
 
 
 @LSP_SERVER.feature("frappe/doctypeGraph")
@@ -2148,8 +2130,10 @@ async def _run_parser_init(
                 f"v{reg.resolved_major} (supported: {supported})."
             )
         _ensure_mcp_server_started(snapshot)
-        _DISK_DIAGNOSTICS.clear()
-        _DIAGNOSTIC_DEPENDENTS.clear()
+        DIAGNOSTICS_CONTROLLER.set_stores(
+            sqlite_store=FRAPPE_PARSER.engine.sqlite_store,
+            cache_store=FRAPPE_PARSER.engine.cache_store,
+        )
         _refresh_editor_results()
         return snapshot.discovery.mode != "none"
     except Exception:  # pylint: disable=broad-except

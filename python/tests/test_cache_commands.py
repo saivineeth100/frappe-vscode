@@ -76,6 +76,84 @@ class TestCacheManagementCommands(unittest.TestCase):
             finally:
                 store.close()
 
+    def test_collect_index_statistics_before_init_returns_unavailable_without_crash(self) -> None:
+        stats = collect_index_statistics(None)
+        self.assertEqual(stats["coverage"], "unavailable")
+        self.assertEqual(stats["fileCount"], 0)
+        self.assertEqual(stats["docTypeCount"], 0)
+        self.assertEqual(stats["symbolCount"], 0)
+
+    def test_engine_initializes_sqlite_v7_and_query_service_and_retires_v6_mirrors(self) -> None:
+        from frappe_engine import FrappeEngine
+        from frappe_engine.queries import SemanticQueryService
+        from frappe_engine.storage.sqlite_store import SCHEMA_VERSION
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / "bench"
+            (root / "apps" / "frappe" / "frappe").mkdir(parents=True)
+            (root / "apps" / "frappe" / "frappe" / "__init__.py").write_text('__version__ = "15.10.0"\n', encoding="utf-8")
+            (root / "apps" / "my_app" / "my_app" / "my_mod" / "doctype" / "widget").mkdir(parents=True)
+            (root / "apps" / "my_app" / "my_app" / "__init__.py").write_text('__version__ = "0.0.1"\n', encoding="utf-8")
+            (root / "apps" / "my_app" / "my_app" / "hooks.py").write_text('app_name = "my_app"\n', encoding="utf-8")
+            (root / "apps" / "my_app" / "my_app" / "my_mod" / "doctype" / "widget" / "widget.json").write_text(
+                '{"doctype":"DocType","name":"Widget","module":"My Mod","fields":[{"fieldname":"title","fieldtype":"Data","label":"Title"}]}\n',
+                encoding="utf-8",
+            )
+            (root / "apps" / "my_app" / "my_app" / "api.py").write_text(
+                "import frappe\n@frappe.whitelist()\ndef ping():\n    return 'pong'\n",
+                encoding="utf-8",
+            )
+            (root / "sites").mkdir(parents=True)
+            (root / "sites" / "apps.txt").write_text("frappe\nmy_app\n", encoding="utf-8")
+
+            storage_dir = pathlib.Path(tmp) / "storage"
+            engine = FrappeEngine(storage_dir=str(storage_dir))
+            try:
+                engine.initialize([str(root)])
+                self.assertIsNotNone(engine.sqlite_store)
+                self.assertIsNotNone(engine.cache_store)
+                self.assertIsNotNone(engine.dependency_store)
+                self.assertIsInstance(engine.query_service, SemanticQueryService)
+                assert engine.sqlite_store is not None
+                assert engine.cache_store is not None
+
+                with engine.sqlite_store.read_transaction() as conn:
+                    ver = conn.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
+                    self.assertIsNotNone(ver)
+                    self.assertEqual(int(ver[0]), SCHEMA_VERSION)
+
+                stats = collect_index_statistics(engine.sqlite_store)
+                self.assertGreaterEqual(stats["fileCount"], 2)
+                self.assertGreaterEqual(stats["docTypeCount"], 1)
+                self.assertGreaterEqual(stats["symbolCount"], 1)
+                self.assertGreater(stats["dbSizeBytes"], 0)
+            finally:
+                engine.close()
+
+    def test_zero_references_to_retired_v6_mirrors_and_dead_globals(self) -> None:
+        python_dir = pathlib.Path(__file__).resolve().parents[1]
+        forbidden_tokens = (
+            "CACHE_SCHEMA_VERSION",
+            "TextIndex",
+            "NameIndex",
+            "SnapshotMap",
+            "BenchSnapshot",
+            "_DISK_DIAGNOSTICS",
+            "_DIAGNOSTIC_DEPENDENTS",
+        )
+        targets = [
+            *sorted((python_dir / "frappe_engine").rglob("*.py")),
+            python_dir / "lsp_server.py",
+        ]
+        for py_file in targets:
+            text = py_file.read_text(encoding="utf-8")
+            for tok in forbidden_tokens:
+                self.assertNotIn(
+                    tok,
+                    text,
+                    f"Retired symbol {tok!r} still referenced in {py_file.relative_to(python_dir)}",
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

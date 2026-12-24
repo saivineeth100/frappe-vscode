@@ -26,10 +26,9 @@ from .signature_help import (
 from .js_analyzer import JSHoverTarget, extract_js_call_at_position, extract_js_hover_target
 from .js_analyzer import JSCursorContext, analyze_js, extract_js_cursor_context
 from .models import (
-    CACHE_SCHEMA_VERSION,
     AppInfo,
     BenchDiscovery,
-    BenchSnapshot,
+    WorkspaceState,
     ClassSymbol,
     DiagnosticItem,
     DocTypeField,
@@ -142,7 +141,6 @@ __all__ = [
     "RUNTIME_DOC_ATTRS",
     "BASE_DOC_FIELDS",
     "BASELINE_VERSION",
-    "CACHE_SCHEMA_VERSION",
     "CHILD_DOC_FIELDS",
     "CompletionGroup",
     "DEFAULT_REGISTRY",
@@ -183,7 +181,7 @@ __all__ = [
     "BenchBridgeDisabledError",
     "BenchBridgeValidationError",
     "BenchDiscovery",
-    "BenchSnapshot",
+    "WorkspaceState",
     "CacheStore",
     "ClassSymbol",
     "CursorCallContext",

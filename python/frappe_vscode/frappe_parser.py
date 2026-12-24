@@ -10,7 +10,7 @@ from collections.abc import Sequence
 
 import lsprotocol.types as lsp
 
-from frappe_engine import BenchSnapshot, FrappeEngine, SchemaMerger, classify_app_kind
+from frappe_engine import WorkspaceState, FrappeEngine, SchemaMerger, classify_app_kind
 from frappe_engine.registry import LAYOUT_FIELD_TYPES as _LAYOUT_FIELD_TYPES
 from frappe_vscode.models.frappe_app import (
     FrappeApp,
@@ -66,7 +66,7 @@ class FrappeParser:
         self._last_hooks_revision: int = -1
         self._merger = SchemaMerger(self.engine)
 
-    def sync_from_snapshot(self, snapshot: BenchSnapshot | None = None, *, force: bool = False) -> None:
+    def sync_from_snapshot(self, snapshot: WorkspaceState | None = None, *, force: bool = False) -> None:
         snap = snapshot or self.engine.get_snapshot()
         if (
             not force
@@ -209,7 +209,7 @@ class FrappeParser:
         configured_frappe_version: str | None = None,
         force_reindex: bool = False,
         on_metadata_ready=None,
-    ) -> BenchSnapshot:
+    ) -> WorkspaceState:
         start_time = time.perf_counter()
         self.BenchLocation = benchLocation
 

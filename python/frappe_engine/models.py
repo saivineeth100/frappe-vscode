@@ -10,13 +10,9 @@ import json
 import struct
 from typing import TYPE_CHECKING, Any, Literal
 
-from .index import NameIndex, TextIndex
-
 if TYPE_CHECKING:
     from .hook_index import HookTraceIndex
     from .schema_index import EditorSchemas
-
-CACHE_SCHEMA_VERSION = 6
 
 
 def scrub(txt: str) -> str:
@@ -223,8 +219,8 @@ class PythonTreeNode:
 
 
 @dataclass
-class BenchSnapshot:
-    """Immutable-by-convention bench snapshot swapped atomically on updates."""
+class WorkspaceState:
+    """Immutable-by-convention workspace state swapped atomically on updates."""
 
     discovery: BenchDiscovery
     apps: dict[str, AppInfo]
@@ -259,12 +255,6 @@ class BenchSnapshot:
     source_index_ready: bool = True
     symbols: dict[str, PythonSymbolNode] = field(default_factory=dict)
     reports: dict[str, ReportInfo] = field(default_factory=dict)
-    doctype_search: TextIndex | None = None
-    single_doctype_search: TextIndex | None = None
-    report_search: TextIndex | None = None
-    endpoint_search: TextIndex | None = None
-    hook_search: TextIndex | None = None
-    symbol_search: NameIndex | None = None
 
     def get_doctype(self, name: str) -> DocTypeSchema | None:
         return self.doctypes.get(name) or self.doctypes.get(self.doctype_lookup.get(name.strip().lower(), ""))

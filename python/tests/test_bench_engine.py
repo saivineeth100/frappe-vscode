@@ -20,8 +20,8 @@ if str(PYTHON_DIR) not in sys.path:
 if BUNDLED_LIBS_DIR.is_dir() and str(BUNDLED_LIBS_DIR) not in sys.path:
     sys.path.append(str(BUNDLED_LIBS_DIR))
 
+from frappe_engine.storage.sqlite_store import SCHEMA_VERSION
 from frappe_engine import (  # pylint: disable=import-error,wrong-import-position
-    CACHE_SCHEMA_VERSION,
     FrappeEngine,
     SensitivePathError,
     discover_bench,
@@ -159,7 +159,7 @@ class TestBenchEngine(unittest.TestCase):
                 engine.close()
                 with contextlib.closing(sqlite3.connect(db_path)) as conn:
                     conn.execute(
-                        "UPDATE meta SET value = '999' WHERE key = 'cache_schema_version';"
+                        "UPDATE meta SET value = '6' WHERE key = 'schema_version';"
                     )
                     conn.commit()
                 engine2 = FrappeEngine(storage_dir=str(storage))
@@ -168,9 +168,9 @@ class TestBenchEngine(unittest.TestCase):
                     self.assertIn("User", snap4.doctypes)
                     with contextlib.closing(sqlite3.connect(db_path)) as conn:
                         ver = conn.execute(
-                            "SELECT value FROM meta WHERE key = 'cache_schema_version';"
+                            "SELECT value FROM meta WHERE key = 'schema_version';"
                         ).fetchone()
-                        self.assertEqual(ver[0], str(CACHE_SCHEMA_VERSION))
+                        self.assertEqual(ver[0], str(SCHEMA_VERSION))
                 finally:
                     engine2.close()
             finally:
@@ -612,9 +612,13 @@ class TestBenchEngine(unittest.TestCase):
                                           snap.get_python_module("frappe.unrelated"))
                     engine.remove_buffer(str(caller))
                     self.assertIsNotNone(engine.get_hook_info("old_hook"))
-                db = engine._cache._conn
-                self.assertEqual({name for name, in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")},
-                                 {"files", "meta"})
+                assert engine.sqlite_store is not None
+                with engine.sqlite_store.read_transaction() as conn:
+                    tables = {
+                        str(r[0])
+                        for r in conn.execute("SELECT name FROM sqlite_schema WHERE type='table'")
+                    }
+                self.assertTrue({"files", "meta", "doctypes", "symbols", "search_fts"}.issubset(tables))
             finally:
                 engine.close()
 
@@ -867,7 +871,7 @@ class TestBenchEngine(unittest.TestCase):
 
             engine = FrappeEngine(storage_dir=str(storage))
             try:
-                self.assertEqual(CACHE_SCHEMA_VERSION, 6)
+                self.assertEqual(SCHEMA_VERSION, 7)
                 engine.initialize([str(bench)])
                 self.assertEqual(engine.get_available_sites(), ["site1.local", "site2.local"])
                 self.assertIn("my_app.patches.v1_0.init_data", engine.parse_patches_txt("my_app"))

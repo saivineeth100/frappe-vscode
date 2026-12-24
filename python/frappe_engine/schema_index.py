@@ -7,7 +7,6 @@ import json
 import os
 from dataclasses import dataclass, replace
 
-from .index import SnapshotMap
 from .models import EffectiveDocType
 
 
@@ -92,15 +91,15 @@ def _children(schema):
 
 @dataclass(frozen=True)
 class EditorSchemas:
-    base: SnapshotMap[str, EffectiveDocType]
-    linked: SnapshotMap[str, EffectiveDocType]
-    incoming: SnapshotMap[str, dict[str, tuple]]
-    table_parents: SnapshotMap[str, frozenset[str]]
-    fingerprints: SnapshotMap[str, str]
+    base: dict[str, EffectiveDocType]
+    linked: dict[str, EffectiveDocType]
+    incoming: dict[str, dict[str, tuple]]
+    table_parents: dict[str, frozenset[str]]
+    fingerprints: dict[str, str]
 
     @classmethod
     def build(cls, merger, snapshot, previous=None, changed=None):
-        source = previous or cls(SnapshotMap(), SnapshotMap(), SnapshotMap(), SnapshotMap(), SnapshotMap())
+        source = previous or cls(dict(), dict(), dict(), dict(), dict())
         base = source.base.copy()
         linked = source.linked.copy()
         incoming = source.incoming.copy()

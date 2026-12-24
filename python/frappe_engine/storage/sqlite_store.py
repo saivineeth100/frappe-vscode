@@ -249,6 +249,7 @@ _DDL_STATEMENTS: tuple[str, ...] = (
         size_bytes INTEGER NOT NULL,
         content_digest TEXT NOT NULL,
         parse_status TEXT NOT NULL,
+        payload_json TEXT,
         diagnostics_json TEXT,
         diagnostics_size INTEGER NOT NULL DEFAULT 0,
         diagnostics_write_seq INTEGER

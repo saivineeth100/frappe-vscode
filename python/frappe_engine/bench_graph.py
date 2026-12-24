@@ -8,7 +8,6 @@ import json
 import os
 import pathlib
 import re
-import sqlite3
 import sys
 import threading
 import time
@@ -25,15 +24,26 @@ from typing import Any, Literal
 
 from .dependency_tracking import depend_on
 from .hook_index import FileHooks, HookTraceIndex
-from .index import NameIndex, SnapshotMap, TextIndex
 from .python_source import PythonSource, python_source
+from .queries import OverlayRegistry, SemanticQueryService
 from .site_context import SiteContext, resolve_site_context
+from .storage.cache_store import DiagnosticCacheStore
+from .storage.invalidation import SqliteDependencyStore
+from .storage.sqlite_store import (
+    DocTypeRow,
+    FieldRow,
+    FileContribution,
+    FileRow,
+    HookRow,
+    ParseStatus,
+    ReportRow,
+    SqliteStore,
+    SymbolRow,
+)
 
 from .models import (
-    CACHE_SCHEMA_VERSION,
     AppInfo,
     BenchDiscovery,
-    BenchSnapshot,
     DocTypeField,
     DocTypeSchema,
     HookRegistrationUsage,
@@ -43,6 +53,7 @@ from .models import (
     PythonTreeNode,
     ReportInfo,
     TracedHookCallSite,
+    WorkspaceState,
     TracedHookInfo,
     WhitelistedApiInfo,
     scrub,
@@ -65,7 +76,7 @@ from .security import (
     validated_path,
 )
 
-_EDITOR_SNAPSHOT: ContextVar[tuple[object, BenchSnapshot] | None] = ContextVar("frappe_editor_snapshot", default=None)
+_EDITOR_SNAPSHOT: ContextVar[tuple[object, WorkspaceState] | None] = ContextVar("frappe_editor_snapshot", default=None)
 
 # These file contributions are sufficient for schema and report features.
 METADATA_FILE_KINDS = ("doctype_json", "report_json", "fixture_json", "custom_json", "hooks")
@@ -508,97 +519,244 @@ def discover_bench(
     )
 
 
+def _payload_to_contribution(
+    file_path: str,
+    app_name: str,
+    file_kind: str,
+    mtime_ns: int,
+    file_size: int,
+    payload_json: str,
+) -> tuple[FileContribution, str]:
+    """Translate an indexed file payload into a normalized SQLite v7 FileContribution."""
+    try:
+        payload = json.loads(payload_json) if payload_json else {}
+    except ValueError:
+        payload = {}
+    if not isinstance(payload, dict):
+        payload = {}
+
+    digest = str(payload.get("digest") or hashlib.sha256(payload_json.encode("utf-8")).hexdigest())
+    rel_path = str(payload.get("rel_path") or os.path.basename(file_path))
+    frow = FileRow(
+        file_path=file_path,
+        app_id=app_name,
+        kind=file_kind,
+        rel_path=rel_path,
+        dev=None,
+        ino=None,
+        mtime_ns=int(mtime_ns),
+        size_bytes=int(file_size),
+        content_digest=digest,
+        parse_status=ParseStatus.OK,
+    )
+
+    doctypes: list[DocTypeRow] = []
+    fields_rows: list[FieldRow] = []
+    symbols: list[SymbolRow] = []
+    hooks: list[HookRow] = []
+    reports: list[ReportRow] = []
+
+    if file_kind == "doctype_json" and payload.get("name"):
+        dt_name = str(payload["name"])
+        doctypes.append(
+            DocTypeRow(
+                file_path=file_path,
+                doctype_name=dt_name,
+                app_id=app_name,
+                module=str(payload.get("module") or ""),
+                issingle=bool(payload.get("issingle")),
+                istable=bool(payload.get("istable")),
+                is_submittable=bool(payload.get("is_submittable")),
+                is_virtual=bool(payload.get("is_virtual")),
+                payload_json=payload_json,
+            )
+        )
+        raw_fields = payload.get("fields") or []
+        if isinstance(raw_fields, dict):
+            raw_fields = list(raw_fields.values())
+        for idx, fld in enumerate(raw_fields):
+            if not isinstance(fld, dict):
+                continue
+            fname = str(fld.get("fieldname") or "")
+            if not fname:
+                continue
+            fields_rows.append(
+                FieldRow(
+                    file_path=file_path,
+                    doctype_name=dt_name,
+                    field_ordinal=idx,
+                    fieldname=fname,
+                    fieldtype=str(fld.get("fieldtype") or "Data"),
+                    label=str(fld.get("label") or ""),
+                    options=str(fld["options"]) if fld.get("options") is not None else None,
+                    reqd=bool(fld.get("reqd")),
+                    fetch_from=str(fld["fetch_from"]) if fld.get("fetch_from") is not None else None,
+                )
+            )
+    elif file_kind == "report_json" and payload.get("name"):
+        reports.append(
+            ReportRow(
+                file_path=file_path,
+                report_name=str(payload["name"]),
+                app_id=app_name,
+                module=str(payload.get("module") or ""),
+                report_type=str(payload.get("report_type") or ""),
+                ref_doctype=str(payload["ref_doctype"]) if payload.get("ref_doctype") else None,
+                is_standard=bool(payload.get("is_standard")),
+                payload_json=payload_json,
+            )
+        )
+    elif file_kind == "python":
+        mod_name = str(payload.get("mod") or payload.get("module") or "")
+        ordinal = 0
+        for fn in payload.get("symbol_functions") or payload.get("fns") or ():
+            if not isinstance(fn, dict):
+                continue
+            name = str(fn.get("name") or fn.get("n") or "")
+            if not name:
+                continue
+            dotted = f"{mod_name}.{name}" if mod_name else name
+            line = int(fn.get("line") or fn.get("l") or 1)
+            symbols.append(
+                SymbolRow(
+                    file_path=file_path,
+                    ordinal=ordinal,
+                    module_name=mod_name,
+                    dotted_path=dotted,
+                    qualname=name,
+                    kind="function",
+                    line=line,
+                    end_line=int(fn.get("end_line") or line),
+                    is_whitelisted=bool(fn.get("is_whitelisted") or fn.get("wl") or fn.get("whitelisted")),
+                    allow_guest=bool(fn.get("allow_guest") or fn.get("ag")),
+                    owner_class=None,
+                    signature=None,
+                )
+            )
+            ordinal += 1
+        for cls in payload.get("symbol_classes") or payload.get("cls") or ():
+            if not isinstance(cls, dict):
+                continue
+            cname = str(cls.get("name") or cls.get("n") or "")
+            if not cname:
+                continue
+            dotted = f"{mod_name}.{cname}" if mod_name else cname
+            line = int(cls.get("line") or cls.get("l") or 1)
+            symbols.append(
+                SymbolRow(
+                    file_path=file_path,
+                    ordinal=ordinal,
+                    module_name=mod_name,
+                    dotted_path=dotted,
+                    qualname=cname,
+                    kind="class",
+                    line=line,
+                    end_line=int(cls.get("end_line") or line),
+                    is_whitelisted=False,
+                    allow_guest=False,
+                    owner_class=None,
+                    signature=None,
+                )
+            )
+            ordinal += 1
+    elif file_kind == "hooks":
+        ordinal = 0
+        for key in payload.get("hooks") or ():
+            if isinstance(key, str) and key:
+                hooks.append(
+                    HookRow(
+                        file_path=file_path,
+                        ordinal=ordinal,
+                        app_id=app_name,
+                        hook_name=key,
+                        key_path=key,
+                        target=None,
+                        line=1,
+                        is_opaque=False,
+                    )
+                )
+                ordinal += 1
+
+    return (
+        FileContribution(
+            file=frow,
+            doctypes=tuple(doctypes),
+            fields=tuple(fields_rows),
+            symbols=tuple(symbols),
+            hooks=tuple(hooks),
+            reports=tuple(reports),
+        ),
+        payload_json,
+    )
+
+
 class CacheStore:
-    """Thread-safe SQLite WAL cache for parsed bench file payloads."""
+    """Thread-safe SQLite v7 + FTS5 cache adapter delegating to :class:`SqliteStore` (C05)."""
 
     def __init__(self, db_path: str | pathlib.Path) -> None:
         self.db_path = pathlib.Path(db_path)
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
-        self._conn = sqlite3.connect(
-            os.fspath(self.db_path),
-            check_same_thread=False,
-            timeout=5.0,
-        )
-        self._configure()
+        self.sqlite_store = SqliteStore(self.db_path)
+        self.cache_store = DiagnosticCacheStore(self.sqlite_store)
+        self.dependency_store = SqliteDependencyStore(self.sqlite_store)
 
-    def _configure(self) -> None:
+    def get_metadata(self, key: str) -> str | None:
         with self._lock:
-            self._conn.execute("PRAGMA journal_mode=WAL;")
-            self._conn.execute("PRAGMA synchronous=NORMAL;")
-            self._conn.execute("PRAGMA busy_timeout=5000;")
-            self._ensure_schema()
+            with self.sqlite_store.read_transaction() as conn:
+                row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+            return str(row["value"]) if row else None
 
-    def _ensure_schema(self) -> None:
-        self._conn.execute(
-            "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);"
-        )
-        row = self._conn.execute(
-            "SELECT value FROM meta WHERE key = 'cache_schema_version';"
-        ).fetchone()
-        if row is None or row[0] != str(CACHE_SCHEMA_VERSION):
-            self._conn.execute("DROP TABLE IF EXISTS files;")
-            self._conn.execute("DROP TABLE IF EXISTS dep_symbols;")
-            self._conn.execute("DROP TABLE IF EXISTS py_index;")
-        self._conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS files (
-                file_path TEXT PRIMARY KEY,
-                app_name TEXT NOT NULL,
-                file_kind TEXT NOT NULL,
-                mtime_ns INTEGER NOT NULL,
-                file_size INTEGER NOT NULL,
-                payload_json TEXT NOT NULL
-            );
-            """
-        )
-        self._conn.execute("CREATE INDEX IF NOT EXISTS idx_files_app ON files(app_name);")
-        self._conn.execute("CREATE INDEX IF NOT EXISTS idx_files_kind ON files(file_kind);")
-        if "diagnostics_json" not in {col[1] for col in self._conn.execute("PRAGMA table_info(files)")}:
-            self._conn.execute("ALTER TABLE files ADD COLUMN diagnostics_json TEXT;")
-        self._conn.execute(
-            "INSERT OR REPLACE INTO meta(key, value) VALUES('cache_schema_version', ?);",
-            (str(CACHE_SCHEMA_VERSION),),
-        )
-        self._conn.commit()
-
-    def get_metadata(self, key):
+    def set_metadata(self, key: str, value: str) -> None:
         with self._lock:
-            row = self._conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
-        return row[0] if row else None
-
-    def set_metadata(self, key, value):
-        with self._lock, self._conn:
-            self._conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (key, value))
+            with self.sqlite_store.write_transaction() as conn:
+                conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (key, value))
 
     def has_files(self) -> bool:
         with self._lock:
-            return self._conn.execute("SELECT 1 FROM files LIMIT 1").fetchone() is not None
+            with self.sqlite_store.read_transaction() as conn:
+                return conn.execute("SELECT 1 FROM files LIMIT 1").fetchone() is not None
 
     def load_all_files(self) -> dict[str, tuple[str, str, int, int, str]]:
         return self.load_files()
 
     def load_files(self, kinds: Sequence[str] = (), *, exclude: bool = False) -> dict[str, tuple[str, str, int, int, str]]:
-        sql = "SELECT file_path, app_name, file_kind, mtime_ns, file_size, payload_json FROM files"
+        sql = "SELECT file_path, app_id, kind, mtime_ns, size_bytes, payload_json FROM files WHERE payload_json IS NOT NULL"
+        params: tuple[Any, ...] = ()
         if kinds:
             operator = "NOT IN" if exclude else "IN"
             placeholders = ",".join("?" for _ in kinds)
-            sql += f" WHERE file_kind {operator} ({placeholders})"
+            sql += f" AND kind {operator} ({placeholders})"
+            params = tuple(kinds)
         with self._lock:
-            return {row[0]: row[1:] for row in self._conn.execute(sql, kinds)}
+            with self.sqlite_store.read_transaction() as conn:
+                return {
+                    str(row["file_path"]): (
+                        str(row["app_id"]),
+                        str(row["kind"]),
+                        int(row["mtime_ns"]),
+                        int(row["size_bytes"]),
+                        str(row["payload_json"]),
+                    )
+                    for row in conn.execute(sql, params)
+                }
 
     def load_file_diagnostics(self) -> dict[str, str]:
         with self._lock:
-            return dict(self._conn.execute(
-                "SELECT file_path, diagnostics_json FROM files WHERE diagnostics_json IS NOT NULL"
-            ))
+            with self.sqlite_store.read_transaction() as conn:
+                return {
+                    str(r["file_path"]): str(r["diagnostics_json"])
+                    for r in conn.execute(
+                        "SELECT file_path, diagnostics_json FROM files WHERE diagnostics_json IS NOT NULL"
+                    )
+                }
 
     def save_file_diagnostics(self, entries) -> None:
-        with self._lock, self._conn:
-            self._conn.executemany(
-                "UPDATE files SET diagnostics_json = ? WHERE file_path = ? AND mtime_ns = ? AND file_size = ?",
-                entries,
-            )
+        with self._lock:
+            with self.sqlite_store.write_transaction() as conn:
+                conn.executemany(
+                    "UPDATE files SET diagnostics_json = ?, diagnostics_size = LENGTH(?) WHERE file_path = ? AND mtime_ns = ? AND size_bytes = ?",
+                    [(diag, diag or "", path, mtime_ns, size) for diag, path, mtime_ns, size in entries],
+                )
 
     def apply_delta(
         self,
@@ -609,51 +767,65 @@ class CacheStore:
         keep_unchanged_diagnostics: bool = False,
     ) -> None:
         with self._lock:
-            cur = self._conn.cursor()
-            cur.execute("BEGIN IMMEDIATE;")
-            try:
-                if deleted_paths:
-                    cur.executemany(
-                        "DELETE FROM files WHERE file_path = ?;",
-                        [(p,) for p in deleted_paths],
-                    )
-                if active_apps is not None:
+            for p in deleted_paths:
+                self.sqlite_store.delete_file(p)
+
+            if active_apps is not None:
+                with self.sqlite_store.read_transaction() as conn:
                     if active_apps:
                         placeholders = ",".join("?" for _ in active_apps)
-                        cur.execute(
-                            f"DELETE FROM files WHERE app_name NOT IN ({placeholders});",
-                            tuple(active_apps),
+                        stale = [
+                            str(r["file_path"])
+                            for r in conn.execute(
+                                f"SELECT file_path FROM files WHERE app_id NOT IN ({placeholders})",
+                                tuple(active_apps),
+                            )
+                        ]
+                    else:
+                        stale = [str(r["file_path"]) for r in conn.execute("SELECT file_path FROM files")]
+                for p in stale:
+                    self.sqlite_store.delete_file(p)
+
+            for file_path, app_name, file_kind, mtime_ns, file_size, payload_json in upserts:
+                prev_diag: tuple[str, int, int | None] | None = None
+                if keep_unchanged_diagnostics:
+                    with self.sqlite_store.read_transaction() as conn:
+                        prev = conn.execute(
+                            "SELECT payload_json, diagnostics_json, diagnostics_size, diagnostics_write_seq FROM files WHERE file_path = ?",
+                            (file_path,),
+                        ).fetchone()
+                        if prev and prev["payload_json"] == payload_json and prev["diagnostics_json"] is not None:
+                            prev_diag = (
+                                str(prev["diagnostics_json"]),
+                                int(prev["diagnostics_size"] or 0),
+                                prev["diagnostics_write_seq"],
+                            )
+                contrib, raw_payload = _payload_to_contribution(
+                    file_path, app_name, file_kind, mtime_ns, file_size, payload_json
+                )
+                self.sqlite_store.upsert_file_contribution(contrib)
+                with self.sqlite_store.write_transaction() as conn:
+                    if prev_diag is not None:
+                        conn.execute(
+                            "UPDATE files SET payload_json = ?, diagnostics_json = ?, diagnostics_size = ?, diagnostics_write_seq = ? WHERE file_path = ?",
+                            (raw_payload, prev_diag[0], prev_diag[1], prev_diag[2], file_path),
                         )
                     else:
-                        cur.execute("DELETE FROM files;")
-                if upserts:
-                    cur.executemany(
-                        """
-                        INSERT INTO files(file_path, app_name, file_kind, mtime_ns, file_size, payload_json)
-                        VALUES (?, ?, ?, ?, ?, ?)
-                        ON CONFLICT(file_path) DO UPDATE SET
-                            app_name = excluded.app_name, file_kind = excluded.file_kind,
-                            mtime_ns = excluded.mtime_ns, file_size = excluded.file_size,
-                            payload_json = excluded.payload_json,
-                            diagnostics_json = CASE
-                                WHEN ? AND files.payload_json = excluded.payload_json THEN files.diagnostics_json
-                                ELSE NULL END;
-                        """,
-                        ((*entry, keep_unchanged_diagnostics) for entry in upserts),
-                    )
-                self._conn.commit()
-            except Exception:
-                self._conn.rollback()
-                raise
+                        conn.execute(
+                            "UPDATE files SET payload_json = ? WHERE file_path = ?",
+                            (raw_payload, file_path),
+                        )
 
     def clear_all(self) -> None:
         with self._lock:
-            self._conn.execute("DELETE FROM files;")
-            self._conn.commit()
+            with self.sqlite_store.read_transaction() as conn:
+                paths = [str(r["file_path"]) for r in conn.execute("SELECT file_path FROM files")]
+            for p in paths:
+                self.sqlite_store.delete_file(p)
 
     def close(self) -> None:
         with self._lock:
-            self._conn.close()
+            self.sqlite_store.close()
 
 
 def _parse_doctype_json(
@@ -857,6 +1029,11 @@ class FrappeEngine:
         self._lock = threading.RLock()
         self._storage_dir = storage_dir or os.environ.get("FRAPPE_VSCODE_STORAGE_DIR") or _default_storage_dir()
         self._cache: CacheStore | None = None
+        self.overlays: OverlayRegistry = OverlayRegistry()
+        self.sqlite_store: SqliteStore | None = None
+        self.cache_store: DiagnosticCacheStore | None = None
+        self.dependency_store: SqliteDependencyStore | None = None
+        self.query_service: SemanticQueryService | None = None
         self._buffers: dict[str, LiveBuffer] = {}
         self._python_sources: dict[str, PythonSource] = {}
         self._initial_app_versions: dict[str, str | None] = {}
@@ -876,14 +1053,14 @@ class FrappeEngine:
         self._available_sites: tuple[str, ...] = ()
         self._indexed_descendants: dict[str, set[str]] = {}
         self._registry = DEFAULT_REGISTRY
-        self._visible_snapshot: BenchSnapshot | None = None
-        self._site_snapshot: BenchSnapshot | None = None
+        self._visible_snapshot: WorkspaceState | None = None
+        self._site_snapshot: WorkspaceState | None = None
         self._site_context = SiteContext(None, (), "bench")
         self._selected_site: str | None = None
         self._disabled_apps: frozenset[str] = frozenset()
         self._disabled_by_site: dict[str, frozenset[str]] = {}
         self._live_contributions: dict[str, tuple[str, str, dict[str, Any]]] = {}
-        self._snapshot = BenchSnapshot(
+        self._snapshot = WorkspaceState(
             discovery=BenchDiscovery(
                 mode="none",
                 bench_root=None,
@@ -916,6 +1093,10 @@ class FrappeEngine:
         if self._cache is not None:
             self._cache.close()
         self._cache = CacheStore(db_file)
+        self.sqlite_store = self._cache.sqlite_store
+        self.cache_store = self._cache.cache_store
+        self.dependency_store = self._cache.dependency_store
+        self.query_service = SemanticQueryService(self.sqlite_store, overlays=self.overlays)
         return self._cache
 
     def initialize(
@@ -927,8 +1108,8 @@ class FrappeEngine:
         configured_frappe_version: str | None = None,
         force_reindex: bool = False,
         use_process_workers: bool = False,
-        metadata_ready_cb: Callable[[BenchSnapshot, BenchSnapshot, SiteContext], None] | None = None,
-    ) -> BenchSnapshot:
+        metadata_ready_cb: Callable[[WorkspaceState, WorkspaceState, SiteContext], None] | None = None,
+    ) -> WorkspaceState:
         with self._lock:
             started = time.perf_counter()
             self.last_index_profile = {}
@@ -960,7 +1141,7 @@ class FrappeEngine:
                 self._python_count = 0
                 self._visible_snapshot = None
                 self._site_snapshot = None
-                self._snapshot = BenchSnapshot(
+                self._snapshot = WorkspaceState(
                     discovery=discovery,
                     apps=OrderedDict(),
                     doctypes={},
@@ -1526,7 +1707,7 @@ class FrappeEngine:
         discovery: BenchDiscovery,
         module_lookups: dict[str, dict[str, str]],
         payload_by_path: dict[str, tuple[str, str, dict[str, Any]]],
-    ) -> BenchSnapshot:
+    ) -> WorkspaceState:
         apps: dict[str, AppInfo] = OrderedDict()
         for app_name in discovery.app_order:
             app_path = discovery.app_paths[app_name]
@@ -1588,7 +1769,7 @@ class FrappeEngine:
             sorted((name.lower().strip(), name) for name in doctypes.keys())
         )
         python_tree, python_modules, app_assets = self._build_python_tree_and_assets(discovery, file_index, file_payloads)
-        return BenchSnapshot(
+        return WorkspaceState(
             discovery=discovery,
             apps=apps,
             doctypes=doctypes,
@@ -1605,7 +1786,7 @@ class FrappeEngine:
         )
 
     def _classify_buffer_path(
-        self, norm_path: str, snapshot: BenchSnapshot
+        self, norm_path: str, snapshot: WorkspaceState
     ) -> tuple[str | None, str | None]:
         meta = snapshot.file_index.get(norm_path)
         if meta is not None:
@@ -1624,7 +1805,7 @@ class FrappeEngine:
         deleted_paths: Sequence[str],
         *,
         reconciled: set[str] | None = None,
-    ) -> BenchSnapshot:
+    ) -> WorkspaceState:
         with self._lock:
             disc = self._snapshot.discovery
             norm_changed = {normalize_path(p) for p in changed_paths if p}
@@ -1933,7 +2114,7 @@ class FrappeEngine:
             if changes_schema:
                 doctype_lookup = OrderedDict(sorted(doctype_lookup.items()))
 
-        python_tree, python_modules, symbols, symbol_search = self._patch_python_tree(snap, changed_modules)
+        python_tree, python_modules, symbols = self._patch_python_tree(snap, changed_modules)
         hook_index = snap.hook_traces or HookTraceIndex.empty()
         if hook_updates or changed_doctypes:
             hook_index = hook_index.apply(
@@ -1974,7 +2155,7 @@ class FrappeEngine:
             file_index=file_index, file_payloads=file_payloads, python_tree=python_tree,
             python_modules=python_modules, discovered_hooks=discovered_hooks, traced_hooks=traced_hooks,
             known_hook_names=self._registry.known_hook_names | discovered_hooks,
-            app_assets=app_assets, hook_traces=hook_index, symbols=symbols, symbol_search=symbol_search, endpoints=endpoints,
+            app_assets=app_assets, hook_traces=hook_index, symbols=symbols, endpoints=endpoints,
             endpoints_by_file=by_file, customization_files=customization_files,
             symbol_revision=snap.symbol_revision + int(bool(changed_modules)),
             reports=({name: report for app in apps.values() for module in app.modules.values()
@@ -2005,9 +2186,7 @@ class FrappeEngine:
 
     def _patch_python_tree(self, snap, changed_modules):
         if not changed_modules:
-            return snap.python_tree, snap.python_modules, snap.symbols, snap.symbol_search
-        removed = set()
-        added = set()
+            return snap.python_tree, snap.python_modules, snap.symbols
         tree = dict(snap.python_tree)
         modules = snap.python_modules.copy()
         symbols = snap.symbols.copy()
@@ -2016,7 +2195,6 @@ class FrappeEngine:
             old = modules.get(dotted)
             if old:
                 for symbol in old.symbols.values():
-                    removed.add(symbol.dotted_path)
                     symbols.pop(symbol.dotted_path, None)
             if entry:
                 path, app, payload = entry
@@ -2027,7 +2205,6 @@ class FrappeEngine:
                     self._symbols_from_py_summary(path, app, payload),
                 )
                 symbols.update((sym.dotted_path, sym) for sym in current.symbols.values())
-                added.update(sym.dotted_path for sym in current.symbols.values())
             elif old and (old.children or dotted == top_app):
                 current = replace(old, kind="package", file_path=None, symbols={})
             else:
@@ -2056,8 +2233,7 @@ class FrappeEngine:
                 else:
                     current = PythonTreeNode(parent.rsplit(".", 1)[-1], parent, "package", top_app, children=children)
                 key = parent
-        search = snap.symbol_search.updated(removed - added, added - removed) if snap.symbol_search else NameIndex(symbols)
-        return tree, modules, symbols, search
+        return tree, modules, symbols
 
     def file_diagnostic_version(self, path: str) -> tuple[int, int] | None:
         stat = self._file_stats.get(path)
@@ -2072,7 +2248,7 @@ class FrappeEngine:
             if self._cache:
                 self._cache.save_file_diagnostics(entries)
 
-    def refresh_if_stale(self, ttl_seconds: float = 2.0) -> BenchSnapshot:
+    def refresh_if_stale(self, ttl_seconds: float = 2.0) -> WorkspaceState:
         with self._lock:
             if not self._workspace_roots:
                 return self._snapshot
@@ -2250,7 +2426,7 @@ class FrappeEngine:
         ):
             self._hooks_rev += 1
 
-    def _populate_lookups(self, snapshot: BenchSnapshot) -> BenchSnapshot:
+    def _populate_lookups(self, snapshot: WorkspaceState) -> WorkspaceState:
         disc = snapshot.discovery
         app_ranks = {app: rank for rank, app in enumerate(disc.app_order)}
         app_kinds = {app: classify_app_kind(app, disc) for app in disc.app_order}
@@ -2264,18 +2440,18 @@ class FrappeEngine:
             snapshot, known_hook_names=self._registry.known_hook_names | frozenset(hook_index.traces),
             hook_traces=hook_index, traced_hooks=hook_index.traces, discovered_hooks=frozenset(hook_index.traces),
             app_ranks=app_ranks, app_kinds=app_kinds,
-            file_index=SnapshotMap(snapshot.file_index), file_payloads=SnapshotMap(snapshot.file_payloads),
-            python_modules=SnapshotMap(snapshot.python_modules),
+            file_index=dict(snapshot.file_index), file_payloads=dict(snapshot.file_payloads),
+            python_modules=dict(snapshot.python_modules),
             endpoints=self._endpoints(snapshot),
             endpoints_by_file={path: self._file_endpoints(path, app, snapshot.file_payloads[path])
                                for path, (app, kind) in snapshot.file_index.items()
                                if kind == "python" and snapshot.file_payloads[path].get("wl")},
-            symbols=SnapshotMap((symbol.dotted_path, symbol)
+            symbols=dict((symbol.dotted_path, symbol)
                                 for node in snapshot.python_modules.values() for symbol in node.symbols.values()),
             reports={name: report for app in snapshot.apps.values() for module in app.modules.values()
                      for name, report in module.reports.items()},
         )
-        snapshot = replace(snapshot, customization_files=SnapshotMap(
+        snapshot = replace(snapshot, customization_files=dict(
             (path, meta) for path, meta in snapshot.file_index.items() if meta[1] in ("fixture_json", "custom_json")
         ))
         snapshot = self._set_merged_hooks(snapshot)
@@ -2339,23 +2515,10 @@ class FrappeEngine:
 
     @staticmethod
     def _set_search_indexes(snapshot, *, doctypes=False, reports=False, endpoints=False, hooks=False, symbols=False):
-        indexes = {}
-        if doctypes:
-            indexes["doctype_search"] = TextIndex((name, (key,)) for key, name in snapshot.doctype_lookup.items())
-            indexes["single_doctype_search"] = TextIndex((name, (name,)) for name, schema in snapshot.doctypes.items()
-                                                         if schema.issingle)
-        if reports:
-            indexes["report_search"] = TextIndex((name, (name,)) for name in sorted(snapshot.reports))
         if hooks:
             names = sorted(snapshot.known_hook_names)
-            indexes["hook_search"] = TextIndex((name, (name,)) for name in names)
-            indexes["hook_names_signature"] = FrappeEngine._digest("|".join(names))
-        if endpoints:
-            indexes["endpoint_search"] = TextIndex((item, (item.dotted_path, item.docstring or ""))
-                                                   for item in snapshot.endpoints)
-        if symbols:
-            indexes["symbol_search"] = NameIndex(snapshot.symbols)
-        return replace(snapshot, **indexes) if indexes else snapshot
+            return replace(snapshot, hook_names_signature=FrappeEngine._digest("|".join(names)))
+        return snapshot
 
     def _publish_visible_snapshot(self, *, refresh_site: bool = False, changed_paths=None) -> None:
         base = self._snapshot
@@ -2405,7 +2568,7 @@ class FrappeEngine:
         snap = self._visible_snapshot or self._snapshot
         self._site_snapshot = self._make_site_snapshot(snap, self._site_context, changed_paths)
 
-    def _make_site_snapshot(self, snap, site_context, changed_paths=None) -> BenchSnapshot:
+    def _make_site_snapshot(self, snap, site_context, changed_paths=None) -> WorkspaceState:
         from .schema_index import EditorSchemas, changed_doctypes
         from .schema_merger import SchemaMerger
 
@@ -2489,30 +2652,49 @@ class FrappeEngine:
         site = (context or self._site_context).site
         return app not in self._disabled_apps and app not in self._disabled_by_site.get(site, ())
 
-    def get_snapshot(self) -> BenchSnapshot:
+    def get_snapshot(self) -> WorkspaceState:
         selected = _EDITOR_SNAPSHOT.get()
         if selected is not None and selected[0] is self:
             return selected[1]
         return self._visible_snapshot or self._snapshot
 
     def search_doctypes(self, query: str, max_count: int = 10, *, single_only=False) -> list[str]:
-        from itertools import islice
-
         snap = self.get_snapshot()
-        index = snap.single_doctype_search if single_only else snap.doctype_search
-        return list(islice(index.find((query or "").strip(), prefix_first=not single_only), max_count)) if index else []
+        q = (query or "").strip().lower()
+        if single_only:
+            names = [name for name, schema in snap.doctypes.items() if schema.issingle]
+        else:
+            names = list(snap.doctype_lookup.values())
+        if not q:
+            return names[:max_count]
+        prefix: list[str] = []
+        sub: list[str] = []
+        for name in names:
+            low = name.lower()
+            if low.startswith(q):
+                prefix.append(name)
+            elif q in low:
+                sub.append(name)
+        ordered = (prefix + sub) if not single_only else [n for n in names if q in n.lower()]
+        return ordered[:max_count]
 
     def search_reports(self, query: str, max_count: int = 30) -> list[str]:
-        from itertools import islice
-
-        index = self.get_snapshot().report_search
-        return list(islice(index.find(query, prefix_first=True), max_count)) if index else []
+        snap = self.get_snapshot()
+        q = (query or "").strip().lower()
+        names = sorted(snap.reports)
+        if not q:
+            return names[:max_count]
+        prefix = [n for n in names if n.lower().startswith(q)]
+        sub = [n for n in names if not n.lower().startswith(q) and q in n.lower()]
+        return (prefix + sub)[:max_count]
 
     def search_hook_names(self, query: str):
         snap = self.get_snapshot()
-        if snap.hook_search is None or not snap.file_index:
-            return (name for name in sorted(self._registry.known_hook_names) if query in name)
-        return snap.hook_search.find(query)
+        q = (query or "").strip().lower()
+        names = sorted(snap.known_hook_names) if snap.file_index else sorted(self._registry.known_hook_names)
+        if not q:
+            return iter(names)
+        return (name for name in names if q in name.lower())
 
     def get_doctype(self, name: str) -> DocTypeSchema | None:
         depend_on("doctype", name)
@@ -2527,9 +2709,14 @@ class FrappeEngine:
     def close(self) -> None:
         with self._lock:
             self._python_sources.clear()
+            self.overlays.clear_all()
             if self._cache is not None:
                 self._cache.close()
                 self._cache = None
+            self.sqlite_store = None
+            self.cache_store = None
+            self.dependency_store = None
+            self.query_service = None
 
     @staticmethod
     def infer_dotted_module(file_path: str, app_paths: dict[str, str]) -> str | None:
@@ -2840,7 +3027,11 @@ class FrappeEngine:
             # If user typed a non-empty fragment matching symbols directly, append matching symbols
             if q and len(results) < max_count:
                 seen_paths = {r["dotted_path"] for r in results}
-                candidates = snap.symbol_search.find(q) if snap.symbol_search else ()
+                candidates = (
+                    dotted
+                    for dotted, sym in snap.symbols.items()
+                    if q in dotted.lower() or q in sym.name.lower()
+                )
                 for dotted in candidates:
                     sym = snap.symbols[dotted]
                     if sym.dotted_path in seen_paths or not _symbol_matches_target(
@@ -2962,7 +3153,7 @@ class FrappeEngine:
         )
 
     @classmethod
-    def _endpoints(cls, snapshot: BenchSnapshot) -> tuple[WhitelistedApiInfo, ...]:
+    def _endpoints(cls, snapshot: WorkspaceState) -> tuple[WhitelistedApiInfo, ...]:
         return tuple(
             item for path, (app, kind) in sorted(snapshot.file_index.items()) if kind == "python"
             for item in cls._file_endpoints(path, app, snapshot.file_payloads[path])
@@ -2973,11 +3164,15 @@ class FrappeEngine:
     ) -> list[WhitelistedApiInfo]:
         from itertools import islice
 
-        index = self.get_snapshot().endpoint_search
-        if index is None:
-            return []
-        matches = (item for item in index.find(query.strip()) if (not app or item.app_name == app)
-                   and (not allow_guest_only or item.allow_guest))
+        snap = self.get_snapshot()
+        q = (query or "").strip().lower()
+        matches = (
+            item
+            for item in snap.endpoints
+            if (not app or item.app_name == app)
+            and (not allow_guest_only or item.allow_guest)
+            and (not q or q in item.dotted_path.lower() or q in (item.docstring or "").lower())
+        )
         return list(islice(matches, limit)) if limit is not None else list(matches)
 
     def get_available_sites(self) -> list[str]:
