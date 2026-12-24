@@ -12,7 +12,7 @@
 **Files:** `python/frappe_engine/diagnostics/policy.py`, `python/frappe_engine/diagnostics/suppression.py`, `python/tests/diagnostics/test_policy.py`, `python/tests/diagnostics/test_suppression.py`
 
 **Behavior & Invariants:**
-- Implement the 5-key VS Code diagnostic configuration (`frappe-vscode.diagnostics.{enabled,rules,suppressions,apps,sites}`) plus team app policy (`<app-root>/frappe-diagnostics.json`, strict UTF-8 JSON ≤ 2 MiB).
+- Implement the 5-key VS Code diagnostic configuration (`frappe-vscode.diagnostics.{enabled,rules,suppressions,apps,sites}`) plus team app policy (`<app-root>/frappe-diagnostics.json`, strict UTF-8 JSON ≤ 256 KiB).
 - **Precedence:** Default rule catalog → workspace `rules` → app `frappe-diagnostics.json` → workspace `apps` → active `sites` → active `sites.<site>.apps`. Suppressions are cumulative; `severityMap` remaps before explicit rule overrides.
 - **PoLA fixes:**
   - Setting `frappe-vscode.diagnostics.enabled: false` honestly disables all extension diagnostics (letting VS Code's built-in Python/JS servers handle syntax errors).

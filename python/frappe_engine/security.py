@@ -258,6 +258,17 @@ def read_authorized_bytes(
     )
 
 
+def read_bounded_regular_bytes(
+    path: str | os.PathLike[str],
+    *,
+    max_bytes: int = _DEFAULT_MAX_SOURCE_BYTES,
+) -> bytes:
+    """Read a regular file up to *max_bytes* using ``O_NOFOLLOW`` without unbounded reads."""
+    resolved = normalize_path(path)
+    raw, _ = _read_regular_bytes(resolved, max_bytes=max_bytes, verify_identity=False)
+    return raw
+
+
 def decode_strict_utf8(raw: bytes) -> str:
     """Decode *raw* bytes strictly as UTF-8, raising :class:`SourceDecodeError` on invalid bytes."""
     try:

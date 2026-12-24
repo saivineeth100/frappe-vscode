@@ -251,6 +251,46 @@ class TestSqliteStore(unittest.TestCase):
         self.assertEqual(edited.hashed_count, 1)
         self.assertEqual(len(edited.modified), 1)
 
+    def test_discovery_skips_sensitive_json_and_diff_uses_guarded_reads(self) -> None:
+        from frappe_engine.storage.discovery import DiscoveredFileStat, IndexedFileKind
+
+        app_root = pathlib.Path(self._tmp.name) / "sec_app"
+        (app_root / "sec_app").mkdir(parents=True)
+        (app_root / "sec_app" / "api.py").write_text("x = 1\n", encoding="utf-8")
+        (app_root / "sec_app" / "site_config.json").write_text('{"db_password": "s"}', encoding="utf-8")
+        (app_root / "sec_app" / "common_site_config.json").write_text('{"secret": "s"}', encoding="utf-8")
+        (app_root / "sec_app" / "api_secret.json").write_text('{"k": "v"}', encoding="utf-8")
+        (app_root / "sec_app" / "my_credentials.json").write_text('{"k": "v"}', encoding="utf-8")
+        outside = pathlib.Path(self._tmp.name) / "outside.py"
+        outside.write_text("secret = 1\n", encoding="utf-8")
+        (app_root / "sec_app" / "escape.py").symlink_to(outside)
+
+        discovered = scan_app_directory("sec_app", str(app_root))
+        rel_paths = [d.rel_path for d in discovered]
+        self.assertEqual(rel_paths, ["sec_app/api.py"])
+
+        # Even if a sensitive path is passed directly into diff_discovered_files, it must not be hashed.
+        secret_path = str(app_root / "sec_app" / "site_config.json")
+        forged = [
+            DiscoveredFileStat(
+                file_path=secret_path,
+                app_id="sec_app",
+                rel_path="sec_app/site_config.json",
+                kind=IndexedFileKind.JSON,
+                dev=1,
+                ino=1,
+                mtime_ns=2,
+                size_bytes=20,
+            )
+        ]
+        diff = diff_discovered_files(
+            forged,
+            {secret_path: (1, 1, 1, 20, "old")},
+            allowed_roots=(str(app_root),),
+        )
+        self.assertEqual(diff.hashed_count, 0)
+        self.assertEqual(diff.modified, ())
+
     def test_sqlite_dependency_store_implements_c04_protocol(self) -> None:
         store = SqliteStore(self.db_path)
         try:

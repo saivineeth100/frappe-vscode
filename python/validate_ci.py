@@ -65,7 +65,12 @@ from frappe_engine.models import (  # pylint: disable=wrong-import-position,impo
 from frappe_engine.security import (  # pylint: disable=wrong-import-position,import-error
     FileTooLargeError,
     SensitivePathError,
+    SourceDecodeError,
+    SourceIdentityChangedError,
+    decode_strict_utf8,
     is_sensitive_path,
+    read_authorized_bytes,
+    read_bounded_regular_bytes,
 )
 from frappe_lsp.diagnostic_mapping import (  # pylint: disable=wrong-import-position,import-error
     classify_language,
@@ -158,13 +163,13 @@ def main(
         return 2
 
     try:
-        settings_bytes = settings_path.read_bytes()
-    except OSError:
-        err.write("Error: unable to read --settings file\n")
+        settings_bytes = read_bounded_regular_bytes(settings_path, max_bytes=MAX_SETTINGS_BYTES)
+    except FileTooLargeError:
+        err.write("Error: --settings file exceeds 2 MiB limit\n")
         err.flush()
         return 2
-    if len(settings_bytes) > MAX_SETTINGS_BYTES:
-        err.write("Error: --settings file exceeds 2 MiB limit\n")
+    except OSError:
+        err.write("Error: unable to read --settings file\n")
         err.flush()
         return 2
 
@@ -254,37 +259,46 @@ def main(
                     continue
 
                 try:
-                    raw_bytes = pathlib.Path(canonical_path).read_bytes()
-                    if len(raw_bytes) > 2_000_000:
-                        raise FileTooLargeError("File exceeds 2,000,000 byte limit")
-                    text = raw_bytes.decode("utf-8", errors="strict")
-                except (OSError, UnicodeDecodeError, FileTooLargeError, SensitivePathError):
+                    auth = read_authorized_bytes(
+                        canonical_path,
+                        allowed_roots or (ws_canonical,),
+                        max_bytes=2_000_000,
+                    )
+                    text = decode_strict_utf8(auth.raw_bytes)
+                except (
+                    OSError,
+                    UnicodeDecodeError,
+                    SourceDecodeError,
+                    SourceIdentityChangedError,
+                    FileTooLargeError,
+                    SensitivePathError,
+                ):
                     failed_count += 1
                     continue
 
-                digest = digest_source_text(text)
-                app_name = engine.get_app_for_path(canonical_path)
+                text_digest = digest_source_text(text)
+                app_name = engine.get_app_for_path(auth.canonical_path)
                 app_root = snap.discovery.app_paths.get(app_name) if app_name else None
                 rel_in_app: str | None = None
                 if app_root:
                     try:
-                        rel_in_app = os.path.relpath(canonical_path, app_root).replace(os.sep, "/")
+                        rel_in_app = os.path.relpath(auth.canonical_path, app_root).replace(os.sep, "/")
                     except ValueError:
                         rel_in_app = None
 
                 source = AnalysisSource(
-                    canonical_path=canonical_path,
+                    canonical_path=auth.canonical_path,
                     origin="disk",
                     language=lang,
                     text=text,
                     revision=DiskRevision(
-                        canonical_path=canonical_path,
-                        dev=0,
-                        ino=0,
-                        mtime_ns=0,
-                        size_bytes=len(raw_bytes),
-                        byte_digest=digest,
-                        text_digest=digest,
+                        canonical_path=auth.canonical_path,
+                        dev=auth.dev,
+                        ino=auth.ino,
+                        mtime_ns=auth.mtime_ns,
+                        size_bytes=auth.size_bytes,
+                        byte_digest=auth.byte_digest,
+                        text_digest=text_digest,
                     ),
                     source_generation=0,
                 )

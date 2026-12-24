@@ -29,6 +29,10 @@ from frappe_engine.diagnostics.policy import (  # pylint: disable=wrong-import-p
     PolicyStatus,
     parse_host_settings,
 )
+from frappe_engine.security import (  # pylint: disable=wrong-import-position,import-error
+    FileTooLargeError,
+    read_bounded_regular_bytes,
+)
 from mcp_protocol import McpProtocolRouter  # pylint: disable=wrong-import-position,import-error
 
 MAX_STDIO_LINE_BYTES = 2 * 1024 * 1024
@@ -40,9 +44,12 @@ def _load_diagnostics_settings(path_str: str | None) -> tuple[HostDiagnosticConf
     p = pathlib.Path(path_str)
     if not p.is_absolute() or not p.is_file():
         raise ValueError("--diagnostics-settings must be an existing absolute file path")
-    raw = p.read_bytes()
-    if len(raw) > MAX_STDIO_LINE_BYTES:
-        raise ValueError("--diagnostics-settings exceeds 2 MiB limit")
+    try:
+        raw = read_bounded_regular_bytes(p, max_bytes=MAX_STDIO_LINE_BYTES)
+    except FileTooLargeError as exc:
+        raise ValueError("--diagnostics-settings exceeds 2 MiB limit") from exc
+    except OSError as exc:
+        raise ValueError(f"Unable to read --diagnostics-settings: {exc}") from exc
     parsed = parse_host_settings(raw)
     return (parsed.policy if parsed.policy is not None else HostDiagnosticConfig()), parsed.status
 

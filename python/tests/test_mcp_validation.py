@@ -242,6 +242,17 @@ class TestPaginatedGetDataWire(unittest.TestCase):
                 coverage="complete",
             )
 
+    def test_mcp_stdio_rejects_oversized_diagnostics_settings_via_bounded_read(self) -> None:
+        from unittest import mock
+        import mcp_stdio
+
+        with tempfile.TemporaryDirectory() as tmp:
+            big = pathlib.Path(tmp) / "diag-settings.json"
+            big.write_bytes(b"{" + b" " * (mcp_stdio.MAX_STDIO_LINE_BYTES + 64) + b"}")
+            with mock.patch.object(pathlib.Path, "read_bytes", side_effect=AssertionError("unbounded read_bytes used")):
+                with self.assertRaises(ValueError):
+                    mcp_stdio._load_diagnostics_settings(str(big))
+
 
 if __name__ == "__main__":
     unittest.main()

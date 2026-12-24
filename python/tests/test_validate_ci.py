@@ -156,6 +156,47 @@ class TestValidateCiCli(unittest.TestCase):
             self.assertEqual(records[-1]["status"], "cancelled")
             self.assertEqual(records[-1]["exit_code"], 130)
 
+    def test_bounded_reads_reject_oversized_settings_and_record_real_disk_revision(self) -> None:
+        from unittest import mock
+        from frappe_engine.diagnostics.service import ValidationService
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws, settings = _make_ci_workspace(pathlib.Path(tmp), bad_code=False)
+            # Oversized settings file (> 2 MiB) -> rejected with exit 2 via bounded read
+            big_settings = pathlib.Path(tmp) / "big-settings.json"
+            big_settings.write_bytes(b" " * (validate_ci.MAX_SETTINGS_BYTES + 64))
+            rc_big = validate_ci.main(
+                ["--workspace", str(ws), "--settings", str(big_settings)],
+                stdout=io.StringIO(),
+                stderr=io.StringIO(),
+            )
+            self.assertEqual(rc_big, 2)
+
+            # Oversized source file (> 2_000_000 bytes) fails cleanly without crashing
+            big_src = ws / "apps" / "my_app" / "my_app" / "huge.py"
+            big_src.write_bytes(b"x = 1\n" * 400_000)
+
+            seen_revisions = []
+            orig_validate = ValidationService.validate
+
+            def _capture_validate(self_svc, req, **kwargs):
+                seen_revisions.append(req.source.revision)
+                return orig_validate(self_svc, req, **kwargs)
+
+            out = io.StringIO()
+            with mock.patch.object(ValidationService, "validate", _capture_validate):
+                validate_ci.main(
+                    ["--workspace", str(ws), "--settings", str(settings)],
+                    stdout=out,
+                    stderr=io.StringIO(),
+                )
+            self.assertTrue(seen_revisions, "Expected at least one validated file")
+            # On POSIX, real DiskRevision must have non-zero mtime_ns and non-zero dev/ino
+            for rev in seen_revisions:
+                self.assertGreater(rev.mtime_ns, 0)
+                self.assertIsNotNone(rev.ino)
+                self.assertNotEqual(rev.ino, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

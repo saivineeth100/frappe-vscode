@@ -8,7 +8,13 @@ from enum import StrEnum
 import os
 import pathlib
 
-from ..models import digest_source_bytes
+from ..security import (
+    FileTooLargeError,
+    SensitivePathError,
+    SourceIdentityChangedError,
+    is_sensitive_path,
+    read_authorized_bytes,
+)
 
 MAX_INDEXED_FILE_BYTES = 2_000_000
 
@@ -93,6 +99,8 @@ class DiscoveryDiff:
 
 
 def _classify_file(rel_posix: str, name: str) -> IndexedFileKind | None:
+    if is_sensitive_path(rel_posix):
+        return None
     if name == "patches.txt":
         return IndexedFileKind.PATCHES_TXT
     if name == "hooks.py":
@@ -146,6 +154,8 @@ def scan_app_directory(
                     rel_sub = f"{rel_prefix}/{name}" if rel_prefix else name
                     subdirs.append((entry.path, rel_sub))
                     continue
+                if is_sensitive_path(entry.path, (root_str,)):
+                    continue
                 rel_posix = f"{rel_prefix}/{name}" if rel_prefix else name
                 kind = _classify_file(rel_posix, name)
                 if kind is None:
@@ -179,6 +189,7 @@ def diff_discovered_files(
     cached_stats: Mapping[str, tuple[int | None, int | None, int, int, str]],
     *,
     force_hash: bool = False,
+    allowed_roots: Sequence[str | os.PathLike[str]] | None = None,
 ) -> DiscoveryDiff:
     """Diff discovered files against SQLite's ``get_file_stat_map()`` using the stat fast-path.
 
@@ -212,16 +223,21 @@ def diff_discovered_files(
             unchanged.append(item)
             continue
 
-        # Stat mismatch or explicit reindex: verify content digest via SHA-256.
+        # Stat mismatch or explicit reindex: verify content digest via guarded read.
+        roots = allowed_roots if allowed_roots else (os.path.dirname(item.file_path),)
         try:
-            with open(item.file_path, "rb") as fh:
-                raw = fh.read(MAX_INDEXED_FILE_BYTES + 1)
-        except OSError:
+            auth = read_authorized_bytes(
+                item.file_path,
+                roots,
+                max_bytes=MAX_INDEXED_FILE_BYTES,
+            )
+        except (SensitivePathError, FileTooLargeError):
+            continue
+        except (OSError, SourceIdentityChangedError):
             modified.append(item)
             continue
         hashed_count += 1
-        new_digest = digest_source_bytes(raw)
-        if new_digest == prev_digest:
+        if auth.byte_digest == prev_digest:
             unchanged.append(item)
         else:
             modified.append(item)
