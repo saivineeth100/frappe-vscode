@@ -7,9 +7,15 @@ Verifies:
 
 from __future__ import annotations
 
+import pathlib
 import statistics
+import sys
 import time
 import unittest
+
+PYTHON_DIR = pathlib.Path(__file__).resolve().parents[2]
+if str(PYTHON_DIR) not in sys.path:
+    sys.path.insert(0, str(PYTHON_DIR))
 
 from frappe_engine.diagnostics.context import CancellationToken, ValidationRequest
 from frappe_engine.diagnostics.models import ValidationStatus

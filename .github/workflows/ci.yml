@@ -71,6 +71,7 @@ jobs:
         if: matrix.python-version == '3.14'
         run: |
           npm run vsce-package
+          python build/verify_package.py --vsix frappe-vscode.vsix
           npx vsce ls | grep -E "^(dist/extension\.js|skills/|python/mcp_server\.py|bundled/libs/parso/)"
 
       - name: Upload VSIX artifact

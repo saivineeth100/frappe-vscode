@@ -65,7 +65,7 @@ def extract_verified_wheel(
             if member.is_absolute() or ".." in member.parts:
                 raise ValueError(f"Unsafe wheel entry path: {info.filename}")
             target = (dest_resolved / pathlib.Path(*member.parts)).resolve()
-            if not str(target).startswith(str(dest_resolved)):
+            if not target.is_relative_to(dest_resolved):
                 raise ValueError(f"Wheel entry escapes destination root: {info.filename}")
             target.parent.mkdir(parents=True, exist_ok=True)
             data = zf.read(info)

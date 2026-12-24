@@ -121,6 +121,42 @@ class TestNativeBundleAndJSAnalyzer(unittest.TestCase):
     def test_legacy_manual_tokenizer_removed(self) -> None:
         self.assertFalse(hasattr(js_analyzer, "_tokenize_js"))
 
+    def test_candidate_native_dirs_match_manifest_layout_for_all_six_targets(self) -> None:
+        from lsp_common import native_bundle
+
+        cases = [
+            ("linux", "x86_64", (3, 12), "linux-x64", "cp312"),
+            ("linux", "aarch64", (3, 11), "linux-arm64", "cp311"),
+            ("win32", "AMD64", (3, 13), "win32-x64", "cp313"),
+            ("win32", "ARM64", (3, 14), "win32-arm64", "cp314"),
+            ("darwin", "x86_64", (3, 12), "darwin-x64", "cp312"),
+            ("darwin", "arm64", (3, 12), "darwin-arm64", "cp312"),
+        ]
+        for plat, machine, py_ver, expected_target, expected_cp in cases:
+            with self.subTest(target=expected_target, cp=expected_cp):
+                dirs = native_bundle._candidate_native_dirs(
+                    platform_name=plat,
+                    machine=machine,
+                    version_info=py_ver,
+                )
+                rel_strs = [d.as_posix() for d in dirs]
+                self.assertTrue(
+                    any(s.endswith(f"bundled/native/{expected_target}/{expected_cp}") for s in rel_strs),
+                    f"Missing binding dir for {expected_target}/{expected_cp} in {rel_strs}",
+                )
+                self.assertTrue(
+                    any(s.endswith(f"bundled/native/{expected_target}/grammar") for s in rel_strs),
+                    f"Missing grammar dir for {expected_target} in {rel_strs}",
+                )
+
+    def test_parse_bytes_aborts_and_returns_none_on_timeout(self) -> None:
+        bundle = load_js_parser()
+        self.assertTrue(bundle.available)
+        # Pathological deeply nested / long expression with 1us / tiny timeout
+        huge = b"a + " * 50000 + b"1;"
+        tree = bundle.parse_bytes(huge, timeout_ms=0.001)
+        self.assertIsNone(tree)
+
 
 if __name__ == "__main__":
     unittest.main()

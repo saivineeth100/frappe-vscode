@@ -37,11 +37,27 @@ class NativeJSParser:
             raise RuntimeError(self.reason or "native_tree_sitter_unavailable")
         return self.parser_cls(self.language)
 
-    def parse_bytes(self, source_bytes: bytes, *, timeout_ms: int = DEFAULT_PARSE_TIMEOUT_MS) -> Any | None:
-        """Parse UTF-8 bytes safely with wall-clock timeout verification."""
+    def parse_bytes(self, source_bytes: bytes, *, timeout_ms: float = DEFAULT_PARSE_TIMEOUT_MS) -> Any | None:
+        """Parse UTF-8 bytes safely with C-level timeout abort and wall-clock verification."""
         parser = self.create_parser()
+        if timeout_ms > 0:
+            # Note: tree-sitter 0.25.2 ignores progress_callback for bytestrings and can
+            # segfault when cancelling via read-callback, so C-level timeout_micros is used
+            # as the safe in-parse abort mechanism alongside the monotonic fallback check.
+            import warnings
+
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", DeprecationWarning)
+                if hasattr(parser, "timeout_micros"):
+                    parser.timeout_micros = max(1, int(timeout_ms * 1000))
         started = time.monotonic()
-        tree = parser.parse(source_bytes)
+        try:
+            tree = parser.parse(source_bytes)
+        except ValueError:
+            # tree-sitter raises ValueError("Parsing failed") when timeout_micros aborts parsing.
+            return None
+        if tree is None:
+            return None
         if timeout_ms > 0 and (time.monotonic() - started) * 1000.0 > timeout_ms:
             return None
         return tree
@@ -49,17 +65,59 @@ class NativeJSParser:
 
 _CACHED_JS_PARSER: NativeJSParser | None = None
 
+_PLATFORM_MAP: dict[str, str] = {
+    "linux": "linux",
+    "linux2": "linux",
+    "win32": "win32",
+    "darwin": "darwin",
+}
 
-def _native_platform_tag() -> str:
-    machine = platform.machine().lower() or "unknown"
-    py_ver = f"py{sys.version_info.major}{sys.version_info.minor}"
-    return f"{sys.platform}-{machine}-{py_ver}"
+_ARCH_MAP: dict[str, str] = {
+    "x86_64": "x64",
+    "amd64": "x64",
+    "x64": "x64",
+    "aarch64": "arm64",
+    "arm64": "arm64",
+}
 
 
-def _candidate_native_dirs() -> tuple[pathlib.Path, ...]:
+def _resolve_vsix_target(
+    platform_name: str | None = None,
+    machine: str | None = None,
+) -> str | None:
+    plat = _PLATFORM_MAP.get((platform_name or sys.platform).lower())
+    arch = _ARCH_MAP.get((machine or platform.machine()).lower())
+    if not plat or not arch:
+        return None
+    return f"{plat}-{arch}"
+
+
+def _resolve_cp_tag(version_info: tuple[int, int] | Any | None = None) -> str:
+    if version_info is None:
+        major, minor = sys.version_info.major, sys.version_info.minor
+    else:
+        major, minor = int(version_info[0]), int(version_info[1])
+    return f"cp{major}{minor}"
+
+
+def _candidate_native_dirs(
+    *,
+    platform_name: str | None = None,
+    machine: str | None = None,
+    version_info: tuple[int, int] | None = None,
+) -> tuple[pathlib.Path, ...]:
+    """Return candidate sys.path directories matching build/package_native.py manifest layout."""
     root = pathlib.Path(__file__).resolve().parents[2]
     native_root = root / "bundled" / "native"
-    return (native_root / _native_platform_tag(), native_root)
+    target = _resolve_vsix_target(platform_name=platform_name, machine=machine)
+    cp_tag = _resolve_cp_tag(version_info=version_info)
+    if target:
+        return (
+            native_root / target / cp_tag,
+            native_root / target / "grammar",
+            native_root,
+        )
+    return (native_root,)
 
 
 def _inject_native_paths() -> None:

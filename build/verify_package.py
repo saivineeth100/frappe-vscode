@@ -72,10 +72,13 @@ def verify_manifest(manifest_path: pathlib.Path, *, repo_root: pathlib.Path) -> 
             elif not disk_file.is_file():
                 errors.append(f"Missing staged file: {full_rel}")
             else:
-                expected_sha = str(fobj.get("sha256") or "")
-                actual_sha = _sha256(disk_file)
-                if expected_sha and actual_sha != expected_sha:
-                    errors.append(f"SHA-256 mismatch for {full_rel}")
+                expected_sha = str(fobj.get("sha256") or "").strip()
+                if not expected_sha:
+                    errors.append(f"Missing sha256 for {full_rel}")
+                else:
+                    actual_sha = _sha256(disk_file)
+                    if actual_sha != expected_sha:
+                        errors.append(f"SHA-256 mismatch for {full_rel}")
 
     return errors
 

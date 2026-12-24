@@ -4,6 +4,12 @@
 
 The [developer guide](dev.md) describes repository layout and local debugging. Use the [release procedure](release-procedure.md) for pinned native dependencies, verification and packaging. Run runtime verification in an isolated Docker environment with the intended interpreter and extension host. Do not use moving image tags or an existing development site's data as release evidence.
 
+For local Python test runs (outside a staged VSIX), install the pinned native Tree-sitter JS wheels alongside `python/tests/requirements.txt`:
+
+```bash
+python -m pip install -r python/tests/requirements.txt tree-sitter==0.25.2 tree-sitter-javascript==0.25.0
+```
+
 ## Exact checkout and Git controls
 
 Before implementation, identify the assigned checkout, current branch/HEAD, workspace trust and scope. Inspect dirty, staged and untracked files before editing. These read-only commands establish the baseline:
