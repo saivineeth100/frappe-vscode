@@ -22,10 +22,10 @@ class SqliteDependencyStore:
         self, observer_path: str, observations: Sequence[DependencyObservation]
     ) -> None:
         """Atomically replace all recorded dependencies for *observer_path*."""
-        rows: list[tuple[str, str, str, str]] = []
-        seen: set[tuple[str, str]] = set()
+        rows: list[tuple[str, str, str, str, str]] = []
+        seen: set[tuple[str, str, str]] = set()
         for obs in observations:
-            dedup_key = (obs.kind.value, obs.key)
+            dedup_key = (obs.kind.value, obs.key, obs.partition)
             if dedup_key in seen:
                 continue
             seen.add(dedup_key)
@@ -39,15 +39,15 @@ class SqliteDependencyStore:
                 sort_keys=True,
                 separators=(",", ":"),
             )
-            rows.append((observer_path, obs.kind.value, obs.key, meta))
+            rows.append((observer_path, obs.kind.value, obs.key, obs.partition, meta))
 
         with self._store.write_transaction() as conn:
             conn.execute("DELETE FROM dependencies WHERE observer_path = ?", (observer_path,))
             if rows:
                 conn.executemany(
                     """
-                    INSERT INTO dependencies (observer_path, dep_kind, dep_key, dep_signature)
-                    VALUES (?, ?, ?, ?)
+                    INSERT INTO dependencies (observer_path, dep_kind, dep_key, dep_partition, dep_signature)
+                    VALUES (?, ?, ?, ?, ?)
                     """,
                     rows,
                 )
@@ -71,10 +71,10 @@ class SqliteDependencyStore:
         with self._store.read_transaction() as conn:
             rows = conn.execute(
                 """
-                SELECT dep_kind, dep_key, dep_signature
+                SELECT dep_kind, dep_key, dep_partition, dep_signature
                 FROM dependencies
                 WHERE observer_path = ?
-                ORDER BY dep_kind ASC, dep_key ASC
+                ORDER BY dep_kind ASC, dep_key ASC, dep_partition ASC
                 """,
                 (observer_path,),
             ).fetchall()
@@ -86,7 +86,7 @@ class SqliteDependencyStore:
             state = "present"
             signature: str | None = None
             stability = "stable"
-            partition = ""
+            partition = str(r["dep_partition"] or "")
             if raw_sig:
                 try:
                     decoded = json.loads(raw_sig)
@@ -94,7 +94,8 @@ class SqliteDependencyStore:
                         state = decoded.get("state", "present")
                         signature = decoded.get("signature")
                         stability = decoded.get("stability", "stable")
-                        partition = decoded.get("partition", "")
+                        if not partition:
+                            partition = decoded.get("partition", "")
                     else:
                         signature = str(raw_sig)
                 except json.JSONDecodeError:

@@ -14,12 +14,13 @@ test('readDiagnosticSettings extracts exact 5 diagnostic keys with safe defaults
         'unrelated.secret': 'must-not-appear',
     };
 
-    const snap = readDiagnosticSettings({
+    const { snapshot: snap, issues } = readDiagnosticSettings({
         get<T>(section: string, defaultValue: T): T {
             return (section in store ? store[section] : defaultValue) as T;
         },
     });
 
+    assert.equal(issues.length, 0);
     assert.equal(snap.enabled, false);
     assert.deepEqual(snap.rules, { 'FR-UX-001': 'off' });
     assert.equal(snap.suppressions.length, 1);
@@ -28,7 +29,7 @@ test('readDiagnosticSettings extracts exact 5 diagnostic keys with safe defaults
     assert.deepEqual(Object.keys(snap).sort(), ['apps', 'enabled', 'rules', 'sites', 'suppressions']);
 });
 
-test('readDiagnosticSettings coerces malformed types back to safe defaults', () => {
+test('readDiagnosticSettings reports typed issues for malformed settings instead of silent coercion', () => {
     const store: Record<string, unknown> = {
         'diagnostics.enabled': 'yes',
         'diagnostics.rules': ['not-an-object'],
@@ -37,7 +38,7 @@ test('readDiagnosticSettings coerces malformed types back to safe defaults', () 
         'diagnostics.sites': 42,
     };
 
-    const snap = readDiagnosticSettings({
+    const { snapshot: snap, issues } = readDiagnosticSettings({
         get<T>(section: string, defaultValue: T): T {
             return (section in store ? store[section] : defaultValue) as T;
         },
@@ -48,6 +49,17 @@ test('readDiagnosticSettings coerces malformed types back to safe defaults', () 
     assert.deepEqual(snap.suppressions, []);
     assert.deepEqual(snap.apps, {});
     assert.deepEqual(snap.sites, {});
+    assert.equal(issues.length, 5);
+    assert.deepEqual(
+        issues.map((i) => i.key).sort(),
+        [
+            'diagnostics.apps',
+            'diagnostics.enabled',
+            'diagnostics.rules',
+            'diagnostics.sites',
+            'diagnostics.suppressions',
+        ]
+    );
 });
 
 test('package.json contributes all 5 diagnostic settings and diagnostic + cache commands', () => {

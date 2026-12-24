@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+
 from .sqlite_store import MetaKey, SqliteStore
 
 DEFAULT_MAX_SLOT_BYTES = 1_048_576  # 1 MiB per file slot (SLA-5)
@@ -26,6 +28,8 @@ class DiagnosticCacheStore:
         self._store = store
         self._max_slot_bytes = max(1, max_slot_bytes)
         self._max_total_bytes = max(self._max_slot_bytes, max_total_bytes)
+        self._touch_lock = threading.Lock()
+        self._touched_paths: list[str] = []
 
     def read_slot(
         self,
@@ -47,7 +51,13 @@ class DiagnosticCacheStore:
                 return None
             if expected_content_digest is not None and row["content_digest"] != expected_content_digest:
                 return None
-            return str(row["diagnostics_json"])
+            payload = str(row["diagnostics_json"])
+        # Record access recency in memory (zero WAL writes on hot reads; flushed on prune).
+        with self._touch_lock:
+            self._touched_paths.append(file_path)
+            if len(self._touched_paths) > 4096:
+                self._touched_paths = self._touched_paths[-2048:]
+        return payload
 
     def write_slot(
         self,
@@ -66,6 +76,10 @@ class DiagnosticCacheStore:
         encoded_size = len(payload_json.encode("utf-8"))
         if encoded_size > self._max_slot_bytes or encoded_size > self._max_total_bytes:
             return False
+
+        with self._touch_lock:
+            pending_touches = list(dict.fromkeys(self._touched_paths))
+            self._touched_paths.clear()
 
         with self._store.write_transaction() as conn:
             meta_rows = dict(
@@ -98,10 +112,24 @@ class DiagnosticCacheStore:
             if expected_content_digest is not None and row["content_digest"] != expected_content_digest:
                 return False
 
+            # Flush recent read touches before pruning so eviction is genuine LRU.
+            for touched_path in pending_touches:
+                if touched_path == file_path:
+                    continue
+                conn.execute(
+                    """
+                    UPDATE files
+                    SET diagnostics_write_seq = ?
+                    WHERE file_path = ? AND diagnostics_json IS NOT NULL
+                    """,
+                    (next_seq, touched_path),
+                )
+                next_seq += 1
+
             prev_size = int(row["diagnostics_size"] or 0)
             projected_total = max(0, total_bytes - prev_size) + encoded_size
 
-            # Deterministically prune oldest slots (by diagnostics_write_seq ASC, file_path ASC)
+            # Deterministically prune least-recently-used slots (by diagnostics_write_seq ASC, file_path ASC)
             while projected_total > self._max_total_bytes:
                 victims = conn.execute(
                     """

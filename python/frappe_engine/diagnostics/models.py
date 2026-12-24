@@ -7,7 +7,7 @@ quick-action planners (``C10``), LSP (``C11``), MCP (``C14``), and CI (``C27``).
 
 Strict dependency boundary: imports only stdlib, ``frappe_engine.models``
 (``C04``), ``frappe_engine.dependency_tracking`` (``C04``), and
-``frappe_engine.diagnostics.spans`` (``C29``). Never imports SQLite, parsers,
+``frappe_engine.spans`` (``C29``). Never imports SQLite, parsers,
 rule modules, or transport libraries.
 """
 
@@ -19,7 +19,7 @@ from typing import Any, Callable, Generic, Literal, TypeVar
 
 from ..dependency_tracking import DependencyObservation
 from ..models import Digest, SourceLanguage, SourceOrigin, SourceRevision
-from .spans import SourceSpan
+from ..spans import SourceSpan
 
 T = TypeVar("T")
 

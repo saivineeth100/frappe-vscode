@@ -57,7 +57,7 @@ from frappe_engine.diagnostics.models import (
     ValidationStatus,
     VersionProfile,
 )
-from frappe_engine.diagnostics.spans import SourceSpan
+from frappe_engine.spans import SourceSpan
 from frappe_engine.models import (
     DOMAIN_CACHE,
     DOMAIN_CONTEXT,

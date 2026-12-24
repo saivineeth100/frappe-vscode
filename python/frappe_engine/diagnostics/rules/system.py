@@ -29,7 +29,7 @@ from ..models import (
     ValidationIssue,
 )
 from ..runner import BranchOutcome
-from ..spans import SourceMap, SourceMapError, SourceSpan
+from ...spans import SourceMap, SourceMapError, SourceSpan
 
 
 class SysBranchKey(StrEnum):
@@ -65,7 +65,7 @@ _ADVISORY_EVIDENCE_SCHEMA = EvidenceSchema(
 
 
 def _line_col_span(smap: SourceMap, line_1: int, col: int, end_line_1: int, end_col: int) -> SourceSpan:
-    """Convert 1-based line/col coordinates to a verified SourceSpan without clamping."""
+    """Convert 1-based line/col coordinates to a verified SourceSpan (clamping out-of-range parser coordinates to SourceSpan(0, 0) on error)."""
     try:
         start_cp = smap.from_python_pos(max(1, line_1), max(0, col))
         end_cp = smap.from_python_pos(max(1, end_line_1), max(0, end_col))

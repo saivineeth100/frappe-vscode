@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import pathlib
+import posixpath
 
 from ..context import ValidationContext
 from ..facts import Capability
@@ -110,7 +110,7 @@ def _detect_unregistered_patch_module(ctx: ValidationContext, branch: RuleBranch
     parts = [p for p in rel_path.split("/") if p]
     if "patches" not in parts or not rel_path.endswith(".py"):
         return BranchOutcome(state=BranchState.NOT_APPLICABLE)
-    basename = pathlib.PurePosixPath(rel_path).name
+    basename = posixpath.basename(rel_path)
     if basename.startswith("__") or basename.startswith("test_"):
         return BranchOutcome(state=BranchState.NOT_APPLICABLE)
 

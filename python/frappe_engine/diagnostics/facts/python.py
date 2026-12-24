@@ -11,7 +11,7 @@ from ...parso_analyzer import analyze_python
 from ...python_source import PythonSource, python_source
 from ...registry import DEFAULT_REGISTRY, VersionedRegistry
 from ..models import FactIssue, FactResult, FactStatus
-from ..spans import SourceMap, SourceMapError, SourceSpan
+from ...spans import SourceMap, SourceMapError, SourceSpan
 from .comments import CommentFact, extract_python_comments
 from .translations import TranslationCallFact
 

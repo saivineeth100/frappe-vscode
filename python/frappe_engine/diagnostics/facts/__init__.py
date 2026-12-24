@@ -10,7 +10,7 @@ from ...models import AnalysisSource, SourceLanguage
 from ...patches import parse_patches_document
 from ...registry import DEFAULT_REGISTRY, VersionedRegistry
 from ..models import FactIssue, FactResult, FactStatus
-from ..spans import SourceMap, SourceMapError
+from ...spans import SourceMap, SourceMapError
 from .comments import CommentFact
 from .hooks import build_hook_facts
 from .javascript import build_embedded_js_facts, build_javascript_facts

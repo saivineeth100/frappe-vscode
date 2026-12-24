@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from ...js_analyzer import JSScan, scan_js
 from ...registry import DEFAULT_REGISTRY, VersionedRegistry
 from ..models import FactIssue, FactResult, FactStatus
-from ..spans import SourceMap
+from ...spans import SourceMap
 from .json import EmbeddedJsUnit, JsonDocument, extract_embedded_js_units
 
 

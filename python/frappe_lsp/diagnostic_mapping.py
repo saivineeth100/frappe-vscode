@@ -20,7 +20,7 @@ from frappe_engine.diagnostics.models import (
     DiagnosticSeverity,
     SourceRole,
 )
-from frappe_engine.diagnostics.spans import SourceMap, SourceSpan
+from frappe_engine.spans import SourceMap, SourceSpan
 from frappe_engine.models import SourceLanguage
 
 DIAGNOSTIC_SOURCE = "frappe-vscode"

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
-import pathlib
+import posixpath
 
 from ..models import SourceLanguage
 from .context import ValidationContext
@@ -27,7 +27,7 @@ from .models import (
 )
 from .policy import PolicyStatus
 from .registry import RuleRegistry
-from .spans import SourceMap, SourceMapError, SourceSpan
+from ..spans import SourceMap, SourceMapError, SourceSpan
 from .suppression import SuppressionIndex, build_suppression_index
 
 
@@ -71,7 +71,7 @@ def _source_domains_for_request(ctx: ValidationContext) -> frozenset[SourceDomai
         path = ctx.request.rel_path or ctx.source.canonical_path
         if (
             ctx.request.source_role is SourceRole.HOOKS_FILE
-            or (path is not None and pathlib.PurePosixPath(path.replace("\\", "/")).name == "hooks.py")
+            or (path is not None and posixpath.basename(path.replace("\\", "/")) == "hooks.py")
         ):
             domains.add(SourceDomain.HOOKS)
     elif lang is SourceLanguage.JAVASCRIPT:

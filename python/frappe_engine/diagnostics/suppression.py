@@ -14,7 +14,7 @@ import re
 
 from ..models import SourceLanguage
 from .facts.comments import CommentFact
-from .spans import SourceMap, SourceSpan
+from ..spans import SourceMap, SourceSpan
 
 _CANONICAL_ID_RE = re.compile(r"^FR-[A-Z]+-[0-9]{3}$")
 _UPSTREAM_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
@@ -141,25 +141,22 @@ def _extract_comment_body(comment: CommentFact, language: SourceLanguage) -> str
 
 
 def _resolve_target_line(text: str, comment: CommentFact, smap: SourceMap) -> int | None:
-    """Compute the 1-based target line for *comment* per exact anchor rules."""
-    _, _ = smap.to_position(comment.span.start)
+    """Compute the 1-based target line for *comment* per exact anchor rules (LF, CRLF, and lone CR)."""
+    start_line_0, _ = smap.to_position(comment.span.start)
     end_line_0, _ = smap.to_position(comment.span.end)
 
-    # Check if there is non-horizontal-whitespace code before the comment on its start line
-    # or after the comment on its end line.
-    line_start_offset = text.rfind("\n", 0, comment.span.start)
-    line_start_offset = 0 if line_start_offset == -1 else line_start_offset + 1
+    # Derive line boundaries from SourceMap so LF, CRLF, and lone CR behave identically.
+    line_start_offset = smap.from_position(start_line_0, 0)
     before = text[line_start_offset : comment.span.start]
-    has_code_before = any(ch not in (" ", "\t", "\r") for ch in before)
+    has_code_before = any(ch not in (" ", "\t") for ch in before)
 
-    line_end_offset = text.find("\n", comment.span.end)
-    if line_end_offset == -1:
+    is_last_line = (end_line_0 + 1) >= smap.line_count
+    if is_last_line:
         after = text[comment.span.end :]
-        is_last_line = True
     else:
-        after = text[comment.span.end : line_end_offset]
-        is_last_line = False
-    has_code_after = any(ch not in (" ", "\t", "\r") for ch in after)
+        next_line_start = smap.from_position(end_line_0 + 1, 0)
+        after = text[comment.span.end : next_line_start]
+    has_code_after = any(ch not in (" ", "\t", "\r", "\n") for ch in after)
 
     end_line_1 = end_line_0 + 1
     if has_code_before or (comment.is_block and has_code_after):

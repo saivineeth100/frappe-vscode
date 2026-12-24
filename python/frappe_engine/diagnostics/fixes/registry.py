@@ -12,7 +12,7 @@ from typing import Any
 
 from ...models import AnalysisSource
 from ..models import DiagnosticFinding
-from ..spans import SourceMap
+from ...spans import SourceMap
 from .edits import ActionPlan, ActionRisk
 
 
@@ -24,8 +24,16 @@ class CertifiedFixAllActionId(StrEnum):
     RENAME_KEYWORD = "frappe.fix.rename-keyword"
 
 
+class _InternalFixModule(StrEnum):
+    """Non-provider internal modules skipped during OCP provider discovery."""
+
+    EDITS = "edits"
+    PLANNER = "planner"
+    REGISTRY = "registry"
+
+
 FIX_ALL_CERTIFIED_IDS = frozenset(CertifiedFixAllActionId)
-_INTERNAL_MODULES = frozenset({"edits", "planner", "registry"})
+_INTERNAL_MODULES = frozenset(_InternalFixModule)
 
 
 class DuplicateActionError(ValueError):

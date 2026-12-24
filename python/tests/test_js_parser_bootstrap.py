@@ -12,7 +12,7 @@ if str(PYTHON_DIR) not in sys.path:
     sys.path.insert(0, str(PYTHON_DIR))
 
 from frappe_engine import js_analyzer
-from frappe_engine.diagnostics.spans import SourceMap
+from frappe_engine.spans import SourceMap
 from lsp_common.native_bundle import (
     DEFAULT_PARSE_TIMEOUT_MS,
     NativeJSParser,

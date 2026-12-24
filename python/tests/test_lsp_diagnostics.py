@@ -30,7 +30,7 @@ from frappe_engine.diagnostics.models import (
 )
 from frappe_engine.diagnostics.policy import HostDiagnosticConfig, parse_host_settings
 from frappe_engine.diagnostics.service import ValidationService
-from frappe_engine.diagnostics.spans import SourceMap, SourceMapError, SourceSpan
+from frappe_engine.spans import SourceMap, SourceMapError, SourceSpan
 from frappe_engine.models import (
     AnalysisSource,
     BufferRevision,

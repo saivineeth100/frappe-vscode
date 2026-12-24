@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 
-from .diagnostics.spans import SourceMap, SourceSpan
+from .spans import SourceMap, SourceSpan
 
 
 class PatchPhase(str, Enum):

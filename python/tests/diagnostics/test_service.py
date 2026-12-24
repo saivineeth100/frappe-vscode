@@ -32,7 +32,7 @@ from frappe_engine.diagnostics.policy import HostDiagnosticConfig, RuleOverride
 from frappe_engine.diagnostics.registry import RuleRegistry
 from frappe_engine.diagnostics.runner import BranchOutcome
 from frappe_engine.diagnostics.service import ValidationService
-from frappe_engine.diagnostics.spans import SourceSpan
+from frappe_engine.spans import SourceSpan
 from frappe_engine.models import (
     AnalysisSource,
     BufferRevision,

@@ -9,7 +9,7 @@ import unittest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 
 from frappe_engine.diagnostics.facts.comments import CommentFact, extract_python_comments
-from frappe_engine.diagnostics.spans import SourceMap
+from frappe_engine.spans import SourceMap
 from frappe_engine.diagnostics.suppression import (
     DirectiveKind,
     build_suppression_index,
@@ -164,6 +164,31 @@ class TestInlineSuppression(unittest.TestCase):
         )
         self.assertEqual(json_parsed.directives, ())
         self.assertEqual(DirectiveKind.CANONICAL.value, "frappe-ignore")
+
+    def test_lone_cr_line_endings_anchor_correctly(self) -> None:
+        # Standalone comment on line 1 (lone CR) should target line 2;
+        # trailing comment on line 3 should target line 3 (not leak across \r).
+        code = "# frappe-ignore: FR-TX-001\rfrappe.db.commit()\rfrappe.db.rollback()  # frappe-ignore: FR-PF-001\r"
+        smap = SourceMap(code)
+        c1_start = 0
+        c1_end = code.index("\r")
+        c2_start = code.index("# frappe-ignore: FR-PF-001")
+        c2_end = code.rindex("\r")
+        comments = (
+            CommentFact(span=smap.span(c1_start, c1_end), text=code[c1_start:c1_end], is_block=False),
+            CommentFact(span=smap.span(c2_start, c2_end), text=code[c2_start:c2_end], is_block=False),
+        )
+        idx = build_suppression_index(
+            code,
+            SourceLanguage.PYTHON,
+            comments,
+            smap,
+            known_rule_ids=KNOWN_RULES,
+            known_upstream_ids=KNOWN_UPSTREAM,
+        )
+        self.assertTrue(idx.is_canonically_suppressed("FR-TX-001", (2,)))
+        self.assertFalse(idx.is_canonically_suppressed("FR-TX-001", (1,)))
+        self.assertTrue(idx.is_canonically_suppressed("FR-PF-001", (3,)))
 
 
 if __name__ == "__main__":

@@ -22,7 +22,7 @@ from .models import (
     ValidationStatus,
 )
 from .policy import PolicyStatus
-from .spans import SourceMap, SourceMapError, SourceSpan
+from ..spans import SourceMap, SourceMapError, SourceSpan
 
 MAX_VALIDATION_ENVELOPE_BYTES = 64 * 1024  # 65,536 bytes (SLA-6)
 

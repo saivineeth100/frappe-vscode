@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 from ...models import SourceLanguage
-from ..spans import SourceSpan
+from ...spans import SourceSpan
 from .edits import ActionPlan, ActionRisk, make_single_file_edit_plan
 from .registry import FixContext, FixProviderSpec
 

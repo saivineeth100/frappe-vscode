@@ -10,12 +10,22 @@ from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Literal
 
 PositionEncoding = Literal["utf-8", "utf-16", "utf-32"]
 NewlineKind = Literal["lf", "crlf", "cr", "mixed", "none"]
 
-_VALID_ENCODINGS = frozenset({"utf-8", "utf-16", "utf-32"})
+
+class PositionEncodingKind(StrEnum):
+    """Supported wire position encodings for SourceMap coordinate conversion."""
+
+    UTF8 = "utf-8"
+    UTF16 = "utf-16"
+    UTF32 = "utf-32"
+
+
+_VALID_ENCODINGS = frozenset(PositionEncodingKind)
 
 
 class SourceMapError(ValueError):

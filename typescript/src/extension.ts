@@ -361,11 +361,17 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     const readEditorContext = (site = getActiveSite()) => {
         const config = vscode.workspace.getConfiguration(serverId);
         const disabledBySite = config.get<Record<string, string[]>>('lsp.disabledAppsBySite', {});
+        const { snapshot, issues } = readDiagnosticSettings(config);
+        if (issues.length > 0) {
+            void vscode.window.showWarningMessage(
+                `Frappe diagnostics configuration has ${issues.length} invalid setting(s): ${issues.map((i) => i.key).join(', ')}.`
+            );
+        }
         return {
             site: site ?? null,
             disabledApps: config.get<string[]>('lsp.disabledApps', []),
             disabledBySite: Object.entries(disabledBySite).map(([siteName, apps]) => ({ site: siteName, apps })),
-            diagnostics: readDiagnosticSettings(config),
+            diagnostics: snapshot,
         };
     };
 

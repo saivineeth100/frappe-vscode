@@ -18,7 +18,7 @@ from frappe_engine.diagnostics.prospective import (
     apply_text_replacements,
 )
 from frappe_engine.diagnostics.service import ValidationService
-from frappe_engine.diagnostics.spans import SourceSpan
+from frappe_engine.spans import SourceSpan
 from frappe_engine.models import SourceLanguage
 from frappe_engine.queries import OverlayRegistry, SemanticQueryService
 from frappe_engine.storage.sqlite_store import AppRow, DocTypeRow, FileContribution, FileRow, SqliteStore

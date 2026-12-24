@@ -17,7 +17,7 @@ from frappe_engine.diagnostics.facts.json import (
     extract_embedded_js_units,
     parse_json_document,
 )
-from frappe_engine.diagnostics.spans import SourceMap
+from frappe_engine.spans import SourceMap
 
 
 class TestPositionalJsonFacts(unittest.TestCase):

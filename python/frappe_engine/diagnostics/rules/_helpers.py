@@ -22,7 +22,7 @@ from ..models import (
     ProofOrigin,
     SubjectKind,
 )
-from ..spans import SourceMap, SourceMapError, SourceSpan
+from ...spans import SourceMap, SourceMapError, SourceSpan
 
 
 class ParsoNodeType(StrEnum):
@@ -87,7 +87,7 @@ GENERIC_REASON_SCHEMA = EvidenceSchema(
 def line_col_span(
     smap: SourceMap, line: int, col: int, end_line: int, end_col: int
 ) -> SourceSpan:
-    """Convert 1-based line/col coordinates to a verified SourceSpan without clamping."""
+    """Convert 1-based line/col coordinates to a verified SourceSpan (clamping out-of-range parser coordinates to SourceSpan(0, 0) on error)."""
     try:
         start_cp = smap.from_python_pos(max(1, line), max(0, col))
         end_cp = smap.from_python_pos(max(1, end_line), max(0, end_col))

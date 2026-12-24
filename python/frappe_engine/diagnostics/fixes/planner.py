@@ -13,7 +13,7 @@ from ..prospective import (
     ProspectiveValidator,
     TextReplacement,
 )
-from ..spans import SourceMap
+from ...spans import SourceMap
 from .edits import (
     ActionKind,
     ActionPlan,

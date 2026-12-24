@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import ast
-import pathlib
+import posixpath
 import re
 
 from ..context import ValidationContext
@@ -411,7 +411,7 @@ def _detect_standalone_child_table_js(ctx: ValidationContext, branch: RuleBranch
     if js_res.value is None:
         return BranchOutcome(state=BranchState.UNAVAILABLE)
     rel_path = (ctx.request.rel_path or ctx.source.canonical_path or "").replace("\\", "/")
-    stem = pathlib.PurePosixPath(rel_path).stem
+    stem = posixpath.splitext(posixpath.basename(rel_path))[0]
     smap = js_res.value.source_map
     evidence = []
     for idx, form in enumerate(js_res.value.scan.analysis.form_handlers):

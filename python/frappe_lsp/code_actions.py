@@ -11,7 +11,7 @@ from frappe_engine.diagnostics.fixes.planner import FixPlanner
 from frappe_engine.diagnostics.fixes.registry import FixContext
 from frappe_engine.diagnostics.models import DiagnosticFinding
 from frappe_engine.diagnostics.prospective import ProspectiveValidator
-from frappe_engine.diagnostics.spans import SourceMap
+from frappe_engine.spans import SourceMap
 from .diagnostic_mapping import DIAGNOSTIC_SOURCE, workspace_edit_plan_to_lsp
 from .diagnostics import LspDiagnosticsController, PublishedDocumentState
 

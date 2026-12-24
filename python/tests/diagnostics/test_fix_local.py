@@ -12,7 +12,7 @@ from frappe_engine.diagnostics.context import ValidationRequest
 from frappe_engine.diagnostics.fixes import FixContext, FixPlanner
 from frappe_engine.diagnostics.prospective import ProspectiveValidator, TextReplacement, apply_text_replacements
 from frappe_engine.diagnostics.service import ValidationService
-from frappe_engine.diagnostics.spans import SourceMap
+from frappe_engine.spans import SourceMap
 from frappe_engine.models import AnalysisSource, BufferRevision, SourceLanguage, digest_source_text
 
 

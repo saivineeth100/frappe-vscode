@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pathlib
 
-from ..spans import SourceSpan
+from ...spans import SourceSpan
 from .edits import (
     HOST_APPLY_ACTION_COMMAND,
     ActionKind,

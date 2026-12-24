@@ -15,7 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-from ..spans import SourceMap, SourceSpan
+from ...spans import SourceMap, SourceSpan
 
 _EMBEDDED_EXPR_FIELDS = frozenset(
     {"depends_on", "mandatory_depends_on", "read_only_depends_on"}

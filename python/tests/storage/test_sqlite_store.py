@@ -349,6 +349,49 @@ class TestSqliteStore(unittest.TestCase):
         finally:
             store.close()
 
+    def test_diagnostic_cache_store_evicts_least_recently_used_slot(self) -> None:
+        import json
+
+        store = SqliteStore(self.db_path)
+        try:
+            store.upsert_app(AppRow("my_app", "my_app", "/b/apps/my_app", "custom", None, 0))
+            for i in range(3):
+                store.upsert_file_contribution(
+                    _sample_contribution(f"/b/apps/my_app/lru_{i}.py", dt_name=f"LruDT{i}")
+                )
+
+            cache = DiagnosticCacheStore(store, max_slot_bytes=120, max_total_bytes=200)
+            p0 = json.dumps({"f": 0, "pad": "a" * 60})
+            p1 = json.dumps({"f": 1, "pad": "b" * 60})
+            p2 = json.dumps({"f": 2, "pad": "c" * 60})
+
+            self.assertTrue(cache.write_slot("/b/apps/my_app/lru_0.py", p0, expected_content_digest="abc123"))
+            self.assertTrue(cache.write_slot("/b/apps/my_app/lru_1.py", p1, expected_content_digest="abc123"))
+            # Read lru_0 so lru_0 is MORE recently used than lru_1
+            self.assertEqual(cache.read_slot("/b/apps/my_app/lru_0.py", expected_content_digest="abc123"), p0)
+            # Writing lru_2 must evict lru_1 (least recently used), NOT lru_0
+            self.assertTrue(cache.write_slot("/b/apps/my_app/lru_2.py", p2, expected_content_digest="abc123"))
+            self.assertEqual(cache.read_slot("/b/apps/my_app/lru_0.py", expected_content_digest="abc123"), p0)
+            self.assertIsNone(cache.read_slot("/b/apps/my_app/lru_1.py", expected_content_digest="abc123"))
+            self.assertEqual(cache.read_slot("/b/apps/my_app/lru_2.py", expected_content_digest="abc123"), p2)
+        finally:
+            store.close()
+
+    def test_sqlite_dependency_store_preserves_distinct_partitions(self) -> None:
+        store = SqliteStore(self.db_path)
+        try:
+            dep_store = SqliteDependencyStore(store)
+            obs = (
+                DependencyObservation(DependencyKind.DOCTYPE, "Sales Order", "present", "sig-a", partition="site_a"),
+                DependencyObservation(DependencyKind.DOCTYPE, "Sales Order", "present", "sig-b", partition="site_b"),
+            )
+            dep_store.replace_dependencies("/multi.py", obs)
+            loaded = dep_store.get_dependencies("/multi.py")
+            self.assertEqual(len(loaded), 2)
+            self.assertEqual({o.partition for o in loaded}, {"site_a", "site_b"})
+        finally:
+            store.close()
+
     def test_concurrent_wal_reads_and_writes_are_safe(self) -> None:
         store = SqliteStore(self.db_path)
         try:

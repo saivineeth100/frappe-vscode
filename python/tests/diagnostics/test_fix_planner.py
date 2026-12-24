@@ -32,7 +32,7 @@ from frappe_engine.diagnostics.models import (
     SourceRole,
     SubjectKind,
 )
-from frappe_engine.diagnostics.spans import SourceMap, SourceSpan
+from frappe_engine.spans import SourceMap, SourceSpan
 from frappe_engine.models import AnalysisSource, BufferRevision, SourceLanguage, digest_source_text
 
 FIXES_DIR = pathlib.Path(__file__).resolve().parents[2] / "frappe_engine" / "diagnostics" / "fixes"

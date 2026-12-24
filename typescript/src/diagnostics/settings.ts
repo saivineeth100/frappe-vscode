@@ -14,23 +14,109 @@ export interface DiagnosticSettingsSnapshot {
     sites: Record<string, unknown>;
 }
 
+export interface DiagnosticSettingsIssue {
+    key: string;
+    expected: string;
+    received: string;
+    message: string;
+}
+
+export interface DiagnosticSettingsResult {
+    snapshot: DiagnosticSettingsSnapshot;
+    issues: DiagnosticSettingsIssue[];
+}
+
 export interface ConfigurationReader {
     get<T>(section: string, defaultValue: T): T;
 }
 
-export function readDiagnosticSettings(config: ConfigurationReader): DiagnosticSettingsSnapshot {
-    const enabled = config.get<boolean>('diagnostics.enabled', true);
-    const rules = config.get<Record<string, unknown>>('diagnostics.rules', {});
-    const suppressions = config.get<unknown[]>('diagnostics.suppressions', []);
-    const apps = config.get<Record<string, unknown>>('diagnostics.apps', {});
-    const sites = config.get<Record<string, unknown>>('diagnostics.sites', {});
+function describeType(value: unknown): string {
+    if (value === null) {
+        return 'null';
+    }
+    if (Array.isArray(value)) {
+        return 'array';
+    }
+    return typeof value;
+}
+
+export function readDiagnosticSettings(config: ConfigurationReader): DiagnosticSettingsResult {
+    const rawEnabled: unknown = config.get<unknown>('diagnostics.enabled', true);
+    const rawRules: unknown = config.get<unknown>('diagnostics.rules', {});
+    const rawSuppressions: unknown = config.get<unknown>('diagnostics.suppressions', []);
+    const rawApps: unknown = config.get<unknown>('diagnostics.apps', {});
+    const rawSites: unknown = config.get<unknown>('diagnostics.sites', {});
+
+    const issues: DiagnosticSettingsIssue[] = [];
+
+    let enabled = true;
+    if (typeof rawEnabled === 'boolean') {
+        enabled = rawEnabled;
+    } else {
+        const received = describeType(rawEnabled);
+        issues.push({
+            key: 'diagnostics.enabled',
+            expected: 'boolean',
+            received,
+            message: `frappe-vscode.diagnostics.enabled must be a boolean (got ${received}); defaulting to true.`,
+        });
+    }
+
+    let rules: Record<string, unknown> = {};
+    if (isPlainObject(rawRules)) {
+        rules = rawRules;
+    } else {
+        const received = describeType(rawRules);
+        issues.push({
+            key: 'diagnostics.rules',
+            expected: 'object',
+            received,
+            message: `frappe-vscode.diagnostics.rules must be a JSON object (got ${received}); defaulting to {}.`,
+        });
+    }
+
+    let suppressions: unknown[] = [];
+    if (Array.isArray(rawSuppressions)) {
+        suppressions = rawSuppressions;
+    } else {
+        const received = describeType(rawSuppressions);
+        issues.push({
+            key: 'diagnostics.suppressions',
+            expected: 'array',
+            received,
+            message: `frappe-vscode.diagnostics.suppressions must be an array (got ${received}); defaulting to [].`,
+        });
+    }
+
+    let apps: Record<string, unknown> = {};
+    if (isPlainObject(rawApps)) {
+        apps = rawApps;
+    } else {
+        const received = describeType(rawApps);
+        issues.push({
+            key: 'diagnostics.apps',
+            expected: 'object',
+            received,
+            message: `frappe-vscode.diagnostics.apps must be a JSON object (got ${received}); defaulting to {}.`,
+        });
+    }
+
+    let sites: Record<string, unknown> = {};
+    if (isPlainObject(rawSites)) {
+        sites = rawSites;
+    } else {
+        const received = describeType(rawSites);
+        issues.push({
+            key: 'diagnostics.sites',
+            expected: 'object',
+            received,
+            message: `frappe-vscode.diagnostics.sites must be a JSON object (got ${received}); defaulting to {}.`,
+        });
+    }
 
     return {
-        enabled: typeof enabled === 'boolean' ? enabled : true,
-        rules: isPlainObject(rules) ? rules : {},
-        suppressions: Array.isArray(suppressions) ? suppressions : [],
-        apps: isPlainObject(apps) ? apps : {},
-        sites: isPlainObject(sites) ? sites : {},
+        snapshot: { enabled, rules, suppressions, apps, sites },
+        issues,
     };
 }
 

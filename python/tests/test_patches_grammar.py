@@ -10,7 +10,7 @@ PYTHON_DIR = pathlib.Path(__file__).resolve().parents[1]
 if str(PYTHON_DIR) not in sys.path:
     sys.path.insert(0, str(PYTHON_DIR))
 
-from frappe_engine.diagnostics.spans import SourceMap
+from frappe_engine.spans import SourceMap
 from frappe_engine.patches import PatchDocument, PatchEntry, PatchPhase, parse_patches_document
 
 

@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
-from ..spans import SourceMap, SourceSpan
+from ...spans import SourceMap, SourceSpan
 
 
 class ActionRisk(StrEnum):

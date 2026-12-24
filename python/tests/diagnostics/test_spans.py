@@ -11,7 +11,7 @@ PYTHON_DIR = pathlib.Path(__file__).resolve().parents[2]
 if str(PYTHON_DIR) not in sys.path:
     sys.path.insert(0, str(PYTHON_DIR))
 
-from frappe_engine.diagnostics.spans import (
+from frappe_engine.spans import (
     InvalidOffsetError,
     InvalidPositionError,
     InvalidSourceTextError,
@@ -221,7 +221,7 @@ class TestSourceSpans(unittest.TestCase):
             smap.from_python_pos(1, 6)
 
     def test_spans_module_has_zero_disallowed_imports(self) -> None:
-        spans_path = PYTHON_DIR / "frappe_engine" / "diagnostics" / "spans.py"
+        spans_path = PYTHON_DIR / "frappe_engine" / "spans.py"
         tree = ast.parse(spans_path.read_text(encoding="utf-8"))
         imported: set[str] = set()
         for node in ast.walk(tree):
@@ -229,7 +229,7 @@ class TestSourceSpans(unittest.TestCase):
                 imported.update(alias.name.split(".")[0] for alias in node.names)
             elif isinstance(node, ast.ImportFrom) and node.module:
                 imported.add(node.module.split(".")[0])
-        allowed_stdlib = {"__future__", "bisect", "dataclasses", "typing"}
+        allowed_stdlib = {"__future__", "bisect", "dataclasses", "enum", "typing"}
         self.assertTrue(
             imported.issubset(allowed_stdlib),
             f"Unexpected imports in spans.py: {imported - allowed_stdlib}",

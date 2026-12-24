@@ -359,8 +359,9 @@ _DDL_STATEMENTS: tuple[str, ...] = (
         observer_path TEXT NOT NULL,
         dep_kind TEXT NOT NULL,
         dep_key TEXT NOT NULL,
+        dep_partition TEXT NOT NULL DEFAULT '',
         dep_signature TEXT,
-        PRIMARY KEY (observer_path, dep_kind, dep_key)
+        PRIMARY KEY (observer_path, dep_kind, dep_key, dep_partition)
     )
     """,
     """

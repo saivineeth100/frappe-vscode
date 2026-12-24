@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-from ..spans import SourceSpan
+from ...spans import SourceSpan
 
 
 @dataclass(frozen=True, slots=True)

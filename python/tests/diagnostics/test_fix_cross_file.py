@@ -12,7 +12,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 from frappe_engine.diagnostics.context import ValidationRequest
 from frappe_engine.diagnostics.fixes import ActionKind, FixContext, FixPlanner
 from frappe_engine.diagnostics.service import ValidationService
-from frappe_engine.diagnostics.spans import SourceMap
+from frappe_engine.spans import SourceMap
 from frappe_engine.models import AnalysisSource, BufferRevision, SourceLanguage, digest_source_text
 from frappe_engine.queries import SemanticQueryService
 from frappe_engine.storage.sqlite_store import AppRow, SqliteStore

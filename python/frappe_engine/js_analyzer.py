@@ -2,7 +2,7 @@
 
 Replaces legacy manual/regex tokenization with a single shared Tree-sitter
 JavaScript parse per captured source revision, mapping byte offsets losslessly
-through :class:`~frappe_engine.diagnostics.spans.SourceMap`. When native
+through :class:`~frappe_engine.spans.SourceMap`. When native
 ``tree-sitter`` wheels are unavailable for the active Python ABI, returns a
 typed ``unavailable`` scan without falling back to regex heuristics.
 """
@@ -21,7 +21,7 @@ from typing import Any
 
 from lsp_common.native_bundle import DEFAULT_PARSE_TIMEOUT_MS, load_js_parser
 
-from .diagnostics.spans import SourceMap, SourceMapError, SourceSpan
+from .spans import SourceMap, SourceMapError, SourceSpan
 from .models import (
     FrappeCallSite,
     JSFileAnalysis,

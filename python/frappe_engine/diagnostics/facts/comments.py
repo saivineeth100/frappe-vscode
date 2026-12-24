@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import io
 import tokenize
 
-from ..spans import SourceMap, SourceMapError, SourceSpan
+from ...spans import SourceMap, SourceMapError, SourceSpan
 
 
 @dataclass(frozen=True, slots=True)

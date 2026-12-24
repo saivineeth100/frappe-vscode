@@ -32,7 +32,7 @@ from .context import CancellationToken, ValidationRequest
 from .models import DiagnosticFinding
 from .policy import HostDiagnosticConfig
 from .service import ValidationService
-from .spans import SourceSpan
+from ..spans import SourceSpan
 
 MAX_EDIT_TARGETS = 8
 MAX_TARGET_BYTES = 2_097_152  # 2 MiB
