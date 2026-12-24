@@ -131,6 +131,48 @@ class TestProspectiveProof(unittest.TestCase):
                 ),
             )
 
+    def test_dependent_file_sees_shadowed_candidate_overlay_and_ignores_preexisting_syntax_error(self) -> None:
+        class _FakeLookup:
+            def __init__(self, texts: dict[str, str]) -> None:
+                self._texts = dict(texts)
+
+            def get_file_text(self, path: str) -> str | None:
+                return self._texts.get(path)
+
+        orig_target = 'frappe.throw("Hello")\n'
+        target_path = "/b/apps/my_app/my_app/target.py"
+        dep_path = "/b/apps/my_app/my_app/dep_broken.py"
+        # Dependent file has a PRE-EXISTING syntax error (unrelated to target edit)
+        dep_broken = "def broken(:\n    pass\n"
+
+        lookup = _FakeLookup({target_path: orig_target, dep_path: dep_broken})
+        pv = ProspectiveValidator(validation_service=ValidationService(), query_service=lookup)
+
+        s = orig_target.index('"Hello"')
+        edit = FileEdit(
+            file_path=target_path,
+            language=SourceLanguage.PYTHON,
+            original_text=orig_target,
+            replacements=(TextReplacement(SourceSpan(s, s + 7), '_("Hello")'),),
+            app_name="my_app",
+            rel_path="my_app/target.py",
+        )
+        proof = pv.verify_edit(
+            "FR-UX-001",
+            (edit,),
+            dependent_sources={
+                dep_path: (dep_broken, SourceLanguage.PYTHON, "my_app", "my_app/dep_broken.py")
+            },
+        )
+        # Pre-existing FR-SYS-001 in dep_broken.py MUST NOT cause a false REGRESSION!
+        self.assertEqual(proof.status, ProspectiveStatus.PROVEN, f"Unexpected proof: {proof}")
+        self.assertEqual(proof.new_syntax_errors, ())
+
+        # Also verify the private CandidateOverlay wrapper shadows modified target text without mutating base lookup
+        overlay = pv._build_candidate_overlay({target_path: 'frappe.throw(_("Hello"))\n'})
+        self.assertEqual(overlay.get_file_text(target_path), 'frappe.throw(_("Hello"))\n')
+        self.assertEqual(lookup.get_file_text(target_path), orig_target)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -193,6 +193,99 @@ class TestFixPlannerCore(unittest.TestCase):
         planner = FixPlanner()
         self.assertEqual(planner.plan_for_finding(ctx, expected_version=99), ())
 
+    def test_non_proven_prospective_status_escalates_needs_confirmation(self) -> None:
+        from frappe_engine.diagnostics.prospective import ProspectiveProofResult, ProspectiveStatus
+
+        class _TimedOutProspective:
+            def verify_edit(self, *_args, **_kwargs) -> ProspectiveProofResult:
+                return ProspectiveProofResult(
+                    status=ProspectiveStatus.TIMED_OUT,
+                    target_eliminated=False,
+                    needs_confirmation=True,
+                    reason="timed out",
+                )
+
+        code = "frappe.old_api(1)\n"
+        src, f = _make_finding(
+            "FR-API-002",
+            code,
+            SourceSpan(0, 17),
+            {"callee": "frappe.old_api", "replacement": "frappe.new_api"},
+        )
+        ctx = FixContext(finding=f, source=src, source_map=SourceMap(code), editor_version=1)
+        planner = FixPlanner()
+        plans = {p.action_id: p for p in planner.plan_for_finding(ctx, prospective=_TimedOutProspective())}  # type: ignore[arg-type]
+        plan = plans["frappe.fix.replace-compatible-api"]
+        self.assertTrue(plan.needs_confirmation)
+        assert plan.edit is not None
+        self.assertTrue(plan.edit.needs_confirmation)
+
+    def test_restrict_http_methods_handles_bare_whitelist_without_touching_earlier_function(self) -> None:
+        code = (
+            "@frappe.whitelist(allow_guest=True)\n"
+            "def earlier_endpoint():\n"
+            "    return 1\n\n"
+            "@frappe.whitelist\n"
+            "def mutating_endpoint():\n"
+            "    frappe.db.set_value('Note', '1', 'title', 'x')\n"
+        )
+        fn_start = code.index("def mutating_endpoint")
+        src, f = _make_finding(
+            "FR-SEC-015",
+            code,
+            SourceSpan(fn_start, fn_start + len("def mutating_endpoint")),
+            {"callee": "mutating_endpoint"},
+        )
+        ctx = FixContext(finding=f, source=src, source_map=SourceMap(code), editor_version=1)
+        plans = {p.action_id: p for p in FixPlanner().plan_for_finding(ctx)}
+        plan = plans["frappe.fix.restrict-http-methods"]
+        assert plan.edit is not None
+        edit = plan.edit.text_edits[0]
+        # Must edit the bare @frappe.whitelist right above mutating_endpoint, NOT earlier_endpoint!
+        self.assertGreater(edit.span.start, code.index("return 1"))
+        patched = code[: edit.span.start] + edit.new_text + code[edit.span.end :]
+        self.assertIn("@frappe.whitelist(methods=['POST'])\ndef mutating_endpoint():", patched)
+        self.assertIn("@frappe.whitelist(allow_guest=True)\ndef earlier_endpoint():", patched)
+
+    def test_workspace_edit_plan_encodes_spaces_and_windows_drive_uris(self) -> None:
+        from frappe_engine.diagnostics.fixes.edits import (
+            CreateFileOp,
+            Utf16Position,
+            Utf16Range,
+            VersionedTextEdit,
+            WorkspaceEditPlan,
+        )
+
+        plan_posix = WorkspaceEditPlan(
+            create_files=(CreateFileOp(file_path="/tmp/my app/foo bar.py", content=""),),
+            text_edits=(
+                VersionedTextEdit(
+                    file_path="/tmp/my app/foo bar.py",
+                    version=1,
+                    range_utf16=Utf16Range(Utf16Position(0, 0), Utf16Position(0, 0)),
+                    span=SourceSpan(0, 0),
+                    new_text="x = 1\n",
+                ),
+            ),
+        )
+        lsp_posix = plan_posix.to_lsp_dict()
+        self.assertEqual(lsp_posix["documentChanges"][0]["uri"], "file:///tmp/my%20app/foo%20bar.py")
+        self.assertEqual(lsp_posix["documentChanges"][1]["textDocument"]["uri"], "file:///tmp/my%20app/foo%20bar.py")
+
+        plan_win = WorkspaceEditPlan(
+            text_edits=(
+                VersionedTextEdit(
+                    file_path="C:\\Users\\My User\\app.py",
+                    version=1,
+                    range_utf16=Utf16Range(Utf16Position(0, 0), Utf16Position(0, 0)),
+                    span=SourceSpan(0, 0),
+                    new_text="x = 1\n",
+                ),
+            ),
+        )
+        lsp_win = plan_win.to_lsp_dict()
+        self.assertEqual(lsp_win["documentChanges"][0]["textDocument"]["uri"], "file:///C:/Users/My%20User/app.py")
+
 
 if __name__ == "__main__":
     unittest.main()

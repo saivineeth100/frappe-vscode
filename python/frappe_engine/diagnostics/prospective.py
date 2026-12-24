@@ -114,6 +114,36 @@ def _finding_signature(finding: DiagnosticFinding) -> tuple[str, str]:
     return (finding.rule_id, finding.message)
 
 
+class _CandidateOverlayLookup:
+    """Private request-local lookup wrapper shadowing candidate target files.
+
+    Never writes to SQLite or mutates the live :class:`OverlayRegistry`.
+    """
+
+    def __init__(self, base_lookup: Any | None, candidate_texts: Mapping[str, str]) -> None:
+        self._base = base_lookup
+        self._candidate_texts = dict(candidate_texts)
+
+    def get_file_text(self, file_path: str) -> str | None:
+        if file_path in self._candidate_texts:
+            return self._candidate_texts[file_path]
+        if self._base is not None and hasattr(self._base, "get_file_text"):
+            return self._base.get_file_text(file_path)
+        return None
+
+    def file_exists(self, file_path: str) -> bool:
+        if file_path in self._candidate_texts:
+            return True
+        if self._base is not None and hasattr(self._base, "file_exists"):
+            return bool(self._base.file_exists(file_path))
+        return False
+
+    def __getattr__(self, name: str) -> Any:
+        if self._base is None:
+            raise AttributeError(name)
+        return getattr(self._base, name)
+
+
 class ProspectiveValidator:
     """Runs isolated candidate validation using :class:`ValidationService`."""
 
@@ -127,6 +157,13 @@ class ProspectiveValidator:
         self._validation_service = validation_service
         self._query_service = query_service
         self._dependency_store = dependency_store
+
+    def _build_candidate_overlay(
+        self, candidate_texts: Mapping[str, str]
+    ) -> _CandidateOverlayLookup | None:
+        if self._query_service is None and not candidate_texts:
+            return None
+        return _CandidateOverlayLookup(self._query_service, candidate_texts)
 
     def verify_edit(
         self,
@@ -205,8 +242,9 @@ class ProspectiveValidator:
         target_before_total = 0
         target_after_total = 0
 
-        # Private request-local lookup wrapper: never mutates live OverlayRegistry or SQLite.
-        private_lookup = self._query_service
+        # Private request-local lookup wrapper: shadows modified candidate files
+        # without mutating SQLite or the live OverlayRegistry.
+        private_lookup = self._build_candidate_overlay(candidate_texts)
 
         try:
             for edit in edits:
@@ -330,6 +368,22 @@ class ProspectiveValidator:
                         revision=BufferRevision(1, 1, 1, digest_source_text(dep_text)),
                         source_generation=1,
                     )
+                    dep_before = self._validation_service.validate(
+                        ValidationRequest(
+                            source=dep_src,
+                            app_name=dep_app,
+                            rel_path=dep_rel,
+                            host_config=host_config,
+                            all_bench_apps=all_bench_apps,
+                            lookup=self._query_service,
+                        ),
+                        cancellation=token,
+                    )
+                    preexisting_syntax = {
+                        (f.rule_id, f.primary_span)
+                        for f in dep_before.findings
+                        if f.rule_id == "FR-SYS-001"
+                    }
                     dep_res = self._validation_service.validate(
                         ValidationRequest(
                             source=dep_src,
@@ -343,7 +397,7 @@ class ProspectiveValidator:
                     )
                     checked_files += 1
                     for f in dep_res.findings:
-                        if f.rule_id == "FR-SYS-001":
+                        if f.rule_id == "FR-SYS-001" and (f.rule_id, f.primary_span) not in preexisting_syntax:
                             new_syntax.append(f)
         finally:
             candidate_texts.clear()

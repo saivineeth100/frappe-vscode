@@ -21,17 +21,37 @@ from .edits import (
 from .registry import FixContext, FixProviderSpec
 
 
+def _is_valid_module_id(module_id: str) -> list[str] | None:
+    if not module_id or "/" in module_id or "\\" in module_id or any(ch.isspace() for ch in module_id):
+        return None
+    parts = module_id.split(".")
+    if len(parts) < 2 or not all(p.isidentifier() for p in parts):
+        return None
+    return parts
+
+
 def _plan_scaffold_patch(ctx: FixContext) -> ActionPlan | None:
     """frappe.fix.scaffold-patch (FR-PT-001, F061): create missing patch Python file exclusively."""
     module_id = ctx.evidence_fields.get("module")
-    if not module_id or "." not in module_id or not ctx.source.canonical_path:
+    if not module_id or not ctx.source.canonical_path:
         return None
-    parts = [p for p in module_id.split(".") if p and p not in (".", "..")]
-    if len(parts) < 2:
+    parts = _is_valid_module_id(module_id)
+    if parts is None:
         return None
     # patches.txt lives at <app_root>/<app_name>/patches.txt; parent.parent is <app_root>
-    app_root = pathlib.Path(ctx.source.canonical_path).parent.parent
-    target_path = str(app_root.joinpath(*parts).with_suffix(".py"))
+    app_root = pathlib.PurePosixPath(ctx.source.canonical_path.replace("\\", "/")).parent.parent
+    target_pure = app_root.joinpath(*parts).with_suffix(".py")
+    if not str(target_pure).startswith(str(app_root) + "/"):
+        return None
+    target_path = str(target_pure)
+
+    # Never prepend into an already-existing file.
+    if ctx.lookup is not None:
+        if hasattr(ctx.lookup, "file_exists") and ctx.lookup.file_exists(target_path):
+            return None
+        if hasattr(ctx.lookup, "get_file_text") and ctx.lookup.get_file_text(target_path) is not None:
+            return None
+
     content = (
         "import frappe\n\n\n"
         "def execute():\n"
@@ -45,7 +65,7 @@ def _plan_scaffold_patch(ctx: FixContext) -> ActionPlan | None:
         risk=ActionRisk.RESOURCE_EDIT,
         rule_id=ctx.finding.rule_id,
         edit=WorkspaceEditPlan(
-            create_files=(CreateFileOp(file_path=target_path, content=content, ignore_if_exists=True),),
+            create_files=(CreateFileOp(file_path=target_path, content=content, ignore_if_exists=False),),
             text_edits=(
                 VersionedTextEdit(
                     file_path=target_path,
@@ -67,13 +87,37 @@ def _plan_register_patch(ctx: FixContext) -> ActionPlan | None:
     module_id = ctx.evidence_fields.get("module")
     if not module_id or not ctx.source.canonical_path or not ctx.app_name:
         return None
+    if _is_valid_module_id(module_id) is None:
+        return None
     # Derive <app_root>/<app_name>/patches.txt from current patch module path
-    p = pathlib.Path(ctx.source.canonical_path)
+    p = pathlib.PurePosixPath(ctx.source.canonical_path.replace("\\", "/"))
     parts = list(p.parts)
     if ctx.app_name not in parts:
         return None
     idx = len(parts) - 1 - parts[::-1].index(ctx.app_name)
-    patches_txt = str(pathlib.Path(*parts[: idx + 1]) / "patches.txt")
+    patches_txt = str(pathlib.PurePosixPath(*parts[: idx + 1]) / "patches.txt")
+
+    existing_text: str | None = None
+    if ctx.lookup is not None and hasattr(ctx.lookup, "get_file_text"):
+        existing_text = ctx.lookup.get_file_text(patches_txt)
+
+    if existing_text:
+        lines = existing_text.splitlines(keepends=True)
+        insert_line = len(lines)
+        prefix = "" if existing_text.endswith(("\n", "\r")) else "\n"
+        insert_char = 0
+        if prefix:
+            insert_line = max(0, len(lines) - 1)
+            insert_char = len(lines[-1]) if lines else 0
+        new_text = f"{prefix}{module_id}\n"
+        end_offset = len(existing_text)
+        insert_pos = Utf16Position(insert_line, insert_char)
+        insert_span = SourceSpan(end_offset, end_offset)
+    else:
+        insert_pos = Utf16Position(0, 0)
+        insert_span = SourceSpan(0, 0)
+        new_text = f"{module_id}\n"
+
     return ActionPlan(
         action_id="frappe.fix.register-patch",
         title=f"Register `{module_id}` in patches.txt",
@@ -85,9 +129,9 @@ def _plan_register_patch(ctx: FixContext) -> ActionPlan | None:
                 VersionedTextEdit(
                     file_path=patches_txt,
                     version=None,
-                    range_utf16=Utf16Range(Utf16Position(0, 0), Utf16Position(0, 0)),
-                    span=SourceSpan(0, 0),
-                    new_text=f"{module_id}\n",
+                    range_utf16=Utf16Range(insert_pos, insert_pos),
+                    span=insert_span,
+                    new_text=new_text,
                 ),
             ),
             annotation_label=f"Register {module_id} in patches.txt",

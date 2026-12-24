@@ -80,6 +80,14 @@ class FixPlanner:
                 proof = prospective.verify_edit(ctx.finding.rule_id, (fe,))
                 if proof.status is ProspectiveStatus.REGRESSION:
                     continue
+                if proof.status is not ProspectiveStatus.PROVEN and proof.needs_confirmation:
+                    from dataclasses import replace as dc_replace
+
+                    plan = dc_replace(
+                        plan,
+                        needs_confirmation=True,
+                        edit=dc_replace(plan.edit, needs_confirmation=True),
+                    )
             plans.append(plan)
 
         return tuple(plans)

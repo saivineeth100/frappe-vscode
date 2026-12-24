@@ -69,6 +69,23 @@ class CreateFileOp:
     ignore_if_exists: bool = True
 
 
+def _path_to_file_uri(file_path: str) -> str:
+    """Convert a POSIX or Windows filesystem path into a properly percent-encoded ``file://`` URI."""
+    from urllib.parse import quote
+
+    if file_path.startswith("file://"):
+        return file_path
+    normalized = file_path.replace("\\", "/")
+    # Windows drive path e.g. C:/Users/... -> file:///C:/Users/...
+    if len(normalized) >= 2 and normalized[1] == ":" and normalized[0].isalpha():
+        drive = normalized[:2]
+        rest = quote(normalized[2:], safe="/")
+        return f"file:///{drive}{rest}"
+    if not normalized.startswith("/"):
+        normalized = "/" + normalized
+    return f"file://{quote(normalized, safe='/')}"
+
+
 @dataclass(frozen=True, slots=True)
 class WorkspaceEditPlan:
     """Standard LSP WorkspaceEdit plan with ChangeAnnotation.needsConfirmation."""
@@ -85,7 +102,7 @@ class WorkspaceEditPlan:
             doc_changes.append(
                 {
                     "kind": "create",
-                    "uri": f"file://{cf.file_path}",
+                    "uri": _path_to_file_uri(cf.file_path),
                     "options": {"ignoreIfExists": cf.ignore_if_exists},
                     "annotationId": ann_id,
                 }
@@ -96,7 +113,7 @@ class WorkspaceEditPlan:
         for (fp, ver), edits in by_file.items():
             doc_changes.append(
                 {
-                    "textDocument": {"uri": f"file://{fp}", "version": ver},
+                    "textDocument": {"uri": _path_to_file_uri(fp), "version": ver},
                     "edits": [
                         {
                             "range": e.range_utf16.to_lsp_dict(),

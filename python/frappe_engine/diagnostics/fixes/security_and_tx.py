@@ -205,14 +205,62 @@ def _plan_annotate_endpoint_parameter(ctx: FixContext) -> ActionPlan | None:
 
 def _plan_restrict_http_methods(ctx: FixContext) -> ActionPlan | None:
     text = ctx.source.text
-    idx = text.rfind("@frappe.whitelist(", 0, ctx.finding.primary_span.start)
-    if idx == -1:
+    smap = ctx.source_map
+    fn_line_0, _ = smap.to_position(ctx.finding.primary_span.start)
+
+    # Scan backwards strictly through the target function's own decorator stack.
+    whitelist_line_0: int | None = None
+    line_idx = fn_line_0 - 1
+    while line_idx >= 0:
+        line_start = smap.from_position(line_idx, 0)
+        line_end = (
+            smap.from_position(line_idx + 1, 0)
+            if line_idx + 1 < smap.line_count
+            else len(text)
+        )
+        raw_line = text[line_start:line_end].rstrip("\r\n")
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith("#"):
+            line_idx -= 1
+            continue
+        if stripped.startswith("@"):
+            if stripped.startswith("@frappe.whitelist"):
+                whitelist_line_0 = line_idx
+                break
+            line_idx -= 1
+            continue
+        # Reached non-decorator code (e.g. an earlier function body): stop immediately.
+        break
+
+    if whitelist_line_0 is None:
         return None
-    close_idx = text.find(")", idx)
-    if close_idx == -1:
+
+    dec_start = smap.from_position(whitelist_line_0, 0)
+    dec_end = (
+        smap.from_position(whitelist_line_0 + 1, 0)
+        if whitelist_line_0 + 1 < smap.line_count
+        else len(text)
+    )
+    dec_line = text[dec_start:dec_end]
+    marker_pos = dec_line.find("@frappe.whitelist")
+    if marker_pos == -1:
         return None
-    inside = text[idx + len("@frappe.whitelist(") : close_idx].strip()
-    prefix = ", " if inside else ""
+    abs_marker = dec_start + marker_pos
+    after_marker = abs_marker + len("@frappe.whitelist")
+
+    if after_marker < len(text) and text[after_marker] == "(":
+        close_idx = text.find(")", after_marker, ctx.finding.primary_span.start)
+        if close_idx == -1:
+            return None
+        inside = text[after_marker + 1 : close_idx].strip()
+        prefix = ", " if inside else ""
+        insert_span = SourceSpan(close_idx, close_idx)
+        new_text = f"{prefix}methods=['POST']"
+    else:
+        # Bare @frappe.whitelist without parentheses
+        insert_span = SourceSpan(after_marker, after_marker)
+        new_text = "(methods=['POST'])"
+
     return make_single_file_edit_plan(
         action_id="frappe.fix.restrict-http-methods",
         title="Restrict @frappe.whitelist() to methods=['POST']",
@@ -220,9 +268,9 @@ def _plan_restrict_http_methods(ctx: FixContext) -> ActionPlan | None:
         rule_id=ctx.finding.rule_id,
         file_path=ctx.file_path,
         version=ctx.editor_version,
-        smap=ctx.source_map,
-        span=SourceSpan(close_idx, close_idx),
-        new_text=f"{prefix}methods=['POST']",
+        smap=smap,
+        span=insert_span,
+        new_text=new_text,
         needs_confirmation=True,
     )
 
