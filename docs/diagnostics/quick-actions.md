@@ -39,7 +39,7 @@ For rule-specific guidance, open its entry in the [diagnostic catalog](README.md
 
 ## Fix All is deliberately limited
 
-Run **Frappe: Fix All Safe Diagnostics** (`frappe-vscode.fixAllDiagnostics`) to apply certified behavior-preserving local fixes in the active document only:
+Run **Frappe: Fix All Safe Local Diagnostics** (`frappe-vscode.fixAllDiagnostics`) to apply certified behavior-preserving local fixes in the active document only:
 
 - `frappe.fix.replace-compatible-api`
 - `frappe.fix.replace-compatible-hook`
@@ -53,7 +53,7 @@ The available source or metadata may be incomplete, the intended replacement may
 
 ## Available quick-fix reference
 
-The following reference covers all **55 planned actions** (47 code/environment fixes + 8 settings and guidance actions). Every action has a canonical `frappe.fix.<slug>` identifier matching its heading (for example, **Replace DocType** → `frappe.fix.replace-doctype`; **Suppress occurrence** → `frappe.fix.suppress-occurrence`; full ID list in [developer quick-actions reference](../../developer-docs/diagnostics/quick-actions.md)). Only the three certified variants listed above are eligible for manual Fix All.
+The following reference covers all **55 implemented actions** (47 code/environment fixes + 8 settings and guidance actions). Every action has a canonical `frappe.fix.<slug>` identifier matching its heading (for example, **Replace DocType** → `frappe.fix.replace-doctype`; **Suppress occurrence** → `frappe.fix.suppress-occurrence`; full ID list in [developer quick-actions reference](../../developer-docs/diagnostics/quick-actions.md)). Only the three certified variants listed above are eligible for manual Fix All.
 
 ### Replace DocType
 

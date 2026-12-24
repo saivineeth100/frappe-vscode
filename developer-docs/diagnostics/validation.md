@@ -297,11 +297,10 @@ sequenceDiagram
   E-->>V: Accepted or explicit invalid policy
   V->>E: frappe/filesChanged session and seq
   E-->>V: Ack after reconciliation and invalidation
-  V->>E: frappe/diagnostics/startWorkspace
+  V->>E: frappe/diagnostics/validateWorkspace
   E-->>V: Run ID and running or blocked
-  E-->>V: frappe/diagnostics/status bounded progress
   E-->>V: Current publishDiagnostics
-  V->>E: Cancel named workspace run if requested
+  V->>E: frappe/diagnostics/cancelWorkspaceValidation if requested
   E-->>V: Actual terminal status
 ```
 
@@ -454,9 +453,9 @@ Changed file does not always imply changed semantic contribution. Reuse unaffect
 
 | Command | Host/API contract |
 | --- | --- |
-| `Frappe: Clear Diagnostic Cache` (`frappe-vscode.clearDiagnosticCache`, `frappe/clearDiagnosticCache`) | Trusted VS Code command for current authorized bench, no arbitrary filesystem path input. Cancel/retire queued reuse/write tokens and use existing store transaction to clear slots (`NULL,0,NULL`) and update aggregate; do not delete semantic rows. Use generation guard against in-flight write resurrection. Release only reusable memory records, not live buffers or proof of current accepted findings; queue applicable open/current validation as needed. Return `ok`, `cleared_records`, `cleared_payload_bytes`, status/typed issue; do not claim physical DB shrink. |
-| `Frappe: Rebuild Workspace Index` | Reuse `frappe-vscode.reindexBench` and `frappe/reindex` existing path, label can be clearer. Confirm user intent, stop obsolete jobs, rebuild authorized extension-owned rows and slots in fresh epoch under approved validation and cache contracts lifecycle, reapply authoritative live overlays, restart eligible validation. Preserve source files, settings, site DB and unrelated caches. Success only after coherent ready state; failure/partial status honest. |
-| `Frappe: Show Index Statistics` (`frappe-vscode.showIndexStatistics`, `frappe/indexStatistics`) | Read-only trusted command, no arbitrary path or raw text. Return captured current scope status, counts by file kind, complete/partial/unavailable contributions, indexed payload encoded bytes, diagnostic slot count/bytes, db/WAL/SHM sizes, prepared-cache entries/source volume, current publication/reverse-edge counts, hit/miss/eviction counters and process RSS only if actual measured. Values with unavailable instrumentation explicitly unavailable, not zero. No user source, paths, secrets or telemetry upload. |
+| `Frappe: Clear Diagnostic Cache` (`frappe-vscode.clearDiagnosticCache`, `frappe/clearDiagnosticCache`) | Trusted VS Code command for current authorized bench, no arbitrary filesystem path input. Clears `files.diagnostics_json` slots (`NULL, 0, NULL`) via `DiagnosticCacheStore.clear_all_slots()` without deleting semantic rows (`doctypes`, `symbols`, `hooks`, `search_fts`). Returns `{ok, clearedSlots}`. |
+| `Frappe: Reindex Bench Cache` (`frappe-vscode.reindexBench`, `frappe/reindexBench`) | Rebuilds extension-owned index rows for the current authorized bench without touching source files, settings, site DB, or unrelated caches. Returns `{ok}`. |
+| `Frappe: Show Index Statistics` (`frappe-vscode.showIndexStatistics`, `frappe/indexStatistics`) | Read-only trusted command, no arbitrary path or raw text. Returns `{fileCount, docTypeCount, symbolCount, diagnosticSlots, diagnosticBytes, dbSizeBytes, coverage, parsers}` (`coverage: "unavailable"` before initialization completes). |
 
 Use existing extension and LSP protocol composition, not MCP mutation tools or direct UI deletion of SQLite files. Serialize maintenance against current store/accounting and cross-process ownership; on busy/denied/unknown no success. Clear/rebuild do not touch the app tree. No separate "clear whole file tree" operation needed. Maintenance requires explicit permission; command availability must be qualified.
 

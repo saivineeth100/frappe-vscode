@@ -25,7 +25,7 @@ Verify the behavior, integration and distribution described in this guide in an 
 
 ## What must be verified
 
-Test the production catalogue independently of registration. Include the 86 rules and 127 branches, 47 specific and eight shared action providers, all 50 upstream selectors and 58 branch assignments. Run the 166 upstream annotated parameters (86 positive and 80 negative); the reference-only TODO is not an executable oracle.
+Test the production catalogue independently of registration. Include the 86 rules and 97 branches, 47 specific and eight shared action providers, all 50 upstream selectors and 58 branch assignments. Run the 166 upstream annotated parameters (86 positive and 80 negative); the reference-only TODO is not an executable oracle.
 
 Cover version-qualified hook forwarding, negative and incomplete evidence, exact source ranges, policy and suppression, provider eligibility and rejection, runtime equivalence, storage and transport concurrency, installed-host behavior, and all existing regression suites.
 
@@ -83,7 +83,7 @@ Action tests verify exact provider, surviving evidence, typed choice and proof, 
 
 ## Coverage and test collection
 
-Keep the expected test inventory independent of the production registry. Map each required behavior to collected test nodes and parameters with explicit expected outcomes. A missing, skipped or blocked test is not a pass. Validate all 86 rules, 127 branches and 55 providers, including shared action rejection and all three permitted Fix All variants.
+Keep the expected test inventory independent of the production registry. Map each required behavior to collected test nodes and parameters with explicit expected outcomes. A missing, skipped or blocked test is not a pass. Validate all 86 rules, 97 branches and 55 providers, including shared action rejection and all three permitted Fix All variants.
 
 The local implementation test contracts contain the complete case inventory; do not infer coverage from the number of test functions.
 ```mermaid
@@ -346,7 +346,7 @@ Parser retention follows the authorized captured-revision boundary; missing host
 | Gate | Required evidence | Failure disposition |
 |---|---|---|
 | V1 Collection and coverage | Every mandatory family mapped to actual collected case(s); earlier contracts and existing suites preserved; no orphan registry entries | Stop before interpreting pass counts |
-| V2 Native semantics | Exact matches, evidence, coverage, suppression, source spans, policy and unknown behavior; all 127 branches | Correct implementation or approved spec correction |
+| V2 Native semantics | Exact matches, evidence, coverage, suppression, source spans, policy and unknown behavior; all 97 branches | Correct implementation or approved spec correction |
 | V3 Upstream parity | Original 166 annotated parameters plus every selector's synthetic missing-fixture coverage; pinned oracle differential and approved deviations | No unexplained delta |
 | V4 Runtime semantics | Pinned framework and DB/client contracts for every enabled runtime-dependent action or predicate | Withhold action; unresolved obligation not completed |
 | V5 Host and transport | Actual LSP/MCP, host race/guard tests, scoped cancellation, config and creation/command support | Keep capability false; resolve required functionality via explicit owner approval |

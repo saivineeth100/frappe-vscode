@@ -106,8 +106,8 @@ Offer standard LSP `textDocument/codeAction` + `codeAction/resolve` for current 
 | Method | Params | Result / behavior |
 |---|---|---|
 | `textDocument/codeAction` & `codeAction/resolve` | Standard LSP params | Returns `CodeAction` carrying `WorkspaceEdit` (with `needsConfirmation` where risky) or `frappe-vscode.applyDiagnosticAction` command |
-| `frappe/diagnostics/planFixAll` | `{session, uri, document_version}` | Returns single atomic `WorkspaceEdit` for the 3 certified safe-local actions (prospectively verified, max 100 findings) |
-| `frappe/scaffolds/prepare` | `{session, kind, app, target, options}` | Read-only pure scaffold planner (`C28`) returning previewable `WorkspaceEdit` (`needsConfirmation: true`) for `newPatch`, `newWhitelistedApi`, `newScheduledJob`, and `generateTypeScriptInterface` |
+| `frappe/diagnostics/planFixAll` | `{uri, document_version}` | Returns single atomic `WorkspaceEdit` for the 3 certified safe-local actions (prospectively verified, max 100 findings) |
+| `frappe/scaffolds/prepare` *(Planned — Plan 08)* | `{kind, app, target, options}` | Read-only pure scaffold planner (`C28`) returning previewable `WorkspaceEdit` (`needsConfirmation: true`) for `newPatch`, `newWhitelistedApi`, `newScheduledJob`, and `generateTypeScriptInterface` |
 
 ```typescript
 type BufferTarget = {kind:"buffer",uri:string,document_instance:number,document_version:number,
@@ -270,7 +270,7 @@ The `frappe/get_data` paginated internal route supplies Explorer, Dashboard and 
 
 ```typescript
 type GetDataRequest = {
-  dataType: "app-summary" | "children" | "search";
+  dataType: "app-summary" | "children" | "search" | "app"; // "app" is temporary until Plan 09-A.1 replaces apps_webview.ts
   parent?: string;
   filter?: string;
   cursor?: string;
@@ -279,8 +279,8 @@ type GetDataResponse = {
   generation: number;
   items: ProjectedEntity[];
   nextCursor?: string;
-  coverage: "complete" | "partial" | "unavailable";
-  counts: { total?: number; returned: number };
+  coverage: "complete" | "metadata" | "partial" | "unavailable";
+  counts: { total?: number; returned: number; remaining: number };
 };
 ```
 

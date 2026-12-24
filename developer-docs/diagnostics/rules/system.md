@@ -7,7 +7,7 @@ System diagnostics distinguish a confirmed source syntax error from a project-sp
 ## Rules in this category
 
 - [FR-SYS-001 — Invalid source syntax](#fr-sys-001)
-- [FR-SYS-002 — Direct framework core modification](#fr-sys-002)
+- [FR-SYS-002 — Framework core file advisory](#fr-sys-002)
 
 ## Applicability
 
@@ -170,7 +170,7 @@ The embedded diagnostic range must map back to actual authored JSON characters, 
 **Quick actions and suppression:** `review-finding` guidance only. There is no guaranteed syntax rewrite, ordinary suppression, severity override, enable/disable action or Fix All participation. The mandatory rule remains active for eligible authorized input even when ordinary diagnostics are disabled or the applicable policy is invalid. Cancellation, stale results, protected access and I/O outcomes remain service states rather than synthetic syntax findings.
 
 <a id="fr-sys-002"></a>
-## Direct framework core modification (FR-SYS-002)
+## Framework core file advisory (FR-SYS-002)
 
 **Default:** Information · disabled (opt-in) · configurable.
 

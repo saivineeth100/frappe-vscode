@@ -32,10 +32,10 @@ Single authoritative reference for all commands, settings, views, semantic token
 | Setting | Type | Default | Scope | Description |
 |---|---|---|---|---|
 | `frappe-vscode.diagnostics.enabled` | `boolean` | `true` | `window` | Master switch for Frappe diagnostics. Setting `false` disables all extension diagnostics. |
-| `frappe-vscode.diagnostics.rules` | `object` | `{}` | `resource` | Per-rule overrides keyed by canonical `FR-*` code (`{ "enabled": bool, "severity": "error"\|"warning"\|"info" }`). |
-| `frappe-vscode.diagnostics.suppressions` | `array` | `[]` | `resource` | Workspace-level scoped suppressions (`[{ "paths": [...], "rules": [...], "reason": "..." }]`). |
-| `frappe-vscode.diagnostics.apps` | `object` | `{}` | `resource` | Per-app diagnostic enablement, `severityMap`, and rule overrides. |
-| `frappe-vscode.diagnostics.sites` | `object` | `{}` | `resource` | Per-site diagnostic policies (with optional nested `apps` overrides). |
+| `frappe-vscode.diagnostics.rules` | `object` | `{}` | `window` | Per-rule overrides keyed by canonical `FR-*` code (`{ "enabled": bool, "severity": "error"\|"warning"\|"info" }`). |
+| `frappe-vscode.diagnostics.suppressions` | `array` | `[]` | `window` | Workspace-level scoped suppressions (`[{ "paths": [...], "rules": [...], "reason": "..." }]`). |
+| `frappe-vscode.diagnostics.apps` | `object` | `{}` | `window` | Per-app diagnostic enablement, `severityMap`, and rule overrides. |
+| `frappe-vscode.diagnostics.sites` | `object` | `{}` | `window` | Per-site diagnostic policies (with optional nested `apps` overrides). |
 
 ### AI & MCP
 | Setting | Type | Default | Scope | Description |
@@ -52,13 +52,13 @@ Commands marked **Tier 1** run directly against the visible active site; **Tier 
 ### Quick Menu, Navigation & Views
 | Command ID | Title | Guide |
 |---|---|---|
-| `frappe-vscode.showQuickMenu` | Frappe: Show Quick Menu | [Bench and sites](bench-and-sites.md) |
-| `frappe-vscode.findDocType` | Frappe: Find DocType | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
-| `frappe-vscode.openDocTypeInspector` | Frappe: Open DocType Inspector | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
+| `frappe-vscode.showQuickMenu` | Frappe: Show Quick Menu *(Planned — Plan 07)* | [Bench and sites](bench-and-sites.md) |
+| `frappe-vscode.findDocType` | Frappe: Find DocType *(Planned — Plan 09)* | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
+| `frappe-vscode.openDocTypeInspector` | Frappe: Open DocType Inspector *(Planned — Plan 09)* | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
 | `frappe-vscode.showDocTypeGraph` | Frappe: Show DocType Relationship Graph | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
-| `frappe-vscode.showBenchDashboard` | Frappe: Show Bench Dashboard | [Bench and sites](bench-and-sites.md) |
-| `frappe-vscode.previewRenameImpact` | Frappe: Preview Rename Impact | [Editor intelligence](editor-intelligence.md) |
-| `frappe-vscode.previewSql` | Frappe: Preview Static SQL | [Editor intelligence](editor-intelligence.md) |
+| `frappe-vscode.showBenchDashboard` | Frappe: Show Bench Dashboard *(Planned — Plan 07)* | [Bench and sites](bench-and-sites.md) |
+| `frappe-vscode.previewRenameImpact` | Frappe: Preview Rename Impact *(Planned — Plan 08)* | [Editor intelligence](editor-intelligence.md) |
+| `frappe-vscode.previewSql` | Frappe: Preview Static SQL *(Planned — Plan 08)* | [Editor intelligence](editor-intelligence.md) |
 | `frappe-vscode.refreshApps` | Frappe: Refresh Apps | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
 | `frappe-vscode.restart` | Frappe: Restart Language Server | [Troubleshooting](troubleshooting.md) |
 | `frappe-vscode.showLogs` | Frappe: Show Logs | [Troubleshooting](troubleshooting.md) |
@@ -84,7 +84,7 @@ Commands marked **Tier 1** run directly against the visible active site; **Tier 
 | Command ID | Title | Guide |
 |---|---|---|
 | `frappe-vscode.applyDiagnosticAction` | Frappe: Apply Diagnostic Action | [Quick fixes](diagnostics/quick-actions.md) |
-| `frappe-vscode.fixAllDiagnostics` | Frappe: Fix All Safe Diagnostics | [Quick fixes](diagnostics/quick-actions.md) |
+| `frappe-vscode.fixAllDiagnostics` | Frappe: Fix All Safe Local Diagnostics | [Quick fixes](diagnostics/quick-actions.md) |
 | `frappe-vscode.validateWorkspace` | Frappe: Validate Workspace | [Diagnostics](diagnostics/README.md) |
 | `frappe-vscode.cancelWorkspaceValidation` | Frappe: Cancel Workspace Validation | [Diagnostics](diagnostics/README.md) |
 | `frappe-vscode.newPatch` | Frappe: New Patch | [Snippets and scaffolding](snippets-and-scaffolding.md) |

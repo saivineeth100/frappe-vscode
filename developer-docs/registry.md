@@ -173,7 +173,7 @@ JSArgSpec(ArgRole.FIELDS, pos=1, object_prop="fields"),
 JSArgSpec(ArgRole.FILTERS, pos=1, object_prop="filters"),
 ```
 
-`js_analyzer.py`, `semantic_tokens.py`, `validator.py`, and `lsp_server.py` are all driven directly by `reg.js_methods`—no hardcoded callee checks are needed.
+`js_analyzer.py`, `semantic_tokens.py`, `diagnostics/rules/`, and `lsp_server.py` are all driven directly by `reg.js_methods`—no hardcoded callee checks are needed.
 
 ---
 
@@ -361,7 +361,7 @@ unlink aliases through `aliases_add` and `aliases_remove`.
 
 Use a version
 removal with `RemovalInfo` when the editor should explain why a name is
-unavailable. Removing a canonical name leaves its surviving aliases independent. The shipped registry uses the v16 baseline. Tests inject other majors' deltas.
+unavailable. Removing a canonical name leaves its surviving aliases independent. The shipped registry uses the v16 baseline with `v15.py` registered in `VERSION_DELTAS` (and `v17.py` present as an unregistered forward-hop scaffold). Tests can also inject synthetic major deltas.
 
 The Python analyzer resolves a Document from a factory assignment, a
 controller's `self`, or a uniquely bound document-event handler. Document-returning

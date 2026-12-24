@@ -89,7 +89,7 @@ sequenceDiagram
 | Release check | Required evidence |
 |---|---|
 | Independent case inventory | Exactly 1,011 distinct diagnostic case families in the primary verification inventory, plus inherited suites and separately tracked integration obligations; exclude deferred configuration verification. |
-| Registry and selector completeness | 86 diagnostic rules, 127 branches, 50/58 exact upstream selector mapping; no aliases or placeholders. |
+| Registry and selector completeness | 86 diagnostic rules, 97 branches, 50/58 exact upstream selector mapping; no aliases or placeholders. |
 | Native detector assertions | Each rule case asserts actual native results, exact ranges, coverage and suppression. |
 | Upstream parity | Record the original 166 annotated parameters and one TODO reference, missing fixtures and authorized parity differences. |
 | Quick-action eligibility and rejection | All 55 action identities have positive and rejection assertions; preserve the 13 original action requirements and independent host-effect verification. |

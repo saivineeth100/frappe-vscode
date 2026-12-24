@@ -31,20 +31,20 @@ The catalogue contains 86 rules across 14 categories. All 14 public rule guides 
 
 | Category | Rules | Branches | Public reference |
 |---|---:|---:|---|
-| System | 2 | 5 | [Guide](rules/system.md) |
-| Doctype And Fields | 7 | 17 | [Guide](rules/doctype.md) |
-| Hooks | 16 | 19 | [Guide](rules/hooks.md) |
-| Api | 7 | 13 | [Guide](rules/api.md) |
-| Transactions | 4 | 7 | [Guide](rules/transactions.md) |
+| System | 2 | 6 | [Guide](rules/system.md) |
+| Doctype And Fields | 7 | 8 | [Guide](rules/doctype.md) |
+| Hooks | 16 | 16 | [Guide](rules/hooks.md) |
+| Api | 7 | 9 | [Guide](rules/api.md) |
+| Transactions | 4 | 4 | [Guide](rules/transactions.md) |
 | Performance | 1 | 1 | [Guide](rules/performance.md) |
-| Patches | 4 | 5 | [Guide](rules/patches.md) |
+| Patches | 4 | 4 | [Guide](rules/patches.md) |
 | Fixtures | 1 | 1 | [Guide](rules/fixtures.md) |
 | Quality | 6 | 6 | [Guide](rules/quality.md) |
-| Correctness | 12 | 12 | [Guide](rules/correctness.md) |
-| Security | 15 | 17 | [Guide](rules/security.md) |
-| Translations | 7 | 18 | [Guide](rules/translations.md) |
-| Reports | 2 | 2 | [Guide](rules/reports.md) |
-| Ux | 2 | 4 | [Guide](rules/ux.md) |
+| Correctness | 12 | 13 | [Guide](rules/correctness.md) |
+| Security | 15 | 15 | [Guide](rules/security.md) |
+| Translations | 7 | 7 | [Guide](rules/translations.md) |
+| Reports | 2 | 4 | [Guide](rules/reports.md) |
+| Ux | 2 | 3 | [Guide](rules/ux.md) |
 
 ## Rule links
 
