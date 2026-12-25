@@ -289,4 +289,8 @@ The Inspector delegates explicit live comparisons to the workbench. Source inspe
 
 The Bench dashboard is reached through `frappe-vscode.showBenchDashboard`; it delegates to existing guarded site/app/process/health/log owners. The native Explorer `frappe_explorer` expands indexed child pages and searches the authorized source index, not a retained nested catalogue. `frappe-vscode.openDocTypeInspector` opens the unified source-only Inspector, backed by `frappe/doctypeInspector`. `frappe-vscode.showDocTypeGraph` uses the same graph owner and scope. Commands are registered once, after their actual handlers exist; views report loading, incomplete, unavailable and empty distinctly.
 
+Registered host commands for this domain:
+- Quick Menu & Site/Bench workflows (`registerBenchFeature`): `frappe-vscode.showQuickMenu`, `frappe-vscode.switchSite`, `frappe-vscode.manageSite`, `frappe-vscode.manageApps`, `frappe-vscode.checkEnvironmentHealth`, `frappe-vscode.serverControl`, `frappe-vscode.benchMaintenance`, `frappe-vscode.benchMigrate`, `frappe-vscode.benchBuild`, `frappe-vscode.benchClearCache`, `frappe-vscode.benchConsole`, `frappe-vscode.configureWorkspaceLspApps`, `frappe-vscode.configureSiteLspApps`.
+- Explorer, Desk & DocType item actions (`registerInspectorFeature` / `registerEditorFeature`): `frappe-vscode.findDocType`, `frappe-vscode.refreshApps`, `frappe-vscode.openInDesk`, `frappe-vscode.openDocTypeController`, `frappe-vscode.openDocTypeSchema`, `frappe-vscode.copyName`.
+
 Test activation, permissions and keyboard behavior in the installed extension before claiming support. See [protocols](protocols.md#bounded-source-projections-and-private-routes).

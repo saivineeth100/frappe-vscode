@@ -247,7 +247,8 @@ See [Commands and settings reference](../docs/reference.md) for the complete com
 
 ## 10. Logging and Diagnostics
 
-- Open **View → Output** and select **`Frappe Framework Support for VS Code`** from the channel dropdown.
+- Open **View → Output** and select **`Frappe Framework Support for VS Code`** from the channel dropdown, or run **Frappe: Show Logs** (`frappe-vscode.showLogs`).
+- Run **Frappe: Restart Language Server** (`frappe-vscode.restart`) to cleanly drain and restart the Python engine session.
 - Run **`Developer: Set Log Level...`** from the Command Palette and choose **`Frappe Framework Support for VS Code`** (e.g., `Trace` or `Debug`) to enable verbose LSP trace messages between client and server.
 
 ---

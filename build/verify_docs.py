@@ -1,0 +1,363 @@
+"""Automated documentation parity, link, anchor, and registry audit (Plan 10 Task 10.1)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import pathlib
+import re
+import sys
+from typing import Any
+
+AUTHORITATIVE_FILES: tuple[str, ...] = (
+    "README.md",
+    "CHANGELOG.md",
+    "CONTRIBUTING.md",
+    "SECURITY.md",
+    "SUPPORT.md",
+    "AGENTS.md",
+    ".devcontainer/README.md",
+    "docs/index.md",
+    "docs/getting-started.md",
+    "docs/features.md",
+    "docs/reference.md",
+    "docs/troubleshooting.md",
+    "docs/bench-and-sites.md",
+    "docs/editor-intelligence.md",
+    "docs/snippets-and-scaffolding.md",
+    "docs/templates.md",
+    "docs/explorer-and-doctype-inspector.md",
+    "docs/testing-debugging-and-logs.md",
+    "docs/live-site-workbench.md",
+    "docs/ai.md",
+    "docs/ci-validation.md",
+    "docs/diagnostics/README.md",
+    "docs/diagnostics/configuration.md",
+    "docs/diagnostics/quick-actions.md",
+    "developer-docs/README.md",
+    "developer-docs/architecture.md",
+    "developer-docs/protocols.md",
+    "developer-docs/source-index.md",
+    "developer-docs/security.md",
+    "developer-docs/bench-and-explorer.md",
+    "developer-docs/editor-intelligence.md",
+    "developer-docs/snippets-and-scaffolding.md",
+    "developer-docs/templates.md",
+    "developer-docs/testing-debugging-and-logs.md",
+    "developer-docs/live-site-workbench.md",
+    "developer-docs/ai.md",
+    "developer-docs/ci-validation.md",
+    "developer-docs/diagnostics/README.md",
+    "developer-docs/diagnostics/architecture.md",
+    "developer-docs/diagnostics/configuration.md",
+    "developer-docs/diagnostics/validation.md",
+    "developer-docs/diagnostics/quick-actions.md",
+    "developer-docs/diagnostics/testing.md",
+    "developer-docs/environment.md",
+    "developer-docs/dev.md",
+    "developer-docs/registry.md",
+    "developer-docs/registry-maintenance.md",
+    "developer-docs/verification-and-release.md",
+    "developer-docs/release-procedure.md",
+    "developer-docs/publish.md",
+    "skills/frappe-workspace.instructions.md",
+)
+
+ALLOWED_FRAPPE_ENV_VARS: frozenset[str] = frozenset(
+    {
+        "FRAPPE_BRANCH",
+        "FRAPPE_VERSION",
+    }
+)
+
+_LINK_RE = re.compile(r"(?<!!)\[[^\]]*\]\(([^)]+)\)")
+_HTML_ANCHOR_RE = re.compile(r'<a\s+(?:id|name)=["\']([^"\']+)["\']')
+_HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
+
+
+def gfm_slugify(heading: str) -> str:
+    """Compute GitHub-Flavored Markdown heading slug."""
+    h = heading.strip().lower()
+    h = re.sub(r"`([^`]*)`", r"\1", h)
+    h = re.sub(r"\[([^\]]+)\]\([^\)]+\)", r"\1", h)
+    h = re.sub(r"[^\w\s-]", "", h)
+    return h.replace(" ", "-")
+
+
+def extract_anchors(path: pathlib.Path) -> set[str]:
+    """Return all heading slugs and explicit HTML anchors defined in *path*."""
+    anchors: set[str] = set()
+    counts: dict[str, int] = {}
+    in_fence = False
+    for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        if line.strip().startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        for match in _HTML_ANCHOR_RE.finditer(line):
+            anchors.add(match.group(1))
+        heading_match = _HEADING_RE.match(line)
+        if heading_match:
+            base = gfm_slugify(heading_match.group(2))
+            if base in counts:
+                counts[base] += 1
+                anchors.add(f"{base}-{counts[base]}")
+            else:
+                counts[base] = 0
+                anchors.add(base)
+    return anchors
+
+
+def collect_markdown_files(repo_root: pathlib.Path) -> list[pathlib.Path]:
+    """Collect active markdown files checked for relative links and heading anchors."""
+    roots = [
+        repo_root / name
+        for name in (
+            "README.md",
+            "CHANGELOG.md",
+            "CONTRIBUTING.md",
+            "SECURITY.md",
+            "SUPPORT.md",
+            "AGENTS.md",
+        )
+        if (repo_root / name).is_file()
+    ]
+    for sub in ("docs", "developer-docs", "implementation-plans"):
+        sub_dir = repo_root / sub
+        if sub_dir.is_dir():
+            roots.extend(sorted(sub_dir.rglob("*.md")))
+    return roots
+
+
+def verify_links_and_anchors(repo_root: pathlib.Path) -> list[str]:
+    """Verify zero broken relative links or heading anchors across active docs."""
+    errors: list[str] = []
+    anchor_cache: dict[pathlib.Path, set[str]] = {}
+
+    def _anchors(target: pathlib.Path) -> set[str]:
+        if target not in anchor_cache:
+            anchor_cache[target] = extract_anchors(target)
+        return anchor_cache[target]
+
+    for md in collect_markdown_files(repo_root):
+        rel_md = md.relative_to(repo_root).as_posix()
+        in_fence = False
+        for lineno, line in enumerate(
+            md.read_text(encoding="utf-8", errors="ignore").splitlines(), 1
+        ):
+            if line.strip().startswith("```"):
+                in_fence = not in_fence
+                continue
+            if in_fence:
+                continue
+            stripped = re.sub(r"`[^`]*`", "", line)
+            for match in _LINK_RE.finditer(stripped):
+                raw = match.group(1).strip().split()[0]
+                if raw.startswith(("http://", "https://", "mailto:", "vscode:", "command:")):
+                    continue
+                if raw.startswith("#"):
+                    target_file = md
+                    anchor: str | None = raw[1:]
+                else:
+                    if "#" in raw:
+                        rel_part, anchor = raw.split("#", 1)
+                    else:
+                        rel_part, anchor = raw, None
+                    target_file = (md.parent / rel_part).resolve()
+                    if not target_file.exists():
+                        errors.append(f"Broken relative link in {rel_md}:{lineno} -> {raw}")
+                        continue
+                if anchor and target_file.is_file() and target_file.suffix == ".md":
+                    if anchor not in _anchors(target_file):
+                        errors.append(f"Broken anchor in {rel_md}:{lineno} -> {raw}")
+    return errors
+
+
+def _ensure_python_paths(repo_root: pathlib.Path) -> None:
+    for entry in (str(repo_root / "python"), str(repo_root / "bundled" / "libs")):
+        if entry not in sys.path:
+            sys.path.insert(0, entry)
+
+
+def verify_docs_parity(repo_root: pathlib.Path) -> list[str]:
+    """Run all Plan 10 Task 10.1 documentation parity and integrity checks."""
+    errors: list[str] = []
+    repo_root = repo_root.resolve()
+    _ensure_python_paths(repo_root)
+
+    # 1. Authoritative inventory
+    for rel in AUTHORITATIVE_FILES:
+        if not (repo_root / rel).is_file():
+            errors.append(f"Missing authoritative documentation file: {rel}")
+
+    skill_files = sorted((repo_root / "skills").glob("*/SKILL.md"))
+    if len(skill_files) != 5:
+        errors.append(f"Expected 5 skills/*/SKILL.md files, found {len(skill_files)}")
+
+    # 2. Links and anchors
+    errors.extend(verify_links_and_anchors(repo_root))
+
+    # Load corpora
+    docs_corpus = "\n".join(
+        p.read_text(encoding="utf-8", errors="ignore")
+        for p in sorted((repo_root / "docs").rglob("*.md"))
+    )
+    devdocs_corpus = "\n".join(
+        p.read_text(encoding="utf-8", errors="ignore")
+        for p in sorted((repo_root / "developer-docs").rglob("*.md"))
+    )
+
+    # 3. package.json contributions parity
+    pkg: dict[str, Any] = json.loads((repo_root / "package.json").read_text(encoding="utf-8"))
+    contributes: dict[str, Any] = pkg.get("contributes", {})
+
+    for cmd in contributes.get("commands", []):
+        cmd_id = str(cmd["command"])
+        if cmd_id not in docs_corpus:
+            errors.append(f"Command missing from docs/: {cmd_id}")
+        if cmd_id not in devdocs_corpus:
+            errors.append(f"Command missing from developer-docs/: {cmd_id}")
+
+    for setting in (contributes.get("configuration", {}).get("properties", {}) or {}).keys():
+        if setting not in docs_corpus:
+            errors.append(f"Setting missing from docs/: {setting}")
+        if setting not in devdocs_corpus:
+            errors.append(f"Setting missing from developer-docs/: {setting}")
+
+    for container in (contributes.get("views", {}) or {}).values():
+        for view in container:
+            view_id = str(view["id"])
+            if view_id not in docs_corpus:
+                errors.append(f"View missing from docs/: {view_id}")
+            if view_id not in devdocs_corpus:
+                errors.append(f"View missing from developer-docs/: {view_id}")
+
+    for nb in contributes.get("notebooks", []):
+        nb_type = str(nb["type"])
+        if nb_type not in docs_corpus:
+            errors.append(f"Notebook missing from docs/: {nb_type}")
+        if nb_type not in devdocs_corpus:
+            errors.append(f"Notebook missing from developer-docs/: {nb_type}")
+
+    for st in contributes.get("semanticTokenTypes", []):
+        st_id = str(st["id"])
+        if st_id not in docs_corpus:
+            errors.append(f"Semantic token type missing from docs/: {st_id}")
+        if st_id not in devdocs_corpus:
+            errors.append(f"Semantic token type missing from developer-docs/: {st_id}")
+
+    for sm in contributes.get("semanticTokenModifiers", []):
+        sm_id = str(sm["id"])
+        if sm_id not in docs_corpus:
+            errors.append(f"Semantic token modifier missing from docs/: {sm_id}")
+        if sm_id not in devdocs_corpus:
+            errors.append(f"Semantic token modifier missing from developer-docs/: {sm_id}")
+
+    # 4. MCP tools, resources, prompts parity
+    from mcp_protocol import McpProtocolRouter
+
+    router = McpProtocolRouter(None, allow_bench_execution=True)  # type: ignore[arg-type]
+    tools_resp = router.handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})
+    res_resp = router.handle_request({"jsonrpc": "2.0", "id": 2, "method": "resources/list", "params": {}})
+    prompts_resp = router.handle_request({"jsonrpc": "2.0", "id": 3, "method": "prompts/list", "params": {}})
+
+    for tool in tools_resp["result"]["tools"]:
+        name = str(tool["name"])
+        if name not in docs_corpus:
+            errors.append(f"MCP tool missing from docs/: {name}")
+        if name not in devdocs_corpus:
+            errors.append(f"MCP tool missing from developer-docs/: {name}")
+
+    for res in res_resp["result"]["resources"]:
+        uri = str(res["uri"])
+        if uri not in docs_corpus:
+            errors.append(f"MCP resource URI missing from docs/: {uri}")
+        if uri not in devdocs_corpus:
+            errors.append(f"MCP resource URI missing from developer-docs/: {uri}")
+
+    for prompt in prompts_resp["result"]["prompts"]:
+        name = str(prompt["name"])
+        if name not in docs_corpus:
+            errors.append(f"MCP prompt missing from docs/: {name}")
+        if name not in devdocs_corpus:
+            errors.append(f"MCP prompt missing from developer-docs/: {name}")
+
+    # 5. 86 FR-* rules and 55 frappe.fix.* quick actions 1-to-1 parity
+    from frappe_engine.diagnostics.fixes.registry import FixRegistry
+    from frappe_engine.diagnostics.registry import RuleRegistry
+
+    rule_reg = RuleRegistry.discover_builtin_rules()
+    rule_ids = sorted(spec.id for spec in rule_reg.all_rules())
+    if len(rule_ids) != 86:
+        errors.append(f"Expected 86 built-in FR-* rules, found {len(rule_ids)}")
+
+    docs_rules = "\n".join(
+        p.read_text(encoding="utf-8", errors="ignore")
+        for p in sorted((repo_root / "docs/diagnostics/rules").glob("*.md"))
+    )
+    dev_rules = "\n".join(
+        p.read_text(encoding="utf-8", errors="ignore")
+        for p in sorted((repo_root / "developer-docs/diagnostics/rules").glob("*.md"))
+    )
+    for rid in rule_ids:
+        if rid not in docs_rules:
+            errors.append(f"Diagnostic rule missing from docs/diagnostics/rules/: {rid}")
+        if rid not in dev_rules:
+            errors.append(f"Diagnostic rule missing from developer-docs/diagnostics/rules/: {rid}")
+
+    fix_reg = FixRegistry.discover_builtin_providers()
+    fix_ids = sorted(spec.action_id for spec in fix_reg.all_providers())
+    if len(fix_ids) != 55:
+        errors.append(f"Expected 55 built-in frappe.fix.* actions, found {len(fix_ids)}")
+
+    docs_qa = (repo_root / "docs/diagnostics/quick-actions.md").read_text(encoding="utf-8")
+    dev_qa = (repo_root / "developer-docs/diagnostics/quick-actions.md").read_text(encoding="utf-8")
+    for fid in fix_ids:
+        if fid not in docs_qa:
+            errors.append(f"Quick action ID missing from docs/diagnostics/quick-actions.md: {fid}")
+        if fid not in dev_qa:
+            errors.append(f"Quick action ID missing from developer-docs/diagnostics/quick-actions.md: {fid}")
+
+    # 6. Zero legacy FRAPPE_* codes & zero ghost requirements/ paths
+    for p in (
+        [repo_root / "README.md"]
+        + sorted((repo_root / "docs").rglob("*.md"))
+        + sorted((repo_root / "developer-docs").rglob("*.md"))
+    ):
+        txt = p.read_text(encoding="utf-8", errors="ignore")
+        rel = p.relative_to(repo_root).as_posix()
+        for match in re.finditer(r"\bFRAPPE_[A-Z0-9_]+\b", txt):
+            token = match.group(0)
+            if token not in ALLOWED_FRAPPE_ENV_VARS:
+                errors.append(f"Legacy FRAPPE_* code in {rel}: {token}")
+        for match in re.finditer(r"(?<![A-Za-z0-9_-])requirements/[A-Za-z0-9._/-]+", txt):
+            errors.append(f"Ghost requirements/ path in {rel}: {match.group(0)}")
+
+    # 7. CHANGELOG parity with package.json version & zero stale Planned roadmap
+    changelog = (repo_root / "CHANGELOG.md").read_text(encoding="utf-8")
+    pkg_version = str(pkg.get("version") or "").strip()
+    if f"## [{pkg_version}]" not in changelog:
+        errors.append(f"CHANGELOG.md missing section for package.json version [{pkg_version}]")
+    if re.search(r"^###\s+Planned\b", changelog, re.MULTILINE):
+        errors.append("CHANGELOG.md still contains stale '### Planned' section")
+
+    return errors
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Verify Frappe VS Code documentation parity")
+    parser.add_argument("--repo-root", default=".")
+    args = parser.parse_args(argv)
+
+    errors = verify_docs_parity(pathlib.Path(args.repo_root))
+    if errors:
+        for err in errors:
+            sys.stderr.write(f"ERROR: {err}\n")
+        return 1
+    print("OK: documentation parity, link, anchor, and registry checks passed")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

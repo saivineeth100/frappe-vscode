@@ -31,9 +31,9 @@ To export these skills for external AI agents, run **Frappe: Sync AI Agent Skill
 | Tool (read-only) | `validate_frappe_file` | Run the shared static diagnostic engine on an authorized file or snippet (never writes cache). |
 | Tool (opt-in) | `run_frappe_tests` | Run allowlisted Bench tests (requires `frappe-vscode.mcp.allowBenchExecution: true`). |
 | Tool (opt-in) | `inspect_live_customizations` | Inspect live site customizations via opt-in bridge (requires `frappe-vscode.mcp.allowBenchExecution: true`). |
-| Resource | `Frappe Bench Overview` | High-level summary of discovered apps, sites and framework version. |
-| Resource | `Merged Bench Hooks` | Merged static hook registrations across apps in site order. |
-| Resource | `Traced frappe.get_hooks Calls` | Indexed `frappe.get_hooks(...)` consumer call sites. |
+| Resource | `frappe://bench/overview` (`Frappe Bench Overview`) | High-level summary of discovered apps, sites and framework version. |
+| Resource | `frappe://hooks/merged` (`Merged Bench Hooks`) | Merged static hook registrations across apps in site order. |
+| Resource | `frappe://hooks/traced` (`Traced frappe.get_hooks Calls`) | Indexed `frappe.get_hooks(...)` consumer call sites. |
 | Prompt | `scaffold-safe-override` | Guided prompt for safe controller/method overrides or v16 `extend_doctype_class` mixins. |
 | Prompt | `create-whitelisted-api` | Guided prompt for authenticated whitelisted endpoints with permission checks. |
 | Prompt | `write-idempotent-patch` | Guided prompt for idempotent patches and `patches.txt` registration. |

@@ -10,6 +10,11 @@ python/requirements*.txt
 python/requirements*.in
 python/_debug_server.py
 docs/**
+developer-docs/**
+plans/**
+implementation-plans/**
+build/**
+AGENTS.md
 newplan/**
 .gitignore
 .gitattributes
@@ -29,7 +34,7 @@ vsc-extension-quickstart.md
 **/__pycache__/**
 **/*.pyc
 bundled/libs/bin/**
-bundled/libs/*.dist-info/**
+**/*.dist-info/**
 noxfile.py
 .pytest_cache/**
 **/.pytest_cache/**

@@ -205,7 +205,7 @@ Finite subprocess output bounded redacted stream, Credential and telemetry reten
 
 ### Log stream behavior
 
-Reuse Testing, debugger and logs existing log_streamer and log_streamer_core plus Host effect gateway target/authorization, Resident host analysis sessions session, Per-engine worker admission process ownership, Additional semantic query queue source navigation and New paged projections attributable test event status. Native output/detail projection with selected site/process/worker filter, severity if observed and static-asset noise toggle; preserve raw meaning via sanitized presentation, unknown severity/source remains unknown, filtering does not change cursor or collect other streams.
+Reuse Testing, debugger and logs existing `log_streamer` and `log_streamer_core` (exposed via `frappe-vscode.streamBenchLogs`) plus Host effect gateway target/authorization, Resident host analysis sessions session, Per-engine worker admission process ownership, Additional semantic query queue source navigation and New paged projections attributable test event status. Native output/detail projection with selected site/process/worker filter, severity if observed and static-asset noise toggle; preserve raw meaning via sanitized presentation, unknown severity/source remains unknown, filtering does not change cursor or collect other streams.
 
 A stream identity binds host, Bench, selected site or explicitly labelled Bench-wide process, authorized log source, file identity, generation, byte cursor and session epoch. Bench-wide log without proven site tag must not be represented as site-specific; site-filtered stream shows only proven attribution, unknown remains separate if user explicitly selects Bench-wide scope.
 

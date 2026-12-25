@@ -9,10 +9,11 @@ All notable changes to **Frappe Framework Support for VS Code** are documented i
 - Lean SQLite v7 + FTS5 semantic index (`SqliteStore`, `SemanticQueryService`, `DiagnosticCacheStore` with LRU pruning, `SqliteDependencyStore` with partition-aware invalidation) and cache management commands (`Reindex Bench Cache`, `Clear Diagnostic Cache`, `Show Index Statistics`).
 - Headless read-only CI validation CLI (`python/validate_ci.py`, NDJSON schema v1), MCP validation cutover (`validate_frappe_file`), paginated `frappe/get_data`, native Tree-sitter JS wheel layout alignment (`v15.py` delta + `v17.py` forward-hop scaffold), and strict AST layer-boundary / security read enforcement.
 
-### Planned
-- Native `frappe_explorer` TreeView, 5-tab DocType Inspector, Bench Dashboard, Site Backup/Restore/Clone, Static SQL Preview, Rename-Impact Preview, and Jinja template intelligence.
-- Native VS Code declarative snippets (`contributes.snippets`) and previewed multi-file scaffolds (Patch, Whitelisted API Pair, Scheduled Job, TypeScript `.d.ts` generator).
-- Live-Site Workbench (`.frappenb` notebook, Record Peeker, Live vs. Workspace Diff, Endpoint HTTP Workbench), and expanded MCP context bundles.
+- Shared VS Code host core (`SessionManager`, `WatcherBatcher`, `ProtocolClient`), tiered `EffectGateway` with per-bench conflict locks and secret redaction, `WebviewSession`/`WebviewRegistry` (`retainContextWhenHidden: false`), and thin modular `extension.ts` composition root.
+- Bench, site, app, and configuration workflows: Site Switcher, Environment Health Check, Bench Dashboard (`frappe-vscode.showBenchDashboard`), Server Control, Site Backup/Restore/Clone, New App Wizard, Save Nudges, Interactive Console, and per-workspace/per-site LSP app toggles.
+- Editor intelligence and scaffolding: registry-backed DocType/field/hook/patch completion & navigation, Static SQL Preview (`frappe-vscode.previewStaticSql`), Read-Only Rename-Impact Preview (`frappe-vscode.previewRenameImpact`), Jinja template context (`F042`–`F044`), source translation catalogue tooling, native declarative `contributes.snippets` (`F022`–`F033`), and previewed multi-file scaffolds (`newPatch`, `newWhitelistedApi`, `newScheduledJob`, `generateTypeScriptInterface`, `generateFixturesSnippet`).
+- Explorer, Inspector, Testing, Debugging, Logs & Live-Site Workbench: native `frappe_explorer` TreeView, Desk Quick-Open, 5-tab DocType Inspector, CodeLens `bench execute` & effective execution chain, report source catalogue, native `TestController`, one-click `debugpy` helpers, bounded multi-process log ring (`streamBenchLogs`), `.frappenb` Site Notebook, Quick Record Peeker, Live vs. Workspace Diff, and Endpoint HTTP Workbench.
+- Automated documentation parity, link/anchor/registry verification (`build/verify_docs.py`), and hardened VSIX allowlist verification (`build/verify_package.py`).
 
 ## [0.0.2]
 

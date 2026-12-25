@@ -178,4 +178,4 @@ No new diagnostic or action provider.
 
 ## Shared source query boundary
 
-Use the same authorized SQLite semantic query ports and captured active-source overlays as other consumers. Do not construct a full workspace index or a per-feature database; preserve existing exact roles, ordering, spans, completeness, permissions and feature-specific limits. Query and UI results are request-local or bounded to actual active ownership. See [source index](source-index.md#sqlite-backed-semantic-index-and-query-lifecycle).
+Use the same authorized SQLite semantic query ports and captured active-source overlays as other consumers (including static read-only preview commands `frappe-vscode.previewStaticSql` and `frappe-vscode.previewRenameImpact`). Do not construct a full workspace index or a per-feature database; preserve existing exact roles, ordering, spans, completeness, permissions and feature-specific limits. Query and UI results are request-local or bounded to actual active ownership. See [source index](source-index.md#sqlite-backed-semantic-index-and-query-lifecycle).

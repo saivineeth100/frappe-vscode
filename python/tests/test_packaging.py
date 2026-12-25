@@ -14,7 +14,7 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 from build.package_native import extract_verified_wheel
-from build.verify_package import verify_manifest
+from build.verify_package import verify_manifest, verify_vsix
 
 
 class TestNativePackagingGuards(unittest.TestCase):
@@ -85,6 +85,42 @@ class TestNativePackagingGuards(unittest.TestCase):
                 any("sha256" in err.lower() or "missing" in err.lower() for err in errors),
                 f"Expected missing/empty sha256 error, got: {errors}",
             )
+
+    def test_verify_vsix_enforces_required_assets_and_forbidden_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vsix = pathlib.Path(tmp) / "bad.vsix"
+            with zipfile.ZipFile(vsix, "w") as zf:
+                zf.writestr("extension/package.json", "{}")
+                zf.writestr("extension/dist/extension.js", "// js")
+                zf.writestr("extension/python/lsp_server.py", "# py")
+                zf.writestr("extension/python/validate_ci.py", "# ci")
+                zf.writestr("extension/developer-docs/architecture.md", "# forbidden")
+                zf.writestr("extension/build/package_native.py", "# forbidden")
+                zf.writestr("extension/bundled/libs/parso-0.8.7.dist-info/METADATA", "forbidden")
+
+            errors = verify_vsix(vsix)
+            joined = "\n".join(errors)
+            self.assertIn("developer-docs/", joined)
+            self.assertIn("build/", joined)
+            self.assertIn(".dist-info", joined)
+            self.assertIn("snippets/", joined)
+            self.assertIn("skills/", joined)
+            self.assertIn("bundled/native/manifest.json", joined)
+
+    def test_verify_vsix_accepts_clean_allowlisted_archive(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vsix = pathlib.Path(tmp) / "good.vsix"
+            with zipfile.ZipFile(vsix, "w") as zf:
+                zf.writestr("extension/package.json", "{}")
+                zf.writestr("extension/dist/extension.js", "// js")
+                zf.writestr("extension/python/lsp_server.py", "# py")
+                zf.writestr("extension/python/validate_ci.py", "# ci")
+                zf.writestr("extension/snippets/python.json", "{}")
+                zf.writestr("extension/skills/frappe-controllers/SKILL.md", "# skill")
+                zf.writestr("extension/bundled/libs/parso/__init__.py", "# parso")
+                zf.writestr("extension/bundled/native/manifest.json", "{}")
+
+            self.assertEqual(verify_vsix(vsix), [])
 
 
 if __name__ == "__main__":

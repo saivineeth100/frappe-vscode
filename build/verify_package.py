@@ -13,10 +13,14 @@ from typing import Any
 FORBIDDEN_VSIX_PREFIXES = (
     "extension/plans/",
     "extension/implementation-plans/",
+    "extension/docs/",
+    "extension/developer-docs/",
     "extension/python/tests/",
-    "extension/typescript/test/",
+    "extension/typescript/",
+    "extension/.devcontainer/",
     "extension/.git/",
     "extension/node_modules/",
+    "extension/build/",
 )
 
 
@@ -96,10 +100,20 @@ def verify_vsix(vsix_path: pathlib.Path) -> list[str]:
             "extension/dist/extension.js",
             "extension/python/lsp_server.py",
             "extension/python/validate_ci.py",
+            "extension/bundled/native/manifest.json",
         ):
             if required not in names:
                 errors.append(f"VSIX missing required entry: {required}")
-        for name in names:
+        for required_prefix in (
+            "extension/snippets/",
+            "extension/skills/",
+            "extension/bundled/libs/",
+        ):
+            if not any(name.startswith(required_prefix) for name in names):
+                errors.append(f"VSIX missing required directory entries: {required_prefix}")
+        for name in sorted(names):
+            if ".dist-info/" in name or name.endswith(".dist-info"):
+                errors.append(f"VSIX contains forbidden .dist-info entry: {name}")
             for forbidden in FORBIDDEN_VSIX_PREFIXES:
                 if name.startswith(forbidden):
                     errors.append(f"VSIX contains forbidden entry: {name}")

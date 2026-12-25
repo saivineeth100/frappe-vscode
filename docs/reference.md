@@ -64,7 +64,7 @@ Commands marked **Tier 1** run directly against the visible active site; **Tier 
 | `frappe-vscode.restart` | Frappe: Restart Language Server | [Troubleshooting](troubleshooting.md) |
 | `frappe-vscode.showLogs` | Frappe: Show Logs | [Troubleshooting](troubleshooting.md) |
 
-*(Context-menu item actions hidden from Command Palette: `openDocTypeController`, `openDocTypeSchema`, `copyName`.)*
+*(Context-menu item actions hidden from Command Palette: `frappe-vscode.openDocTypeController`, `frappe-vscode.openDocTypeSchema`, `frappe-vscode.copyName`.)*
 
 ### Bench, Sites, Cache & App Configuration
 | Command ID | Title | Safety | Guide |
