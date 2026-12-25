@@ -665,26 +665,6 @@ def _queue_document(uri: str, *, saving: bool = False, closing: bool = False) ->
     _DOC_TASKS[uri] = asyncio.create_task(run())
 
 
-@LSP_SERVER.feature(lsp.TEXT_DOCUMENT_DID_OPEN)
-def did_open(params: lsp.DidOpenTextDocumentParams) -> None:
-    _queue_document(params.text_document.uri)
-
-
-@LSP_SERVER.feature(lsp.TEXT_DOCUMENT_DID_SAVE)
-def did_save(params: lsp.DidSaveTextDocumentParams) -> None:
-    _queue_document(params.text_document.uri, saving=True)
-
-
-@LSP_SERVER.feature(lsp.TEXT_DOCUMENT_DID_CLOSE)
-def did_close(params: lsp.DidCloseTextDocumentParams) -> None:
-    _queue_document(params.text_document.uri, closing=True)
-
-
-@LSP_SERVER.feature(lsp.TEXT_DOCUMENT_DID_CHANGE)
-def did_change(params: lsp.DidChangeTextDocumentParams) -> None:
-    _queue_document(params.text_document.uri)
-
-
 def _field_completion_items(
     eff: Any, prefix: str, *, within_string: bool
 ) -> lsp.CompletionList:
@@ -1276,14 +1256,6 @@ def _compute_completion(params: lsp.CompletionParams, text_doc: _DocSnapshot) ->
     return None
 
 
-@LSP_SERVER.feature(
-    lsp.TEXT_DOCUMENT_COMPLETION,
-    lsp.CompletionOptions(trigger_characters=['"', "'", "."]),
-)
-async def suggest_completion(params: lsp.CompletionParams) -> Any:
-    return await _document_feature(_compute_completion, params)
-
-
 def _extract_quoted_token_at(line_text: str, character: int) -> str | None:
     for m in re.finditer(r'(["\'])([^"\']+)\1', line_text):
         if m.start(2) <= character <= m.end(2):
@@ -1420,12 +1392,6 @@ def _compute_signature_help(params, text_doc):
         return lsp.SignatureHelp(signatures=signatures, active_signature=active,
                                  active_parameter=signatures[active].active_parameter)
     return None
-
-
-@LSP_SERVER.feature(lsp.TEXT_DOCUMENT_SIGNATURE_HELP,
-                    lsp.SignatureHelpOptions(trigger_characters=["(", ","], retrigger_characters=[","]))
-async def provide_signature_help(params: lsp.SignatureHelpParams) -> lsp.SignatureHelp | None:
-    return await _document_feature(_compute_signature_help, params)
 
 
 def _api_hover(text_doc, position, path):
@@ -1566,11 +1532,6 @@ def _compute_hover(params: lsp.HoverParams, text_doc: _DocSnapshot) -> lsp.Hover
             contents=lsp.MarkupContent(kind=lsp.MarkupKind.Markdown, value="\n".join(parts))
         )
     return None
-
-
-@LSP_SERVER.feature(lsp.TEXT_DOCUMENT_HOVER)
-async def provide_hover(params: lsp.HoverParams) -> lsp.Hover | None:
-    return await _document_feature(_compute_hover, params)
 
 
 def _compute_definition(
@@ -1733,13 +1694,6 @@ def _compute_definition(
     return None
 
 
-@LSP_SERVER.feature(lsp.TEXT_DOCUMENT_DEFINITION)
-async def provide_definition(
-    params: lsp.DefinitionParams,
-) -> lsp.Location | list[lsp.Location] | None:
-    return await _document_feature(_compute_definition, params)
-
-
 def _compute_code_lens(uri: str, fs_path: str, source: str) -> list[lsp.CodeLens]:
     from frappe_vscode.codelens_service import compute_bench_execute_lenses
 
@@ -1822,16 +1776,28 @@ def _compute_code_lens(uri: str, fs_path: str, source: str) -> list[lsp.CodeLens
     return lenses
 
 
-@LSP_SERVER.feature(lsp.TEXT_DOCUMENT_CODE_LENS)
-async def provide_code_lens(params: lsp.CodeLensParams) -> list[lsp.CodeLens]:
-    uri = params.text_document.uri
-    if not uri.startswith("file://"):
-        return []
-    fs_path = _uri_to_path_or_uri(uri)
-    if not fs_path.lower().endswith(".py"):
-        return []
-    doc = await _ready_doc(uri, require_source=True)
-    return list(doc.code_lenses or ()) if doc else []
+from frappe_lsp.language_handlers import register_language_handlers as _register_language_handlers
+
+_LANGUAGE_HANDLERS = _register_language_handlers(
+    LSP_SERVER,
+    queue_document=_queue_document,
+    document_feature=_document_feature,
+    compute_completion=_compute_completion,
+    compute_signature_help=_compute_signature_help,
+    compute_hover=_compute_hover,
+    compute_definition=_compute_definition,
+    ready_doc=_ready_doc,
+    uri_to_path=_uri_to_path_or_uri,
+)
+did_open = _LANGUAGE_HANDLERS["did_open"]
+did_save = _LANGUAGE_HANDLERS["did_save"]
+did_close = _LANGUAGE_HANDLERS["did_close"]
+did_change = _LANGUAGE_HANDLERS["did_change"]
+suggest_completion = _LANGUAGE_HANDLERS["suggest_completion"]
+provide_signature_help = _LANGUAGE_HANDLERS["provide_signature_help"]
+provide_hover = _LANGUAGE_HANDLERS["provide_hover"]
+provide_definition = _LANGUAGE_HANDLERS["provide_definition"]
+provide_code_lens = _LANGUAGE_HANDLERS["provide_code_lens"]
 
 
 def _compute_frappe_semantic_tokens(
@@ -2074,6 +2040,7 @@ async def _run_parser_init(
         DIAGNOSTICS_CONTROLLER.set_stores(
             sqlite_store=FRAPPE_PARSER.engine.sqlite_store,
             cache_store=FRAPPE_PARSER.engine.cache_store,
+            dependency_store=FRAPPE_PARSER.engine.dependency_store,
         )
         _refresh_editor_results()
         return snapshot.discovery.mode != "none"

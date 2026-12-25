@@ -86,6 +86,7 @@ class LspDiagnosticsController:
         publish_fn: Callable[[str, int | None, list[lsp.Diagnostic]], None] | None = None,
         cache_store: DiagnosticCacheStore | None = None,
         sqlite_store: SqliteStore | None = None,
+        dependency_store: Any | None = None,
         debounce_ms: int = DEFAULT_DEBOUNCE_MS,
         interactive_workers: int = DEFAULT_INTERACTIVE_WORKERS,
         background_workers: int = DEFAULT_BACKGROUND_WORKERS,
@@ -94,6 +95,7 @@ class LspDiagnosticsController:
         self._publish_fn = publish_fn
         self._cache_store = cache_store
         self._sqlite_store = sqlite_store
+        self._dependency_store = dependency_store
         self._debounce_s = max(0.0, debounce_ms / 1000.0)
 
         self._session_id = uuid.uuid4().hex[:16]
@@ -166,10 +168,22 @@ class LspDiagnosticsController:
         *,
         sqlite_store: SqliteStore | None,
         cache_store: DiagnosticCacheStore | None,
+        dependency_store: Any | None = None,
     ) -> None:
         with self._lock:
             self._sqlite_store = sqlite_store
             self._cache_store = cache_store
+            if dependency_store is not None or sqlite_store is None:
+                self._dependency_store = dependency_store
+
+    def _record_dependencies(self, fs_path: str, result: DiagnosticResult) -> None:
+        dep_store = self._dependency_store
+        if dep_store is None or not fs_path:
+            return
+        try:
+            dep_store.replace_dependencies(fs_path, result.dependencies)
+        except Exception:
+            pass
 
     def update_host_config(
         self,
@@ -419,6 +433,7 @@ class LspDiagnosticsController:
             )
             with self._lock:
                 self._published[uri] = state
+            self._record_dependencies(fs_path, result)
             self._emit_publish(uri, version, lsp_diags)
         elif result.status in (
             ValidationStatus.NOT_APPLICABLE,
@@ -558,6 +573,8 @@ class LspDiagnosticsController:
             self._emit_publish(uri, None, lsp_diags)
 
             # Sole admission gate: ONLY eligible complete stable-disk results write to C05.
+            if not cache_hit:
+                self._record_dependencies(fs_path, result)
             if result.status is ValidationStatus.COMPLETE and not cache_hit:
                 self._admit_disk_cache_write(fs_path, text_digest, result)
         elif result.status in (

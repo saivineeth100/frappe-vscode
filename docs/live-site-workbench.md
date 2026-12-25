@@ -65,7 +65,7 @@ For example, request two Sales Invoice records with the `name` and `creation` fi
 
 If I3 is on the next page, request it explicitly. Records and fields Alice cannot read (such as I9 or `token` in this example) must not be returned. The unique name resolves equal creation times. Creation is the default order only when supported; it is not the same as `modified`.
 
-Continue with the next page only while the same site, account, fields, ordering and context remain current. Changing any of them requires a new request. Paging does not promise snapshot isolation. Zero authorized rows differs from denied, unavailable, timed out or partial. A single oversized record requires an explicit narrower projection, not an incomplete JSON row labelled complete. Each page contains at most 100 rows or 1 MiB.
+Continue with the next page using the structured **Previous** / **Next** pagination controls only while the same site, account, fields, ordering and context remain current. Changing any of them requires a new request. Paging does not promise snapshot isolation. Zero authorized rows differs from denied, unavailable, timed out or partial. A single oversized record requires an explicit narrower projection, not an incomplete JSON row labelled complete. Each page contains at most 100 rows or 1 MiB.
 
 A qualified native Desk link remains a separate explicit action.
 
@@ -99,7 +99,7 @@ See the Inspector guide for source-only views.
 
 ## Authorized endpoint HTTP workbench
 
-Start from a known endpoint in your source. The source view can show a method even when it cannot be invoked over HTTP; inspecting it does not give permission to call it. Before Send, resolve the exact effective route/override, supported verb, argument binding, target origin, site, principal, credential epoch and record context if applicable. A dotted endpoint and controller forwarding are distinct.
+Start from a known endpoint in your source. The source view can show a method even when it cannot be invoked over HTTP; inspecting it does not give permission to call it. Before Send, resolve the exact effective route/override (including `override_whitelisted_methods` targets shown in the confirmation preview), supported verb, argument binding, target origin, site, principal, credential epoch and record context if applicable. A dotted endpoint and controller forwarding are distinct.
 
 If the route or Server Script override is unknown, the verb is unsupported, or the source is stale, sending is unavailable. The extension never falls back to guest or administrator credentials.
 
@@ -119,7 +119,7 @@ Review required/optional arguments and qualified encoding, masked sensitive valu
 
 This is an example preview, not a real endpoint or a request to send it. `customer` is a required string and `limit` an optional integer in the fixture; explicit null is not qualified. The installed framework must support the actual route and argument forwarding. Confirm each exact request once, including reviewed arguments and current credentials.
 
-Changing the site, source, arguments, binding or principal requires a fresh preview and confirmation. Double-clicks, old intents and reconnects cannot replay. No raw URL, arbitrary headers, custom authentication override, generic CRUD or automatic redirects (including same origin). Credentials are never placed in history, query or copied output.
+Changing the site, source, arguments, binding or principal requires a fresh preview and confirmation. Double-clicks, old intents and reconnects cannot replay. Requests are capped at 256 KiB and send only protocol-required headers (`X-Frappe-Site-Name` and an optional request-local, unpersisted `Authorization` header); no raw URL, arbitrary headers, custom authentication override, generic CRUD or automatic redirects (including same origin). Credentials are never placed in history, query or copied output.
 
 GET does not establish that an operation is read-only.
 
@@ -147,6 +147,6 @@ If a capability or permission cannot be qualified, use the explicitly unsupporte
 
 A `.frappenb` file stores cell identifiers, language and source, not outputs, credentials or site selection. Opening or saving is not execution; unsupported cell languages remain visible but cannot run, and malformed or unsupported versions are not overwritten.
 
-Live notebook execution, record peeking, metadata comparison and endpoint requests each require a qualified site/principal and exact reviewed intent. Static SQL preview does not execute SQL.
+Live notebook execution, record peeking, metadata comparison and endpoint requests each require a qualified site/principal and exact reviewed user confirmation (independent of `frappe-vscode.mcp.allowBenchExecution`, which gates only autonomous AI/MCP bench tools). Static SQL preview does not execute SQL.
 
 If the required live capability is unavailable, the action stays unavailable.

@@ -533,6 +533,9 @@ def _payload_to_contribution(
     mtime_ns: int,
     file_size: int,
     payload_json: str,
+    *,
+    dev: int | None = None,
+    ino: int | None = None,
 ) -> tuple[FileContribution, str]:
     """Translate an indexed file payload into a normalized SQLite v7 FileContribution."""
     try:
@@ -549,8 +552,8 @@ def _payload_to_contribution(
         app_id=app_name,
         kind=file_kind,
         rel_path=rel_path,
-        dev=None,
-        ino=None,
+        dev=dev,
+        ino=ino,
         mtime_ns=int(mtime_ns),
         size_bytes=int(file_size),
         content_digest=digest,
@@ -723,11 +726,16 @@ class CacheStore:
             with self.sqlite_store.read_transaction() as conn:
                 return conn.execute("SELECT 1 FROM files LIMIT 1").fetchone() is not None
 
-    def load_all_files(self) -> dict[str, tuple[str, str, int, int, str]]:
+    def load_all_files(self) -> dict[str, tuple[str, str, int, int, str, int | None, int | None, str]]:
         return self.load_files()
 
-    def load_files(self, kinds: Sequence[str] = (), *, exclude: bool = False) -> dict[str, tuple[str, str, int, int, str]]:
-        sql = "SELECT file_path, app_id, kind, mtime_ns, size_bytes, payload_json FROM files WHERE payload_json IS NOT NULL"
+    def load_files(
+        self, kinds: Sequence[str] = (), *, exclude: bool = False
+    ) -> dict[str, tuple[str, str, int, int, str, int | None, int | None, str]]:
+        sql = (
+            "SELECT file_path, app_id, kind, mtime_ns, size_bytes, payload_json, dev, ino, content_digest "
+            "FROM files WHERE payload_json IS NOT NULL"
+        )
         params: tuple[Any, ...] = ()
         if kinds:
             operator = "NOT IN" if exclude else "IN"
@@ -743,31 +751,16 @@ class CacheStore:
                         int(row["mtime_ns"]),
                         int(row["size_bytes"]),
                         str(row["payload_json"]),
+                        int(row["dev"]) if row["dev"] is not None else None,
+                        int(row["ino"]) if row["ino"] is not None else None,
+                        str(row["content_digest"] or ""),
                     )
                     for row in conn.execute(sql, params)
                 }
 
-    def load_file_diagnostics(self) -> dict[str, str]:
-        with self._lock:
-            with self.sqlite_store.read_transaction() as conn:
-                return {
-                    str(r["file_path"]): str(r["diagnostics_json"])
-                    for r in conn.execute(
-                        "SELECT file_path, diagnostics_json FROM files WHERE diagnostics_json IS NOT NULL"
-                    )
-                }
-
-    def save_file_diagnostics(self, entries) -> None:
-        with self._lock:
-            with self.sqlite_store.write_transaction() as conn:
-                conn.executemany(
-                    "UPDATE files SET diagnostics_json = ?, diagnostics_size = LENGTH(?) WHERE file_path = ? AND mtime_ns = ? AND size_bytes = ?",
-                    [(diag, diag or "", path, mtime_ns, size) for diag, path, mtime_ns, size in entries],
-                )
-
     def apply_delta(
         self,
-        upserts: Sequence[tuple[str, str, str, int, int, str]],
+        upserts: Sequence[tuple[Any, ...]],
         deleted_paths: Sequence[str],
         active_apps: Sequence[str] | None = None,
         *,
@@ -819,9 +812,19 @@ class CacheStore:
             contribs: list[FileContribution] = []
             payload_updates: list[tuple[str, str]] = []
             diag_restores: list[tuple[str, str, int, int | None, str]] = []
-            for file_path, app_name, file_kind, mtime_ns, file_size, payload_json in upserts:
+            for entry in upserts:
+                file_path, app_name, file_kind, mtime_ns, file_size, payload_json = entry[:6]
+                dev = entry[6] if len(entry) >= 8 else None
+                ino = entry[7] if len(entry) >= 8 else None
                 contrib, raw_payload = _payload_to_contribution(
-                    file_path, app_name, file_kind, mtime_ns, file_size, payload_json
+                    file_path,
+                    app_name,
+                    file_kind,
+                    mtime_ns,
+                    file_size,
+                    payload_json,
+                    dev=dev,
+                    ino=ino,
                 )
                 contribs.append(contrib)
                 prev_diag = prev_diags.get(file_path)
@@ -1053,8 +1056,8 @@ def _scan_app_files(
     app_name: str,
     app_dir: pathlib.Path,
     allowed_roots: Sequence[str],
-) -> tuple[dict[str, str], dict[str, tuple[str, int, int]]]:
-    """Return (module_dir_slug -> ModuleName, norm_file_path -> (file_kind, mtime_ns, size))."""
+) -> tuple[dict[str, str], dict[str, tuple[str, int, int, int | None, int | None]]]:
+    """Return (module_dir_slug -> ModuleName, norm_file_path -> (file_kind, mtime_ns, size, dev, ino))."""
     try:
         canonical_app_dir = validated_path(app_dir, allowed_roots)
     except OSError:
@@ -1073,7 +1076,7 @@ def _scan_app_files(
         except (OSError, SensitivePathError, FileTooLargeError):
             pass
 
-    found: dict[str, tuple[str, int, int]] = {}
+    found: dict[str, tuple[str, int, int, int | None, int | None]] = {}
     if not app_pkg_dir.is_dir():
         return module_lookup, found
 
@@ -1105,7 +1108,13 @@ def _scan_app_files(
                             if file_kind is None:
                                 continue
                             st = os.stat(target)
-                            found[target] = (file_kind, st.st_mtime_ns, st.st_size)
+                            found[target] = (
+                                file_kind,
+                                st.st_mtime_ns,
+                                st.st_size,
+                                int(st.st_dev) if hasattr(st, "st_dev") else None,
+                                int(st.st_ino) if hasattr(st, "st_ino") else None,
+                            )
                             continue
 
                         if entry.is_dir(follow_symlinks=False):
@@ -1126,7 +1135,13 @@ def _scan_app_files(
                             continue
                         st = entry.stat(follow_symlinks=False)
                         norm = normalize_path(entry.path)
-                        found[norm] = (file_kind, st.st_mtime_ns, st.st_size)
+                        found[norm] = (
+                            file_kind,
+                            st.st_mtime_ns,
+                            st.st_size,
+                            int(st.st_dev) if hasattr(st, "st_dev") else None,
+                            int(st.st_ino) if hasattr(st, "st_ino") else None,
+                        )
                     except OSError:
                         continue
         except OSError:
@@ -1147,6 +1162,12 @@ class FrappeEngine:
         self.cache_store: DiagnosticCacheStore | None = None
         self.dependency_store: SqliteDependencyStore | None = None
         self.query_service: SemanticQueryService | None = None
+        self.last_discovery_stats: dict[str, int] = {
+            "stat_fast_path_hits": 0,
+            "sha256_verified": 0,
+            "sha256_reused": 0,
+            "parsed": 0,
+        }
         self._buffers: dict[str, LiveBuffer] = {}
         self._python_sources: dict[str, PythonSource] = {}
         self._initial_app_versions: dict[str, str | None] = {}
@@ -1282,6 +1303,7 @@ class FrappeEngine:
 
             inventory_started = time.perf_counter()
             disk_entries: dict[str, tuple[str, str, int, int, str]] = {}
+            disk_dev_ino: dict[str, tuple[int | None, int | None]] = {}
             module_lookups: dict[str, dict[str, str]] = {}
             total_apps = len(discovery.app_order)
             for idx, app_name in enumerate(discovery.app_order, start=1):
@@ -1292,7 +1314,7 @@ class FrappeEngine:
                 module_lookups[app_name] = mod_lookup
                 pkg_prefix = normalize_path(str(app_dir / app_name)).rstrip("/\\") + os.sep
                 pkg_prefix_len = len(pkg_prefix)
-                for fpath, (fkind, mtime_ns, fsize) in scanned.items():
+                for fpath, (fkind, mtime_ns, fsize, fdev, fino) in scanned.items():
                     if fpath.startswith(pkg_prefix):
                         rest = fpath[pkg_prefix_len:]
                         sep_idx = rest.find(os.sep)
@@ -1301,34 +1323,73 @@ class FrappeEngine:
                         top = ""
                     mod_name = mod_lookup.get(top, top.replace("_", " ").title() if top else "Core")
                     disk_entries[fpath] = (app_name, fkind, mtime_ns, fsize, mod_name)
+                    disk_dev_ino[fpath] = (fdev, fino)
 
             inventory_elapsed = time.perf_counter() - inventory_started
             analysis_started = time.perf_counter()
-            upserts: list[tuple[str, str, str, int, int, str]] = []
+            upserts: list[tuple[Any, ...]] = []
             payload_by_path: dict[str, tuple[str, str, dict[str, Any]]] = {}
             metadata_elapsed = None
+            discovery_stats = {
+                "stat_fast_path_hits": 0,
+                "sha256_verified": 0,
+                "sha256_reused": 0,
+                "parsed": 0,
+            }
+            self.last_discovery_stats = discovery_stats
 
             def find_misses(paths, cached_rows):
                 missing = []
                 for fpath in paths:
                     app_name, fkind, mtime_ns, fsize, mod_name = disk_entries[fpath]
+                    fdev, fino = disk_dev_ino.get(fpath, (None, None))
                     cached = cached_rows.get(fpath)
                     if (
                         not force_reindex
                         and cached is not None
-                        and cached[:4] == (app_name, fkind, mtime_ns, fsize)
                         and not (invalidate_context and fkind in ("python", "hooks"))
                     ):
-                        try:
-                            payload = _decode_cached_file_payload(cached[4], fkind)
-                            if (
-                                fkind != "hooks"
-                                or payload.get("app_version") == discovery.app_versions.get(app_name)
-                            ):
-                                payload_by_path[fpath] = (app_name, fkind, payload)
-                                continue
-                        except ValueError:
-                            pass
+                        c_app, c_kind, c_mtime, c_size, c_payload_json, c_dev, c_ino, c_digest = cached
+                        stat_match = (
+                            c_app == app_name
+                            and c_kind == fkind
+                            and c_mtime == mtime_ns
+                            and c_size == fsize
+                            and (c_dev is None or c_dev == fdev)
+                            and (c_ino is None or c_ino == fino)
+                        )
+                        if stat_match:
+                            try:
+                                payload = _decode_cached_file_payload(c_payload_json, fkind)
+                                if (
+                                    fkind != "hooks"
+                                    or payload.get("app_version") == discovery.app_versions.get(app_name)
+                                ):
+                                    discovery_stats["stat_fast_path_hits"] += 1
+                                    payload_by_path[fpath] = (app_name, fkind, payload)
+                                    continue
+                            except ValueError:
+                                pass
+                        elif c_app == app_name and c_kind == fkind and c_digest:
+                            # Stat mismatch: verify SHA-256 content digest before re-parsing (SLA-1).
+                            try:
+                                text_on_disk = safe_read_text(fpath, allowed_roots)
+                                disk_digest = self._digest(text_on_disk)
+                                discovery_stats["sha256_verified"] += 1
+                                if disk_digest == c_digest:
+                                    payload = _decode_cached_file_payload(c_payload_json, fkind)
+                                    if (
+                                        fkind != "hooks"
+                                        or payload.get("app_version") == discovery.app_versions.get(app_name)
+                                    ):
+                                        discovery_stats["sha256_reused"] += 1
+                                        payload_by_path[fpath] = (app_name, fkind, payload)
+                                        upserts.append(
+                                            (fpath, app_name, fkind, mtime_ns, fsize, c_payload_json, fdev, fino)
+                                        )
+                                        continue
+                            except (OSError, ValueError, SensitivePathError, FileTooLargeError):
+                                pass
                     missing.append((fpath, app_name, fkind, mtime_ns, fsize, mod_name))
                 return missing
 
@@ -1347,8 +1408,10 @@ class FrappeEngine:
 
             def collect(results):
                 for fpath, app_name, fkind, mtime_ns, fsize, payload in results:
+                    discovery_stats["parsed"] += 1
                     payload_json = json.dumps(payload, separators=(",", ":"))
-                    upserts.append((fpath, app_name, fkind, mtime_ns, fsize, payload_json))
+                    fdev, fino = disk_dev_ino.get(fpath, (None, None))
+                    upserts.append((fpath, app_name, fkind, mtime_ns, fsize, payload_json, fdev, fino))
                     payload_by_path[fpath] = (app_name, fkind, payload)
 
             cpu_count = getattr(os, "process_cpu_count", os.cpu_count)() or 1
@@ -2365,15 +2428,6 @@ class FrappeEngine:
         stat = self._file_stats.get(path)
         return stat[2:] if stat else None
 
-    def load_file_diagnostics(self) -> dict[str, str]:
-        with self._lock:
-            return self._cache.load_file_diagnostics() if self._cache else {}
-
-    def save_file_diagnostics(self, entries) -> None:
-        with self._lock:
-            if self._cache:
-                self._cache.save_file_diagnostics(entries)
-
     def refresh_if_stale(self, ttl_seconds: float = 2.0) -> WorkspaceState:
         with self._lock:
             if not self._workspace_roots:
@@ -2417,7 +2471,24 @@ class FrappeEngine:
 
             old = self._live_contributions.get(norm)
             self._prepare_live_contribution(norm, text)
-            if old != self._live_contributions.get(norm) or fkind in ("fixture_json", "custom_json", "hooks"):
+            live = self._live_contributions.get(norm)
+            if live is not None:
+                live_app, live_kind, live_payload = live
+                try:
+                    contrib, _ = _payload_to_contribution(
+                        norm,
+                        live_app,
+                        live_kind,
+                        time.time_ns(),
+                        len(text.encode("utf-8")),
+                        json.dumps(live_payload, separators=(",", ":")),
+                    )
+                    self.overlays.set_overlay(norm, contrib)
+                except Exception:
+                    self.overlays.clear_overlay(norm)
+            else:
+                self.overlays.clear_overlay(norm)
+            if old != live or fkind in ("fixture_json", "custom_json", "hooks"):
                 self._publish_visible_snapshot(changed_paths={norm})
             else:
                 current = self._visible_snapshot or self._snapshot
@@ -2429,6 +2500,7 @@ class FrappeEngine:
         with self._lock:
             norm = normalize_path(path_or_uri)
             self._python_sources.pop(norm, None)
+            self.overlays.clear_overlay(norm)
             removed = self._buffers.pop(norm, None)
             if removed is None:
                 return

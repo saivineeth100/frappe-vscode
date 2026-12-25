@@ -120,6 +120,80 @@ def verify_vsix(vsix_path: pathlib.Path) -> list[str]:
     return errors
 
 
+def verify_command_reachability(repo_root: pathlib.Path) -> list[str]:
+    """Verify every package.json contributed command is registered and reachable from a menu, Quick Menu, or contextual surface."""
+    import re
+
+    pkg_path = repo_root / "package.json"
+    ts_src = repo_root / "typescript" / "src"
+    if not pkg_path.is_file() or not ts_src.is_dir():
+        return []
+
+    errors: list[str] = []
+    pkg = json.loads(pkg_path.read_text(encoding="utf-8"))
+    contributes = pkg.get("contributes", {})
+    contributed_cmds = [
+        str(c.get("command") or "")
+        for c in contributes.get("commands", [])
+        if isinstance(c, dict) and c.get("command")
+    ]
+
+    # Collect all TS source text to verify command registration & Quick Menu / programmatic reachability.
+    ts_corpus = "\n".join(
+        p.read_text(encoding="utf-8", errors="ignore")
+        for p in sorted(ts_src.rglob("*.ts"))
+    )
+    registered_suffixes = set(
+        re.findall(
+            r"(?:registerCommand|commands\.registerCommand)\s*\(\s*[`'\"](?:\$\{serverId\}|frappe-vscode)\.([A-Za-z0-9_]+)[`'\"]",
+            ts_corpus,
+        )
+    )
+
+    menus = contributes.get("menus", {})
+    hidden_from_palette = {
+        str(entry.get("command") or "")
+        for entry in menus.get("commandPalette", [])
+        if isinstance(entry, dict) and entry.get("when") == "false"
+    }
+    in_other_menus: set[str] = set()
+    for menu_name, entries in menus.items():
+        if menu_name == "commandPalette" or not isinstance(entries, list):
+            continue
+        for entry in entries:
+            if isinstance(entry, dict) and entry.get("command"):
+                in_other_menus.add(str(entry["command"]))
+
+    bench_ui_path = ts_src / "commands" / "bench_ui.ts"
+    bench_ui_text = bench_ui_path.read_text(encoding="utf-8", errors="ignore") if bench_ui_path.is_file() else ""
+    in_quick_menu = set(
+        re.findall(r"command:\s*`\$\{serverId\}\.([A-Za-z0-9_]+)`", bench_ui_text)
+    )
+    # Commands invoked programmatically via CodeLens / CodeActions / internal tree click
+    contextual_allow = {
+        "applyDiagnosticAction",
+        "benchExecuteCallable",
+        "openReportDetail",
+    }
+
+    for cmd_id in contributed_cmds:
+        if not cmd_id.startswith("frappe-vscode."):
+            continue
+        suffix = cmd_id.split(".", 1)[1]
+        if suffix not in registered_suffixes:
+            errors.append(f"Contributed command not registered in typescript/src: {cmd_id}")
+        if (
+            cmd_id in hidden_from_palette
+            and cmd_id not in in_other_menus
+            and suffix not in in_quick_menu
+            and suffix not in contextual_allow
+        ):
+            errors.append(
+                f"Contributed command hidden from Command Palette has no menu or Quick Menu entry: {cmd_id}"
+            )
+    return errors
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Verify native manifest and optional VSIX package")
     parser.add_argument("--manifest", default="bundled/native/manifest.json")
@@ -129,6 +203,7 @@ def main(argv: list[str] | None = None) -> int:
 
     repo_root = pathlib.Path(args.repo_root).resolve()
     errors = verify_manifest(repo_root / args.manifest, repo_root=repo_root)
+    errors.extend(verify_command_reachability(repo_root))
     if args.vsix:
         errors.extend(verify_vsix(pathlib.Path(args.vsix).resolve()))
 
@@ -136,7 +211,7 @@ def main(argv: list[str] | None = None) -> int:
         for err in errors:
             sys.stderr.write(f"ERROR: {err}\n")
         return 1
-    print("OK: native manifest and package checks passed")
+    print("OK: native manifest, command reachability, and package checks passed")
     return 0
 
 

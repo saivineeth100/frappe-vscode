@@ -16,15 +16,15 @@ The Explorer helps you find source files without searching the whole repository 
 
 ## Explore the source workspace
 
-1. Open the Frappe Explorer and expand an app or module. Search for a DocType or report by name; search includes eligible entries you have not expanded.
+1. Open the Frappe Explorer and expand an app or module. Use **Search Frappe Explorer** (`frappe-vscode.searchExplorer`) or the **Frappe Quick Menu** (`frappe-vscode.showQuickMenu`) to search the SQLite FTS5 index across all 6 entity categories (`all`, `doctype`, `field`, `method`, `hook`, `report`), including eligible entries you have not expanded.
 2. Choose the intended app and DocType when names overlap. The extension uses app/root identity, not just a label.
-3. Open the schema, controller, report or other verified source location. Dynamic, missing and ambiguous targets are shown as unresolved.
+3. Open the schema, controller, report or other verified source location directly or via the Explorer item context menu (open schema/controller, open DocType Inspector, Desk Quick-Open, copy name). Dynamic, missing and ambiguous targets are shown as unresolved.
 
 **Desk Quick-Open** opens a supported native list, form, Customize Form or Role Permissions destination for your selected site. A form needs an actual record identity or a supported native route. Singles use their own route; child tables do not automatically get standalone pages. A verified origin and remote mapping are required. Opening the browser does not prove login, record existence or permission.
 
 ## Inspect a DocType
 
-Open the Inspector from a supported source location or Explorer entry (the **Open DocType Inspector** command). It keeps the same DocType and source revision as you switch tabs.
+Open the single-instance **DocType Inspector** from a supported source location or Explorer entry (**Open DocType Inspector**). It keeps the same DocType, source revision and persisted view state (`getState`/`setState`) as you switch tabs or hide and reveal the panel.
 
 | Tab | Use it to |
 |---|---|

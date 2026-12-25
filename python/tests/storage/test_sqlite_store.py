@@ -489,6 +489,126 @@ class TestSqliteStore(unittest.TestCase):
         )
         self.assertEqual(source_kinds, {IndexedFileKind.PYTHON, IndexedFileKind.JAVASCRIPT})
 
+    def test_integrated_memory_and_parity(self) -> None:
+        """SIDX-T48: Verify stat fast-path, SHA-256 touch reuse, OverlayRegistry masking, SqliteDependencyStore population, and bounded memory."""
+        import json
+        import os
+        import tracemalloc
+        from frappe_engine.bench_graph import FrappeEngine
+        from frappe_engine.diagnostics.engine_lookup import EngineLookupAdapter
+        from frappe_lsp.diagnostics import LspDiagnosticsController
+
+        bench = pathlib.Path(self._tmp.name) / "sidx_bench"
+        storage = pathlib.Path(self._tmp.name) / "sidx_storage"
+        (bench / "sites").mkdir(parents=True)
+        (bench / "sites" / "apps.txt").write_text("demo_app\n", encoding="utf-8")
+        pkg = bench / "apps" / "demo_app" / "demo_app"
+        dt_dir = pkg / "core" / "doctype" / "widget"
+        dt_dir.mkdir(parents=True)
+        (pkg / "hooks.py").write_text('app_name = "demo_app"\n', encoding="utf-8")
+        dt_json = dt_dir / "widget.json"
+        dt_json.write_text(
+            json.dumps(
+                {
+                    "doctype": "DocType",
+                    "name": "Widget",
+                    "module": "Core",
+                    "fields": [{"fieldname": "title", "fieldtype": "Data", "reqd": 1}],
+                }
+            ),
+            encoding="utf-8",
+        )
+        api_py = pkg / "api.py"
+        api_py.write_text(
+            'import frappe\n\ndef fetch():\n    return frappe.get_all("Widget", fields=["title"])\n',
+            encoding="utf-8",
+        )
+
+        # 1. Cold start populates SQLite with (dev, ino, mtime_ns, size_bytes, content_digest)
+        tracemalloc.start()
+        try:
+            engine = FrappeEngine(storage_dir=str(storage))
+            engine.initialize([str(bench)], use_process_workers=False)
+            self.assertGreaterEqual(engine.last_discovery_stats["parsed"], 3)
+
+            # 2. Warm start hits (dev, ino, mtime_ns, size_bytes) stat fast-path with ZERO hashing/parsing
+            engine2 = FrappeEngine(storage_dir=str(storage))
+            engine2.initialize([str(bench)], use_process_workers=False)
+            self.assertGreaterEqual(engine2.last_discovery_stats["stat_fast_path_hits"], 3)
+            self.assertEqual(engine2.last_discovery_stats["sha256_verified"], 0)
+            self.assertEqual(engine2.last_discovery_stats["parsed"], 0)
+
+            # 3. Touching a file without changing content verifies SHA-256 and reuses cached payload without re-parsing
+            st = os.stat(api_py)
+            os.utime(api_py, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))
+            engine3 = FrappeEngine(storage_dir=str(storage))
+            engine3.initialize([str(bench)], use_process_workers=False)
+            self.assertEqual(engine3.last_discovery_stats["sha256_verified"], 1)
+            self.assertEqual(engine3.last_discovery_stats["sha256_reused"], 1)
+            self.assertEqual(engine3.last_discovery_stats["parsed"], 0)
+
+            # 4. OverlayRegistry masks unsaved DocType edits in SemanticQueryService without mutating SQLite
+            self.assertIsNotNone(engine3.query_service)
+            updated_json = json.dumps(
+                {
+                    "doctype": "DocType",
+                    "name": "Widget",
+                    "module": "Core",
+                    "fields": [
+                        {"fieldname": "title", "fieldtype": "Data", "reqd": 1},
+                        {"fieldname": "unsaved_code", "fieldtype": "Data"},
+                    ],
+                }
+            )
+            engine3.set_buffer(str(dt_json), updated_json, "json", version=1)
+            assert engine3.query_service is not None
+            eff_res = engine3.query_service.get_effective_schema("Widget")
+            self.assertIsNotNone(eff_res.value)
+            assert eff_res.value is not None
+            self.assertIn("unsaved_code", {f.fieldname for f in eff_res.value.fields})
+            # SQLite on disk still holds only the committed field
+            assert engine3.sqlite_store is not None
+            with engine3.sqlite_store.read_transaction() as conn:
+                disk_fields = {
+                    str(r["fieldname"])
+                    for r in conn.execute("SELECT fieldname FROM fields WHERE doctype_name = 'Widget'")
+                }
+            self.assertNotIn("unsaved_code", disk_fields)
+            engine3.remove_buffer(str(dt_json))
+            eff_after = engine3.query_service.get_effective_schema("Widget")
+            assert eff_after.value is not None
+            self.assertNotIn("unsaved_code", {f.fieldname for f in eff_after.value.fields})
+
+            # 5. LspDiagnosticsController populates SqliteDependencyStore during validation
+            ctrl = LspDiagnosticsController(
+                sqlite_store=engine3.sqlite_store,
+                cache_store=engine3.cache_store,
+                dependency_store=engine3.dependency_store,
+            )
+            try:
+                res = ctrl.validate_disk_file_sync(
+                    uri=api_py.as_uri(),
+                    fs_path=str(api_py),
+                    text=api_py.read_text(encoding="utf-8"),
+                    language_id="python",
+                    app_name="demo_app",
+                    rel_path="demo_app/api.py",
+                    bench_identity=str(bench),
+                    engine_epoch=1,
+                    lookup=EngineLookupAdapter(engine3),
+                )
+                self.assertGreater(len(res.dependencies), 0)
+                assert engine3.dependency_store is not None
+                stored_deps = engine3.dependency_store.get_dependencies(str(api_py))
+                self.assertGreater(len(stored_deps), 0)
+            finally:
+                ctrl.shutdown()
+
+            _, peak_bytes = tracemalloc.get_traced_memory()
+            self.assertLess(peak_bytes, 64 * 1024 * 1024)
+        finally:
+            tracemalloc.stop()
+
 
 if __name__ == "__main__":
     unittest.main()

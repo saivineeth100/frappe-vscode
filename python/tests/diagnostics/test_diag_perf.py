@@ -98,6 +98,63 @@ class TestDiagnosticsPerfGate(unittest.TestCase):
             f"Cooperative cancellation took {elapsed_ms:.2f}ms (exceeds 100ms SLA-3 budget)",
         )
 
+    def test_mid_flight_cooperative_cancellation_under_100ms(self) -> None:
+        """Cancel token mid-flight during rule execution (not pre-cancelled) and verify <100ms stop."""
+        from dataclasses import replace as dc_replace
+        from frappe_engine.diagnostics.registry import RuleRegistry
+
+        base_reg = RuleRegistry.discover_builtin_rules()
+        tok = CancellationToken()
+        cancel_triggered_at: list[float] = []
+        rules_executed = 0
+
+        wrapped_rules = []
+        for idx, rule in enumerate(base_reg.all_rules()):
+            orig_det = rule.detector
+
+            def _make_det(fn, rule_idx):
+                def _det(ctx, branch):
+                    nonlocal rules_executed
+                    rules_executed += 1
+                    if rules_executed == 2 and not tok.is_cancelled:
+                        cancel_triggered_at.append(time.perf_counter())
+                        tok.cancel()
+                    return fn(ctx, branch)
+                return _det
+
+            wrapped_rules.append(dc_replace(rule, detector=_make_det(orig_det, idx)))
+
+        wrapped_reg = RuleRegistry()
+        for rule in wrapped_rules:
+            wrapped_reg.register(rule)
+        service = ValidationService(registry=wrapped_reg)
+        sample = (
+            "import frappe\n"
+            "def run():\n"
+            + '    frappe.throw("Untranslated")\n' * 30
+            + '    frappe.db.commit()\n'
+        )
+        src = AnalysisSource(
+            canonical_path="/bench/apps/my_app/my_app/midflight.py",
+            origin="live_editor",
+            language=SourceLanguage.PYTHON,
+            text=sample,
+            revision=BufferRevision(1, 1, 1, digest_source_text(sample)),
+            source_generation=1,
+        )
+        req = ValidationRequest(source=src, app_name="my_app", rel_path="my_app/midflight.py")
+
+        res = service.validate(req, cancellation=tok)
+        self.assertEqual(res.status, ValidationStatus.CANCELLED)
+        self.assertEqual(len(cancel_triggered_at), 1, "Expected mid-flight cancellation trigger")
+        stop_latency_ms = (time.perf_counter() - cancel_triggered_at[0]) * 1000.0
+        self.assertLessEqual(
+            stop_latency_ms,
+            100.0,
+            f"Mid-flight cooperative cancellation took {stop_latency_ms:.2f}ms (exceeds 100ms SLA-3)",
+        )
+        self.assertLess(rules_executed, 10, "Runner did not abort promptly after mid-flight cancellation")
+
 
 if __name__ == "__main__":
     unittest.main()

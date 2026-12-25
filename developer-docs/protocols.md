@@ -302,7 +302,9 @@ Revalidate and consume once, reject stale or replayed requests. Bind bounded red
 
 No generic live RPC, raw SQL, arbitrary URL, `get_all` permission bypass, interpreter fallback or credential grant inferred from workspace trust/MCP/LSP. If private connection, principal or capability proof is absent, disable live operations.
 
-### Registered custom `frappe/*` LSP methods (24 total)
+### Registered custom `frappe/*` LSP methods (27 total)
+
+Standard `textDocument/*` sync and language features (open, change, save, close, completion, hover, definition, references, signature help, inlay hints, document symbols, code lens, code action) are registered via `python/frappe_lsp/language_handlers.py`. The 27 custom `frappe/*` methods are:
 
 | Method | Owner module | Purpose |
 |---|---|---|

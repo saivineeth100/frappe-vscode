@@ -81,6 +81,59 @@ class TestRuleCatalogIntegrity(unittest.TestCase):
             checked += 1
         self.assertGreater(checked, 0)
 
+    def test_plans_test_inputs_golden_fixtures_structure_and_source_validation(self) -> None:
+        import json
+
+        if not GOLDEN_DIR.is_dir():
+            self.skipTest("plans/test-inputs not present")
+
+        fixture_files = sorted(GOLDEN_DIR.glob("fixture-*.json"))
+        self.assertEqual(len(fixture_files), 18, f"Expected 18 golden fixture-*.json files, found {len(fixture_files)}")
+
+        svc = ValidationService()
+        validated_snippets = 0
+        for fp in fixture_files:
+            data = json.loads(fp.read_text(encoding="utf-8"))
+            self.assertIsInstance(data, dict, f"{fp.name} must be a JSON object")
+            has_id = any(k in data for k in ("identity", "fixture_id", "metadata", "id"))
+            self.assertTrue(has_id, f"{fp.name} missing fixture identifier")
+
+            # Validate any embedded code snippets/files without crashing or raising RULE_FAILED
+            for container_key in ("files", "snippets", "sources"):
+                container = data.get(container_key)
+                if not isinstance(container, dict):
+                    continue
+                for name, val in container.items():
+                    code = val if isinstance(val, str) else (val.get("content") if isinstance(val, dict) else None)
+                    if not isinstance(code, str) or not code.strip():
+                        continue
+                    lower = str(name).lower()
+                    lang = (
+                        SourceLanguage.PATCHES
+                        if lower.endswith("patches.txt")
+                        else SourceLanguage.JAVASCRIPT
+                        if lower.endswith(".js")
+                        else SourceLanguage.JSON
+                        if lower.endswith(".json")
+                        else SourceLanguage.PYTHON
+                    )
+                    src = AnalysisSource(
+                        canonical_path=f"/fixture/{fp.stem}/{name}",
+                        origin="live_editor",
+                        language=lang,
+                        text=code,
+                        revision=BufferRevision(1, 1, 1, digest_source_text(code)),
+                        source_generation=1,
+                    )
+                    res = svc.validate(ValidationRequest(source=src, app_name="fixture_app", rel_path=str(name)))
+                    self.assertIn(res.status, (ValidationStatus.COMPLETE, ValidationStatus.PARTIAL))
+                    self.assertFalse(
+                        any(i.reason.value == "rule_failed" for i in res.issues),
+                        f"Internal RULE_FAILED on {fp.name}:{name}: {res.issues}",
+                    )
+                    validated_snippets += 1
+        self.assertGreater(validated_snippets, 0)
+
 
 if __name__ == "__main__":
     unittest.main()
