@@ -149,6 +149,15 @@ def is_sensitive_path(
     return False
 
 
+def is_denylisted_path(path: str | os.PathLike[str]) -> bool:
+    """Return True if *path* matches the secret denylist lexically (zero filesystem syscalls).
+
+    Intended for ``os.scandir(..., follow_symlinks=False)`` walks rooted at an
+    already-resolved directory where symlinks are rejected before calling this.
+    """
+    return _matches_denylist_single(os.path.normcase(os.fspath(path)))
+
+
 def assert_path_allowed(
     path: str | os.PathLike[str],
     allowed_roots: Sequence[str | os.PathLike[str]] = (),

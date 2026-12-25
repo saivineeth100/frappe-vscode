@@ -12,7 +12,7 @@ from ..security import (
     FileTooLargeError,
     SensitivePathError,
     SourceIdentityChangedError,
-    is_sensitive_path,
+    is_denylisted_path,
     read_authorized_bytes,
 )
 
@@ -99,7 +99,7 @@ class DiscoveryDiff:
 
 
 def _classify_file(rel_posix: str, name: str) -> IndexedFileKind | None:
-    if is_sensitive_path(rel_posix):
+    if is_denylisted_path(rel_posix):
         return None
     if name == "patches.txt":
         return IndexedFileKind.PATCHES_TXT
@@ -154,7 +154,7 @@ def scan_app_directory(
                     rel_sub = f"{rel_prefix}/{name}" if rel_prefix else name
                     subdirs.append((entry.path, rel_sub))
                     continue
-                if is_sensitive_path(entry.path, (root_str,)):
+                if is_denylisted_path(entry.path):
                     continue
                 rel_posix = f"{rel_prefix}/{name}" if rel_prefix else name
                 kind = _classify_file(rel_posix, name)
