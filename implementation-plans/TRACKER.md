@@ -17,9 +17,9 @@ Single concise traceability matrix mapping every feature (`F001`–`F087`) and p
 | 07-S | `S01` Session Manager, `S02` Tiered Effect Gateway, `S03` Webview Shell | Plan 03-B & 06b | DONE (`feat/plan-07-bench-and-site`: `SessionManager`/`WatcherBatcher`/`ProtocolClient`, `EffectGateway` tiered safety + locks + redaction, `WebviewSession`/`WebviewRegistry` with `retainContextWhenHidden: false`, thin `extension.ts` composition root + modular `features/` registrars) |
 | 07 | Bench, Sites, Apps, Dashboard, Backup/Restore & LSP App Toggles | `S01`–`S03` | DONE (`feat/plan-07-bench-and-site`: `bench_ui`, `site_commands`, `app_commands`, `maintenance_commands`, `backup_commands`, `bench_dashboard`, `registerBenchFeature` — 54 Node unit/host tests, `typecheck`, `lint`, `package`, and `.frappe-bench` read-only telemetry green) |
 | 08 | Editor Intelligence, Semantic Tokens, Static SQL (`F068`), Jinja, Native Snippets & Scaffolds | `S01`–`S03` | DONE (`feat/plan-08-editor-and-scaffolds`: `editor_service`, `navigation_service`, `sql_preview`, `rename_impact`, `source_catalogs`, `template_context`, `scaffold_plans`, native snippets `F022`–`F033`, LSP routes & host commands — 303 Python + 60 Node tests passing, `typecheck`/`lint`/`package` green) |
-| 09-A | Explorer, Desk Quick-Open, CodeLens, DocType Inspector, Graph & Reports | `S01`–`S03` | PENDING |
-| 09-B | Native Testing, One-Click `debugpy` & Structured Logs | `S01`–`S03` | PENDING |
-| 09-C | Live-Site Workbench, AI/MCP Server & Chat Skills | `S01`–`S03` | PENDING |
+| 09-A | Explorer, Desk Quick-Open, CodeLens, DocType Inspector, Graph & Reports | `S01`–`S03` | DONE (`feat/plan-09-workbench-and-ai`: `frappeExplorer`, `buildDeskUrl`, `inspect_report_source`, `codelens_service`, 5-tab `doctype_inspector_html`, bounded relationship graph — `explorerCore`, `test_report_catalog`, `test_codelens_and_inspector`, `host/inspector` green) |
+| 09-B | Native Testing, One-Click `debugpy` & Structured Logs | `S01`–`S03` | DONE (`feat/plan-09-workbench-and-ai`: `frappeTestCore`, `debug_commands`, `BoundedLogRing` + `LogStreamRegistry` (`SLA-7`/`SLA-8`) — `frappeTestCore`, `logStreamerCore`, `host/testing` green) |
+| 09-C | Live-Site Workbench, AI/MCP Server & Chat Skills | `S01`–`S03` | DONE (`feat/plan-09-workbench-and-ai`: `live_site.py`, `.frappenb` `FrappeNotebookSerializer`, `registerWorkbenchFeature`, 10-tool/3-resource/3-prompt MCP + 5 Chat Skills verified, `SLA-4` 1,000-cycle webview memory check passing — 310 Python + 71 Node tests green) |
 | 10 | Docs Parity Audit, Cross-Platform VSIX Packaging & Final Release Gate | Plans 06–09 | PENDING |
 
 ---
@@ -35,15 +35,15 @@ Single concise traceability matrix mapping every feature (`F001`–`F087`) and p
 | `F005` | Patch Creation (`newPatch`) | 08 | `C19 C28 C06 C16` | `docs/snippets-and-scaffolding.md` | `developer-docs/snippets-and-scaffolding.md` | DONE (`feat/plan-08-editor-and-scaffolds`) |
 | `F006` | Maintenance & Build | 07 | `C18 C16` | `docs/bench-and-sites.md` | `developer-docs/bench-and-explorer.md` | DONE (`feat/plan-07-bench-and-site`) |
 | `F007` | Interactive Console | 07 | `C18 C16` | `docs/bench-and-sites.md` | `developer-docs/bench-and-explorer.md` | DONE (`feat/plan-07-bench-and-site`) |
-| `F008` | CodeLens `bench execute` | 09 | `C12 C18 C25 C16` | `docs/bench-and-sites.md`, `docs/editor-intelligence.md` | `developer-docs/bench-and-explorer.md` | PENDING |
+| `F008` | CodeLens `bench execute` | 09 | `C12 C18 C25 C16` | `docs/bench-and-sites.md`, `docs/editor-intelligence.md` | `developer-docs/bench-and-explorer.md` | DONE (`feat/plan-09-workbench-and-ai`) |
 | `F009` | Environment Health Check | 07 | `C18 C01 C05` | `docs/bench-and-sites.md` | `developer-docs/bench-and-explorer.md` | DONE (`feat/plan-07-bench-and-site`) |
 | `F010` | Bench Control Panel / Dashboard | 07 | `C18 C20 C16` | `docs/bench-and-sites.md` | `developer-docs/bench-and-explorer.md` | DONE (`feat/plan-07-bench-and-site`) |
 | `F011` | Site Switcher (Status Bar) | 07 | `C18 C01 C05` | `docs/bench-and-sites.md` | `developer-docs/bench-and-explorer.md` | DONE (`feat/plan-07-bench-and-site`) |
 | `F012` | Automatic Bench & Cross-App Import Resolution | 07 | `C01 C05 C18` | `docs/getting-started.md`, `docs/bench-and-sites.md` | `developer-docs/bench-and-explorer.md` | DONE (`feat/plan-07-bench-and-site`) |
 | `F013` | Smart Cache & Build Nudges | 07 | `C18 C01` | `docs/bench-and-sites.md` | `developer-docs/bench-and-explorer.md` | DONE (`feat/plan-07-bench-and-site`) |
 | `F014` | New App Wizard (cohesive with `F004`) | 07 | `C18 C16` | `docs/bench-and-sites.md` | `developer-docs/bench-and-explorer.md` | DONE (`feat/plan-07-bench-and-site`) |
-| `F015` | Frappe App Explorer (Native TreeView) | 09 | `C18 C07 C02` | `docs/explorer-and-doctype-inspector.md` | `developer-docs/bench-and-explorer.md` | PENDING |
-| `F016` | Desk Quick-Open | 09 | `C18 C07` | `docs/explorer-and-doctype-inspector.md` | `developer-docs/bench-and-explorer.md` | PENDING |
+| `F015` | Frappe App Explorer (Native TreeView) | 09 | `C18 C07 C02` | `docs/explorer-and-doctype-inspector.md` | `developer-docs/bench-and-explorer.md` | DONE (`feat/plan-09-workbench-and-ai`) |
+| `F016` | Desk Quick-Open | 09 | `C18 C07` | `docs/explorer-and-doctype-inspector.md` | `developer-docs/bench-and-explorer.md` | DONE (`feat/plan-09-workbench-and-ai`) |
 | `F017` | SQLite Workspace Index & Prospective Proof | 03/05 | `C05 C08 C11` | `docs/getting-started.md`, `docs/diagnostics/README.md` | `developer-docs/source-index.md`, `developer-docs/diagnostics/validation.md` | DONE (`feat/plan-03-engine-and-storage` + `feat/plan-05-prospective-and-actions`) |
 | `F018` | DocType Autocomplete | 08 | `C12 C06 C07` | `docs/editor-intelligence.md` | `developer-docs/editor-intelligence.md` | DONE (`feat/plan-08-editor-and-scaffolds`) |
 | `F019` | Field Autocomplete | 08 | `C12 C06 C07` | `docs/editor-intelligence.md` | `developer-docs/editor-intelligence.md` | DONE (`feat/plan-08-editor-and-scaffolds`) |
@@ -61,31 +61,31 @@ Single concise traceability matrix mapping every feature (`F001`–`F087`) and p
 | `F042` | Jinja Frappe Context Suggestions | 08 | `C13 C12 C07` | `docs/templates.md` | `developer-docs/templates.md` | DONE (`feat/plan-08-editor-and-scaffolds`) |
 | `F043` | Jinja Document Field Suggestions | 08 | `C13 C12 C07` | `docs/templates.md` | `developer-docs/templates.md` | DONE (`feat/plan-08-editor-and-scaffolds`) |
 | `F044` | Jinja Child Table & Nested Loop Awareness | 08 | `C13 C12 C07` | `docs/templates.md` | `developer-docs/templates.md` | DONE (`feat/plan-08-editor-and-scaffolds`) |
-| `F045`–`F048` | Native Test Explorer (Panel, Auto-Expand, Granular Run, Inline Status) | 09 | `C22 C16` | `docs/testing-debugging-and-logs.md` | `developer-docs/testing-debugging-and-logs.md` | PENDING |
+| `F045`–`F048` | Native Test Explorer (Panel, Auto-Expand, Granular Run, Inline Status) | 09 | `C22 C16` | `docs/testing-debugging-and-logs.md` | `developer-docs/testing-debugging-and-logs.md` | DONE (`feat/plan-09-workbench-and-ai`) |
 | `F049`–`F061` | Core Diagnostic Quick Actions (part of 55 `frappe.fix.*` catalog) | 05 | `C10 C11 C17` | `docs/diagnostics/quick-actions.md` | `developer-docs/diagnostics/quick-actions.md` | DONE (`feat/plan-05-prospective-and-actions`: all 55 `frappe.fix.*` planners in `diagnostics/fixes/`) |
-| `F062` | Effective Execution Chain (CodeLens & Panel) | 09 | `C07 C12 C21` | `docs/explorer-and-doctype-inspector.md`, `docs/editor-intelligence.md` | `developer-docs/bench-and-explorer.md` | PENDING |
-| `F063` | Merged Effective Schema View (5-Tab DocType Inspector) | 09 | `C21 C07 C20` | `docs/explorer-and-doctype-inspector.md` | `developer-docs/bench-and-explorer.md` | PENDING |
-| `F064` | One-Click Debug Configurations (`debugpy`) | 09 | `C22 C16` | `docs/testing-debugging-and-logs.md` | `developer-docs/testing-debugging-and-logs.md` | PENDING |
-| `F065` | Structured Multi-Process Log Stream | 09 | `C22 C20` | `docs/testing-debugging-and-logs.md` | `developer-docs/testing-debugging-and-logs.md` | PENDING |
-| `F066` | Site-Connected Scratchpad / Notebook (`.frappenb`) | 09 | `C23 C15 C16` | `docs/live-site-workbench.md` | `developer-docs/live-site-workbench.md` | PENDING |
-| `F067` | Quick Record Peeker (Last *N* Records) | 09 | `C23 C15 C20` | `docs/live-site-workbench.md` | `developer-docs/live-site-workbench.md` | PENDING |
+| `F062` | Effective Execution Chain (CodeLens & Panel) | 09 | `C07 C12 C21` | `docs/explorer-and-doctype-inspector.md`, `docs/editor-intelligence.md` | `developer-docs/bench-and-explorer.md` | DONE (`feat/plan-09-workbench-and-ai`) |
+| `F063` | Merged Effective Schema View (5-Tab DocType Inspector) | 09 | `C21 C07 C20` | `docs/explorer-and-doctype-inspector.md` | `developer-docs/bench-and-explorer.md` | DONE (`feat/plan-09-workbench-and-ai`) |
+| `F064` | One-Click Debug Configurations (`debugpy`) | 09 | `C22 C16` | `docs/testing-debugging-and-logs.md` | `developer-docs/testing-debugging-and-logs.md` | DONE (`feat/plan-09-workbench-and-ai`) |
+| `F065` | Structured Multi-Process Log Stream | 09 | `C22 C20` | `docs/testing-debugging-and-logs.md` | `developer-docs/testing-debugging-and-logs.md` | DONE (`feat/plan-09-workbench-and-ai`) |
+| `F066` | Site-Connected Scratchpad / Notebook (`.frappenb`) | 09 | `C23 C15 C16` | `docs/live-site-workbench.md` | `developer-docs/live-site-workbench.md` | DONE (`feat/plan-09-workbench-and-ai`) |
+| `F067` | Quick Record Peeker (Last *N* Records) | 09 | `C23 C15 C20` | `docs/live-site-workbench.md` | `developer-docs/live-site-workbench.md` | DONE (`feat/plan-09-workbench-and-ai`) |
 | `F068` | Static `frappe.get_all` / `frappe.qb` SQL Preview | 08 | `C12 C07` | `docs/editor-intelligence.md` (cross-linked from `docs/live-site-workbench.md`) | `developer-docs/editor-intelligence.md` | DONE (`feat/plan-08-editor-and-scaffolds`) |
-| `F069` | Side-by-Side Diff (Active Site DB vs. Workspace Source) | 09 | `C23 C15 C07` | `docs/live-site-workbench.md`, `docs/explorer-and-doctype-inspector.md` | `developer-docs/live-site-workbench.md` | PENDING |
-| `F070` | Interactive DocType Relationship Graph | 09 | `C21 C07 C20` | `docs/explorer-and-doctype-inspector.md` | `developer-docs/bench-and-explorer.md` | PENDING |
+| `F069` | Side-by-Side Diff (Active Site DB vs. Workspace Source) | 09 | `C23 C15 C07` | `docs/live-site-workbench.md`, `docs/explorer-and-doctype-inspector.md` | `developer-docs/live-site-workbench.md` | DONE (`feat/plan-09-workbench-and-ai`) |
+| `F070` | Interactive DocType Relationship Graph | 09 | `C21 C07 C20` | `docs/explorer-and-doctype-inspector.md` | `developer-docs/bench-and-explorer.md` | DONE (`feat/plan-09-workbench-and-ai`) |
 | `F071` | Whitelisted API Pair Scaffold | 08 | `C19 C28 C16` | `docs/snippets-and-scaffolding.md` | `developer-docs/snippets-and-scaffolding.md` | DONE (`feat/plan-08-editor-and-scaffolds`) |
 | `F072` | Scheduler Job Helper Scaffold | 08 | `C19 C28 C16` | `docs/snippets-and-scaffolding.md` | `developer-docs/snippets-and-scaffolding.md` | DONE (`feat/plan-08-editor-and-scaffolds`) |
 | `F073` | TypeScript Interface Generator (`.d.ts`) | 08 | `C19 C28 C07` | `docs/snippets-and-scaffolding.md` | `developer-docs/snippets-and-scaffolding.md` | DONE (`feat/plan-08-editor-and-scaffolds`) |
-| `F074` | Expose Workspace Index to AI Agents (MCP Server, 10 Tools, 3 Resources, 3 Prompts, Config Export) | 09 | `C14 C24 C07 C08` | `docs/ai.md` | `developer-docs/ai.md`, `developer-docs/protocols.md` | PENDING |
+| `F074` | Expose Workspace Index to AI Agents (MCP Server, 10 Tools, 3 Resources, 3 Prompts, Config Export) | 09 | `C14 C24 C07 C08` | `docs/ai.md` | `developer-docs/ai.md`, `developer-docs/protocols.md` | DONE (`feat/plan-09-workbench-and-ai`) |
 | `F075` | Site Backup, Restore & Clone | 07 | `C18 C16` | `docs/bench-and-sites.md` | `developer-docs/bench-and-explorer.md` | DONE (`feat/plan-07-bench-and-site`) |
 | `F076` | Safe Source Rename-Impact Preview (`Frappe: Preview Rename Impact`) | 08 | `C12 C07` | `docs/editor-intelligence.md` | `developer-docs/editor-intelligence.md` | DONE (`feat/plan-08-editor-and-scaffolds`) |
-| `F077` | Report Source Explorer & Coding Assistance | 09 | `C26 C18 C21` | `docs/explorer-and-doctype-inspector.md` | `developer-docs/bench-and-explorer.md` | PENDING |
+| `F077` | Report Source Explorer & Coding Assistance | 09 | `C26 C18 C21` | `docs/explorer-and-doctype-inspector.md` | `developer-docs/bench-and-explorer.md` | DONE (`feat/plan-09-workbench-and-ai`) |
 | `F078` | Headless CI Validation (`python/validate_ci.py`) | 06 | `C27 C08 C05` | `docs/ci-validation.md` | `developer-docs/ci-validation.md` | DONE (`feat/plan-06-diagnostics-integration`: `python/validate_ci.py`, `test_validate_ci.py`) |
 | `F079` | Source Translation Catalogue Tooling | 08 | `C26 C12 C07` | `docs/editor-intelligence.md` | `developer-docs/editor-intelligence.md` | DONE (`feat/plan-08-editor-and-scaffolds`) |
-| `F080` | Authorized Endpoint HTTP Request Workbench | 09 | `C23 C15 C16 C20` | `docs/live-site-workbench.md` | `developer-docs/live-site-workbench.md` | PENDING |
+| `F080` | Authorized Endpoint HTTP Request Workbench | 09 | `C23 C15 C16 C20` | `docs/live-site-workbench.md` | `developer-docs/live-site-workbench.md` | DONE (`feat/plan-09-workbench-and-ai`) |
 | `F081` | Semantic Highlighting & Semantic Tokens | 08 | `C12 C25` | `docs/editor-intelligence.md`, `docs/reference.md` | `developer-docs/editor-intelligence.md` | DONE (`feat/plan-08-editor-and-scaffolds`) |
 | `F082` | Hover, Signature Help, Inlay Hints & Document Outline | 08 | `C12 C06 C07` | `docs/editor-intelligence.md` | `developer-docs/editor-intelligence.md` | DONE (`feat/plan-08-editor-and-scaffolds`) |
 | `F083` | Versioned API & Hooks Registry (`frappeVersion`, v15/v16/v17 deltas) | 02 | `C06` | `docs/getting-started.md`, `docs/reference.md` | `developer-docs/registry.md`, `developer-docs/registry-maintenance.md` | DONE |
 | `F084` | Per-Workspace & Per-Site LSP App Toggles | 07 | `C01 C18` | `docs/bench-and-sites.md`, `docs/diagnostics/configuration.md` | `developer-docs/diagnostics/configuration.md` | DONE (`feat/plan-07-bench-and-site`) |
-| `F085` | VS Code Chat Skills, Instructions & Workspace Skill Sync | 09 | `C24 C16` | `docs/ai.md` | `developer-docs/ai.md` | PENDING |
+| `F085` | VS Code Chat Skills, Instructions & Workspace Skill Sync | 09 | `C24 C16` | `docs/ai.md` | `developer-docs/ai.md` | DONE (`feat/plan-09-workbench-and-ai`) |
 | `F086` | Cache & Index Management Commands (`reindexBench`, `clearDiagnosticCache`, `showIndexStatistics`) | 06 | `C05 C11 C18` | `docs/bench-and-sites.md`, `docs/troubleshooting.md`, `docs/reference.md` | `developer-docs/diagnostics/validation.md`, `developer-docs/source-index.md` | DONE (`feat/plan-06-diagnostics-integration`: `cache_commands.py`, `cache_commands.ts`, `test_cache_commands.py`) |
 | `F087` | Core Utility Commands, Quick Menu & Extension Settings | 07 | `C01 C18 C22` | `docs/getting-started.md`, `docs/reference.md` | `developer-docs/dev.md` | DONE (`feat/plan-07-bench-and-site`) |

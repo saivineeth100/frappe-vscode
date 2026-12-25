@@ -85,6 +85,11 @@
         "views": {
             "frappe": [
                 {
+                    "id": "frappe_explorer",
+                    "name": "Explorer",
+                    "icon": "$(list-tree)"
+                },
+                {
                     "id": "frappe_apps",
                     "name": "Apps",
                     "type": "webview",
@@ -98,6 +103,17 @@
                 }
             ]
         },
+        "notebooks": [
+            {
+                "type": "frappe-vscode.notebook",
+                "displayName": "Frappe Site Notebook",
+                "selector": [
+                    {
+                        "filenamePattern": "*.frappenb"
+                    }
+                ]
+            }
+        ],
         "snippets": [
             {
                 "language": "python",
@@ -568,6 +584,36 @@
                 "title": "Preview Rename Impact",
                 "category": "Frappe",
                 "command": "frappe-vscode.previewRenameImpact"
+            },
+            {
+                "title": "Open DocType Inspector",
+                "category": "Frappe",
+                "command": "frappe-vscode.openDocTypeInspector"
+            },
+            {
+                "title": "Open in Desk",
+                "category": "Frappe",
+                "command": "frappe-vscode.openInDesk"
+            },
+            {
+                "title": "New Site Notebook (.frappenb)",
+                "category": "Frappe",
+                "command": "frappe-vscode.newSiteNotebook"
+            },
+            {
+                "title": "Quick Record Peeker",
+                "category": "Frappe",
+                "command": "frappe-vscode.peekRecords"
+            },
+            {
+                "title": "Compare Site Metadata with Workspace",
+                "category": "Frappe",
+                "command": "frappe-vscode.compareSiteMetadata"
+            },
+            {
+                "title": "Open Endpoint HTTP Workbench",
+                "category": "Frappe",
+                "command": "frappe-vscode.openEndpointWorkbench"
             },
             {
                 "title": "Stream Bench Logs",

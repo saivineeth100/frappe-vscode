@@ -130,3 +130,117 @@ def validate_translation_placeholders(
         missing_placeholders=tuple(sorted(missing)),
         extra_placeholders=tuple(sorted(extra)),
     )
+
+
+# ---------------------------------------------------------------------------
+# F077: Report Source Explorer & Coding Assistance (C26)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class ReportFilterDef:
+    """Statically extracted literal filter entry from a Frappe Report JS file."""
+
+    fieldname: str
+    fieldtype: str | None = None
+    label: str | None = None
+    options: str | None = None
+    reqd: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ReportSourceDetail:
+    """Read-only static metadata and linked source files for a Frappe Report."""
+
+    name: str
+    module: str
+    report_type: str
+    ref_doctype: str | None
+    json_path: str
+    py_path: str | None
+    js_path: str | None
+    sql_path: str | None
+    js_filters: tuple[ReportFilterDef, ...] = ()
+    is_standard: bool = False
+    disabled: bool = False
+
+
+_JS_FILTER_OBJ_RE = re.compile(r"\{([^{}]*fieldname\s*:[^{}]*)\}", re.DOTALL)
+_JS_STR_PROP_RE = re.compile(
+    r"(?:[\"']?(\w+)[\"']?)\s*:\s*(?:__\(\s*)?[\"']([^\"']+)[\"']\s*\)?"
+)
+_JS_REQD_RE = re.compile(r"(?:[\"']?reqd[\"']?)\s*:\s*(1|true)", re.IGNORECASE)
+
+
+def _extract_js_report_filters(js_text: str) -> tuple[ReportFilterDef, ...]:
+    filters: list[ReportFilterDef] = []
+    for match in _JS_FILTER_OBJ_RE.finditer(js_text):
+        body = match.group(1)
+        props: dict[str, str] = {}
+        for pm in _JS_STR_PROP_RE.finditer(body):
+            props[pm.group(1)] = pm.group(2)
+        fieldname = props.get("fieldname")
+        if not fieldname:
+            continue
+        filters.append(
+            ReportFilterDef(
+                fieldname=fieldname,
+                fieldtype=props.get("fieldtype"),
+                label=props.get("label"),
+                options=props.get("options"),
+                reqd=bool(_JS_REQD_RE.search(body)),
+            )
+        )
+    return tuple(filters)
+
+
+def inspect_report_source(
+    report_json_path: str,
+    *,
+    authorized_roots: Sequence[str],
+) -> ReportSourceDetail | None:
+    """Inspect a Frappe Report `.json` and its linked `.py`/`.js`/`.sql` files statically."""
+    import json
+    import os
+
+    try:
+        raw_text = safe_read_text(report_json_path, authorized_roots)
+        data = json.loads(raw_text)
+    except Exception:
+        return None
+    if not isinstance(data, dict) or data.get("doctype") != "Report":
+        return None
+    name = str(data.get("name") or "").strip()
+    if not name:
+        return None
+
+    base, _ = os.path.splitext(report_json_path)
+    py_cand = base + ".py"
+    js_cand = base + ".js"
+    sql_cand = base + ".sql"
+    py_path = py_cand if os.path.isfile(py_cand) else None
+    js_path = js_cand if os.path.isfile(js_cand) else None
+    sql_path = sql_cand if os.path.isfile(sql_cand) else None
+
+    js_filters: tuple[ReportFilterDef, ...] = ()
+    if js_path is not None:
+        try:
+            js_text = safe_read_text(js_path, authorized_roots)
+            js_filters = _extract_js_report_filters(js_text)
+        except Exception:
+            js_filters = ()
+
+    return ReportSourceDetail(
+        name=name,
+        module=str(data.get("module") or ""),
+        report_type=str(data.get("report_type") or "Report"),
+        ref_doctype=str(data.get("ref_doctype")) if data.get("ref_doctype") else None,
+        json_path=report_json_path,
+        py_path=py_path,
+        js_path=js_path,
+        sql_path=sql_path,
+        js_filters=js_filters,
+        is_standard=str(data.get("is_standard") or "").lower() in ("yes", "1", "true"),
+        disabled=bool(data.get("disabled", False)),
+    )
+

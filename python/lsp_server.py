@@ -2150,6 +2150,54 @@ async def prepare_scaffold_route(params: Any) -> dict[str, Any]:
     return plan.to_dict()
 
 
+@LSP_SERVER.feature("frappe/doctypeInspector")
+async def doctype_inspector_route(params: Any) -> dict[str, Any] | None:
+    from frappe_vscode.codelens_service import build_doctype_inspector_payload
+
+    payload = params if isinstance(params, dict) else {}
+    doctype = str(payload.get("doctype") or "").strip()
+    if not doctype:
+        return None
+    return await asyncio.to_thread(build_doctype_inspector_payload, FRAPPE_PARSER.engine, doctype)
+
+
+@LSP_SERVER.feature("frappe/reportDetail")
+async def report_detail_route(params: Any) -> dict[str, Any] | None:
+    from dataclasses import asdict
+    from frappe_engine.source_catalogs import inspect_report_source
+
+    payload = params if isinstance(params, dict) else {}
+    json_path = str(payload.get("jsonPath") or payload.get("json_path") or "").strip()
+    if not json_path:
+        return None
+    snap = FRAPPE_PARSER.engine.get_snapshot()
+    roots = tuple(
+        dict.fromkeys(
+            [r for r in (snap.discovery.bench_root, *snap.discovery.app_paths.values()) if r]
+        )
+    )
+    detail = await asyncio.to_thread(inspect_report_source, json_path, authorized_roots=roots)
+    return asdict(detail) if detail is not None else None
+
+
+@LSP_SERVER.feature("frappe/live/prepareEndpoint")
+async def live_prepare_endpoint_route(params: Any) -> dict[str, Any]:
+    from dataclasses import asdict
+    from frappe_engine.live_site import prepare_endpoint_http_request
+
+    payload = params if isinstance(params, dict) else {}
+    res = await asyncio.to_thread(
+        prepare_endpoint_http_request,
+        origin=str(payload.get("origin") or ""),
+        site=str(payload.get("site") or ""),
+        principal=str(payload.get("principal") or ""),
+        dotted_endpoint=str(payload.get("dottedEndpoint") or payload.get("dotted_endpoint") or ""),
+        verb=str(payload.get("verb") or "POST"),
+        headers=payload.get("headers") if isinstance(payload.get("headers"), dict) else None,
+    )
+    return asdict(res)
+
+
 # **********************************************************
 # Required Language Server Initialization and Exit handlers.
 # **********************************************************

@@ -620,7 +620,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
             runServer,
             getClient: () => lsClient,
         }),
-        ...registerInspectorFeature({ serverId, treeViewHelper, graphPanel }),
+        ...registerInspectorFeature({ serverId, treeViewHelper, graphPanel, getClient: () => lsClient }),
         ...registerAiFeature({
             serverId,
             context,
@@ -628,7 +628,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
             getActiveInterpreterPath: () => activeInterpreterPath,
             getActiveBenchApps: () => activeBenchApps,
         }),
-        ...registerWorkbenchFeature(),
+        ...registerWorkbenchFeature({ serverId }),
     );
 
     setImmediate(async () => {

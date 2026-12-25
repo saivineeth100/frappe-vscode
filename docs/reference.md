@@ -54,7 +54,8 @@ Commands marked **Tier 1** run directly against the visible active site; **Tier 
 |---|---|---|
 | `frappe-vscode.showQuickMenu` | Frappe: Show Quick Menu | [Bench and sites](bench-and-sites.md) |
 | `frappe-vscode.findDocType` | Frappe: Find DocType | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
-| `frappe-vscode.openDocTypeInspector` | Frappe: Open DocType Inspector *(Planned — Plan 09)* | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
+| `frappe-vscode.openDocTypeInspector` | Frappe: Open DocType Inspector | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
+| `frappe-vscode.openInDesk` | Frappe: Open in Desk | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
 | `frappe-vscode.showDocTypeGraph` | Frappe: Show DocType Relationship Graph | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
 | `frappe-vscode.showBenchDashboard` | Frappe: Bench: Dashboard | [Bench and sites](bench-and-sites.md) |
 | `frappe-vscode.previewRenameImpact` | Frappe: Preview Rename Impact | [Editor intelligence](editor-intelligence.md) |
