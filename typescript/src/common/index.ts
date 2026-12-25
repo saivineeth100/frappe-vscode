@@ -48,3 +48,33 @@ export {
     ServerLaunchContext,
     ToolLifecycleHooks,
 } from './server';
+export {
+    AcquireSessionResult,
+    buildSiteKey,
+    HostSessionSnapshot,
+    isIgnoredWatchPath,
+    MAX_RESIDENT_ENGINES_PER_HOST,
+    normalizeCanonicalRoot,
+    SessionDescriptor,
+    SessionManager,
+    SessionMode,
+    SiteSelectionState,
+    SiteSwitchResult,
+    WatcherBatcher,
+    WatcherBatcherOptions,
+} from './session';
+export {
+    BenchDetectedDto,
+    EditorContextChangedDto,
+    isGenerationCurrent,
+    McpReadyDto,
+    PagedResponse,
+    ProtocolClient,
+    ProtocolRequestOptions,
+    ProtocolResult,
+    ProtocolTransport,
+    validateBenchDetectedPayload,
+    validateEditorContextChangedPayload,
+    validateMcpReadyPayload,
+    validatePagedResponse,
+} from './protocol';

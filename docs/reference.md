@@ -52,11 +52,11 @@ Commands marked **Tier 1** run directly against the visible active site; **Tier 
 ### Quick Menu, Navigation & Views
 | Command ID | Title | Guide |
 |---|---|---|
-| `frappe-vscode.showQuickMenu` | Frappe: Show Quick Menu *(Planned — Plan 07)* | [Bench and sites](bench-and-sites.md) |
-| `frappe-vscode.findDocType` | Frappe: Find DocType *(Planned — Plan 09)* | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
+| `frappe-vscode.showQuickMenu` | Frappe: Show Quick Menu | [Bench and sites](bench-and-sites.md) |
+| `frappe-vscode.findDocType` | Frappe: Find DocType | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
 | `frappe-vscode.openDocTypeInspector` | Frappe: Open DocType Inspector *(Planned — Plan 09)* | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
 | `frappe-vscode.showDocTypeGraph` | Frappe: Show DocType Relationship Graph | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
-| `frappe-vscode.showBenchDashboard` | Frappe: Show Bench Dashboard *(Planned — Plan 07)* | [Bench and sites](bench-and-sites.md) |
+| `frappe-vscode.showBenchDashboard` | Frappe: Bench: Dashboard | [Bench and sites](bench-and-sites.md) |
 | `frappe-vscode.previewRenameImpact` | Frappe: Preview Rename Impact *(Planned — Plan 08)* | [Editor intelligence](editor-intelligence.md) |
 | `frappe-vscode.previewSql` | Frappe: Preview Static SQL *(Planned — Plan 08)* | [Editor intelligence](editor-intelligence.md) |
 | `frappe-vscode.refreshApps` | Frappe: Refresh Apps | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
@@ -68,7 +68,12 @@ Commands marked **Tier 1** run directly against the visible active site; **Tier 
 ### Bench, Sites, Cache & App Configuration
 | Command ID | Title | Safety | Guide |
 |---|---|---|---|
-| `frappe-vscode.switchSite` | Frappe: Switch Active Site | Tier 0 (editor only) | [Bench and sites](bench-and-sites.md) |
+| `frappe-vscode.switchSite` | Frappe: Switch Active Site | Tier 0 (editor only; `bench use` Tier 2) | [Bench and sites](bench-and-sites.md) |
+| `frappe-vscode.manageSite` | Frappe: Bench: Manage Site | Tier 0 preview / Tier 2 mutate | [Bench and sites](bench-and-sites.md) |
+| `frappe-vscode.manageApps` | Frappe: Bench: Manage Apps & New App Wizard | Tier 0 inspect / Tier 2 mutate | [Bench and sites](bench-and-sites.md) |
+| `frappe-vscode.checkEnvironmentHealth` | Frappe: Bench: Environment Health Check | Tier 0 (read-only probes) | [Bench and sites](bench-and-sites.md) |
+| `frappe-vscode.serverControl` | Frappe: Bench: Server Control (Start / Stop / Restart) | Tier 1 (extension-owned groups) | [Bench and sites](bench-and-sites.md) |
+| `frappe-vscode.benchMaintenance` | Frappe: Bench: Maintenance, Build & Fixtures | Tier 1 / Tier 2 (per recipe) | [Bench and sites](bench-and-sites.md) |
 | `frappe-vscode.configureWorkspaceLspApps` | Frappe: Configure Workspace LSP Apps | Tier 0 | [Bench and sites](bench-and-sites.md) |
 | `frappe-vscode.configureSiteLspApps` | Frappe: Configure Active Site LSP Apps | Tier 0 | [Bench and sites](bench-and-sites.md) |
 | `frappe-vscode.benchClearCache` | Frappe: Bench: Clear Cache | Tier 1 | [Bench and sites](bench-and-sites.md) |

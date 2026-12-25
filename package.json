@@ -463,6 +463,37 @@
                 "icon": "$(type-hierarchy)"
             },
             {
+                "title": "Bench: Dashboard",
+                "category": "Frappe",
+                "command": "frappe-vscode.showBenchDashboard",
+                "icon": "$(dashboard)"
+            },
+            {
+                "title": "Bench: Manage Site",
+                "category": "Frappe",
+                "command": "frappe-vscode.manageSite"
+            },
+            {
+                "title": "Bench: Manage Apps & New App Wizard",
+                "category": "Frappe",
+                "command": "frappe-vscode.manageApps"
+            },
+            {
+                "title": "Bench: Environment Health Check",
+                "category": "Frappe",
+                "command": "frappe-vscode.checkEnvironmentHealth"
+            },
+            {
+                "title": "Bench: Server Control (Start / Stop / Restart)",
+                "category": "Frappe",
+                "command": "frappe-vscode.serverControl"
+            },
+            {
+                "title": "Bench: Maintenance, Build & Fixtures",
+                "category": "Frappe",
+                "command": "frappe-vscode.benchMaintenance"
+            },
+            {
                 "title": "Switch Active Site",
                 "category": "Frappe",
                 "command": "frappe-vscode.switchSite",
