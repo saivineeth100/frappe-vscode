@@ -1025,11 +1025,29 @@ def _hooks_py_completion_items(
 def _compute_completion(params: lsp.CompletionParams, text_doc: _DocSnapshot) -> Any:
     from frappe_vscode import ROUTER
     from frappe_vscode.doc_type_helpers import getFunctionDetails
+    from frappe_vscode.editor_service import EditorIntelligenceService
+    from frappe_vscode.navigation_service import NavigationService
+    from frappe_engine.template_context import JinjaTemplateContextService
 
     lang = (text_doc.language_id or "").lower()
+    fs_path = _uri_to_path_or_uri(params.text_document.uri)
+    base_name = os.path.basename(fs_path).lower()
+
+    if base_name == "patches.txt":
+        return NavigationService(FRAPPE_PARSER.engine, dep_inspector=DEP_INSPECTOR).complete_patches_txt(
+            text_doc.source, params.position
+        )
+    if lang == "json" or base_name.endswith(".json"):
+        return EditorIntelligenceService(FRAPPE_PARSER.engine).complete_json_document(
+            text_doc.source, fs_path, params.position
+        )
+    if lang in ("html", "jinja", "jinja-html") or base_name.endswith((".html", ".jinja", ".j2")):
+        return JinjaTemplateContextService(FRAPPE_PARSER.engine).complete(
+            text_doc.source, file_path=fs_path, position=params.position
+        )
+
     if lang in ("python", ""):
-        fs_path = _uri_to_path_or_uri(params.text_document.uri)
-        if os.path.basename(fs_path).lower() == "hooks.py":
+        if base_name == "hooks.py":
             hooks_res = _hooks_py_completion_items(params, text_doc, fs_path)
             if hooks_res is not None:
                 return hooks_res
@@ -1084,7 +1102,9 @@ def _compute_completion(params: lsp.CompletionParams, text_doc: _DocSnapshot) ->
                             items.items.append(lsp.CompletionItem(name, kind=lsp.CompletionItemKind.Method,
                                                                  detail=spec.signature, sort_text="2"))
                 return items
-        return None
+        return EditorIntelligenceService(FRAPPE_PARSER.engine).complete_registry_methods(
+            text_doc.source, lang, params.position
+        )
 
     if lang in ("javascript", "javascriptreact"):
         reg = FRAPPE_PARSER.engine.get_registry()
@@ -1485,6 +1505,15 @@ def _compute_definition(
         return None
     line_text = lines[params.position.line]
     fs_path = _uri_to_path_or_uri(params.text_document.uri)
+    if os.path.basename(fs_path).lower() == "patches.txt":
+        from frappe_vscode.navigation_service import NavigationService
+
+        locs = NavigationService(FRAPPE_PARSER.engine, dep_inspector=DEP_INSPECTOR).definition_in_patches_txt(
+            text_doc.source, fs_path, params.position
+        )
+        if len(locs) == 1:
+            return locs[0]
+        return locs or None
     if os.path.basename(fs_path).lower() == "hooks.py":
         hook_ident = _extract_hooks_lhs_ident_at(line_text, params.position.character)
         if hook_ident:
@@ -2018,6 +2047,107 @@ async def configure_editor(params: Any) -> dict[str, Any] | None:
     )
     _refresh_editor_results()
     return ack
+
+
+@LSP_SERVER.feature(lsp.TEXT_DOCUMENT_REFERENCES)
+async def provide_references(params: lsp.ReferenceParams) -> list[lsp.Location] | None:
+    def _compute(p: lsp.ReferenceParams, text_doc: _DocSnapshot) -> list[lsp.Location] | None:
+        from frappe_vscode.navigation_service import NavigationService
+
+        lines = text_doc.lines
+        if not (0 <= p.position.line < len(lines)):
+            return None
+        pos = _source_position(text_doc, p.position)
+        token = _extract_quoted_token_at(lines[p.position.line], pos.character)
+        if not token:
+            return None
+        nav = NavigationService(FRAPPE_PARSER.engine, dep_inspector=DEP_INSPECTOR)
+        if FRAPPE_PARSER.engine.get_doctype(token) is not None:
+            report = nav.find_doctype_references(token)
+            return list(report.proven) or None
+        return None
+
+    return await _document_feature(_compute, params)
+
+
+@LSP_SERVER.feature(lsp.TEXT_DOCUMENT_INLAY_HINT)
+async def provide_inlay_hints(params: lsp.InlayHintParams) -> list[lsp.InlayHint]:
+    def _compute(p: lsp.InlayHintParams, text_doc: _DocSnapshot) -> list[lsp.InlayHint]:
+        from frappe_vscode.editor_service import EditorIntelligenceService
+
+        return EditorIntelligenceService(FRAPPE_PARSER.engine).compute_inlay_hints(
+            text_doc.source,
+            language_id=text_doc.language_id,
+            file_path=_uri_to_path_or_uri(p.text_document.uri),
+            range_filter=p.range,
+            enabled=True,
+        )
+
+    res = await _document_feature(_compute, params)
+    return res or []
+
+
+@LSP_SERVER.feature(lsp.TEXT_DOCUMENT_DOCUMENT_SYMBOL)
+async def provide_document_symbols(params: lsp.DocumentSymbolParams) -> list[lsp.DocumentSymbol]:
+    def _compute(p: lsp.DocumentSymbolParams, text_doc: _DocSnapshot) -> list[lsp.DocumentSymbol]:
+        from frappe_vscode.editor_service import EditorIntelligenceService
+
+        return EditorIntelligenceService(FRAPPE_PARSER.engine).compute_document_symbols(
+            text_doc.source,
+            language_id=text_doc.language_id,
+            file_path=_uri_to_path_or_uri(p.text_document.uri),
+        )
+
+    res = await _document_feature(_compute, params)
+    return res or []
+
+
+@LSP_SERVER.feature("frappe/sqlPreview")
+async def sql_preview_route(params: Any) -> dict[str, Any]:
+    from frappe_engine.sql_preview import SqlDialect, preview_static_sql
+
+    payload = params if isinstance(params, dict) else {}
+    source = str(payload.get("source") or "")
+    line = int(payload.get("line") or 1)
+    dialect = str(payload.get("dialect") or SqlDialect.MARIADB.value)
+    result = await asyncio.to_thread(preview_static_sql, source, line=line, dialect=dialect)
+    return result.to_dict()
+
+
+@LSP_SERVER.feature("frappe/renameImpact")
+async def rename_impact_route(params: Any) -> dict[str, Any]:
+    from frappe_vscode.rename_impact import preview_rename_impact
+
+    payload = params if isinstance(params, dict) else {}
+    target_kind = str(payload.get("targetKind") or payload.get("target_kind") or "field")
+    owner_doctype = str(payload.get("ownerDoctype") or payload.get("owner_doctype") or "")
+    fieldname = payload.get("fieldname")
+    proposed_name = str(payload.get("proposedName") or payload.get("proposed_name") or "")
+    report = await asyncio.to_thread(
+        preview_rename_impact,
+        FRAPPE_PARSER.engine,
+        target_kind=target_kind,
+        owner_doctype=owner_doctype,
+        fieldname=str(fieldname) if fieldname else None,
+        proposed_name=proposed_name,
+    )
+    return report.to_dict()
+
+
+@LSP_SERVER.feature("frappe/scaffolds/prepare")
+async def prepare_scaffold_route(params: Any) -> dict[str, Any]:
+    from frappe_engine.scaffold_plans import prepare_scaffold_plan
+
+    payload = params if isinstance(params, dict) else {}
+    kind = str(payload.get("kind") or "")
+    args = payload.get("params") if isinstance(payload.get("params"), dict) else {}
+    plan = await asyncio.to_thread(
+        prepare_scaffold_plan,
+        FRAPPE_PARSER.engine,
+        kind=kind,
+        params=args,
+    )
+    return plan.to_dict()
 
 
 # **********************************************************

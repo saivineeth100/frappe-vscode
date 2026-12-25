@@ -8,9 +8,11 @@ For multi-file and schema-driven code generation, run the explicit scaffold comm
 
 - **Frappe: New Patch** (`frappe-vscode.newPatch`)
 - **Frappe: New Whitelisted API / Background Job** (`frappe-vscode.newWhitelistedApi`)
-- **Frappe: Create Scheduled Job** (`frappe-vscode.newScheduledJob`)
-- **Frappe: Generate TypeScript Interface** (`frappe-vscode.generateTypeScriptInterface`)
+- **Frappe: New Scheduled Job** (`frappe-vscode.newScheduledJob`)
+- **Frappe: Generate TypeScript Interface (.d.ts)** (`frappe-vscode.generateTypeScriptInterface`)
 - **Frappe: Generate Fixture Filter Snippet** (`frappe-vscode.generateFixturesSnippet`)
+
+Native snippet prefixes: JavaScript (`fform`, `fcall`, `fxcall`, `ffrmcall`, `fdbget`, `fdblist`, `fbtn`, `fbtng`) and Python (`fwhitelist`, `fwhitelist_guest`, `fgetlist`, `fgetall`, `fqb`, `fdbget`, `fdbset`, `fdbsetsingle`, `fgetdoc`, `fnewdoc`, `fdocevents`, `fscheduler`, `foverride`, `ffixtures`).
 
 Expansion or preview never executes code, runs a migration, installs an app, accesses a live site or certifies permissions. Review generated stubs before committing or executing them.
 

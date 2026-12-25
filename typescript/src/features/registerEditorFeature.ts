@@ -2,12 +2,19 @@ import * as fs from 'fs-extra';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import {
+    formatRenameImpactMarkdown,
+    formatStaticSqlPreviewMarkdown,
+    RenameImpactDto,
+    ScaffoldPlanDto,
+    SqlPreviewDto,
+} from '../commands/scaffold_core';
+import {
     generateFixturesSnippetCommand,
     newPatchCommand,
     newWhitelistedApiCommand,
 } from '../commands/scaffold_commands';
 import { registerCommand } from '../common';
-import { TreeViewHelper } from '../tree_view_helper';
+import { FrappeLanguageClient, TreeViewHelper } from '../tree_view_helper';
 import { FrappeLogStreamer } from '../views/log_streamer';
 
 export type DirectoryTarget = string | { dirPath?: string };
@@ -41,10 +48,47 @@ export interface EditorFeatureDeps {
     logStreamer: FrappeLogStreamer;
     outputChannel: vscode.LogOutputChannel;
     runServer: () => Promise<void>;
+    getClient?: () => FrappeLanguageClient | undefined;
+}
+
+async function applyScaffoldPlanWithPreview(plan: ScaffoldPlanDto): Promise<void> {
+    if (!plan.ok) {
+        void vscode.window.showWarningMessage(plan.error ?? 'Unable to prepare scaffold plan.');
+        return;
+    }
+    if (plan.operations.length > 0) {
+        const edit = new vscode.WorkspaceEdit();
+        const metadata: vscode.WorkspaceEditEntryMetadata = {
+            label: plan.change_annotation?.label ?? plan.summary,
+            needsConfirmation: plan.needs_confirmation !== false,
+        };
+        for (const op of plan.operations) {
+            const targetUri = vscode.Uri.file(op.file_path);
+            if (op.op_kind === 'create') {
+                edit.createFile(targetUri, { ignoreIfExists: true }, metadata);
+                edit.insert(targetUri, new vscode.Position(0, 0), op.new_text, metadata);
+            } else {
+                const doc = await vscode.workspace.openTextDocument(targetUri);
+                const fullRange = new vscode.Range(
+                    new vscode.Position(0, 0),
+                    doc.lineAt(Math.max(0, doc.lineCount - 1)).range.end,
+                );
+                edit.replace(targetUri, fullRange, op.new_text, metadata);
+            }
+        }
+        await vscode.workspace.applyEdit(edit);
+    } else if (plan.preview_text) {
+        const doc = await vscode.workspace.openTextDocument({ content: plan.preview_text, language: 'typescript' });
+        await vscode.window.showTextDocument(doc, { preview: true });
+    }
+    if (plan.clipboard_text) {
+        await vscode.env.clipboard.writeText(plan.clipboard_text);
+        vscode.window.setStatusBarMessage('Copied generated snippet to clipboard.', 3000);
+    }
 }
 
 export function registerEditorFeature(deps: EditorFeatureDeps): vscode.Disposable[] {
-    const { serverId, treeViewHelper, logStreamer, outputChannel, runServer } = deps;
+    const { serverId, treeViewHelper, logStreamer, outputChannel, runServer, getClient } = deps;
 
     return [
         registerCommand(`${serverId}.showLogs`, () => {
@@ -101,6 +145,119 @@ export function registerEditorFeature(deps: EditorFeatureDeps): vscode.Disposabl
         registerCommand(`${serverId}.newPatch`, () => newPatchCommand(treeViewHelper)),
         registerCommand(`${serverId}.newWhitelistedApi`, () => newWhitelistedApiCommand(treeViewHelper)),
         registerCommand(`${serverId}.generateFixturesSnippet`, () => generateFixturesSnippetCommand(treeViewHelper)),
+        registerCommand(`${serverId}.previewStaticSql`, async () => {
+            const editor = vscode.window.activeTextEditor;
+            const client = getClient?.();
+            if (!editor || !client) {
+                void vscode.window.showInformationMessage('Open a Python file with a Frappe language server active.');
+                return;
+            }
+            const dialect = await vscode.window.showQuickPick(['mariadb', 'postgres'], {
+                title: 'Static SQL Preview — Select Dialect',
+            });
+            if (!dialect) {
+                return;
+            }
+            const res = (await client.sendRequest('frappe/sqlPreview', {
+                source: editor.document.getText(),
+                line: editor.selection.active.line + 1,
+                dialect,
+            })) as SqlPreviewDto;
+            const doc = await vscode.workspace.openTextDocument({
+                content: formatStaticSqlPreviewMarkdown(res),
+                language: 'markdown',
+            });
+            await vscode.window.showTextDocument(doc, { preview: true, viewColumn: vscode.ViewColumn.Beside });
+        }),
+        registerCommand(`${serverId}.previewRenameImpact`, async () => {
+            const client = getClient?.();
+            if (!client) {
+                void vscode.window.showInformationMessage('Frappe language server is not ready yet.');
+                return;
+            }
+            const ownerDoctype = await vscode.window.showInputBox({
+                title: 'Frappe: Preview Rename Impact (Read-Only)',
+                prompt: 'DocType name (e.g. Sales Invoice)',
+            });
+            if (!ownerDoctype) {
+                return;
+            }
+            const fieldname = await vscode.window.showInputBox({
+                title: 'Frappe: Preview Rename Impact (Read-Only)',
+                prompt: 'Fieldname (leave blank to preview DocType rename)',
+            });
+            const proposedName = await vscode.window.showInputBox({
+                title: 'Frappe: Preview Rename Impact (Read-Only)',
+                prompt: fieldname ? `Proposed new fieldname for ${ownerDoctype}.${fieldname}` : `Proposed new DocType name`,
+            });
+            if (!proposedName) {
+                return;
+            }
+            const res = (await client.sendRequest('frappe/renameImpact', {
+                targetKind: fieldname ? 'field' : 'doctype',
+                ownerDoctype,
+                fieldname: fieldname || null,
+                proposedName,
+            })) as RenameImpactDto;
+            const doc = await vscode.workspace.openTextDocument({
+                content: formatRenameImpactMarkdown(res),
+                language: 'markdown',
+            });
+            await vscode.window.showTextDocument(doc, { preview: true, viewColumn: vscode.ViewColumn.Beside });
+        }),
+        registerCommand(`${serverId}.newScheduledJob`, async () => {
+            const client = getClient?.();
+            if (!client) {
+                void vscode.window.showInformationMessage('Frappe language server is not ready yet.');
+                return;
+            }
+            const apps = (await treeViewHelper.getDataFromServer()) ?? [];
+            const app = await vscode.window.showQuickPick(
+                apps.map((a) => a.Name),
+                { title: 'New Scheduled Job — Select App' },
+            );
+            if (!app) {
+                return;
+            }
+            const functionName = await vscode.window.showInputBox({
+                title: 'New Scheduled Job — Function Name',
+                prompt: 'Python function name (snake_case)',
+            });
+            if (!functionName) {
+                return;
+            }
+            const frequency = await vscode.window.showQuickPick(
+                ['daily', 'hourly', 'weekly', 'monthly', 'all', 'daily_long', 'cron'],
+                { title: 'New Scheduled Job — Frequency' },
+            );
+            if (!frequency) {
+                return;
+            }
+            const plan = (await client.sendRequest('frappe/scaffolds/prepare', {
+                kind: 'scheduled_job',
+                params: { app, module: 'tasks', function_name: functionName, frequency },
+            })) as ScaffoldPlanDto;
+            await applyScaffoldPlanWithPreview(plan);
+        }),
+        registerCommand(`${serverId}.generateTypeScriptInterface`, async () => {
+            const client = getClient?.();
+            if (!client) {
+                void vscode.window.showInformationMessage('Frappe language server is not ready yet.');
+                return;
+            }
+            const doctype = await vscode.window.showInputBox({
+                title: 'Generate TypeScript Interface (.d.ts)',
+                prompt: 'DocType name (e.g. Sales Invoice)',
+            });
+            if (!doctype) {
+                return;
+            }
+            const plan = (await client.sendRequest('frappe/scaffolds/prepare', {
+                kind: 'typescript_interface',
+                params: { doctype },
+            })) as ScaffoldPlanDto;
+            await applyScaffoldPlanWithPreview(plan);
+        }),
         registerCommand(`${serverId}.streamBenchLogs`, () => logStreamer.streamLogCommand()),
         registerCommand(`${serverId}.findDocType`, async () => {
             const apps = await treeViewHelper.getDataFromServer();

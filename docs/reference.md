@@ -57,8 +57,8 @@ Commands marked **Tier 1** run directly against the visible active site; **Tier 
 | `frappe-vscode.openDocTypeInspector` | Frappe: Open DocType Inspector *(Planned — Plan 09)* | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
 | `frappe-vscode.showDocTypeGraph` | Frappe: Show DocType Relationship Graph | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
 | `frappe-vscode.showBenchDashboard` | Frappe: Bench: Dashboard | [Bench and sites](bench-and-sites.md) |
-| `frappe-vscode.previewRenameImpact` | Frappe: Preview Rename Impact *(Planned — Plan 08)* | [Editor intelligence](editor-intelligence.md) |
-| `frappe-vscode.previewSql` | Frappe: Preview Static SQL *(Planned — Plan 08)* | [Editor intelligence](editor-intelligence.md) |
+| `frappe-vscode.previewRenameImpact` | Frappe: Preview Rename Impact | [Editor intelligence](editor-intelligence.md) |
+| `frappe-vscode.previewStaticSql` | Frappe: Preview Static SQL | [Editor intelligence](editor-intelligence.md) |
 | `frappe-vscode.refreshApps` | Frappe: Refresh Apps | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
 | `frappe-vscode.restart` | Frappe: Restart Language Server | [Troubleshooting](troubleshooting.md) |
 | `frappe-vscode.showLogs` | Frappe: Show Logs | [Troubleshooting](troubleshooting.md) |

@@ -612,7 +612,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         registerLanguageStatusItem(serverId, serverName, `${serverId}.showLogs`),
         ...registerDiagnosticsFeature({ serverId, getClient: () => lsClient, ensureClientRunning }),
         ...registerCacheCommands({ serverId, getClient: () => lsClient, ensureClientRunning }),
-        ...registerEditorFeature({ serverId, treeViewHelper, logStreamer, outputChannel, runServer }),
+        ...registerEditorFeature({
+            serverId,
+            treeViewHelper,
+            logStreamer,
+            outputChannel,
+            runServer,
+            getClient: () => lsClient,
+        }),
         ...registerInspectorFeature({ serverId, treeViewHelper, graphPanel }),
         ...registerAiFeature({
             serverId,

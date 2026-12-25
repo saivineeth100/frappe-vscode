@@ -1,0 +1,109 @@
+{
+  "Frappe Form Registration (F022)": {
+    "prefix": "fform",
+    "description": "Register a Frappe Desk form script with refresh and validate handlers (F022)",
+    "body": [
+      "frappe.ui.form.on(\"${1:DocType}\", {",
+      "\trefresh(frm) {",
+      "\t\t$2",
+      "\t},",
+      "\tvalidate(frm) {",
+      "\t\t$0",
+      "\t},",
+      "});"
+    ]
+  },
+  "Frappe Call Callback (F023)": {
+    "prefix": "fcall",
+    "description": "Invoke a whitelisted Python endpoint with frappe.call callback (F023)",
+    "body": [
+      "frappe.call({",
+      "\tmethod: \"${1:app.module.method}\",",
+      "\targs: {",
+      "\t\t${2:name}: ${3:frm.doc.name},",
+      "\t},",
+      "\tcallback(r) {",
+      "\t\tif (!r.exc && r.message) {",
+      "\t\t\t$0",
+      "\t\t}",
+      "\t},",
+      "});"
+    ]
+  },
+  "Frappe Async xcall (F023)": {
+    "prefix": "fxcall",
+    "description": "Invoke a whitelisted Python endpoint with async frappe.xcall resolving message directly (F023)",
+    "body": [
+      "const ${1:result} = await frappe.xcall(\"${2:app.module.method}\", {",
+      "\t${3:name}: ${4:frm.doc.name},",
+      "});",
+      "$0"
+    ]
+  },
+  "Frappe Form Controller Call (F023)": {
+    "prefix": "ffrmcall",
+    "description": "Invoke a whitelisted DocType controller method via frm.call (F023)",
+    "body": [
+      "frm.call({",
+      "\tdoc: frm.doc,",
+      "\tmethod: \"${1:method_name}\",",
+      "\targs: {",
+      "\t\t${2:key}: ${3:value},",
+      "\t},",
+      "\tcallback(r) {",
+      "\t\tif (!r.exc && r.message) {",
+      "\t\t\t$0",
+      "\t\t}",
+      "\t},",
+      "});"
+    ]
+  },
+  "Frappe DB Get Value (F024)": {
+    "prefix": "fdbget",
+    "description": "Read field value(s) from a DocType via frappe.db.get_value (F024)",
+    "body": [
+      "const { message: ${1:data} } = await frappe.db.get_value(",
+      "\t\"${2:DocType}\",",
+      "\t${3:frm.doc.name},",
+      "\t[\"${4:fieldname}\"]",
+      ");",
+      "$0"
+    ]
+  },
+  "Frappe DB Get List (F024)": {
+    "prefix": "fdblist",
+    "description": "Query permission-filtered records via frappe.db.get_list with bounded limit (F024)",
+    "body": [
+      "const ${1:rows} = await frappe.db.get_list(\"${2:DocType}\", {",
+      "\tfields: [\"name\", \"${3:fieldname}\"],",
+      "\tfilters: {",
+      "\t\t${4:status}: \"${5:Open}\",",
+      "\t},",
+      "\tlimit: ${6:20},",
+      "});",
+      "$0"
+    ]
+  },
+  "Frappe Custom Button (F025)": {
+    "prefix": "fbtn",
+    "description": "Add a translated custom button to a Desk form via frm.add_custom_button (F025)",
+    "body": [
+      "frm.add_custom_button(__(\"${1:Action Label}\"), () => {",
+      "\t$0",
+      "});"
+    ]
+  },
+  "Frappe Grouped Custom Button (F025)": {
+    "prefix": "fbtng",
+    "description": "Add a translated custom button under a translated dropdown group (F025)",
+    "body": [
+      "frm.add_custom_button(",
+      "\t__(\"${1:Action Label}\"),",
+      "\t() => {",
+      "\t\t$0",
+      "\t},",
+      "\t__(\"${2:Actions}\")",
+      ");"
+    ]
+  }
+}

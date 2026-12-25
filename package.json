@@ -98,6 +98,20 @@
                 }
             ]
         },
+        "snippets": [
+            {
+                "language": "python",
+                "path": "./snippets/frappe-python.json"
+            },
+            {
+                "language": "javascript",
+                "path": "./snippets/frappe-javascript.json"
+            },
+            {
+                "language": "javascriptreact",
+                "path": "./snippets/frappe-javascript.json"
+            }
+        ],
         "configuration": {
             "properties": {
                 "frappe-vscode.args": {
@@ -534,6 +548,26 @@
                 "title": "Generate Fixture Filter Snippet",
                 "category": "Frappe",
                 "command": "frappe-vscode.generateFixturesSnippet"
+            },
+            {
+                "title": "New Scheduled Job",
+                "category": "Frappe",
+                "command": "frappe-vscode.newScheduledJob"
+            },
+            {
+                "title": "Generate TypeScript Interface (.d.ts)",
+                "category": "Frappe",
+                "command": "frappe-vscode.generateTypeScriptInterface"
+            },
+            {
+                "title": "Preview Static SQL",
+                "category": "Frappe",
+                "command": "frappe-vscode.previewStaticSql"
+            },
+            {
+                "title": "Preview Rename Impact",
+                "category": "Frappe",
+                "command": "frappe-vscode.previewRenameImpact"
             },
             {
                 "title": "Stream Bench Logs",
