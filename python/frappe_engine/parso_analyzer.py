@@ -364,21 +364,23 @@ def analyze_python(
     *,
     registry: VersionedRegistry | None = None,
     controller_doctype=None, doc_event_doctypes=None, schema_merger=None,
+    check_syntax: bool = True,
 ) -> PythonFileAnalysis:
     """Parse *code* with parso and extract symbols and Frappe API call sites safely."""
     source = python_source(code, py_version)
     reg = registry or DEFAULT_REGISTRY
-    if any(x is not None for x in (controller_doctype, doc_event_doctypes, schema_merger)):
+    if not check_syntax or any(x is not None for x in (controller_doctype, doc_event_doctypes, schema_merger)):
         # Schema lookups may read another source. Only lock the shared analysis cache.
         return _analyze_source(source, file_path, registry=reg, controller_doctype=controller_doctype,
-                               doc_event_doctypes=doc_event_doctypes, schema_merger=schema_merger)
+                               doc_event_doctypes=doc_event_doctypes, schema_merger=schema_merger,
+                               check_syntax=check_syntax)
     with source.lock:
         if (
             source.analysis is None
             or source.analysis.file_path != file_path
             or source.analysis_registry is not reg
         ):
-            source.analysis = _analyze_source(source, file_path, registry=reg)
+            source.analysis = _analyze_source(source, file_path, registry=reg, check_syntax=True)
             source.analysis_registry = reg
         return source.analysis
 
@@ -389,10 +391,12 @@ def _analyze_source(
     *,
     registry: VersionedRegistry | None = None,
     controller_doctype=None, doc_event_doctypes=None, schema_merger=None,
+    check_syntax: bool = True,
 ) -> PythonFileAnalysis:
     reg = registry or DEFAULT_REGISTRY
     tree, bindings = source.tree, source.bindings
-    analysis = PythonFileAnalysis(file_path=file_path, syntax_errors=list(source.syntax_errors))
+    syntax_errs = list(source.syntax_errors) if check_syntax else []
+    analysis = PythonFileAnalysis(file_path=file_path, syntax_errors=syntax_errs)
 
     # Maps var name (or "self.<attr>") -> "hooks_dict" | "hooks_module"
     hooks_var_scopes: list[dict[str, str]] = [{}]

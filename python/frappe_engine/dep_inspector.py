@@ -125,7 +125,7 @@ class DepInspector:
         snap = self.engine.get_snapshot()
         path = normalize_path(file_path)
         payload = snap.file_payloads.get(path, {})
-        if "symbol_functions" in payload:
+        if "symbol_functions" in payload or "fns" in payload:
             return self._deserialize_analysis(path, payload)
         text = self._read_module_text(path)
         if text is None:
@@ -141,16 +141,59 @@ class DepInspector:
         out = PythonFileAnalysis(file_path=file_path, imports=raw.get("imports") or {})
         for k, v in (raw.get("module_vars") or {}).items():
             out.module_vars[k] = tuple(v)  # type: ignore[assignment]
-        for fd in deepcopy(raw.get("symbol_functions")) or []:
-            fd["params"] = [ParamInfo(**p) for p in (fd.get("params") or [])]
-            out.functions.append(FunctionSymbol(**fd))
-        for cd in deepcopy(raw.get("symbol_classes")) or []:
-            methods = []
-            for md in cd.get("methods") or []:
-                md["params"] = [ParamInfo(**p) for p in (md.get("params") or [])]
-                methods.append(FunctionSymbol(**md))
-            cd["methods"] = methods
-            out.classes.append(ClassSymbol(**cd))
+        if "symbol_functions" in raw:
+            for fd in deepcopy(raw.get("symbol_functions")) or []:
+                fd["params"] = [ParamInfo(**p) for p in (fd.get("params") or [])]
+                out.functions.append(FunctionSymbol(**fd))
+            for cd in deepcopy(raw.get("symbol_classes")) or []:
+                methods = []
+                for md in cd.get("methods") or []:
+                    md["params"] = [ParamInfo(**p) for p in (md.get("params") or [])]
+                    methods.append(FunctionSymbol(**md))
+                cd["methods"] = methods
+                out.classes.append(ClassSymbol(**cd))
+            return out
+
+        def _unpack_fn(item: dict[str, Any]) -> FunctionSymbol:
+            line = int(item.get("l") or 1)
+            return FunctionSymbol(
+                name=str(item.get("n") or ""),
+                qualname=str(item.get("q") or item.get("n") or ""),
+                file_path=file_path,
+                line=line,
+                col=0,
+                end_line=int(item.get("el") or line),
+                end_col=0,
+                params=[
+                    ParamInfo(
+                        name=str(p.get("n") or ""),
+                        annotation=p.get("a"),
+                        default=p.get("df"),
+                        kind=p.get("k") or "positional",
+                    )
+                    for p in (item.get("p") or ())
+                ],
+                docstring=item.get("doc"),
+                is_whitelisted=bool(item.get("wl")),
+                allow_guest=bool(item.get("g")),
+            )
+
+        for fd in raw.get("fns") or ():
+            out.functions.append(_unpack_fn(fd))
+        for cd in raw.get("cls") or ():
+            line = int(cd.get("l") or 1)
+            out.classes.append(
+                ClassSymbol(
+                    name=str(cd.get("n") or ""),
+                    file_path=file_path,
+                    line=line,
+                    col=0,
+                    end_line=int(cd.get("el") or line),
+                    end_col=0,
+                    bases=list(cd.get("b") or ()),
+                    methods=[_unpack_fn(md) for md in (cd.get("m") or ())],
+                )
+            )
         return out
 
     @staticmethod

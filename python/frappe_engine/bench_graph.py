@@ -1000,13 +1000,61 @@ def _module_from_path(file_path: pathlib.Path, app_pkg_dir: pathlib.Path, module
     return module_lookup.get(top, top.replace("_", " ").title() if top else "Core")
 
 
+def _classify_rel_parts(
+    parts: tuple[str, ...],
+    name_lower: str,
+    app_pkg_name: str,
+) -> str | None:
+    if not parts:
+        return None
+    if parts[0] == app_pkg_name:
+        pkg_parts = parts[1:]
+        if not pkg_parts:
+            return None
+        if pkg_parts == ("hooks.py",):
+            return "hooks"
+        if pkg_parts == ("patches.txt",):
+            return "patches_txt"
+        if pkg_parts[0] == "fixtures" and name_lower.endswith(".json"):
+            return "fixture_json"
+        if len(pkg_parts) >= 4 and pkg_parts[-3] == "doctype" and name_lower == f"{pkg_parts[-2].lower()}.json":
+            return "doctype_json"
+        if len(pkg_parts) >= 4 and pkg_parts[-3] == "report" and name_lower == f"{pkg_parts[-2].lower()}.json":
+            return "report_json"
+        if len(pkg_parts) >= 4 and pkg_parts[-3] == "report" and name_lower.endswith(".sql"):
+            return "report_sql"
+        if len(pkg_parts) >= 3 and pkg_parts[-2] == "custom" and name_lower.endswith(".json"):
+            return "custom_json"
+        if name_lower.endswith(".py"):
+            return "python"
+        if name_lower.endswith((".js", ".jsx")):
+            return "js"
+        if name_lower.endswith(".json"):
+            return "json"
+        return None
+    # Outside the importable app package directory
+    if name_lower.endswith(".py"):
+        return "workspace_python"
+    if name_lower.endswith((".js", ".jsx")):
+        return "workspace_js"
+    if name_lower.endswith(".json"):
+        return "json"
+    return None
+
+
 def _scan_app_files(
     app_name: str,
     app_dir: pathlib.Path,
     allowed_roots: Sequence[str],
 ) -> tuple[dict[str, str], dict[str, tuple[str, int, int]]]:
     """Return (module_dir_slug -> ModuleName, norm_file_path -> (file_kind, mtime_ns, size))."""
-    app_pkg_dir = app_dir / app_name
+    try:
+        canonical_app_dir = validated_path(app_dir, allowed_roots)
+    except OSError:
+        return {}, {}
+
+    app_dir_path = pathlib.Path(canonical_app_dir)
+    app_pkg_dir = app_dir_path / app_name
     module_lookup: dict[str, str] = {}
     modules_txt = app_pkg_dir / "modules.txt"
     if modules_txt.is_file():
@@ -1022,22 +1070,60 @@ def _scan_app_files(
     if not app_pkg_dir.is_dir():
         return module_lookup, found
 
-    for root, dirs, files in os.walk(app_dir, topdown=True):
-        dirs[:] = [d for d in dirs if d not in IGNORED_DIRS]
-        root_path = pathlib.Path(root)
-        for fname in files:
-            fpath = root_path / fname
-            file_kind = _classify_app_file(fpath, app_name, app_pkg_dir)
-            if file_kind is None:
-                file_kind = _classify_workspace_file(fpath, app_dir, app_pkg_dir)
-            if file_kind is None:
-                continue
-            try:
-                norm = validated_path(fpath, allowed_roots)
-                st = os.stat(norm)
-            except OSError:
-                continue
-            found[norm] = (file_kind, st.st_mtime_ns, st.st_size)
+    # Fast iterative scandir walk (no per-file realpath syscalls on regular files
+    # under an already-canonicalized, authorized app_dir; symlinks are still
+    # explicitly validated against allowed_roots).
+    stack: list[tuple[str, tuple[str, ...]]] = [(canonical_app_dir, ())]
+    ignored = IGNORED_DIRS
+    while stack:
+        dir_path, rel_prefix = stack.pop()
+        try:
+            with os.scandir(dir_path) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        is_sym = entry.is_symlink()
+                        if is_sym:
+                            # Validate symlink target before descending or recording
+                            try:
+                                target = validated_path(entry.path, allowed_roots)
+                            except OSError:
+                                continue
+                            if os.path.isdir(target):
+                                if name not in ignored:
+                                    stack.append((target, rel_prefix + (name,)))
+                                continue
+                            name_lower = name.lower()
+                            file_kind = _classify_rel_parts(rel_prefix + (name,), name_lower, app_name)
+                            if file_kind is None:
+                                continue
+                            st = os.stat(target)
+                            found[target] = (file_kind, st.st_mtime_ns, st.st_size)
+                            continue
+
+                        if entry.is_dir(follow_symlinks=False):
+                            if name not in ignored:
+                                stack.append((entry.path, rel_prefix + (name,)))
+                            continue
+
+                        if not entry.is_file(follow_symlinks=False):
+                            continue
+                        name_lower = name.lower()
+                        if not (
+                            name_lower.endswith((".py", ".js", ".jsx", ".json", ".sql"))
+                            or name_lower == "patches.txt"
+                        ):
+                            continue
+                        file_kind = _classify_rel_parts(rel_prefix + (name,), name_lower, app_name)
+                        if file_kind is None:
+                            continue
+                        st = entry.stat(follow_symlinks=False)
+                        norm = normalize_path(entry.path)
+                        found[norm] = (file_kind, st.st_mtime_ns, st.st_size)
+                    except OSError:
+                        continue
+        except OSError:
+            continue
 
     return module_lookup, found
 
@@ -1192,10 +1278,16 @@ class FrappeEngine:
                 app_dir = pathlib.Path(discovery.app_paths[app_name])
                 mod_lookup, scanned = _scan_app_files(app_name, app_dir, allowed_roots)
                 module_lookups[app_name] = mod_lookup
+                pkg_prefix = normalize_path(str(app_dir / app_name)).rstrip("/\\") + os.sep
+                pkg_prefix_len = len(pkg_prefix)
                 for fpath, (fkind, mtime_ns, fsize) in scanned.items():
-                    mod_name = _module_from_path(
-                        pathlib.Path(fpath), app_dir / app_name, mod_lookup
-                    )
+                    if fpath.startswith(pkg_prefix):
+                        rest = fpath[pkg_prefix_len:]
+                        sep_idx = rest.find(os.sep)
+                        top = rest[:sep_idx] if sep_idx != -1 else rest
+                    else:
+                        top = ""
+                    mod_name = mod_lookup.get(top, top.replace("_", " ").title() if top else "Core")
                     disk_entries[fpath] = (app_name, fkind, mtime_ns, fsize, mod_name)
 
             inventory_elapsed = time.perf_counter() - inventory_started
@@ -1302,9 +1394,8 @@ class FrappeEngine:
                         missing_pending = [entry for entry in missing if entry[0] not in payload_by_path]
                         collect(map(analyze_file, missing_pending))
                 else:
-                    with ThreadPoolExecutor(max_workers=worker_count) as workers:
-                        for start in range(0, len(missing), 64):
-                            collect(workers.map(analyze_file, missing[start:start + 64]))
+                    # Avoid ThreadPoolExecutor for CPU-bound Python parsing (GIL contention slows it ~1.7x).
+                    collect(map(analyze_file, missing))
             else:
                 collect(map(analyze_file, missing))
             # Preserve workspace/discovery ordering independent of parallel cache misses.
@@ -2781,9 +2872,19 @@ class FrappeEngine:
         app_paths: dict[str, str],
         py_ver: tuple[int, int],
     ) -> dict[str, Any]:
+        from .ast_indexer import try_fast_python_analysis
         from .parso_analyzer import analyze_python
 
-        analysis = analyze_python(code, file_path=fpath, py_version=py_ver, registry=self.get_registry())
+        reg = self.get_registry()
+        analysis = try_fast_python_analysis(code, file_path=fpath, registry=reg)
+        if analysis is None:
+            analysis = analyze_python(
+                code,
+                file_path=fpath,
+                py_version=py_ver,
+                registry=reg,
+                check_syntax=False,
+            )
         app_dir = app_paths.get(app_name)
         mod_dotted = self._dotted_path_for_app(fpath, app_dir) if app_dir else None
 
@@ -2803,6 +2904,7 @@ class FrappeEngine:
                 "n": fn.name,
                 "q": fn.qualname,
                 "l": fn.line,
+                "el": fn.end_line,
                 "wl": bool(fn.is_whitelisted),
                 "g": bool(fn.allow_guest),
                 "p": _pack_params(fn.params),
@@ -2814,12 +2916,14 @@ class FrappeEngine:
             {
                 "n": c.name,
                 "l": c.line,
+                "el": c.end_line,
                 "b": list(c.bases),
                 "m": [
                     {
                         "n": m.name,
                         "q": m.qualname,
                         "l": m.line,
+                        "el": m.end_line,
                         "wl": bool(m.is_whitelisted),
                         "g": bool(m.allow_guest),
                         "p": _pack_params(m.params),
@@ -2905,8 +3009,6 @@ class FrappeEngine:
             "wrapper_candidates": wrapper_candidates,
             "imports": analysis.imports,
             "module_vars": analysis.module_vars,
-            "symbol_functions": [asdict(symbol) for symbol in analysis.functions],
-            "symbol_classes": [asdict(symbol) for symbol in analysis.classes],
         }
 
     def get_traced_hooks(self) -> dict[str, TracedHookInfo]:
