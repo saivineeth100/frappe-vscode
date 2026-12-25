@@ -1,41 +1,296 @@
-import * as path from 'path';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import * as vscode from 'vscode';
+import {
+    buildDebugpyConfig,
+    checkTcpPortAvailable,
+    DebugTargetKind,
+    mergeLaunchConfigAdditively,
+    probeDebugpyImportable,
+} from '../commands/debug_commands';
+import { EffectGateway } from '../commands/effects';
 import { registerCommand } from '../common';
 import { FrappeExplorerProvider } from '../explorer/frappeExplorer';
-import { buildDeskUrl, DeskRouteKind } from '../explorer/frappeExplorerCore';
+import {
+    buildDeskUrl,
+    DeskRouteKind,
+    ExplorerSearchCategory,
+    ExplorerTreeNode,
+    loadAllPaginatedItems,
+} from '../explorer/frappeExplorerCore';
 import { FrappeLanguageClient, TreeViewHelper } from '../tree_view_helper';
 import { DocTypeGraphPanel } from '../views/doctype_graph_webview';
 import {
     DocTypeInspectorPayload,
+    INSPECTOR_ALLOWED_MESSAGES,
     renderDocTypeInspectorHtml,
 } from '../views/doctype_inspector_html';
-import { createWebviewPanelOptions } from '../views/webview_session';
+import { resolveSiteOrigin } from '../views/site_workbench';
+import {
+    createWebviewPanelOptions,
+    isAuthorizedWorkspacePath,
+    WebviewRegistry,
+    WebviewSession,
+} from '../views/webview_session';
+import { getAuthorizedRoots } from './registerEditorFeature';
 
 export interface InspectorFeatureDeps {
     serverId: string;
     treeViewHelper: TreeViewHelper;
     graphPanel: DocTypeGraphPanel;
+    webviewRegistry: WebviewRegistry;
+    gateway: EffectGateway;
+    outputChannel: vscode.LogOutputChannel;
     getClient?: () => FrappeLanguageClient | undefined;
+    getActiveBenchRoot?: () => string | undefined;
+    getActiveSite?: () => string | undefined;
+    getActiveInterpreterPath?: () => string | undefined;
+}
+
+const SAFE_CALLABLE_RE = /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+$/;
+
+function extractDocTypeArg(arg?: string | Partial<ExplorerTreeNode>): string | undefined {
+    if (typeof arg === 'string') {
+        return arg.trim() || undefined;
+    }
+    if (arg && typeof arg === 'object') {
+        const cand = arg.doctypeName ?? arg.label;
+        return typeof cand === 'string' && cand.trim() ? cand.trim() : undefined;
+    }
+    return undefined;
+}
+
+function isApprovedDeskOrigin(candidateOrigin: string, resolvedSiteOrigin: string): boolean {
+    try {
+        const parsed = new URL(candidateOrigin);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+            return false;
+        }
+        const expected = new URL(resolvedSiteOrigin);
+        if (parsed.origin === expected.origin) {
+            return true;
+        }
+        const h = parsed.hostname.toLowerCase();
+        return (
+            h === 'localhost' || h === '127.0.0.1' || h === '[::1]' || h.endsWith('.localhost') || h.endsWith('.local')
+        );
+    } catch {
+        return false;
+    }
 }
 
 export function registerInspectorFeature(deps: InspectorFeatureDeps): vscode.Disposable[] {
-    const { serverId, treeViewHelper, graphPanel, getClient } = deps;
+    const {
+        serverId,
+        treeViewHelper,
+        graphPanel,
+        webviewRegistry,
+        gateway,
+        outputChannel,
+        getClient,
+        getActiveBenchRoot,
+        getActiveSite,
+        getActiveInterpreterPath,
+    } = deps;
     const explorerProvider = new FrappeExplorerProvider(treeViewHelper);
     const explorerView = vscode.window.createTreeView('frappe_explorer', {
         treeDataProvider: explorerProvider,
         showCollapseAll: true,
     });
+    const openInspectors = new Map<string, { panel: vscode.WebviewPanel; session: WebviewSession }>();
+    const authRoots = () => getAuthorizedRoots(getActiveBenchRoot?.());
 
     return [
+        explorerProvider,
         explorerView,
-        registerCommand(`${serverId}.openDocTypeInspector`, async (doctypeArg?: string) => {
+        {
+            dispose: () => {
+                for (const entry of openInspectors.values()) {
+                    entry.panel.dispose();
+                    entry.session.dispose();
+                }
+                openInspectors.clear();
+            },
+        },
+        registerCommand(`${serverId}.explorerLoadMore`, () => {
+            explorerProvider.loadMoreSearchResults();
+        }),
+        registerCommand(`${serverId}.debugFrappe`, async () => {
+            const benchRoot = getActiveBenchRoot?.() ?? '';
+            const site = getActiveSite?.() ?? '';
+            const pythonPath = getActiveInterpreterPath?.() ?? '';
+            if (!benchRoot || !site || !pythonPath) {
+                void vscode.window.showWarningMessage(
+                    'Active Frappe Bench, selected site, and Python interpreter are required for debugpy.',
+                );
+                return;
+            }
+            const targetPick = await vscode.window.showQuickPick(
+                [
+                    { label: 'Web Server (Launch · Stop)', targetKind: 'web' as DebugTargetKind, attach: false },
+                    {
+                        label: 'Background Worker (Launch · Stop)',
+                        targetKind: 'worker' as DebugTargetKind,
+                        attach: false,
+                    },
+                    {
+                        label: 'Bench Test Module (Launch · Stop)',
+                        targetKind: 'test' as DebugTargetKind,
+                        attach: false,
+                    },
+                    { label: 'Bench Patch (Launch · Stop)', targetKind: 'patch' as DebugTargetKind, attach: false },
+                    {
+                        label: 'Attach External debugpy (Detach only)',
+                        targetKind: 'web' as DebugTargetKind,
+                        attach: true,
+                    },
+                ],
+                { title: 'Frappe: One-Click debugpy Target (F064)' },
+            );
+            if (!targetPick) {
+                return;
+            }
+
+            let patchModule: string | undefined;
+            let moduleDotted: string | undefined;
+            if (targetPick.targetKind === 'patch' && !targetPick.attach) {
+                patchModule = await vscode.window.showInputBox({
+                    title: 'Frappe Patch Dotted Module Path',
+                    prompt: 'e.g. my_app.patches.v1_0.fix_totals',
+                });
+                if (!patchModule?.trim()) {
+                    return;
+                }
+            } else if (targetPick.targetKind === 'test' && !targetPick.attach) {
+                moduleDotted = await vscode.window.showInputBox({
+                    title: 'Frappe Test Module Dotted Path (optional)',
+                    prompt: 'e.g. my_app.selling.doctype.sales_invoice.test_sales_invoice',
+                });
+            }
+
+            const built = buildDebugpyConfig({
+                targetKind: targetPick.targetKind,
+                benchRoot,
+                site,
+                pythonPath,
+                patchModule: patchModule?.trim(),
+                moduleDotted: moduleDotted?.trim() || undefined,
+                attachExternal: targetPick.attach,
+            });
+            if (!built.ok || !built.config) {
+                void vscode.window.showWarningMessage(built.error ?? 'Failed to build debugpy configuration.');
+                return;
+            }
+
+            const modePick = await vscode.window.showQuickPick(
+                [
+                    {
+                        label: `Start Temporary Debug Session (${built.config.stopMode === 'detach' ? 'Detach on end' : 'Stop owned process'})`,
+                        action: 'start',
+                    },
+                    {
+                        label: 'Save Additively to .vscode/launch.json (Preview & Confirm)',
+                        action: 'save',
+                    },
+                ],
+                { title: `Frappe debugpy: ${built.config.name}` },
+            );
+            if (!modePick) {
+                return;
+            }
+
+            if (modePick.action === 'start') {
+                if (built.config.request === 'launch') {
+                    const probe = probeDebugpyImportable(built.config.python ?? '');
+                    if (!probe.importable) {
+                        void vscode.window.showWarningMessage(
+                            probe.error ??
+                                `debugpy is not available in "${built.config.python ?? ''}". Install it manually before launching.`,
+                        );
+                        return;
+                    }
+                } else if (built.config.connect?.port) {
+                    const portState = await checkTcpPortAvailable(built.config.connect.port, built.config.connect.host);
+                    if (portState.available) {
+                        void vscode.window.showWarningMessage(
+                            `No debugpy listener detected on ${built.config.connect.host}:${built.config.connect.port}. Start the remote debugpy server first.`,
+                        );
+                        return;
+                    }
+                }
+                const { stopMode: _stopMode, ...launchCfg } = built.config;
+                void _stopMode;
+                await vscode.debug.startDebugging(vscode.workspace.workspaceFolders?.[0], launchCfg);
+                return;
+            }
+
+            const wsFolder = vscode.workspace.workspaceFolders?.[0];
+            if (!wsFolder) {
+                void vscode.window.showWarningMessage('Open a workspace folder before saving .vscode/launch.json.');
+                return;
+            }
+            const launchPath = path.join(wsFolder.uri.fsPath, '.vscode', 'launch.json');
+            const fileExists = fs.existsSync(launchPath);
+            const existing = fileExists ? fs.readFileSync(launchPath, 'utf8') : undefined;
+            const merged = mergeLaunchConfigAdditively(existing, built.config);
+            if (!merged.ok || !merged.updatedText) {
+                void vscode.window.showWarningMessage(merged.error ?? 'Could not merge .vscode/launch.json.');
+                return;
+            }
+            const edit = new vscode.WorkspaceEdit();
+            const uri = vscode.Uri.file(launchPath);
+            const meta = {
+                label: `Add "${built.config.name}" to .vscode/launch.json`,
+                needsConfirmation: true,
+            };
+            if (!fileExists) {
+                edit.createFile(uri, { ignoreIfExists: true }, meta);
+                edit.insert(uri, new vscode.Position(0, 0), merged.updatedText, meta);
+            } else {
+                const doc = await vscode.workspace.openTextDocument(uri);
+                const fullRange = new vscode.Range(
+                    new vscode.Position(0, 0),
+                    doc.lineAt(Math.max(0, doc.lineCount - 1)).range.end,
+                );
+                edit.replace(uri, fullRange, merged.updatedText, meta);
+            }
+            await vscode.workspace.applyEdit(edit);
+        }),
+        registerCommand(`${serverId}.searchExplorer`, async () => {
+            const query = await vscode.window.showInputBox({
+                title: 'Frappe Explorer: Filter / Search (SQLite FTS5)',
+                prompt: 'Enter search query (leave empty to clear filter)',
+                value: explorerProvider.searchQuery,
+            });
+            if (query === undefined) {
+                return;
+            }
+            if (!query.trim()) {
+                explorerProvider.setSearchFilter('', 'all');
+                return;
+            }
+            const catPick = await vscode.window.showQuickPick(
+                [
+                    { label: 'All Categories', value: 'all' as ExplorerSearchCategory },
+                    { label: 'DocTypes', value: 'doctype' as ExplorerSearchCategory },
+                    { label: 'Fields', value: 'field' as ExplorerSearchCategory },
+                    { label: 'Reports', value: 'report' as ExplorerSearchCategory },
+                    { label: 'Whitelisted Endpoints', value: 'endpoint' as ExplorerSearchCategory },
+                    { label: 'Hooks', value: 'hook' as ExplorerSearchCategory },
+                    { label: 'Python Symbols', value: 'symbol' as ExplorerSearchCategory },
+                ],
+                { title: 'Frappe Explorer: Search Category', placeHolder: 'Select category filter' },
+            );
+            explorerProvider.setSearchFilter(query, catPick?.value ?? 'all');
+        }),
+        registerCommand(`${serverId}.openDocTypeInspector`, async (doctypeArg?: string | Partial<ExplorerTreeNode>) => {
             const client = getClient?.();
             if (!client) {
                 void vscode.window.showInformationMessage('Frappe language server is not ready yet.');
                 return;
             }
             const doctype =
-                (typeof doctypeArg === 'string' && doctypeArg.trim()) ||
+                extractDocTypeArg(doctypeArg) ||
                 (await vscode.window.showInputBox({
                     title: 'Frappe: Open DocType Inspector',
                     prompt: 'Enter DocType name (e.g. Sales Invoice)',
@@ -50,22 +305,292 @@ export function registerInspectorFeature(deps: InspectorFeatureDeps): vscode.Dis
                 void vscode.window.showWarningMessage(`DocType "${doctype}" not found in workspace index.`);
                 return;
             }
+            const viewId = `frappe.doctypeInspector:${payload.doctype}`;
+
+            // Single-instance reuse per DocType (dispose stale or reveal existing)
+            const existing = openInspectors.get(viewId);
+            if (existing && !existing.session.isDisposed) {
+                existing.session.nextGeneration();
+                existing.panel.webview.html = renderDocTypeInspectorHtml(
+                    payload,
+                    existing.panel.webview.cspSource,
+                    'fields',
+                    { tokenForPath: (p) => existing.session.registerNavigationToken({ filePath: p }) },
+                );
+                existing.panel.reveal(vscode.ViewColumn.Beside);
+                return;
+            }
+            if (existing) {
+                existing.panel.dispose();
+                openInspectors.delete(viewId);
+            }
+
             const panel = vscode.window.createWebviewPanel(
                 'frappe.doctypeInspector',
                 `DocType: ${payload.doctype}`,
                 vscode.ViewColumn.Beside,
                 createWebviewPanelOptions(),
             );
-            panel.webview.html = renderDocTypeInspectorHtml(payload, panel.webview.cspSource);
-            panel.webview.onDidReceiveMessage(async (msg: { type?: string; doctype?: string }) => {
-                if (msg?.type === 'compareSiteMetadata') {
-                    await vscode.commands.executeCommand(`${serverId}.compareSiteMetadata`, msg.doctype ?? payload.doctype);
-                }
+            const session = new WebviewSession({
+                viewId,
+                allowedMessageTypes: INSPECTOR_ALLOWED_MESSAGES,
+                postMessage: (msg) => panel.webview.postMessage(msg),
+            });
+            try {
+                webviewRegistry.register(session);
+            } catch (err) {
+                panel.dispose();
+                void vscode.window.showWarningMessage(err instanceof Error ? err.message : String(err));
+                return;
+            }
+
+            openInspectors.set(viewId, { panel, session });
+            session.nextGeneration();
+            panel.webview.html = renderDocTypeInspectorHtml(payload, panel.webview.cspSource, 'fields', {
+                tokenForPath: (p) => session.registerNavigationToken({ filePath: p }),
+            });
+
+            session.registerDisposable(
+                panel.onDidChangeViewState((ev) => {
+                    session.handleVisibilityChange(ev.webviewPanel.visible);
+                }),
+            );
+            session.registerDisposable(
+                panel.webview.onDidReceiveMessage(async (raw: unknown) => {
+                    await session.handleBoundedMessage(raw, async (validated) => {
+                        const data = (
+                            typeof validated.payload === 'object' && validated.payload !== null ? validated.payload : {}
+                        ) as Record<string, unknown>;
+                        if (validated.type === 'compareSiteMetadata') {
+                            const dt = typeof data.doctype === 'string' ? data.doctype : payload.doctype;
+                            await vscode.commands.executeCommand(`${serverId}.compareSiteMetadata`, dt);
+                        } else if (validated.type === 'showDocTypeGraph') {
+                            const dt = typeof data.doctype === 'string' ? data.doctype : payload.doctype;
+                            await graphPanel.show(dt);
+                        } else if (validated.type === 'openInDesk') {
+                            const dt = typeof data.doctype === 'string' ? data.doctype : payload.doctype;
+                            await vscode.commands.executeCommand(`${serverId}.openInDesk`, dt);
+                        } else if (validated.type === 'revealTests') {
+                            await vscode.commands.executeCommand('workbench.view.testing.focus');
+                        } else if (validated.type === 'openFile') {
+                            let candidatePath: string | undefined;
+                            if (typeof data.token === 'string') {
+                                candidatePath = session.resolveNavigationToken(data.token)?.filePath;
+                            }
+                            if (!candidatePath) {
+                                return;
+                            }
+                            const check = isAuthorizedWorkspacePath(candidatePath, authRoots());
+                            if (!check.ok || !check.canonicalPath) {
+                                void vscode.window.showWarningMessage(
+                                    check.reason ?? 'Refusing to open file outside authorized workspace.',
+                                );
+                                return;
+                            }
+                            const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(check.canonicalPath));
+                            await vscode.window.showTextDocument(doc, { preview: true });
+                        }
+                    });
+                }),
+            );
+            panel.onDidDispose(() => {
+                openInspectors.delete(viewId);
+                webviewRegistry.unregister(viewId);
+                session.dispose();
             });
         }),
-        registerCommand(`${serverId}.openInDesk`, async (doctypeArg?: string) => {
+        registerCommand(`${serverId}.openReportDetail`, async (pathArg?: string | Partial<ExplorerTreeNode>) => {
+            const client = getClient?.();
+            if (!client) {
+                void vscode.window.showInformationMessage('Frappe language server is not ready yet.');
+                return;
+            }
+            const rawPath =
+                typeof pathArg === 'string' ? pathArg.trim() : (pathArg?.jsonPath ?? pathArg?.dirPath ?? '').trim();
+            if (!rawPath) {
+                void vscode.window.showInformationMessage('Select a Frappe Report in Explorer to inspect its source.');
+                return;
+            }
+            let jsonPath = rawPath;
+            if (!jsonPath.endsWith('.json') && fs.existsSync(jsonPath) && fs.statSync(jsonPath).isDirectory()) {
+                const slug = path.basename(jsonPath);
+                jsonPath = path.join(jsonPath, `${slug}.json`);
+            }
+            const detail = (await client.sendRequest('frappe/reportDetail', { jsonPath })) as {
+                name?: string;
+                report_type?: string;
+                ref_doctype?: string;
+                module?: string;
+                json_path?: string;
+                py_path?: string | null;
+                js_path?: string | null;
+                sql_path?: string | null;
+                filters?: Array<{ fieldname?: string; label?: string; fieldtype?: string; options?: string }>;
+            } | null;
+            if (!detail) {
+                void vscode.window.showWarningMessage(
+                    'Unable to inspect report source (outside authorized workspace or invalid JSON).',
+                );
+                return;
+            }
+            const roots = authRoots();
+            const hasPy = Boolean(detail.py_path && fs.existsSync(detail.py_path));
+            const hasSql = Boolean(detail.sql_path && fs.existsSync(detail.sql_path));
+            const hasJs = Boolean(detail.js_path && fs.existsSync(detail.js_path));
+            const hasJson = Boolean(detail.json_path && fs.existsSync(detail.json_path));
+            const reportType = detail.report_type ?? 'Report';
+            const missingBackend =
+                (reportType === 'Script Report' && !hasPy) || (reportType === 'Query Report' && !hasSql);
+            const resolvedOrigin = resolveSiteOrigin(getActiveBenchRoot?.(), getActiveSite?.());
+            const deskUrl = detail.name
+                ? `${resolvedOrigin.replace(/\/+$/, '')}/app/query-report/${encodeURIComponent(detail.name)}`
+                : undefined;
+
+            const candidates: Array<{ label: string; description: string; filePath?: string; action?: string }> = [];
+            if (hasPy && detail.py_path) {
+                candidates.push({
+                    label: '$(file-code) Python Script (.py)',
+                    description: path.basename(detail.py_path),
+                    filePath: detail.py_path,
+                });
+            }
+            if (hasSql && detail.sql_path) {
+                candidates.push({
+                    label: '$(database) SQL Query (.sql — read-only source)',
+                    description: path.basename(detail.sql_path),
+                    filePath: detail.sql_path,
+                });
+            }
+            if (hasJs && detail.js_path) {
+                candidates.push({
+                    label: '$(code) Client Filters (.js)',
+                    description: path.basename(detail.js_path),
+                    filePath: detail.js_path,
+                });
+            }
+            if (hasJson && detail.json_path) {
+                candidates.push({
+                    label: '$(json) Report Metadata (.json)',
+                    description: path.basename(detail.json_path),
+                    filePath: detail.json_path,
+                });
+            }
+            candidates.push({
+                label: '$(markdown) View Report Summary & Filter Table',
+                description: `${(detail.filters ?? []).length} filter(s)${missingBackend ? ' · partial (missing backend)' : ''}`,
+                action: 'summary',
+            });
+            if (deskUrl) {
+                candidates.push({
+                    label: '$(globe) Open Report in Desk',
+                    description: deskUrl,
+                    action: 'desk',
+                });
+            }
+
+            const filterCount = Array.isArray(detail.filters) ? detail.filters.length : 0;
+            const partialNote = missingBackend ? ' · PARTIAL: missing backend source' : '';
+            const picked = await vscode.window.showQuickPick(candidates, {
+                title: `${detail.name ?? 'Report'} (${reportType} · ${detail.ref_doctype ?? ''} · ${filterCount} filters${partialNote})`,
+                placeHolder: 'Open report source file, summary table, or Desk link (SQL is never executed)',
+            });
+            if (!picked) {
+                return;
+            }
+            if (picked.action === 'desk' && deskUrl) {
+                await vscode.env.openExternal(vscode.Uri.parse(deskUrl));
+                return;
+            }
+            if (picked.action === 'summary') {
+                const filters = detail.filters ?? [];
+                const filterTable =
+                    filters.length > 0
+                        ? [
+                              '| Fieldname | Label | Type | Options |',
+                              '| --- | --- | --- | --- |',
+                              ...filters.map(
+                                  (f) =>
+                                      `| \`${f.fieldname ?? ''}\` | ${f.label ?? ''} | \`${f.fieldtype ?? ''}\` | ${f.options ?? ''} |`,
+                              ),
+                          ]
+                        : ['_No static client filters parsed._'];
+                const md = [
+                    `# Report: ${detail.name ?? 'Report'}`,
+                    '',
+                    `- **Type:** ${reportType}`,
+                    `- **Module:** ${detail.module ?? 'Unknown'}`,
+                    `- **Ref DocType:** ${detail.ref_doctype ?? '—'}`,
+                    `- **Coverage:** ${missingBackend ? 'Partial (expected backend source file missing)' : 'Complete (read-only static inspection)'}`,
+                    ...(deskUrl ? [`- **Desk:** ${deskUrl}`] : []),
+                    '',
+                    '## Filters',
+                    ...filterTable,
+                    '',
+                ].join('\n');
+                const doc = await vscode.workspace.openTextDocument({ content: md, language: 'markdown' });
+                await vscode.window.showTextDocument(doc, { preview: true, viewColumn: vscode.ViewColumn.Beside });
+                return;
+            }
+            if (picked.filePath) {
+                const check = isAuthorizedWorkspacePath(picked.filePath, roots);
+                if (!check.ok || !check.canonicalPath) {
+                    void vscode.window.showWarningMessage(
+                        check.reason ?? 'Refusing to open report file outside authorized workspace.',
+                    );
+                    return;
+                }
+                const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(check.canonicalPath));
+                await vscode.window.showTextDocument(doc, { preview: true });
+            }
+        }),
+        registerCommand(`${serverId}.benchExecuteCallable`, async (callableArg?: string) => {
+            const callable =
+                (typeof callableArg === 'string' && callableArg.trim()) ||
+                (await vscode.window.showInputBox({
+                    title: 'Frappe: bench execute callable',
+                    prompt: 'Dotted Python callable (e.g. my_app.api.ping)',
+                }));
+            if (!callable) {
+                return;
+            }
+            if (!SAFE_CALLABLE_RE.test(callable)) {
+                void vscode.window.showWarningMessage(`Invalid dotted Python callable: "${callable}".`);
+                return;
+            }
+            const benchRoot = getActiveBenchRoot?.();
+            const site = getActiveSite?.();
+            if (!benchRoot || !site) {
+                void vscode.window.showWarningMessage(
+                    'An active Frappe Bench and selected site are required for bench execute.',
+                );
+                return;
+            }
+            const outcome = await gateway.executeFinite({
+                hostId: vscode.env.remoteName || 'local',
+                benchRoot,
+                site,
+                operation: 'execute',
+                executable: 'bench',
+                argv: ['--site', site, 'execute', callable],
+                summary: `Execute callable "${callable}" on active site "${site}"`,
+            });
+            outputChannel.info(
+                `[bench execute ${callable}] status=${outcome.status} exit=${outcome.exitCode ?? 'n/a'}`,
+            );
+            if (outcome.output) {
+                outputChannel.info(outcome.output);
+            }
+            if (outcome.status === 'succeeded') {
+                void vscode.window.showInformationMessage(`bench execute ${callable} succeeded on ${site}.`);
+            } else if (outcome.status !== 'rejected') {
+                void vscode.window.showWarningMessage(
+                    `bench execute ${callable} ended with status "${outcome.status}": ${outcome.reason ?? 'see Frappe output channel.'}`,
+                );
+            }
+        }),
+        registerCommand(`${serverId}.openInDesk`, async (doctypeArg?: string | Partial<ExplorerTreeNode>) => {
             const doctype =
-                (typeof doctypeArg === 'string' && doctypeArg.trim()) ||
+                extractDocTypeArg(doctypeArg) ||
                 (await vscode.window.showInputBox({
                     title: 'Frappe: Open in Desk',
                     prompt: 'DocType name (e.g. Sales Invoice)',
@@ -73,59 +598,99 @@ export function registerInspectorFeature(deps: InspectorFeatureDeps): vscode.Dis
             if (!doctype) {
                 return;
             }
-            const routeKind = (await vscode.window.showQuickPick(
-                ['list', 'form', 'customize', 'permissions'],
-                { title: 'Select Desk Route' },
-            )) as DeskRouteKind | undefined;
+            let issingle = typeof doctypeArg === 'object' ? doctypeArg?.issingle : undefined;
+            let istable = typeof doctypeArg === 'object' ? doctypeArg?.istable : undefined;
+            const client = getClient?.();
+            if ((issingle === undefined || istable === undefined) && client) {
+                try {
+                    const info = (await client.sendRequest('frappe/doctypeInspector', {
+                        doctype,
+                    })) as DocTypeInspectorPayload | null;
+                    if (info) {
+                        issingle = Boolean(info.issingle);
+                        istable = Boolean(info.istable);
+                    }
+                } catch {
+                    // Continue with best-effort metadata if inspector call fails.
+                }
+            }
+            const routeKind = (await vscode.window.showQuickPick(['list', 'form', 'customize', 'permissions'], {
+                title: 'Select Desk Route',
+            })) as DeskRouteKind | undefined;
             if (!routeKind) {
                 return;
             }
+            let recordId: string | undefined;
+            if (routeKind === 'form' && !issingle && !istable) {
+                recordId = await vscode.window.showInputBox({
+                    title: `Open ${doctype} Form in Desk`,
+                    prompt: 'Optional record name/ID (leave blank to open the DocType route)',
+                });
+                if (recordId === undefined) {
+                    return;
+                }
+            }
+            const resolvedOrigin = resolveSiteOrigin(getActiveBenchRoot?.(), getActiveSite?.());
             const origin =
                 (await vscode.window.showInputBox({
                     title: 'Active Site Origin',
-                    value: 'http://localhost:8000',
+                    value: resolvedOrigin,
+                    prompt: 'Must match the active site origin or localhost / *.local',
                 })) ?? '';
-            const built = buildDeskUrl({ origin, doctype, routeKind });
+            if (!origin.trim()) {
+                return;
+            }
+            if (!isApprovedDeskOrigin(origin.trim(), resolvedOrigin)) {
+                void vscode.window.showWarningMessage(
+                    `Refusing to open untrusted external Desk origin "${origin.trim()}". Configure host_name in site_config.json or use the active site origin.`,
+                );
+                return;
+            }
+            const built = buildDeskUrl({
+                origin: origin.trim(),
+                doctype,
+                routeKind,
+                recordId: recordId?.trim() || undefined,
+                issingle,
+                istable,
+            });
             if (!built.ok || !built.url) {
                 void vscode.window.showWarningMessage(built.reason ?? 'Unable to build Desk URL.');
                 return;
             }
             await vscode.env.openExternal(vscode.Uri.parse(built.url));
         }),
-        registerCommand(`${serverId}.showDocTypeGraph`, async (doctypeArg?: string) => {
-            if (typeof doctypeArg === 'string' && doctypeArg.trim()) {
-                await graphPanel.show(doctypeArg.trim());
+        registerCommand(`${serverId}.showDocTypeGraph`, async (doctypeArg?: string | Partial<ExplorerTreeNode>) => {
+            const explicit = extractDocTypeArg(doctypeArg);
+            if (explicit) {
+                await graphPanel.show(explicit);
                 return;
             }
-            const apps = await treeViewHelper.getDataFromServer();
-            if (!apps || apps.length === 0) {
+            const dtRows = await loadAllPaginatedItems((req) => treeViewHelper.getPaginatedData(req), {
+                dataType: 'children',
+            });
+            if (dtRows.length === 0) {
                 void vscode.window.showInformationMessage('Frappe apps are not loaded yet.');
                 return;
             }
             const activeFile = vscode.window.activeTextEditor?.document.fileName;
             if (activeFile) {
-                const activeDir = path.dirname(activeFile);
-                for (const app of apps) {
-                    for (const modName in app.Modules) {
-                        const mod = app.Modules[modName];
-                        for (const dtName in mod.DocTypes) {
-                            if (path.resolve(mod.DocTypes[dtName].Path) === path.resolve(activeDir)) {
-                                await graphPanel.show(dtName);
-                                return;
-                            }
-                        }
+                const activeDir = path.resolve(path.dirname(activeFile));
+                for (const row of dtRows) {
+                    const dirPath = typeof row.dirPath === 'string' ? row.dirPath : '';
+                    const dtName = typeof row.name === 'string' ? row.name : '';
+                    if (dirPath && dtName && path.resolve(dirPath) === activeDir) {
+                        await graphPanel.show(dtName);
+                        return;
                     }
                 }
             }
-            const dtNames: Array<{ label: string; description: string }> = [];
-            for (const app of apps) {
-                for (const modName in app.Modules) {
-                    const mod = app.Modules[modName];
-                    for (const dtName in mod.DocTypes) {
-                        dtNames.push({ label: dtName, description: `${app.Name} · ${mod.Name}` });
-                    }
-                }
-            }
+            const dtNames: Array<{ label: string; description: string }> = dtRows
+                .filter((row) => typeof row.name === 'string' && row.name.length > 0)
+                .map((row) => ({
+                    label: String(row.name),
+                    description: `${String(row.app ?? '')} · ${String(row.module ?? '')}`,
+                }));
             dtNames.sort((a, b) => a.label.localeCompare(b.label));
             const picked = await vscode.window.showQuickPick(dtNames, {
                 placeHolder: 'Select DocType to inspect relationship graph',

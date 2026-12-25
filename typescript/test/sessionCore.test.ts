@@ -78,10 +78,7 @@ test('SessionManager site switch bumps epoch strictly editor-scoped without runn
     assert.equal(switched.session.activeSite, 'site2.local');
     assert.equal(switched.session.cliDefaultSite, 'site1.local');
     assert.equal(switched.session.epoch, initialEpoch + 1);
-    assert.equal(
-        switched.session.siteKey,
-        buildSiteKey('local', '/benches/bench-a', 'site2.local'),
-    );
+    assert.equal(switched.session.siteKey, buildSiteKey('local', '/benches/bench-a', 'site2.local'));
 
     // Unknown site is rejected and preserves current selection
     const rejected = manager.selectSite(session.id, 'nonexistent.local');
@@ -128,11 +125,10 @@ test('SessionManager drain revokes active epochs, denies new work, and waits for
 
 test('WatcherBatcher coalesces bursts, deduplicates change/delete, ignores denylisted paths, and flushes cleanly', async () => {
     const batches: Array<{ changed: string[]; deleted: string[] }> = [];
-    const batcher = new WatcherBatcher(
-        '/benches/bench-a',
-        (changed, deleted) => batches.push({ changed, deleted }),
-        { debounceMs: 25, maxWaitMs: 80 },
-    );
+    const batcher = new WatcherBatcher('/benches/bench-a', (changed, deleted) => batches.push({ changed, deleted }), {
+        debounceMs: 25,
+        maxWaitMs: 80,
+    });
 
     batcher.recordChange('/benches/bench-a/apps/my_app/my_app/hooks.py');
     batcher.recordChange('/benches/bench-a/apps/my_app/my_app/hooks.py');
@@ -177,29 +173,41 @@ test('ProtocolClient validates DTOs and rejects stale generations and cancelled 
     assert.equal(isGenerationCurrent(1, 2), false);
 
     // Valid request at current generation succeeds
-    const ok = await client.request('frappe/getData', { page: 1 }, {
-        expectedGeneration: 1,
-        validate: validatePagedResponse,
-    });
+    const ok = await client.request(
+        'frappe/getData',
+        { page: 1 },
+        {
+            expectedGeneration: 1,
+            validate: validatePagedResponse,
+        },
+    );
     assert.equal(ok.status, 'ok');
     assert.equal(ok.data.items.length, 1);
 
     // Generation bump mid-flight discards stale response
-    const pending = client.request('frappe/getData', { page: 2 }, {
-        expectedGeneration: 1,
-        validate: validatePagedResponse,
-    });
+    const pending = client.request(
+        'frappe/getData',
+        { page: 2 },
+        {
+            expectedGeneration: 1,
+            validate: validatePagedResponse,
+        },
+    );
     currentGen = 2;
     const stale = await pending;
     assert.equal(stale.status, 'stale');
 
     // Explicit AbortSignal cancels request
     const ac = new AbortController();
-    const abortedPromise = client.request('frappe/getData', { page: 3 }, {
-        expectedGeneration: 2,
-        signal: ac.signal,
-        validate: validatePagedResponse,
-    });
+    const abortedPromise = client.request(
+        'frappe/getData',
+        { page: 3 },
+        {
+            expectedGeneration: 2,
+            signal: ac.signal,
+            validate: validatePagedResponse,
+        },
+    );
     ac.abort();
     const aborted = await abortedPromise;
     assert.equal(aborted.status, 'cancelled');

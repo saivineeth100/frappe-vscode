@@ -17,6 +17,7 @@ System diagnostics distinguish a confirmed source syntax error from a project-sp
 | `FR-SYS-001` | `javascript` | JAVASCRIPT | all | any | any | — |
 | `FR-SYS-001` | `json` | JSON | all | any | any | — |
 | `FR-SYS-001` | `embedded-expression` | EMBEDDED_JS | all | eligible-embedded-unit | any | — |
+| `FR-SYS-001` | `patches` | PATCHES | all | any | any | — |
 | `FR-SYS-002` | `protected-core` | SUPPORTED | all | core-edit | any | — |
 
 Both rules are native extension diagnostics. Neither has an upstream Semgrep selector. The language grammar sources below justify syntax corrections; Frappe's documented customization mechanisms justify the recommended alternative to editing core source. The specific warning predicate is an extension policy, not a universal Frappe restriction.

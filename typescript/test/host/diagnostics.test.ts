@@ -50,16 +50,13 @@ test('readDiagnosticSettings reports typed issues for malformed settings instead
     assert.deepEqual(snap.apps, {});
     assert.deepEqual(snap.sites, {});
     assert.equal(issues.length, 5);
-    assert.deepEqual(
-        issues.map((i) => i.key).sort(),
-        [
-            'diagnostics.apps',
-            'diagnostics.enabled',
-            'diagnostics.rules',
-            'diagnostics.sites',
-            'diagnostics.suppressions',
-        ]
-    );
+    assert.deepEqual(issues.map((i) => i.key).sort(), [
+        'diagnostics.apps',
+        'diagnostics.enabled',
+        'diagnostics.rules',
+        'diagnostics.sites',
+        'diagnostics.suppressions',
+    ]);
 });
 
 test('package.json contributes all 5 diagnostic settings and diagnostic + cache commands', () => {

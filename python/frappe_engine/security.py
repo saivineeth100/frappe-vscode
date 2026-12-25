@@ -272,9 +272,11 @@ def read_bounded_regular_bytes(
     *,
     max_bytes: int = _DEFAULT_MAX_SOURCE_BYTES,
 ) -> bytes:
-    """Read a regular file up to *max_bytes* using ``O_NOFOLLOW`` without unbounded reads."""
-    resolved = normalize_path(path)
-    raw, _ = _read_regular_bytes(resolved, max_bytes=max_bytes, verify_identity=False)
+    """Read a regular file up to *max_bytes* using ``O_NOFOLLOW`` without following symlinks."""
+    raw_path = os.fspath(path)
+    if os.path.islink(raw_path):
+        raise OSError(f"Refusing to follow symlink: {raw_path}")
+    raw, _ = _read_regular_bytes(raw_path, max_bytes=max_bytes, verify_identity=False)
     return raw
 
 

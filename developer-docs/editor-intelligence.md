@@ -97,7 +97,7 @@ Method completion, argument roles and keyword suggestions are driven directly by
 Owned cleanly in `C12` (`editor_service.py` and `signature_help.py`) rather than bundled into field completion (`F019`):
 - **Hover:** Effective/base DocType & field metadata, registry signatures, aliases and version notices.
 - **Signature help:** Active parsed argument/keyword tracking with nested-call isolation via `VersionedRegistry`.
-- **Inlay hints:** Configurable inferred DocType/field hints for bound document variables.
+- **Inlay hints:** Configurable inferred DocType/field hints for bound document variables (controlled by `frappe-vscode.inlayHints.enabled`, `window` scope, default `true`).
 - **Outline:** Structured symbols for DocType JSON sections/fields and `patches.txt` phases/entries.
 
 ### Static SQL preview (`F068`)
@@ -167,7 +167,7 @@ Stale or unauthorized candidate invalidates applicable evidence/preview; no auto
 
 ### Version-qualified source translation catalogue
 
-Use shared Report and translation catalogue editor catalogue projection and source facts, exact decoded source key/context, language/app and raw CSV cell span. Read quoted 2/3-column entries, newline decoding and context collision semantics; keep raw provenance, duplicate/inherited candidates and ambiguity rather than guess effective translations. Missing/stale review only when qualified extraction and relevant catalogue coverage complete; incomplete/unsupported/Babel uncertainty explicit.
+Use shared Report and translation catalogue editor catalogue projection (`frappe-vscode.lookupTranslations` via `frappe/translations/lookup`) and source facts, exact decoded source key/context, language/app and raw CSV cell span. Read quoted 2/3-column entries, newline decoding and context collision semantics; keep raw provenance, duplicate/inherited candidates and ambiguity rather than guess effective translations. Missing/stale review only when qualified extraction and relevant catalogue coverage complete; incomplete/unsupported/Babel uncertainty explicit.
 
 Diff proposed text in source file context, preserve exact placeholder identities/multiplicity and verified format semantics (including legal reorder only if proven); no silent overwrite, plural inference or universal extractor claim.
 

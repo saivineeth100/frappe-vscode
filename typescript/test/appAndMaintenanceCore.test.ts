@@ -64,12 +64,14 @@ test('inspectBenchAppInventory keeps local repo presence separate from per-site 
     try {
         fs.mkdirSync(path.join(tmp, 'apps', 'frappe'), { recursive: true });
         fs.mkdirSync(path.join(tmp, 'apps', 'erpnext'), { recursive: true });
-        fs.mkdirSync(path.join(tmp, 'apps', 'custom_app'), { recursive: true });
+        fs.mkdirSync(path.join(tmp, 'apps', 'custom_app', '.git'), { recursive: true });
+        fs.writeFileSync(path.join(tmp, 'apps', 'custom_app', '.git', 'HEAD'), 'ref: refs/heads/develop\n');
         fs.mkdirSync(path.join(tmp, 'sites', 'site1.local'), { recursive: true });
         fs.writeFileSync(path.join(tmp, 'sites', 'site1.local', 'apps.txt'), 'frappe\nerpnext\n');
 
         const inv = inspectBenchAppInventory(tmp, 'site1.local');
         assert.deepEqual(inv.repoApps.map((a) => a.name).sort(), ['custom_app', 'erpnext', 'frappe']);
+        assert.equal(inv.repoApps.find((a) => a.name === 'custom_app')?.gitBranch, 'develop');
         assert.deepEqual(inv.siteInstalledApps, ['frappe', 'erpnext']);
         assert.equal(inv.siteInstalledKnown, true);
 
@@ -121,11 +123,9 @@ test('buildMaintenanceRecipeArgv and buildConsoleArgv produce typed argv for F00
 
 test('classifySavedFileNudge and SaveNudgeCoalescer emit advisory-only nudges and suppress build when owned watch active (F013)', async () => {
     const bench = '/benches/dev';
-    const hooksNudge = classifySavedFileNudge(
-        '/benches/dev/apps/my_app/my_app/hooks.py',
-        bench,
-        { ownedWatchActive: false },
-    );
+    const hooksNudge = classifySavedFileNudge('/benches/dev/apps/my_app/my_app/hooks.py', bench, {
+        ownedWatchActive: false,
+    });
     assert.equal(hooksNudge?.recipe, 'clear-cache');
     assert.equal(hooksNudge?.advisoryOnly, true);
 
@@ -136,27 +136,22 @@ test('classifySavedFileNudge and SaveNudgeCoalescer emit advisory-only nudges an
     );
     assert.equal(doctypeNudge?.recipe, 'migrate');
 
-    const assetNudge = classifySavedFileNudge(
-        '/benches/dev/apps/my_app/my_app/public/js/app.bundle.js',
-        bench,
-        { ownedWatchActive: false },
-    );
+    const assetNudge = classifySavedFileNudge('/benches/dev/apps/my_app/my_app/public/js/app.bundle.js', bench, {
+        ownedWatchActive: false,
+    });
     assert.equal(assetNudge?.recipe, 'build');
 
     // Owned active watch suppresses redundant build nudge only
-    const suppressedAsset = classifySavedFileNudge(
-        '/benches/dev/apps/my_app/my_app/public/js/app.bundle.js',
-        bench,
-        { ownedWatchActive: true },
-    );
+    const suppressedAsset = classifySavedFileNudge('/benches/dev/apps/my_app/my_app/public/js/app.bundle.js', bench, {
+        ownedWatchActive: true,
+    });
     assert.equal(suppressedAsset, undefined);
 
     // Coalescer debounces bursts and respects dismissals
     const emitted: string[] = [];
-    const coalescer = new SaveNudgeCoalescer(
-        (nudge) => emitted.push(`${nudge.recipe}:${nudge.app ?? ''}`),
-        { debounceMs: 20 },
-    );
+    const coalescer = new SaveNudgeCoalescer((nudge) => emitted.push(`${nudge.recipe}:${nudge.app ?? ''}`), {
+        debounceMs: 20,
+    });
     coalescer.enqueue(hooksNudge!);
     coalescer.enqueue(hooksNudge!);
     await new Promise((resolve) => setTimeout(resolve, 40));

@@ -106,6 +106,20 @@ class TestCodeLensAndInspector(unittest.TestCase):
         self.assertEqual(len(graph["edges"]), 1)
         self.assertEqual(graph["edges"][0]["to"], "Customer")
 
+    def test_f015_get_data_search_queries_sqlite_fts5(self) -> None:
+        from frappe_lsp.get_data import PaginatedDataCursorStore, execute_get_data
+
+        store = PaginatedDataCursorStore()
+        res = execute_get_data(
+            self.engine,
+            store,
+            {"dataType": "search", "filter": "Sales"},
+        )
+        self.assertGreaterEqual(len(res["items"]), 1)
+        names = {item["name"] for item in res["items"]}
+        self.assertIn("Sales Invoice", names)
+        self.assertEqual(res.get("searchEngine"), "fts5")
+
 
 if __name__ == "__main__":
     unittest.main()

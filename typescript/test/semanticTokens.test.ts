@@ -23,11 +23,7 @@ test('decodeSemanticTokens preserves Pylance custom types and modifiers accurate
     // Line 0: char 4 len 8 magicFunction (declaration)
     // Line 0: char 13 len 4 selfParameter (no mods)
     // Line 2: char 8 len 6 function (declaration | async)
-    const raw = new Uint32Array([
-        0, 4, 8, 3, 1 << 0,
-        0, 9, 4, 1, 0,
-        2, 8, 6, 2, (1 << 0) | (1 << 1),
-    ]);
+    const raw = new Uint32Array([0, 4, 8, 3, 1 << 0, 0, 9, 4, 1, 0, 2, 8, 6, 2, (1 << 0) | (1 << 1)]);
 
     const decoded = decodeSemanticTokens(raw, pylanceLegend);
     assert.deepEqual(decoded, [
@@ -236,10 +232,17 @@ test('decideProviderRegistration handles Pylance, BasedPyright full-only, restar
 test('dense overlays keep upstream modifiers and round-trip without overlap', () => {
     const legend = createDefaultCompositeLegend();
     const base = Array.from({ length: 4000 }, (_, i) => ({
-        line: 0, startChar: 5 * i, length: 3, tokenType: 'property', modifiers: ['readonly'],
+        line: 0,
+        startChar: 5 * i,
+        length: 3,
+        tokenType: 'property',
+        modifiers: ['readonly'],
     }));
-    const overlay = base.map(span => ({
-        ...span, tokenType: 'frappeField', modifiers: ['frappeCustom'], mergeMode: 'overlay' as const,
+    const overlay = base.map((span) => ({
+        ...span,
+        tokenType: 'frappeField',
+        modifiers: ['frappeCustom'],
+        mergeMode: 'overlay' as const,
     }));
     const merged = mergeSemanticTokenSpans(base, overlay);
     assert.equal(merged.length, 4000);
@@ -249,6 +252,6 @@ test('dense overlays keep upstream modifiers and round-trip without overlap', ()
 });
 
 test('invalid positions do not produce wrapped delta tokens', () => {
-    const invalid = [NaN, Infinity, -1, 1.5].map(char => ({ line: 0, char, length: 1, type: 'property' }));
+    const invalid = [NaN, Infinity, -1, 1.5].map((char) => ({ line: 0, char, length: 1, type: 'property' }));
     assert.deepEqual(normalizeFrappeTokens(invalid), []);
 });

@@ -1,11 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {
-    BoundedLogRing,
-    LogStreamRegistry,
-    MAX_LOG_STREAMS,
-    redactLogLine,
-} from '../src/views/log_streamer_core.ts';
+import { BoundedLogRing, LogStreamRegistry, MAX_LOG_STREAMS, redactLogLine } from '../src/views/log_streamer_core.ts';
 
 test('F065 BoundedLogRing redacts secrets, marks rotation gaps, filters without mutating cursor, and bounds ring size', () => {
     const ring = new BoundedLogRing(256);
@@ -43,8 +38,36 @@ test('F065 LogStreamRegistry enforces MAX_LOG_STREAMS (4) and disposes all strea
             true,
         );
     }
-    assert.equal(reg.register('stream-overflow', () => {}), false);
+    assert.equal(
+        reg.register('stream-overflow', () => {}),
+        false,
+    );
     reg.disposeAll();
     assert.equal(reg.count, 0);
     assert.equal(disposed, MAX_LOG_STREAMS);
+});
+
+test('F065 redactLogLine preserves key when value equals key, handles Bearer tokens, quoted values, cookies, and secret', () => {
+    assert.equal(redactLogLine('password=password'), 'password=<redacted>');
+    assert.equal(redactLogLine('Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.tok'), 'Authorization: Bearer <redacted>');
+    assert.equal(redactLogLine('Authorization: token key123:sec456'), 'Authorization: token <redacted>');
+    assert.equal(redactLogLine('password="my secret with spaces" ok'), 'password=<redacted> ok');
+    assert.equal(redactLogLine("secret='top secret val' next"), 'secret=<redacted> next');
+    assert.equal(redactLogLine('Cookie: sid=abc123; user_id=Admin'), 'Cookie: <redacted>');
+    assert.equal(redactLogLine('Set-Cookie: sid=xyz789; HttpOnly'), 'Set-Cookie: <redacted>');
+});
+
+test('F065 BoundedLogRing advances byteCursor only by bytes actually consumed on >64KiB or multi-byte UTF-8 chunks', () => {
+    const ring = new BoundedLogRing();
+    // Create a multi-byte UTF-8 chunk > 64 KiB
+    const multiByteLine = 'INFO café 🚀 ' + 'é'.repeat(40) + '\n';
+    const bigChunk = multiByteLine.repeat(1000); // > 90 KiB UTF-8
+    const totalFileSize = Buffer.byteLength(bigChunk, 'utf8');
+    assert.ok(totalFileSize > 65536);
+
+    const consumed = ring.appendChunk('web', bigChunk, totalFileSize);
+    assert.ok(consumed > 0 && consumed <= 65536, `Expected <= 65536 bytes consumed, got ${consumed}`);
+    // Cursor MUST advance only by bytes consumed, NOT jump to totalFileSize silently dropping data
+    assert.equal(ring.byteCursor, consumed);
+    assert.ok(ring.byteCursor < totalFileSize);
 });

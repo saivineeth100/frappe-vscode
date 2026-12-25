@@ -543,3 +543,58 @@ def extract_embedded_js_units(doc: JsonDocument) -> tuple[EmbeddedJsUnit, ...]:
                 _visit_record(elem)
 
     return tuple(units)
+
+
+@dataclass(frozen=True, slots=True)
+class EncodedLinkFilterUnit:
+    """Verified JSON-encoded ``link_filters`` string inside a Frappe DocType/Custom Field JSON."""
+
+    host_string: JsonString
+    inner_doc: JsonDocument
+    field_obj: JsonObject
+    default_target_doctype: str | None
+
+    def to_host_span(self, inner_start: int, inner_end: int) -> SourceSpan:
+        """Map a raw code-point span in ``host_string.value`` back to the outer JSON document."""
+        return self.host_string.decoded_to_raw_span(inner_start, inner_end)
+
+
+def extract_encoded_link_filters(doc: JsonDocument) -> tuple[EncodedLinkFilterUnit, ...]:
+    """Extract JSON-encoded ``link_filters`` strings with reversible outer-JSON span mapping."""
+    if doc.root is None or doc.errors:
+        return ()
+
+    units: list[EncodedLinkFilterUnit] = []
+
+    def _visit_field(obj: JsonObject) -> None:
+        val = obj.get("link_filters")
+        if not isinstance(val, JsonString) or not val.value.strip():
+            return
+        inner_doc = parse_json_document(val.value)
+        units.append(
+            EncodedLinkFilterUnit(
+                host_string=val,
+                inner_doc=inner_doc,
+                field_obj=obj,
+                default_target_doctype=_string_prop(obj, "options"),
+            )
+        )
+
+    def _visit_record(obj: JsonObject) -> None:
+        fields_val = obj.get("fields")
+        if isinstance(fields_val, JsonArray):
+            for elem in fields_val.elements:
+                if isinstance(elem, JsonObject):
+                    _visit_field(elem)
+        elif _string_prop(obj, "doctype") == "Custom Field":
+            _visit_field(obj)
+
+    if isinstance(doc.root, JsonObject):
+        _visit_record(doc.root)
+    elif isinstance(doc.root, JsonArray):
+        for elem in doc.root.elements:
+            if isinstance(elem, JsonObject):
+                _visit_record(elem)
+
+    return tuple(units)
+

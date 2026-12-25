@@ -180,11 +180,15 @@ def _plan_wrap_report_label(ctx: FixContext) -> ActionPlan | None:
     span = ctx.finding.primary_span
     snippet = ctx.source.text[span.start : span.end]
     fn = "_" if ctx.source.language is SourceLanguage.PYTHON else "__"
-    m = re.search(r":\s*(['\"][^'\"]+['\"])$", snippet)
-    if not m:
-        return None
-    lit = m.group(1)
-    new_text = snippet[: m.start(1)] + f"{fn}({lit})"
+    stripped = snippet.strip()
+    if len(stripped) >= 2 and stripped[0] in ("'", '"') and stripped[-1] == stripped[0]:
+        new_text = f"{fn}({stripped})"
+    else:
+        m = re.search(r":\s*(['\"][^'\"]+['\"])$", snippet)
+        if not m:
+            return None
+        lit = m.group(1)
+        new_text = snippet[: m.start(1)] + f"{fn}({lit})"
     return make_single_file_edit_plan(
         action_id="frappe.fix.wrap-report-label",
         title=f"Wrap report label in {fn}()",
@@ -199,11 +203,49 @@ def _plan_wrap_report_label(ctx: FixContext) -> ActionPlan | None:
     )
 
 
+def _strip_translation_call(snippet: str) -> str | None:
+    """Remove outer _( ... ) / frappe._( ... ) / __( ... ) wrapper preserving balanced inner expression."""
+    m = re.search(r"(?:frappe\.)?__?\(", snippet)
+    if not m:
+        return None
+    open_idx = m.end() - 1
+    depth = 0
+    in_quote: str | None = None
+    escaped = False
+    close_idx = -1
+    for i in range(open_idx, len(snippet)):
+        ch = snippet[i]
+        if escaped:
+            escaped = False
+            continue
+        if in_quote is not None:
+            if ch == "\\":
+                escaped = True
+            elif ch == in_quote:
+                in_quote = None
+            continue
+        if ch in ("'", '"', "`"):
+            in_quote = ch
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                close_idx = i
+                break
+    if close_idx == -1:
+        return None
+    inner = snippet[open_idx + 1 : close_idx].strip()
+    if not inner:
+        return None
+    return snippet[: m.start()] + inner + snippet[close_idx + 1 :]
+
+
 def _plan_separate_report_option(ctx: FixContext) -> ActionPlan | None:
     span = ctx.finding.primary_span
     snippet = ctx.source.text[span.start : span.end]
-    new_text = re.sub(r"(?:frappe\.)?__?\(", "", snippet, count=1)
-    if new_text == snippet:
+    new_text = _strip_translation_call(snippet)
+    if new_text is None or new_text == snippet:
         return None
     return make_single_file_edit_plan(
         action_id="frappe.fix.separate-report-option",

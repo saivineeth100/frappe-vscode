@@ -30,21 +30,58 @@ import frappe
 frappe.init(site=site_name)
 frappe.connect()
 try:
-    cfs = frappe.get_all(
+    cfs = frappe.get_list(
         "Custom Field",
         filters={{"dt": doctype_name}},
         fields=["fieldname", "fieldtype", "label", "options", "reqd", "read_only", "hidden", "default", "fetch_from", "depends_on", "insert_after", "module"],
         order_by="idx asc",
+        limit_page_length=500,
     )
-    pss = frappe.get_all(
+    pss = frappe.get_list(
         "Property Setter",
         filters={{"doc_type": doctype_name}},
         fields=["doctype_or_field", "field_name", "property", "value", "property_type"],
+        limit_page_length=500,
     )
-    print({_JSON_SENTINEL!r} + json.dumps({{"custom_fields": cfs, "property_setters": pss}}))
+    client_scripts = frappe.get_list(
+        "Client Script",
+        filters={{"dt": doctype_name, "enabled": 1}},
+        fields=["name", "view", "module"],
+        limit_page_length=200,
+    )
+    server_scripts = frappe.get_list(
+        "Server Script",
+        filters={{"reference_doctype": doctype_name, "disabled": 0}},
+        fields=["name", "script_type", "doctype_event", "module"],
+        limit_page_length=200,
+    )
+    reports = frappe.get_list(
+        "Report",
+        filters={{"ref_doctype": doctype_name}},
+        fields=["name", "report_type", "module", "is_standard"],
+        limit_page_length=200,
+    )
+    print({_JSON_SENTINEL!r} + json.dumps({{"custom_fields": cfs, "property_setters": pss, "client_scripts": client_scripts, "server_scripts": server_scripts, "reports": reports}}))
 finally:
     frappe.destroy()
 """.strip()
+
+_HARDCODED_READONLY_PEEK_SCRIPT = f"""
+import json, sys
+site_name, doctype_name, fields_json, limit_str = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+start = max(0, int(sys.argv[5])) if len(sys.argv) > 5 else 0
+fields = json.loads(fields_json)
+limit = max(1, min(100, int(limit_str)))
+import frappe
+frappe.init(site=site_name)
+frappe.connect()
+try:
+    rows = frappe.client.get_list(doctype_name, fields=fields, limit_start=start, limit_page_length=limit)
+    print({_JSON_SENTINEL!r} + json.dumps({{"rows": rows}}, default=str))
+finally:
+    frappe.destroy()
+""".strip()
+
 
 
 class BenchBridgeDisabledError(PermissionError):
@@ -156,10 +193,15 @@ class BenchBridge:
         ):
             if cand.is_file():
                 return os.fspath(cand)
+        if self._runner is subprocess.run:
+            raise FileNotFoundError(
+                f"Bench virtual environment Python not found under '{bench_dir / 'env'}'. "
+                "Refusing to fall back to ambient system python."
+            )
         return sys.executable
 
     def inspect_live_customizations(self, site: str, doctype: str) -> dict[str, Any]:
-        """Read-only query of Custom Field and Property Setter records from the active dev site."""
+        """Read-only permission-enforced query of Custom Fields, Property Setters, Scripts & Reports."""
         self._require_enabled()
         bench_root, sites_dir = self._validate_site(site)
         self._validate_doctype(doctype)
@@ -186,7 +228,15 @@ class BenchBridge:
 
         stdout_lines = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip()]
         if not stdout_lines:
-            return {"doctype": doctype, "site": site, "custom_fields": [], "property_setters": []}
+            return {
+                "doctype": doctype,
+                "site": site,
+                "custom_fields": [],
+                "property_setters": [],
+                "client_scripts": [],
+                "server_scripts": [],
+                "reports": [],
+            }
 
         parsed: dict[str, Any] | None = None
         for ln in reversed(stdout_lines):
@@ -212,4 +262,69 @@ class BenchBridge:
             "schema_scope": "live_bench_enriched",
             "custom_fields": parsed.get("custom_fields") or [],
             "property_setters": parsed.get("property_setters") or [],
+            "client_scripts": parsed.get("client_scripts") or [],
+            "server_scripts": parsed.get("server_scripts") or [],
+            "reports": parsed.get("reports") or [],
         }
+
+    def peek_live_records(
+        self,
+        *,
+        site: str,
+        doctype: str,
+        fields: list[str] | tuple[str, ...] = ("name", "modified"),
+        limit: int = 20,
+        start: int = 0,
+    ) -> dict[str, Any]:
+        """Read-only permission-enforced record peek via `frappe.client.get_list` (F067)."""
+        self._require_enabled()
+        bench_root, sites_dir = self._validate_site(site)
+        self._validate_doctype(doctype)
+        if limit < 1 or limit > 100:
+            raise BenchBridgeValidationError("Record peek limit must be between 1 and 100.")
+        safe_start = max(0, int(start))
+        safe_fields = [f.strip() for f in fields if isinstance(f, str) and f.strip() and re.match(r"^[a-zA-Z0-9_]+$", f.strip())]
+        if not safe_fields:
+            safe_fields = ["name", "modified"]
+
+        py_exe = self._resolve_bench_python(bench_root)
+        cmd = [
+            py_exe,
+            "-c",
+            _HARDCODED_READONLY_PEEK_SCRIPT,
+            site,
+            doctype,
+            json.dumps(safe_fields),
+            str(limit),
+            str(safe_start),
+        ]
+        proc = self._runner(
+            cmd,
+            cwd=sites_dir,
+            shell=False,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        if proc.returncode != 0:
+            err_tail = (proc.stderr or proc.stdout or "").strip()[-2048:]
+            raise RuntimeError(f"Live record peek failed (exit {proc.returncode}): {err_tail}")
+
+        stdout_lines = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip()]
+        parsed: dict[str, Any] | None = None
+        for ln in reversed(stdout_lines):
+            if ln.startswith(_JSON_SENTINEL):
+                raw_json = ln[len(_JSON_SENTINEL) :]
+                raw_bytes = raw_json.encode("utf-8", errors="replace")
+                truncated = len(raw_bytes) > 1024 * 1024
+                if truncated:
+                    return {"rows": [], "truncated": True, "byte_length": len(raw_bytes), "start": safe_start}
+                parsed = json.loads(raw_json)
+                return {
+                    "rows": list(parsed.get("rows") or [])[:100],
+                    "truncated": False,
+                    "byte_length": len(raw_bytes),
+                    "start": safe_start,
+                }
+        raise ValueError("Live record peek produced no JSON output.")
+

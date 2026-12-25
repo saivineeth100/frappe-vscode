@@ -273,7 +273,7 @@ export class TreeViewHelper {
         if (this._sourceIndexPending) {
             this.statusBarItem.text = '$(sync~spin) Frappe: Indexing source...';
             this.statusBarItem.tooltip = this.loadingMessage;
-            this.statusBarItem.command = 'frappe_apps.focus';
+            this.statusBarItem.command = 'frappe_explorer.focus';
             return;
         }
         const frappeApp = this.benchInfo?.apps?.find((a) => a.name === 'frappe');
@@ -292,6 +292,23 @@ export class TreeViewHelper {
         this.setLoading('Refreshing Frappe apps...');
         await this.client.sendNotification('frappe/refresh', {});
         return true;
+    }
+
+    async getPaginatedData<T = Record<string, unknown>>(params: {
+        dataType: 'app-summary' | 'children' | 'search';
+        parent?: string;
+        filter?: string;
+        cursor?: string;
+    }): Promise<{ items: T[]; nextCursor?: string | null; generation?: number; coverage?: string } | undefined> {
+        if (!this.client || !this.client.isRunning() || !this.serverInitialized) {
+            return undefined;
+        }
+        try {
+            return await this.client.sendRequest('frappe/get_data', params);
+        } catch (ex) {
+            traceLog(`Failed paginated frappe/get_data(${params.dataType}): ${ex}`);
+            return undefined;
+        }
     }
 
     async getDataFromServer(): Promise<FrappeApp[]> {

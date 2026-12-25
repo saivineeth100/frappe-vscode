@@ -92,7 +92,7 @@ An observed A → B → A transition is not the original revision merely because
 
 ## Results and coverage
 
-A status describes analysis, not the correctness of the application. `complete` may contain errors, and `partial` may have zero findings. Each of the 127 branches retains explicit coverage and any surviving evidence. A rule disabled by policy or proven nonapplicable is different from an applicable rule that could not be evaluated.
+A status describes analysis, not the correctness of the application. `complete` may contain errors, and `partial` may have zero findings. Each of the 97 branches retains explicit coverage and any surviving evidence. A rule disabled by policy or proven nonapplicable is different from an applicable rule that could not be evaluated.
 
 | Status | Meaning | Publication or persistence |
 |---|---|---|
@@ -285,7 +285,7 @@ The `textDocument/publishDiagnostics` collection uses canonical rule code, sourc
 
 `frappe/filesChanged` is acknowledged and sequenced per session. Gaps require rescan at the returned `expected_seq`; duplicate accepted sequence with identical payload is idempotent. Batches contain changed/deleted file URIs or a rescan flag with empty arrays. Watcher events are hints; authorize and verify actual source state. `frappe/configureEditor` carries a full trusted context and revision, with one in-flight request and explicit accepted/invalid-policy/stale/rejected acknowledgement.
 
-Invalid desired policy is not silently treated as current last-good policy; the diagnostic configuration/LSP and MCP integration contracts wording boundary remains in [configuration](configuration.md). Actions wait for current session and accepted settings acknowledgement. Workspace commands `frappe-vscode.validateWorkspace` and `frappe-vscode.cancelWorkspaceValidation` use run IDs; status reports readiness and actual processed counts at bounded frequency, including terminal events.
+Invalid desired policy is not silently treated as current last-good policy; the diagnostic configuration/LSP and MCP integration contracts wording boundary remains in [configuration](configuration.md). Actions wait for current session and accepted settings acknowledgement. Workspace commands `frappe-vscode.validateWorkspace` (`frappe/diagnostics/validateWorkspace` → `{ok, session}`) and `frappe-vscode.cancelWorkspaceValidation` (`frappe/diagnostics/cancelWorkspaceValidation` → `{ok, cancelled}`) coordinate workspace scans against the active diagnostics session; status reports readiness and actual processed counts at bounded frequency, including terminal events.
 
 No percentage until total known.
 
@@ -298,10 +298,10 @@ sequenceDiagram
   V->>E: frappe/filesChanged session and seq
   E-->>V: Ack after reconciliation and invalidation
   V->>E: frappe/diagnostics/validateWorkspace
-  E-->>V: Run ID and running or blocked
+  E-->>V: ok and active session ID
   E-->>V: Current publishDiagnostics
   V->>E: frappe/diagnostics/cancelWorkspaceValidation if requested
-  E-->>V: Actual terminal status
+  E-->>V: ok and cancelled flag
 ```
 
 ## MCP transport
@@ -454,7 +454,7 @@ Changed file does not always imply changed semantic contribution. Reuse unaffect
 | Command | Host/API contract |
 | --- | --- |
 | `Frappe: Clear Diagnostic Cache` (`frappe-vscode.clearDiagnosticCache`, `frappe/clearDiagnosticCache`) | Trusted VS Code command for current authorized bench, no arbitrary filesystem path input. Clears `files.diagnostics_json` slots (`NULL, 0, NULL`) via `DiagnosticCacheStore.clear_all_slots()` without deleting semantic rows (`doctypes`, `symbols`, `hooks`, `search_fts`). Returns `{ok, clearedSlots}`. |
-| `Frappe: Reindex Bench Cache` (`frappe-vscode.reindexBench`, `frappe/reindexBench`) | Rebuilds extension-owned index rows for the current authorized bench without touching source files, settings, site DB, or unrelated caches. Returns `{ok}`. |
+| `Frappe: Reindex Bench Cache` (`frappe-vscode.reindexBench`, `frappe/reindex`) | Rebuilds extension-owned index rows for the current authorized bench without touching source files, settings, site DB, or unrelated caches. Returns `{ok}`. |
 | `Frappe: Show Index Statistics` (`frappe-vscode.showIndexStatistics`, `frappe/indexStatistics`) | Read-only trusted command, no arbitrary path or raw text. Returns `{fileCount, docTypeCount, symbolCount, diagnosticSlots, diagnosticBytes, dbSizeBytes, coverage, parsers}` (`coverage: "unavailable"` before initialization completes). |
 
 Use existing extension and LSP protocol composition, not MCP mutation tools or direct UI deletion of SQLite files. Serialize maintenance against current store/accounting and cross-process ownership; on busy/denied/unknown no success. Clear/rebuild do not touch the app tree. No separate "clear whole file tree" operation needed. Maintenance requires explicit permission; command availability must be qualified.

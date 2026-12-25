@@ -64,6 +64,8 @@ def extract_verified_wheel(
             member = pathlib.PurePosixPath(info.filename)
             if member.is_absolute() or ".." in member.parts:
                 raise ValueError(f"Unsafe wheel entry path: {info.filename}")
+            if any(part.endswith(".dist-info") for part in member.parts):
+                continue
             target = (dest_resolved / pathlib.Path(*member.parts)).resolve()
             if not target.is_relative_to(dest_resolved):
                 raise ValueError(f"Wheel entry escapes destination root: {info.filename}")

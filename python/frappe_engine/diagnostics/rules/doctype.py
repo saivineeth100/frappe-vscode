@@ -18,7 +18,7 @@ from ..models import (
     SourceDomain,
     SubjectKind,
 )
-from ..runner import BranchOutcome
+from ..models import BranchOutcome
 from ._helpers import (
     GENERIC_REASON_SCHEMA,
     line_col_span,
@@ -38,6 +38,8 @@ class RegularOnlyReadCallee(StrEnum):
     GET_LIST = "frappe.get_list"
     DB_GET_ALL = "frappe.db.get_all"
     DB_GET_LIST = "frappe.db.get_list"
+    GET_VALUE = "frappe.get_value"
+    DB_GET_VALUE = "frappe.db.get_value"
 
 
 class SingleWriteCallee(StrEnum):
@@ -61,7 +63,15 @@ _SINGLE_WRITE_CALLEES = frozenset(SingleWriteCallee)
 _REGULAR_WRITE_CALLEES = frozenset(RegularOnlyWriteCallee)
 _SUBMIT_EVENTS = frozenset(SubmitEventName)
 _STANDARD_FIELDS = frozenset(BASE_DOC_FIELDS) | frozenset(CHILD_DOC_FIELDS)
-_TABLE_FIELDTYPES = frozenset({"Table", "Table MultiSelect"})
+_JS_TABLE_CALLEES = frozenset({"frm.add_child", "frm.clear_table"})
+
+
+class TableFieldType(StrEnum):
+    TABLE = "Table"
+    TABLE_MULTISELECT = "Table MultiSelect"
+
+
+_TABLE_FIELDTYPES = frozenset(TableFieldType)
 
 
 def _lookup_schema(ctx: ValidationContext, dt_name: str):
@@ -76,6 +86,24 @@ def _lookup_doctype(ctx: ValidationContext, dt_name: str):
     if lookup is None or not hasattr(lookup, "get_doctype"):
         return None
     return lookup.get_doctype(dt_name)
+
+
+def _find_token_span(smap, text: str, needle: str, fallback_anchor: str | None = None):
+    """Locate *needle* in *text* as a precise SourceSpan, falling back to anchor or line 1."""
+    if needle:
+        for quote in ('"', "'"):
+            quoted = f"{quote}{needle}{quote}"
+            pos = text.find(quoted)
+            if pos >= 0:
+                return smap.span(pos, pos + len(quoted))
+        pos = text.find(needle)
+        if pos >= 0:
+            return smap.span(pos, pos + len(needle))
+    if fallback_anchor:
+        pos = text.find(fallback_anchor)
+        if pos >= 0:
+            return smap.span(pos, pos + len(fallback_anchor))
+    return line_span(smap, 1)
 
 
 def _detect_unknown_doctype(ctx: ValidationContext, branch: RuleBranch) -> BranchOutcome:
@@ -132,53 +160,101 @@ def _detect_unknown_doctype(ctx: ValidationContext, branch: RuleBranch) -> Branc
     return BranchOutcome(evidence=tuple(evidence), state=BranchState.EVALUATED, evaluated_candidates=candidates)
 
 
-def _detect_unknown_field(ctx: ValidationContext, branch: RuleBranch) -> BranchOutcome:
-    """FR-DT-002: Unknown field on a resolved DocType."""
-    if ctx.lookup is None:
-        return BranchOutcome(state=BranchState.PARTIAL, indeterminate_candidates=1)
-
-    py_res = ctx.fact(Capability.PYTHON)
-    if py_res.status is FactStatus.NOT_APPLICABLE:
-        return BranchOutcome(state=BranchState.NOT_APPLICABLE)
-    if py_res.value is None:
-        return BranchOutcome(state=BranchState.UNAVAILABLE)
-
-    smap = py_res.value.source_map
+def _check_call_fields(
+    ctx: ValidationContext,
+    branch: RuleBranch,
+    smap,
+    calls,
+    prefix: str,
+) -> tuple[list, int]:
     evidence = []
     candidates = 0
-    for idx, call in enumerate(py_res.value.analysis.frappe_calls):
-        if not call.doctype_arg or call.doctype_is_dynamic or not call.field_args:
-            continue
-        schema_res = _lookup_schema(ctx, call.doctype_arg)
-        if schema_res is None or schema_res.value is None:
-            continue
-        valid_fields = {f.fieldname for f in schema_res.value.fields} | _STANDARD_FIELDS
-        for f_idx, fname in enumerate(call.field_args):
-            if not fname or fname == "*" or "." in fname or " " in fname or "(" in fname:
+    for idx, call in enumerate(calls):
+        span = line_col_span(smap, call.line, call.col, call.end_line, call.end_col)
+        if call.doctype_arg and not call.doctype_is_dynamic and call.field_args:
+            schema_res = _lookup_schema(ctx, call.doctype_arg)
+            if schema_res is not None and schema_res.value is not None:
+                valid_fields = {f.fieldname for f in schema_res.value.fields} | _STANDARD_FIELDS
+                for f_idx, fname in enumerate(call.field_args):
+                    if not fname or fname == "*" or "." in fname or " " in fname or "(" in fname:
+                        continue
+                    candidates += 1
+                    if fname not in valid_fields:
+                        evidence.append(
+                            make_evidence(
+                                "FR-DT-002",
+                                branch.key,
+                                SubjectKind.FIELD_REFERENCE,
+                                span,
+                                f"dt002:{prefix}:{idx}:{f_idx}:{call.doctype_arg}.{fname}:{span.start}",
+                                sorted_fields(
+                                    doctype=call.doctype_arg,
+                                    field=fname,
+                                    callee=call.callee,
+                                    reason="unknown_field",
+                                ),
+                            )
+                        )
+        # Also validate explicit filter_field_targets (target_dt, target_field)
+        for ft_idx, (target_dt, target_field) in enumerate(getattr(call, "filter_field_targets", ()) or ()):
+            if not target_dt or not target_field or "." in target_field or " " in target_field:
                 continue
+            schema_res = _lookup_schema(ctx, target_dt)
+            if schema_res is None or schema_res.value is None:
+                continue
+            valid_fields = {f.fieldname for f in schema_res.value.fields} | _STANDARD_FIELDS
             candidates += 1
-            if fname not in valid_fields:
-                span = line_col_span(smap, call.line, call.col, call.end_line, call.end_col)
+            if target_field not in valid_fields:
                 evidence.append(
                     make_evidence(
                         "FR-DT-002",
                         branch.key,
                         SubjectKind.FIELD_REFERENCE,
                         span,
-                        f"dt002:{idx}:{f_idx}:{call.doctype_arg}.{fname}:{span.start}",
+                        f"dt002:{prefix}:flt:{idx}:{ft_idx}:{target_dt}.{target_field}:{span.start}",
                         sorted_fields(
-                            doctype=call.doctype_arg,
-                            field=fname,
+                            doctype=target_dt,
+                            field=target_field,
                             callee=call.callee,
-                            reason="unknown_field",
+                            reason="unknown_filter_field",
                         ),
                     )
                 )
-    return BranchOutcome(evidence=tuple(evidence), state=BranchState.EVALUATED, evaluated_candidates=candidates)
+    return evidence, candidates
+
+
+def _detect_unknown_field(ctx: ValidationContext, branch: RuleBranch) -> BranchOutcome:
+    """FR-DT-002: Unknown field on a resolved DocType (Python & JS)."""
+    if ctx.lookup is None:
+        return BranchOutcome(state=BranchState.PARTIAL, indeterminate_candidates=1)
+
+    if branch.domain is SourceDomain.PYTHON:
+        py_res = ctx.fact(Capability.PYTHON)
+        if py_res.status is FactStatus.NOT_APPLICABLE:
+            return BranchOutcome(state=BranchState.NOT_APPLICABLE)
+        if py_res.value is None:
+            return BranchOutcome(state=BranchState.UNAVAILABLE)
+        evidence, candidates = _check_call_fields(
+            ctx, branch, py_res.value.source_map, py_res.value.analysis.frappe_calls, "py"
+        )
+        return BranchOutcome(evidence=tuple(evidence), state=BranchState.EVALUATED, evaluated_candidates=candidates)
+
+    if branch.domain is SourceDomain.JAVASCRIPT:
+        js_res = ctx.fact(Capability.JAVASCRIPT)
+        if js_res.status is FactStatus.NOT_APPLICABLE:
+            return BranchOutcome(state=BranchState.NOT_APPLICABLE)
+        if js_res.value is None:
+            return BranchOutcome(state=BranchState.UNAVAILABLE)
+        evidence, candidates = _check_call_fields(
+            ctx, branch, js_res.value.source_map, js_res.value.scan.analysis.calls, "js"
+        )
+        return BranchOutcome(evidence=tuple(evidence), state=BranchState.EVALUATED, evaluated_candidates=candidates)
+
+    return BranchOutcome(state=BranchState.NOT_APPLICABLE)
 
 
 def _detect_invalid_field_relationship(ctx: ValidationContext, branch: RuleBranch) -> BranchOutcome:
-    """FR-DT-003: Invalid Link/Table/Table MultiSelect/fetch_from target in DocType JSON."""
+    """FR-DT-003: Invalid Link/Dynamic Link/Table/Table MultiSelect/fetch_from target in DocType, Custom Field, or Property Setter JSON."""
     json_res = ctx.fact(Capability.JSON)
     if json_res.status is FactStatus.NOT_APPLICABLE:
         return BranchOutcome(state=BranchState.NOT_APPLICABLE)
@@ -189,7 +265,102 @@ def _detect_invalid_field_relationship(ctx: ValidationContext, branch: RuleBranc
 
     root = json_res.value.root
     dt_node = root.get("doctype")
-    if not isinstance(dt_node, JsonString) or dt_node.value != "DocType":
+    if not isinstance(dt_node, JsonString):
+        return BranchOutcome(state=BranchState.NOT_APPLICABLE)
+
+    evidence = []
+    candidates = 0
+
+    if dt_node.value == "Custom Field":
+        target_dt = root.get("dt")
+        fn = root.get("fieldname")
+        ft = root.get("fieldtype")
+        op = root.get("options")
+        fn_str = fn.value if isinstance(fn, JsonString) else "custom_field"
+        if isinstance(target_dt, JsonString) and target_dt.value.strip():
+            candidates += 1
+            res = _lookup_doctype(ctx, target_dt.value.strip())
+            if res is not None and res.coverage.value == "absent":
+                evidence.append(
+                    make_evidence(
+                        "FR-DT-003",
+                        branch.key,
+                        SubjectKind.SCHEMA_MEMBER,
+                        target_dt.span,
+                        f"dt003:cf:dt:{fn_str}:{target_dt.value}",
+                        sorted_fields(field=fn_str, doctype=target_dt.value, reason="custom_field_unknown_target_doctype"),
+                    )
+                )
+        if isinstance(ft, JsonString) and ft.value in ("Link", "Table", "Table MultiSelect") and isinstance(op, JsonString) and op.value.strip():
+            candidates += 1
+            res = _lookup_doctype(ctx, op.value.strip())
+            if res is not None and res.coverage.value == "absent":
+                evidence.append(
+                    make_evidence(
+                        "FR-DT-003",
+                        branch.key,
+                        SubjectKind.SCHEMA_MEMBER,
+                        op.span,
+                        f"dt003:cf:opt:{fn_str}:{op.value}",
+                        sorted_fields(field=fn_str, doctype=op.value, reason="invalid_link_or_table_target"),
+                    )
+                )
+            elif ft.value in _TABLE_FIELDTYPES and res is not None and res.value is not None and not res.value.istable:
+                evidence.append(
+                    make_evidence(
+                        "FR-DT-003",
+                        branch.key,
+                        SubjectKind.SCHEMA_MEMBER,
+                        op.span,
+                        f"dt003:cf:not_child:{fn_str}:{op.value}",
+                        sorted_fields(field=fn_str, doctype=op.value, reason="table_target_not_child_table"),
+                    )
+                )
+        return BranchOutcome(evidence=tuple(evidence), state=BranchState.EVALUATED, evaluated_candidates=candidates)
+
+    if dt_node.value == "Property Setter":
+        target_dt = root.get("doc_type")
+        field_node = root.get("field_name")
+        if isinstance(target_dt, JsonString) and target_dt.value.strip():
+            candidates += 1
+            schema_res = _lookup_schema(ctx, target_dt.value.strip())
+            if schema_res is not None and schema_res.coverage.value == "absent":
+                evidence.append(
+                    make_evidence(
+                        "FR-DT-003",
+                        branch.key,
+                        SubjectKind.SCHEMA_MEMBER,
+                        target_dt.span,
+                        f"dt003:ps:dt:{target_dt.value}",
+                        sorted_fields(field=target_dt.value, doctype=target_dt.value, reason="property_setter_unknown_doctype"),
+                    )
+                )
+            elif (
+                schema_res is not None
+                and schema_res.value is not None
+                and isinstance(field_node, JsonString)
+                and field_node.value.strip()
+            ):
+                valid_fields = {f.fieldname for f in schema_res.value.fields} | _STANDARD_FIELDS
+                candidates += 1
+                if field_node.value.strip() not in valid_fields:
+                    evidence.append(
+                        make_evidence(
+                            "FR-DT-003",
+                            branch.key,
+                            SubjectKind.SCHEMA_MEMBER,
+                            field_node.span,
+                            f"dt003:ps:field:{target_dt.value}:{field_node.value}",
+                            sorted_fields(
+                                field=field_node.value,
+                                doctype=target_dt.value,
+                                reason="property_setter_unknown_field",
+                            ),
+                        )
+                    )
+        return BranchOutcome(evidence=tuple(evidence), state=BranchState.EVALUATED, evaluated_candidates=candidates)
+
+    if dt_node.value != "DocType":
         return BranchOutcome(state=BranchState.NOT_APPLICABLE)
 
     fields_node = root.get("fields")
@@ -205,8 +376,6 @@ def _detect_invalid_field_relationship(ctx: ValidationContext, branch: RuleBranc
             if isinstance(fn, JsonString) and isinstance(ft, JsonString):
                 local_fields[fn.value] = (ft.value, op.value if isinstance(op, JsonString) else None)
 
-    evidence = []
-    candidates = 0
     for idx, elem in enumerate(fields_node.elements):
         if not isinstance(elem, JsonObject):
             continue
@@ -217,10 +386,26 @@ def _detect_invalid_field_relationship(ctx: ValidationContext, branch: RuleBranc
         if not isinstance(fn, JsonString) or not isinstance(ft, JsonString):
             continue
 
-        if ft.value in ("Link", "Table", "Table MultiSelect") and isinstance(op, JsonString) and op.value.strip():
-            target_dt = op.value.strip()
+        if ft.value == "Dynamic Link" and isinstance(op, JsonString) and op.value.strip():
+            ref_field = op.value.strip()
             candidates += 1
-            res = _lookup_doctype(ctx, target_dt)
+            ref_info = local_fields.get(ref_field)
+            if ref_info is None or ref_info[0] != "Link":
+                evidence.append(
+                    make_evidence(
+                        "FR-DT-003",
+                        branch.key,
+                        SubjectKind.SCHEMA_MEMBER,
+                        op.span,
+                        f"dt003:dynlink:{idx}:{fn.value}:{ref_field}",
+                        sorted_fields(field=fn.value, target=ref_field, reason="invalid_dynamic_link_options_field"),
+                    )
+                )
+
+        if ft.value in ("Link", "Table", "Table MultiSelect") and isinstance(op, JsonString) and op.value.strip():
+            target_dt_str = op.value.strip()
+            candidates += 1
+            res = _lookup_doctype(ctx, target_dt_str)
             if res is not None and res.coverage.value == "absent":
                 evidence.append(
                     make_evidence(
@@ -228,8 +413,8 @@ def _detect_invalid_field_relationship(ctx: ValidationContext, branch: RuleBranc
                         branch.key,
                         SubjectKind.SCHEMA_MEMBER,
                         op.span,
-                        f"dt003:target:{idx}:{fn.value}:{target_dt}",
-                        sorted_fields(field=fn.value, doctype=target_dt, reason="invalid_link_or_table_target"),
+                        f"dt003:target:{idx}:{fn.value}:{target_dt_str}",
+                        sorted_fields(field=fn.value, doctype=target_dt_str, reason="invalid_link_or_table_target"),
                     )
                 )
             elif (
@@ -244,8 +429,8 @@ def _detect_invalid_field_relationship(ctx: ValidationContext, branch: RuleBranc
                         branch.key,
                         SubjectKind.SCHEMA_MEMBER,
                         op.span,
-                        f"dt003:not_child:{idx}:{fn.value}:{target_dt}",
-                        sorted_fields(field=fn.value, doctype=target_dt, reason="table_target_not_child_table"),
+                        f"dt003:not_child:{idx}:{fn.value}:{target_dt_str}",
+                        sorted_fields(field=fn.value, doctype=target_dt_str, reason="table_target_not_child_table"),
                     )
                 )
 
@@ -363,7 +548,7 @@ def _detect_submit_hook_non_submittable(ctx: ValidationContext, branch: RuleBran
         for ev_name in ev_map:
             if ev_name in _SUBMIT_EVENTS:
                 candidates += 1
-                span = line_span(smap, 1)
+                span = _find_token_span(smap, ctx.source.text, str(ev_name), dt_name)
                 evidence.append(
                     make_evidence(
                         "FR-DT-005",
@@ -429,41 +614,80 @@ def _detect_non_table_as_table(ctx: ValidationContext, branch: RuleBranch) -> Br
     """FR-DT-007: Scalar/layout field passed to child-table role (doc.append, frm.add_child)."""
     if ctx.lookup is None:
         return BranchOutcome(state=BranchState.PARTIAL, indeterminate_candidates=1)
-    py_res = ctx.fact(Capability.PYTHON)
-    if py_res.value is None:
-        return BranchOutcome(state=BranchState.UNAVAILABLE)
-    smap = py_res.value.source_map
+
     evidence = []
     candidates = 0
-    for idx, call in enumerate(py_res.value.analysis.frappe_calls):
-        if not call.doctype_arg or not call.table_field_args:
-            continue
-        schema_res = _lookup_schema(ctx, call.doctype_arg)
-        if schema_res is None or schema_res.value is None:
-            continue
-        field_types = {f.fieldname: f.fieldtype for f in schema_res.value.fields}
-        for t_idx, tf in enumerate(call.table_field_args):
-            ft = field_types.get(tf)
-            if ft is None:
+    if branch.domain is SourceDomain.PYTHON:
+        py_res = ctx.fact(Capability.PYTHON)
+        if py_res.value is None:
+            return BranchOutcome(state=BranchState.UNAVAILABLE)
+        smap = py_res.value.source_map
+        for idx, call in enumerate(py_res.value.analysis.frappe_calls):
+            if not call.doctype_arg or not call.table_field_args:
                 continue
-            candidates += 1
-            if ft not in _TABLE_FIELDTYPES:
-                span = line_col_span(smap, call.line, call.col, call.end_line, call.end_col)
-                evidence.append(
-                    make_evidence(
-                        "FR-DT-007",
-                        branch.key,
-                        SubjectKind.FIELD_REFERENCE,
-                        span,
-                        f"dt007:{idx}:{t_idx}:{call.doctype_arg}.{tf}:{span.start}",
-                        sorted_fields(
-                            doctype=call.doctype_arg,
-                            field=tf,
-                            callee=call.callee,
-                            reason="non_table_field_used_as_table",
-                        ),
+            schema_res = _lookup_schema(ctx, call.doctype_arg)
+            if schema_res is None or schema_res.value is None:
+                continue
+            field_types = {f.fieldname: f.fieldtype for f in schema_res.value.fields}
+            for t_idx, tf in enumerate(call.table_field_args):
+                ft = field_types.get(tf)
+                if ft is None:
+                    continue
+                candidates += 1
+                if ft not in _TABLE_FIELDTYPES:
+                    span = line_col_span(smap, call.line, call.col, call.end_line, call.end_col)
+                    evidence.append(
+                        make_evidence(
+                            "FR-DT-007",
+                            branch.key,
+                            SubjectKind.FIELD_REFERENCE,
+                            span,
+                            f"dt007:py:{idx}:{t_idx}:{call.doctype_arg}.{tf}:{span.start}",
+                            sorted_fields(
+                                doctype=call.doctype_arg,
+                                field=tf,
+                                callee=call.callee,
+                                reason="non_table_field_used_as_table",
+                            ),
+                        )
                     )
-                )
+    elif branch.domain is SourceDomain.JAVASCRIPT:
+        js_res = ctx.fact(Capability.JAVASCRIPT)
+        if js_res.value is None:
+            return BranchOutcome(state=BranchState.UNAVAILABLE)
+        smap = js_res.value.source_map
+        for idx, call in enumerate(js_res.value.scan.analysis.calls):
+            if call.callee not in _JS_TABLE_CALLEES or not call.doctype_arg:
+                continue
+            table_args = call.table_field_args or (call.field_args[:1] if call.field_args else ())
+            if not table_args:
+                continue
+            schema_res = _lookup_schema(ctx, call.doctype_arg)
+            if schema_res is None or schema_res.value is None:
+                continue
+            field_types = {f.fieldname: f.fieldtype for f in schema_res.value.fields}
+            for t_idx, tf in enumerate(table_args):
+                ft = field_types.get(tf)
+                if ft is None:
+                    continue
+                candidates += 1
+                if ft not in _TABLE_FIELDTYPES:
+                    span = line_col_span(smap, call.line, call.col, call.end_line, call.end_col)
+                    evidence.append(
+                        make_evidence(
+                            "FR-DT-007",
+                            branch.key,
+                            SubjectKind.FIELD_REFERENCE,
+                            span,
+                            f"dt007:js:{idx}:{t_idx}:{call.doctype_arg}.{tf}:{span.start}",
+                            sorted_fields(
+                                doctype=call.doctype_arg,
+                                field=tf,
+                                callee=call.callee,
+                                reason="non_table_field_used_as_table",
+                            ),
+                        )
+                    )
     return BranchOutcome(evidence=tuple(evidence), state=BranchState.EVALUATED, evaluated_candidates=candidates)
 
 
@@ -484,7 +708,10 @@ FR_DT_002 = RuleSpec(
     id="FR-DT-002",
     title="Unknown field",
     subject_kind=SubjectKind.FIELD_REFERENCE,
-    branches=(RuleBranch("python-field", SourceDomain.PYTHON, ("PYTHON",), evidence_schema=GENERIC_REASON_SCHEMA),),
+    branches=(
+        RuleBranch("python-field", SourceDomain.PYTHON, ("PYTHON",), evidence_schema=GENERIC_REASON_SCHEMA),
+        RuleBranch("js-field", SourceDomain.JAVASCRIPT, ("JAVASCRIPT",), evidence_schema=GENERIC_REASON_SCHEMA),
+    ),
     default_policy=RuleDefaultPolicy(enabled=True, severity=DiagnosticSeverity.ERROR),
     detector=_detect_unknown_field,
     format_message=lambda evs: (
@@ -510,7 +737,15 @@ FR_DT_004 = RuleSpec(
     id="FR-DT-004",
     title="Incompatible Single DocType read",
     subject_kind=SubjectKind.CALL,
-    branches=(RuleBranch("python-single-read", SourceDomain.PYTHON, ("PYTHON",), evidence_schema=GENERIC_REASON_SCHEMA),),
+    branches=(
+        RuleBranch(
+            "python-single-read",
+            SourceDomain.PYTHON,
+            ("PYTHON",),
+            upstream_selectors=("frappe-single-value-type-safety",),
+            evidence_schema=GENERIC_REASON_SCHEMA,
+        ),
+    ),
     default_policy=RuleDefaultPolicy(enabled=True, severity=DiagnosticSeverity.WARNING),
     detector=_detect_single_read_misuse,
     format_message=lambda evs: (
@@ -536,7 +771,15 @@ FR_DT_006 = RuleSpec(
     id="FR-DT-006",
     title="Incompatible Single DocType write",
     subject_kind=SubjectKind.CALL,
-    branches=(RuleBranch("python-single-write", SourceDomain.PYTHON, ("PYTHON",), evidence_schema=GENERIC_REASON_SCHEMA),),
+    branches=(
+        RuleBranch(
+            "python-single-write",
+            SourceDomain.PYTHON,
+            ("PYTHON",),
+            upstream_selectors=("frappe-set-value-semantics",),
+            evidence_schema=GENERIC_REASON_SCHEMA,
+        ),
+    ),
     default_policy=RuleDefaultPolicy(enabled=True, severity=DiagnosticSeverity.ERROR),
     detector=_detect_single_write_misuse,
     format_message=lambda evs: (
@@ -549,7 +792,10 @@ FR_DT_007 = RuleSpec(
     id="FR-DT-007",
     title="Non-table field used as table",
     subject_kind=SubjectKind.FIELD_REFERENCE,
-    branches=(RuleBranch("python-table-field", SourceDomain.PYTHON, ("PYTHON",), evidence_schema=GENERIC_REASON_SCHEMA),),
+    branches=(
+        RuleBranch("python-table-field", SourceDomain.PYTHON, ("PYTHON",), evidence_schema=GENERIC_REASON_SCHEMA),
+        RuleBranch("js-table-field", SourceDomain.JAVASCRIPT, ("JAVASCRIPT",), evidence_schema=GENERIC_REASON_SCHEMA),
+    ),
     default_policy=RuleDefaultPolicy(enabled=True, severity=DiagnosticSeverity.ERROR),
     detector=_detect_non_table_as_table,
     format_message=lambda evs: (

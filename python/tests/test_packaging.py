@@ -40,6 +40,22 @@ class TestNativePackagingGuards(unittest.TestCase):
             with self.assertRaises(ValueError):
                 extract_verified_wheel(whl_path, dest)
 
+    def test_extract_verified_wheel_skips_dist_info_entries(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = pathlib.Path(tmp)
+            dest = tmp_path / "dest"
+            whl_path = tmp_path / "tree_sitter-0.25.2-cp312-cp312-manylinux.whl"
+            with zipfile.ZipFile(whl_path, "w") as zf:
+                zf.writestr("tree_sitter/__init__.py", "VERSION = '0.25.2'\n")
+                zf.writestr("tree_sitter-0.25.2.dist-info/METADATA", "Name: tree-sitter\n")
+                zf.writestr("tree_sitter-0.25.2.dist-info/RECORD", "")
+
+            extracted = extract_verified_wheel(whl_path, dest)
+            paths = [entry["path"] for entry in extracted]
+            self.assertEqual(paths, ["tree_sitter/__init__.py"])
+            self.assertFalse((dest / "tree_sitter-0.25.2.dist-info").exists())
+
+
     def test_verify_manifest_rejects_missing_or_empty_sha256(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo_root = pathlib.Path(tmp)

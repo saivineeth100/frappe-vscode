@@ -55,8 +55,8 @@ def _plan_scaffold_patch(ctx: FixContext) -> ActionPlan | None:
     content = (
         "import frappe\n\n\n"
         "def execute():\n"
-        '    """Run database/schema migration patch."""\n'
-        "    pass\n"
+        f'\t"""Patch: {module_id}."""\n'
+        "\tpass\n"
     )
     return ActionPlan(
         action_id="frappe.fix.scaffold-patch",
@@ -102,17 +102,43 @@ def _plan_register_patch(ctx: FixContext) -> ActionPlan | None:
         existing_text = ctx.lookup.get_file_text(patches_txt)
 
     if existing_text:
+        from ...spans import SourceMap
+
+        smap = SourceMap(existing_text)
+        requested_section = (ctx.evidence_fields.get("section") or "").strip().strip("[]")
         lines = existing_text.splitlines(keepends=True)
-        insert_line = len(lines)
-        prefix = "" if existing_text.endswith(("\n", "\r")) else "\n"
-        insert_char = 0
-        if prefix:
-            insert_line = max(0, len(lines) - 1)
-            insert_char = len(lines[-1]) if lines else 0
+
+        insert_offset: int | None = None
+        if requested_section:
+            header_token = f"[{requested_section}]"
+            offset_cursor = 0
+            in_target = False
+            last_content_end: int | None = None
+            for ln in lines:
+                stripped = ln.strip()
+                if stripped.startswith("[") and stripped.endswith("]"):
+                    if in_target:
+                        insert_offset = last_content_end if last_content_end is not None else offset_cursor
+                        break
+                    if stripped == header_token:
+                        in_target = True
+                        last_content_end = offset_cursor + len(ln)
+                elif in_target and stripped:
+                    last_content_end = offset_cursor + len(ln)
+                offset_cursor += len(ln)
+            if in_target and insert_offset is None:
+                insert_offset = last_content_end if last_content_end is not None else len(existing_text)
+
+        if insert_offset is None:
+            insert_offset = len(existing_text)
+
+        before_slice = existing_text[:insert_offset]
+        prefix = "" if (not before_slice or before_slice.endswith(("\n", "\r"))) else "\n"
         new_text = f"{prefix}{module_id}\n"
-        end_offset = len(existing_text)
-        insert_pos = Utf16Position(insert_line, insert_char)
-        insert_span = SourceSpan(end_offset, end_offset)
+        insert_span = SourceSpan(insert_offset, insert_offset)
+        from .edits import span_to_utf16_range
+
+        insert_pos = span_to_utf16_range(smap, insert_span).start
     else:
         insert_pos = Utf16Position(0, 0)
         insert_span = SourceSpan(0, 0)
@@ -169,6 +195,7 @@ def _plan_install_app(ctx: FixContext) -> ActionPlan | None:
     target_app = ctx.candidate_choice
     if not target_app or not ctx.site_name:
         return None
+    cli_preview = f"bench --site {ctx.site_name} install-app {target_app}"
     return ActionPlan(
         action_id="frappe.fix.install-app",
         title=f"Install app '{target_app}' on site '{ctx.site_name}'",
@@ -179,9 +206,13 @@ def _plan_install_app(ctx: FixContext) -> ActionPlan | None:
             command=HOST_APPLY_ACTION_COMMAND,
             title=f"Install app '{target_app}' on site '{ctx.site_name}'",
             arguments={
+                "action_id": "frappe.fix.install-app",
                 "actionId": "frappe.fix.install-app",
+                "command": cli_preview,
                 "app": target_app,
                 "site": ctx.site_name,
+                "risk": ActionRisk.CONFIRMED_COMMAND.value,
+                "needs_confirmation": True,
                 "requiresConfirmation": True,
             },
         ),

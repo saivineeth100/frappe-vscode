@@ -6,6 +6,11 @@ Scaffolding and snippets own insertion and generation; the shared source-edit pl
 
 Standard boilerplate templates (`F022`–`F033`) are contributed as **native declarative VS Code snippets** (`snippets/frappe-python.json`, `snippets/frappe-javascript.json` via `package.json` `contributes.snippets`), giving zero-latency prefix completion and native tab stops without a custom picker command. Multi-file and schema-driven scaffolds (`frappe-vscode.newPatch`, `frappe-vscode.newWhitelistedApi`, `frappe-vscode.newScheduledJob`, `frappe-vscode.generateTypeScriptInterface`, `frappe-vscode.generateFixturesSnippet`) call the single pure read-only route `frappe/scaffolds/prepare` (`C28`) and return a deterministic VS Code `WorkspaceEdit` with `ChangeAnnotation { needsConfirmation: true }` so VS Code presents its native Refactor Preview before any write occurs. Selected-buffer insertion, clipboard copying and app-file writes remain distinct actions validated against authorized workspace roots.
 
+### Contributed native snippet prefixes (22 total)
+
+- **Python (`snippets/frappe-python.json`, 14 prefixes):** `fwhitelist`, `fwhitelist_guest`, `fgetlist`, `fgetall`, `fqb`, `fdbget`, `fdbset`, `fdbsetsingle`, `fgetdoc`, `fnewdoc`, `fdocevents`, `fscheduler`, `foverride`, `ffixtures`.
+- **JavaScript (`snippets/frappe-javascript.json`, 8 prefixes):** `fform`, `fcall`, `fxcall`, `ffrmcall`, `fdbget`, `fdblist`, `fbtn`, `fbtng`.
+
 **Find a topic**
 
 - [Independent patch scaffold integration (existing, not a replacement contract)](#independent-patch-scaffold-integration-existing-not-a-replacement-contract)
@@ -78,7 +83,7 @@ Use patch and fixture contracts sole ordered patch grammar and existing planPatc
 
 Preserve valid existing patch as open-only; valid unique matching registration same phase/suffix means create missing module/package only; ambiguous/repeated/inline/phase mismatch denies. Missing/empty registry uses both headers; legacy pre append; legacy post only reviewed conversion; preserve BOM/newline/case/comments/execution keys. Existing required descendant directory/init creation remains conditional on actual guards. Registration last; no parallel write or atomicity claim; buffer/disk mode fixed, pending-save distinct from committed.
 
-Stop on stale/failed/unknown, report actual partial outcomes, optional identity-bound cleanup only under approved; no automatic retry, patch/migrate execution or old parser fallback. Prospective closure and cache retention retention/invalidation remain controlling. Diagnostic Scaffold Missing Patch File/register actions retain narrower authority; no new action ID, path permission or separate write API.
+Stop on stale/failed/unknown, report actual partial outcomes, optional identity-bound cleanup only under approved; no automatic retry, patch/migrate execution or old parser fallback. Prospective closure and cache retention/invalidation remain controlling. Diagnostic Scaffold Missing Patch File/register actions retain narrower authority; no new action ID, path permission or separate write API.
 
 ### Full form registration boilerplate
 

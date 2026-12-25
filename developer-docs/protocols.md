@@ -107,7 +107,7 @@ Offer standard LSP `textDocument/codeAction` + `codeAction/resolve` for current 
 |---|---|---|
 | `textDocument/codeAction` & `codeAction/resolve` | Standard LSP params | Returns `CodeAction` carrying `WorkspaceEdit` (with `needsConfirmation` where risky) or `frappe-vscode.applyDiagnosticAction` command |
 | `frappe/diagnostics/planFixAll` | `{uri, document_version}` | Returns single atomic `WorkspaceEdit` for the 3 certified safe-local actions (prospectively verified, max 100 findings) |
-| `frappe/scaffolds/prepare` *(Planned — Plan 08)* | `{kind, app, target, options}` | Read-only pure scaffold planner (`C28`) returning previewable `WorkspaceEdit` (`needsConfirmation: true`) for `newPatch`, `newWhitelistedApi`, `newScheduledJob`, and `generateTypeScriptInterface` |
+| `frappe/scaffolds/prepare` | `{kind, app, target, options}` | Read-only pure scaffold planner (`C28`) returning previewable `WorkspaceEdit` (`needsConfirmation: true`) for `newPatch`, `newWhitelistedApi`, `newScheduledJob`, `generateTypeScriptInterface`, and `generateFixturesSnippet` |
 
 ```typescript
 type BufferTarget = {kind:"buffer",uri:string,document_instance:number,document_version:number,
@@ -266,11 +266,11 @@ flowchart LR
 
 ## Bounded source projections and private routes
 
-The `frappe/get_data` paginated internal route supplies Explorer, Dashboard and QuickPick queries without materializing a nested all-app DTO:
+The `frappe/get_data` paginated internal route supplies Explorer (`typescript/src/explorer/frappeExplorer.ts` / `typescript/src/tree_view_helper.ts`), Dashboard and QuickPick queries without materializing a nested all-app DTO:
 
 ```typescript
 type GetDataRequest = {
-  dataType: "app-summary" | "children" | "search" | "app"; // "app" is temporary until Plan 09-A.1 replaces apps_webview.ts
+  dataType: "app-summary" | "children" | "search";
   parent?: string;
   filter?: string;
   cursor?: string;
@@ -284,20 +284,52 @@ type GetDataResponse = {
 };
 ```
 
-Page state is scoped by host, root, site, index generation and view instance. Whole-record pages follow 200 items / 1 MiB, at most 32 continuations per host session and 60-second idle expiry; retain bounded DTOs, not all loaded descendants. Search covers the authorized SQLite + FTS5 index, not just loaded nodes.
+Page state is scoped by host, root, site, index generation and view instance. Whole-record pages follow 200 items / 1 MiB, at most 32 continuations per host session and 60-second idle expiry; retain bounded DTOs, not all loaded descendants. Search queries the authorized SQLite + FTS5 (`search_fts`) index, not just loaded nodes.
 
 Resolve navigation through an opaque, session-bound source locator and independently verify authorized ancestry, current identity and span. A renderer path or filesystem existence alone grants no access.
 
-The Apps, AI and Graph providers use the same view lifecycle: one session and disposable group per resolved view/panel, bounded request IDs/tokens, client epoch, view generation, readiness and selection. Validate the finite message discriminant and exact payload, reject unknown or oversized messages, require current session on both request and response, cancel obsolete work, discard late responses after replacement/reload/selection/disposal. Dispose owned subscriptions and leases on actual exit.
+The Inspector, Graph, Dashboard, Workbench and AI providers use the same view lifecycle (`WebviewSession` / `WebviewRegistry` with `retainContextWhenHidden: false` and `getState`/`setState`): one session and disposable group per resolved view/panel, bounded request IDs/tokens, client epoch, view generation, readiness and selection. Validate the finite message discriminant and exact payload, reject unknown or oversized messages, require current session on both request and response, cancel obsolete work, discard late responses after replacement/reload/selection/disposal. Dispose owned subscriptions and leases on actual exit.
 
 Use nonce CSP, safe text rendering, inert hostile labels and verified source locators; no generic command execution, raw HTML or arbitrary path routing.
 
-Native Explorer is `frappe_explorer`; the Inspector panel is `frappe.doctypeInspector` with static `frappe/doctypeInspector` read route. The Inspector is one source-only read interface with Fields, Hooks, Files, Tests and Graph, sharing native Testing identity and the existing graph owner. `frappe/sqlPreview` is a static route and never executes a query. Commands are registered once through their actual owners; no duplicate provider or generic dispatcher.
+Native Explorer is `frappe_explorer` (the legacy `frappe_apps` webview is retired); the Inspector panel is `frappe.doctypeInspector` with static `frappe/doctypeInspector` read route. The Inspector is one source-only read interface with Fields, Hooks, Files, Tests and Graph, sharing native Testing identity and the existing graph owner. `frappe/sqlPreview` is a static route and never executes a query. Commands are registered once through their actual owners; no duplicate provider or generic dispatcher.
 
-The `.frappenb` notebook uses `frappe-vscode.notebook` and controller `frappe-vscode.notebook.controller`, with a closed versioned source-only JSON format `{version:1,cells:[{id,language,source}]}`. Stable unique IDs; execute only qualified Python cells; preserve unsupported language source, reject malformed/unknown version without overwriting. Native serializer stores no outputs, context or secrets; opening/saving never runs a cell. Actual minimum host API must qualify.
+The `.frappenb` notebook uses `frappe-vscode.notebook` and controller `frappe-vscode.notebook.controller`, with a closed versioned source-only JSON format `{version:1,cells:[{id,language,source}]}`. Stable unique IDs; execute only qualified Python cells via isolated fresh bench Python subprocesses with Tier-2 confirmation; preserve unsupported language source, reject malformed/unknown version without overwriting. Native serializer stores no outputs, context or secrets; opening/saving never runs a cell.
 
-Live transport has four closed private methods: `frappe/siteWorkbench/executeCell`, `frappe/siteWorkbench/peekRecords`, `frappe/siteWorkbench/compareMetadata`, `frappe/siteWorkbench/sendEndpoint`. A qualified private host connection and live adapter independently prove host/root/site/principal, epoch, capability and authorization generation. `prepare` carries phase, intentId, captured context, capabilityId, sourceRevision and exact operation payload; it validates identity/digest and returns a bounded opaque one-use ticket, with no live acquisition or execution. Explicit user confirmation and conflict lease precede `dispatch` of the exact same payload with ticket.
+Live-site Workbench transport uses three closed private LSP routes (`frappe/live/peekRecords`, `frappe/live/compareMetadata`, `frappe/live/prepareEndpoint`) paired with host-side confirmed HTTP endpoint dispatch (`SingleUseTicketStore` + `executeConfirmedEndpointHttp` in `site_workbench_core.ts`, blocking arbitrary URLs and 3xx redirects) and host-side notebook cell execution (`FrappeNotebookController`). Each route verifies active host/root/site authorization, never mutates the static SQLite index, enforces bounded payloads (<= 100 rows / <= 1 MiB), and requires explicit user confirmation with one-use tickets before mutating or HTTP dispatch.
 
 Revalidate and consume once, reject stale or replayed requests. Bind bounded redacted outcomes to original target/cell/revision; cancellation after dispatch retains ownership until actual terminal evidence.
 
 No generic live RPC, raw SQL, arbitrary URL, `get_all` permission bypass, interpreter fallback or credential grant inferred from workspace trust/MCP/LSP. If private connection, principal or capability proof is absent, disable live operations.
+
+### Registered custom `frappe/*` LSP methods (24 total)
+
+| Method | Owner module | Purpose |
+|---|---|---|
+| `frappe/availableSites` | `bench_handlers.py` | List discovered bench sites and current active site selection |
+| `frappe/clearDiagnosticCache` | `cache_handlers.py` | Clear persisted `files.diagnostics_json` slots without dropping semantic rows |
+| `frappe/configureEditor` | `bench_handlers.py` | Apply full trusted editor context and diagnostics policy revision with explicit acknowledgement |
+| `frappe/diagnostics/cancelWorkspaceValidation` | `diagnostics_handlers.py` | Cancel the active workspace validation scan (`{ok, cancelled}`) |
+| `frappe/diagnostics/planFixAll` | `diagnostics_handlers.py` | Plan atomic active-document Fix All across the 3 certified safe-local actions |
+| `frappe/diagnostics/validateWorkspace` | `diagnostics_handlers.py` | Trigger bounded workspace validation scan (`{ok, session}`) |
+| `frappe/doctypeGraph` | `inspector_handlers.py` | Return bounded DocType Link/Table/Dynamic Link relationship graph |
+| `frappe/doctypeInspector` | `inspector_handlers.py` | Return static merged effective schema, hooks, files, tests, and graph summary for a DocType |
+| `frappe/filesChanged` | `bench_handlers.py` | Acknowledge sequenced workspace file-watcher change/delete batches |
+| `frappe/get_data` | `bench_handlers.py` / `get_data.py` | Paginated `app-summary`, `children`, and SQLite FTS5 `search` projections |
+| `frappe/get_hooks_summary` | `inspector_handlers.py` | Return evaluated static `hooks.py` summary across active apps |
+| `frappe/get_mcp_status` | `inspector_handlers.py` | Return embedded MCP server status, endpoint, and session metadata |
+| `frappe/indexStatistics` | `cache_handlers.py` | Return read-only SQLite index counts, diagnostic cache size, coverage, and parser status |
+| `frappe/live/compareMetadata` | `live_handlers.py` | Read-only comparison of static workspace DocType metadata vs. live site schema |
+| `frappe/live/peekRecords` | `live_handlers.py` | Permission-enforced live record preview via `frappe.client.get_list` (<= 100 rows, <= 1 MiB) |
+| `frappe/live/prepareEndpoint` | `live_handlers.py` | Validate whitelisted endpoint target and prepare an inert preview payload for confirmed HTTP dispatch |
+| `frappe/siteWorkbench/compareMetadata` | `live_handlers.py` | Alias for `frappe/live/compareMetadata` |
+| `frappe/siteWorkbench/peekRecords` | `live_handlers.py` | Alias for `frappe/live/peekRecords` |
+| `frappe/siteWorkbench/prepareEndpoint` | `live_handlers.py` | Alias for `frappe/live/prepareEndpoint` |
+| `frappe/refresh` | `bench_handlers.py` | Reconcile bench discovery and incremental SQLite index state |
+| `frappe/reindex` | `bench_handlers.py` | Rebuild extension-owned SQLite index rows for the authorized bench |
+| `frappe/renameImpact` | `editor_handlers.py` | Preview static cross-file rename impact for a DocType or field |
+| `frappe/reportDetail` | `inspector_handlers.py` | Inspect static report metadata, SQL, and Python/JS sources without executing queries |
+| `frappe/scaffolds/prepare` | `editor_handlers.py` | Pure read-only scaffold planner returning previewable `WorkspaceEdit` operations |
+| `frappe/semanticTokens` | `bench_handlers.py` | Return Frappe semantic token spans for DocTypes, fields, whitelisted APIs, hooks, and deprecations |
+| `frappe/sqlPreview` | `editor_handlers.py` | Static SQL query preview for `frappe.qb` / ORM expressions (never executes SQL) |
+| `frappe/translations/lookup` | `editor_handlers.py` | Search indexed app translation CSV catalogues and validate placeholder parity (`F079`) |

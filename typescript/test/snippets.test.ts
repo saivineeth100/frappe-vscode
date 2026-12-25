@@ -26,7 +26,10 @@ function collectPrefixes(snippets: Record<string, SnippetEntry>): string[] {
     const out: string[] = [];
     for (const [name, entry] of Object.entries(snippets)) {
         assert.ok(Array.isArray(entry.body) && entry.body.length > 0, `${name} must have non-empty body`);
-        assert.ok(typeof entry.description === 'string' && entry.description.length > 0, `${name} must have description`);
+        assert.ok(
+            typeof entry.description === 'string' && entry.description.length > 0,
+            `${name} must have description`,
+        );
         const prefixes = Array.isArray(entry.prefix) ? entry.prefix : [entry.prefix];
         for (const p of prefixes) {
             assert.ok(typeof p === 'string' && p.length > 0, `${name} has invalid prefix`);
@@ -55,7 +58,9 @@ test('JavaScript snippets cover F022-F025 with unique prefixes and safe __() / b
     const prefixes = collectPrefixes(js);
     assert.equal(new Set(prefixes).size, prefixes.length, 'Duplicate JS snippet prefixes found');
 
-    const allBodies = Object.values(js).map((e) => e.body.join('\n')).join('\n');
+    const allBodies = Object.values(js)
+        .map((e) => e.body.join('\n'))
+        .join('\n');
     // F022: frappe.ui.form.on
     assert.match(allBodies, /frappe\.ui\.form\.on\(/);
     // F023: frappe.call, frappe.xcall, frm.call
@@ -79,11 +84,12 @@ test('Python snippets cover F026-F033 with unique prefixes and safe auth/permiss
     const allBodies = entries.map((e) => e.body.join('\n')).join('\n');
 
     // F026: authenticated default + explicit allow_guest=True variant
-    const wlDefault = entries.find((e) =>
-        (Array.isArray(e.prefix) ? e.prefix : [e.prefix]).includes('fwhitelist'),
-    );
+    const wlDefault = entries.find((e) => (Array.isArray(e.prefix) ? e.prefix : [e.prefix]).includes('fwhitelist'));
     assert.ok(wlDefault, 'fwhitelist snippet required');
-    assert.ok(!wlDefault.body.join('\n').includes('allow_guest=True'), 'Default whitelist snippet must be authenticated');
+    assert.ok(
+        !wlDefault.body.join('\n').includes('allow_guest=True'),
+        'Default whitelist snippet must be authenticated',
+    );
     assert.match(allBodies, /@frappe\.whitelist\(allow_guest=True\)/);
 
     // F027: get_list, get_all, qb.get_query

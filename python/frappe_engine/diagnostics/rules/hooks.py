@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from enum import StrEnum
+import posixpath
 from typing import Any
 
 from ..context import ValidationContext
@@ -19,8 +20,9 @@ from ..models import (
     RuleSpec,
     SourceDomain,
     SubjectKind,
+    VersionProfile,
 )
-from ..runner import BranchOutcome
+from ..models import BranchOutcome
 from ._helpers import (
     GENERIC_REASON_SCHEMA,
     iter_parso_functions,
@@ -93,16 +95,31 @@ def _iter_strings(val: Any) -> Iterator[str]:
             yield from _iter_strings(v)
 
 
-def _find_hook_line(text: str, hook_name: str, needle: str | None = None) -> int:
-    lines = text.splitlines()
+def _find_hook_span(smap, text: str, hook_name: str, needle: str | None = None):
+    """Return an exact SourceSpan covering *needle* (or *hook_name*) in *text*."""
     if needle:
-        for i, ln in enumerate(lines, start=1):
-            if needle in ln:
-                return i
-    for i, ln in enumerate(lines, start=1):
-        if ln.lstrip().startswith(hook_name) and "=" in ln:
-            return i
-    return 1
+        for quote in ('"', "'"):
+            quoted = f"{quote}{needle}{quote}"
+            pos = text.find(quoted)
+            if pos >= 0:
+                return smap.span(pos, pos + len(quoted))
+        pos = text.find(needle)
+        if pos >= 0:
+            return smap.span(pos, pos + len(needle))
+    lines = text.splitlines(keepends=True)
+    offset = 0
+    for ln in lines:
+        stripped = ln.lstrip()
+        if stripped.startswith(hook_name) and "=" in stripped:
+            col = len(ln) - len(stripped)
+            return smap.span(offset + col, offset + col + len(hook_name))
+        offset += len(ln)
+    return line_span(smap, 1)
+
+
+def _replacement_name(info: object) -> str | None:
+    val = getattr(info, "replaced_by", None) or getattr(info, "replacement", None)
+    return str(val) if isinstance(val, str) and val.strip() else None
 
 
 def _count_params(signature: str | None) -> tuple[int, bool]:
@@ -141,13 +158,13 @@ def _detect_unresolved_hook_target(ctx: ValidationContext, branch: RuleBranch) -
             candidates += 1
             sym = ctx.lookup.get_symbol(target)
             if sym.coverage.value == "absent":
-                ln = _find_hook_line(ctx.source.text, hook_name, target)
+                span = _find_hook_span(smap, ctx.source.text, hook_name, target)
                 evidence.append(
                     make_evidence(
                         "FR-HK-001",
                         branch.key,
                         SubjectKind.HOOK_TARGET,
-                        line_span(smap, ln),
+                        span,
                         f"hk001:{hook_name}:{idx}:{target}",
                         sorted_fields(hook=hook_name, target=target, reason="unresolved_hook_target"),
                     )
@@ -187,13 +204,13 @@ def _check_hook_handler_arity(
         candidates += 1
         pcount, has_varargs = _count_params(sym_res.value.signature)
         if not has_varargs and pcount < min_params:
-            ln = _find_hook_line(ctx.source.text, hook_name, target)
+            span = _find_hook_span(smap, ctx.source.text, hook_name, target)
             evidence.append(
                 make_evidence(
                     rule_id,
                     branch.key,
                     SubjectKind.HOOK_TARGET,
-                    line_span(smap, ln),
+                    span,
                     f"{rule_id}:{idx}:{target}",
                     sorted_fields(hook=hook_name, target=target, reason=reason),
                 )
@@ -236,13 +253,13 @@ def _detect_unknown_doc_event(ctx: ValidationContext, branch: RuleBranch) -> Bra
                 continue
             candidates += 1
             if ev_name not in known_events:
-                ln = _find_hook_line(ctx.source.text, "doc_events", ev_name)
+                span = _find_hook_span(smap, ctx.source.text, "doc_events", ev_name)
                 evidence.append(
                     make_evidence(
                         "FR-HK-005",
                         branch.key,
                         SubjectKind.HOOK_KEY,
-                        line_span(smap, ln),
+                        span,
                         f"hk005:{dt}:{ev_name}",
                         sorted_fields(hook="doc_events", target=ev_name, doctype=str(dt), reason="unknown_doc_event"),
                     )
@@ -285,13 +302,13 @@ def _detect_wrong_override_or_mixin(ctx: ValidationContext, branch: RuleBranch) 
                     continue
                 candidates += 1
                 if sym_res.value.kind != "class":
-                    ln = _find_hook_line(ctx.source.text, hook_name, t)
+                    span = _find_hook_span(smap, ctx.source.text, hook_name, t)
                     evidence.append(
                         make_evidence(
                             "FR-HK-007",
                             branch.key,
                             SubjectKind.HOOK_TARGET,
-                            line_span(smap, ln),
+                            span,
                             f"hk007:{hook_name}:{dt}:{t}",
                             sorted_fields(hook=hook_name, doctype=str(dt), target=t, reason="override_target_not_a_class"),
                         )
@@ -320,13 +337,13 @@ def _detect_conflicting_app_overrides(ctx: ValidationContext, branch: RuleBranch
         h_res = ctx.lookup.get_hooks("override_doctype_class", doctype_key=dt)
         files = {h.file_path for h in (h_res.value or ())}
         if len(files) > 1:
-            ln = _find_hook_line(ctx.source.text, "override_doctype_class", dt)
+            span = _find_hook_span(smap, ctx.source.text, "override_doctype_class", dt)
             evidence.append(
                 make_evidence(
                     "FR-HK-008",
                     branch.key,
                     SubjectKind.HOOK_KEY,
-                    line_span(smap, ln),
+                    span,
                     f"hk008:{dt}",
                     sorted_fields(hook="override_doctype_class", doctype=dt, reason="conflicting_app_override"),
                 )
@@ -353,13 +370,13 @@ def _detect_override_wl_not_whitelisted(ctx: ValidationContext, branch: RuleBran
         for t in _iter_strings(target):
             sym_res = ctx.lookup.get_symbol(t)
             if sym_res.value is not None and not sym_res.value.is_whitelisted:
-                ln = _find_hook_line(ctx.source.text, "override_whitelisted_methods", t)
+                span = _find_hook_span(smap, ctx.source.text, "override_whitelisted_methods", t)
                 evidence.append(
                     make_evidence(
                         "FR-HK-009",
                         branch.key,
                         SubjectKind.HOOK_TARGET,
-                        line_span(smap, ln),
+                        span,
                         f"hk009:{orig}:{t}",
                         sorted_fields(hook="override_whitelisted_methods", target=t, reason="override_target_not_whitelisted"),
                     )
@@ -381,13 +398,13 @@ def _detect_unrecognized_hook_name(ctx: ValidationContext, branch: RuleBranch) -
     for hook_name in hk_res.value.values:
         if hook_name.startswith("_") or hook_name in known:
             continue
-        ln = _find_hook_line(ctx.source.text, hook_name)
+        span = _find_hook_span(smap, ctx.source.text, hook_name)
         evidence.append(
             make_evidence(
                 "FR-HK-010",
                 branch.key,
                 SubjectKind.HOOK_KEY,
-                line_span(smap, ln),
+                span,
                 f"hk010:{hook_name}",
                 sorted_fields(hook=hook_name, reason="unrecognized_hook_name"),
             )
@@ -413,13 +430,13 @@ def _detect_unknown_scheduler_event(ctx: ValidationContext, branch: RuleBranch) 
         if not isinstance(freq, str):
             continue
         if freq not in known:
-            ln = _find_hook_line(ctx.source.text, "scheduler_events", freq)
+            span = _find_hook_span(smap, ctx.source.text, "scheduler_events", freq)
             evidence.append(
                 make_evidence(
                     "FR-HK-011",
                     branch.key,
                     SubjectKind.HOOK_KEY,
-                    line_span(smap, ln),
+                    span,
                     f"hk011:{freq}",
                     sorted_fields(hook="scheduler_events", target=freq, reason="unknown_scheduler_frequency"),
                 )
@@ -437,22 +454,83 @@ def _detect_deprecated_hook_or_event(ctx: ValidationContext, branch: RuleBranch)
         return BranchOutcome(state=BranchState.UNAVAILABLE)
 
     reg = ctx.registry
+    from ...registry.types import parse_frappe_version
+
+    parsed_req = parse_frappe_version(getattr(reg, "requested_version", None))
+    target_major = (
+        parsed_req.major
+        if parsed_req is not None and not parsed_req.is_develop
+        else getattr(reg, "resolved_major", None)
+    )
     evidence = []
-    for hook_name in hk_res.value.values:
+    candidates = 0
+    for hook_name, hval in hk_res.value.values.items():
+        candidates += 1
         spec = reg.hooks.get(hook_name)
-        if spec is not None and getattr(spec, "deprecation", None) is not None:
-            ln = _find_hook_line(ctx.source.text, hook_name)
+        dep = getattr(spec, "deprecation", None) if spec is not None else None
+        if dep is not None and dep.applies_to_version(target_major):
+            span = _find_hook_span(smap, ctx.source.text, hook_name)
             evidence.append(
                 make_evidence(
                     "FR-HK-012",
                     branch.key,
                     SubjectKind.HOOK_KEY,
-                    line_span(smap, ln),
+                    span,
                     f"hk012:hook:{hook_name}",
-                    sorted_fields(hook=hook_name, reason="deprecated_hook"),
+                    sorted_fields(hook=hook_name, replacement=_replacement_name(dep), reason="deprecated_hook"),
                 )
             )
-    return BranchOutcome(evidence=tuple(evidence), state=BranchState.EVALUATED, evaluated_candidates=len(hk_res.value.values))
+        if hook_name == "doc_events" and isinstance(hval, dict):
+            for dt_name, ev_map in hval.items():
+                if not isinstance(ev_map, dict):
+                    continue
+                for ev_name in ev_map:
+                    if not isinstance(ev_name, str):
+                        continue
+                    candidates += 1
+                    ev_spec = reg.doc_events.get(ev_name)
+                    ev_dep = getattr(ev_spec, "deprecation", None) if ev_spec is not None else None
+                    if ev_dep is not None and ev_dep.applies_to_version(target_major):
+                        span = _find_hook_span(smap, ctx.source.text, "doc_events", ev_name)
+                        evidence.append(
+                            make_evidence(
+                                "FR-HK-012",
+                                branch.key,
+                                SubjectKind.HOOK_KEY,
+                                span,
+                                f"hk012:docevent:{dt_name}:{ev_name}",
+                                sorted_fields(
+                                    hook=ev_name,
+                                    doctype=str(dt_name),
+                                    replacement=_replacement_name(ev_dep),
+                                    reason="deprecated_doc_event",
+                                ),
+                            )
+                        )
+        if hook_name == "scheduler_events" and isinstance(hval, dict):
+            for freq in hval:
+                if not isinstance(freq, str):
+                    continue
+                candidates += 1
+                sc_spec = reg.scheduler_events.get(freq)
+                sc_dep = getattr(sc_spec, "deprecation", None) if sc_spec is not None else None
+                if sc_dep is not None and sc_dep.applies_to_version(target_major):
+                    span = _find_hook_span(smap, ctx.source.text, "scheduler_events", freq)
+                    evidence.append(
+                        make_evidence(
+                            "FR-HK-012",
+                            branch.key,
+                            SubjectKind.HOOK_KEY,
+                            span,
+                            f"hk012:sched:{freq}",
+                            sorted_fields(
+                                hook=freq,
+                                replacement=_replacement_name(sc_dep),
+                                reason="deprecated_scheduler_event",
+                            ),
+                        )
+                    )
+    return BranchOutcome(evidence=tuple(evidence), state=BranchState.EVALUATED, evaluated_candidates=candidates)
 
 
 def _detect_missing_hook_asset(ctx: ValidationContext, branch: RuleBranch) -> BranchOutcome:
@@ -464,6 +542,11 @@ def _detect_missing_hook_asset(ctx: ValidationContext, branch: RuleBranch) -> Br
     if smap is None:
         return BranchOutcome(state=BranchState.UNAVAILABLE)
 
+    canonical_hooks = (ctx.source.canonical_path or "").replace("\\", "/")
+    app_pkg_dir = posixpath.dirname(canonical_hooks) if posixpath.isabs(canonical_hooks) else ""
+    app_pkg_name = posixpath.basename(app_pkg_dir) if app_pkg_dir else ""
+    can_check_fs = bool(app_pkg_dir and ctx.lookup is not None and hasattr(ctx.lookup, "file_exists"))
+
     evidence = []
     candidates = 0
     for hook_name in _ASSET_HOOKS:
@@ -472,16 +555,43 @@ def _detect_missing_hook_asset(ctx: ValidationContext, branch: RuleBranch) -> Br
             continue
         for idx, asset in enumerate(_iter_strings(val)):
             candidates += 1
-            if not asset.strip() or ".." in asset.split("/"):
-                ln = _find_hook_line(ctx.source.text, hook_name, asset)
+            stripped = asset.strip()
+            if not stripped or ".." in stripped.replace("\\", "/").split("/"):
+                span = _find_hook_span(smap, ctx.source.text, hook_name, asset)
                 evidence.append(
                     make_evidence(
                         "FR-HK-013",
                         branch.key,
                         SubjectKind.HOOK_TARGET,
-                        line_span(smap, ln),
+                        span,
                         f"hk013:{hook_name}:{idx}:{asset}",
                         sorted_fields(hook=hook_name, target=asset, reason="invalid_hook_asset_path"),
+                    )
+                )
+                continue
+            if not can_check_fs:
+                continue
+            if stripped.startswith(("http://", "https://", "//")) or ".bundle." in stripped:
+                continue
+            candidate: str | None = None
+            if hook_name == "doctype_js":
+                candidate = posixpath.join(app_pkg_dir, stripped.lstrip("/"))
+            elif stripped.startswith("/assets/"):
+                parts = stripped[len("/assets/") :].split("/", 1)
+                if len(parts) == 2 and parts[0] == app_pkg_name:
+                    candidate = posixpath.join(app_pkg_dir, "public", parts[1])
+            elif not stripped.startswith("/"):
+                candidate = posixpath.join(app_pkg_dir, stripped)
+            if candidate and not ctx.lookup.file_exists(candidate):
+                span = _find_hook_span(smap, ctx.source.text, hook_name, asset)
+                evidence.append(
+                    make_evidence(
+                        "FR-HK-013",
+                        branch.key,
+                        SubjectKind.HOOK_TARGET,
+                        span,
+                        f"hk013:missing:{hook_name}:{idx}:{asset}",
+                        sorted_fields(hook=hook_name, target=asset, reason="missing_hook_asset"),
                     )
                 )
     return BranchOutcome(evidence=tuple(evidence), state=BranchState.EVALUATED, evaluated_candidates=candidates)
@@ -500,12 +610,13 @@ def _detect_opaque_hook_expr(ctx: ValidationContext, branch: RuleBranch) -> Bran
     for idx, opq in enumerate(hk_res.value.opaque):
         ln = getattr(opq, "line", 1) or 1
         hname = getattr(opq, "hook_name", "hooks")
+        span = _find_hook_span(smap, ctx.source.text, hname) if hname and hname != "hooks" else line_span(smap, ln)
         evidence.append(
             make_evidence(
                 "FR-HK-014",
                 branch.key,
                 SubjectKind.HOOK_KEY,
-                line_span(smap, ln),
+                span,
                 f"hk014:{idx}:{hname}:{ln}",
                 sorted_fields(hook=hname, reason="opaque_hook_expression"),
             )
@@ -527,13 +638,13 @@ def _detect_controller_replacement_policy(ctx: ValidationContext, branch: RuleBr
         return BranchOutcome(state=BranchState.EVALUATED, evaluated_candidates=0)
     evidence = []
     for dt, target in overrides.items():
-        ln = _find_hook_line(ctx.source.text, "override_doctype_class", str(dt))
+        span = _find_hook_span(smap, ctx.source.text, "override_doctype_class", str(dt))
         evidence.append(
             make_evidence(
                 "FR-HK-015",
                 branch.key,
                 SubjectKind.HOOK_KEY,
-                line_span(smap, ln),
+                span,
                 f"hk015:{dt}",
                 sorted_fields(hook="override_doctype_class", doctype=str(dt), target=str(target), reason="controller_replacement_review"),
             )
@@ -570,6 +681,7 @@ def _detect_controller_lifecycle_typo(ctx: ValidationContext, branch: RuleBranch
 
 
 _HOOKS_APP = BranchApplicability(path=PathProfile.HOOKS_FILE)
+_HOOKS_DEP_APP = BranchApplicability(path=PathProfile.HOOKS_FILE, version=VersionProfile.DEPRECATION)
 
 FR_HK_001 = RuleSpec("FR-HK-001", "Unresolved hook target", SubjectKind.HOOK_TARGET, (RuleBranch("hooks-unresolved-target", SourceDomain.HOOKS, ("HOOKS",), applicability=_HOOKS_APP, evidence_schema=GENERIC_REASON_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.ERROR), _detect_unresolved_hook_target, lambda e: f"Hook target `{dict((f.name, f.value) for f in e[0].fields).get('target')}` could not be resolved.")
 FR_HK_002 = RuleSpec("FR-HK-002", "Permission query handler signature", SubjectKind.HOOK_TARGET, (RuleBranch("hooks-perm-query-sig", SourceDomain.HOOKS, ("HOOKS",), applicability=_HOOKS_APP, evidence_schema=GENERIC_REASON_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.ERROR), _detect_perm_query_sig, lambda e: "`permission_query_conditions` handler must accept `(user)` parameter.")
@@ -582,11 +694,11 @@ FR_HK_008 = RuleSpec("FR-HK-008", "Conflicting app overrides across installed ap
 FR_HK_009 = RuleSpec("FR-HK-009", "override_whitelisted_methods target is not whitelisted", SubjectKind.HOOK_TARGET, (RuleBranch("hooks-override-wl", SourceDomain.HOOKS, ("HOOKS",), applicability=_HOOKS_APP, evidence_schema=GENERIC_REASON_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.ERROR), _detect_override_wl_not_whitelisted, lambda e: f"Override target `{dict((f.name, f.value) for f in e[0].fields).get('target')}` must be decorated with `@frappe.whitelist()`.")
 FR_HK_010 = RuleSpec("FR-HK-010", "Unrecognized hook name review", SubjectKind.HOOK_KEY, (RuleBranch("hooks-unrecognized-name", SourceDomain.HOOKS, ("HOOKS",), applicability=_HOOKS_APP, evidence_schema=GENERIC_REASON_SCHEMA),), RuleDefaultPolicy(False, DiagnosticSeverity.INFO), _detect_unrecognized_hook_name, lambda e: f"Unrecognized hook name '{dict((f.name, f.value) for f in e[0].fields).get('hook')}' in `hooks.py`.")
 FR_HK_011 = RuleSpec("FR-HK-011", "Unknown scheduler event frequency/cron", SubjectKind.HOOK_KEY, (RuleBranch("hooks-scheduler-freq", SourceDomain.HOOKS, ("HOOKS",), applicability=_HOOKS_APP, evidence_schema=GENERIC_REASON_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.ERROR), _detect_unknown_scheduler_event, lambda e: f"Unknown `scheduler_events` frequency '{dict((f.name, f.value) for f in e[0].fields).get('target')}'.")
-FR_HK_012 = RuleSpec("FR-HK-012", "Deprecated hook or event", SubjectKind.HOOK_KEY, (RuleBranch("hooks-deprecated", SourceDomain.HOOKS, ("HOOKS",), applicability=_HOOKS_APP, evidence_schema=GENERIC_REASON_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.WARNING), _detect_deprecated_hook_or_event, lambda e: f"Hook '{dict((f.name, f.value) for f in e[0].fields).get('hook')}' is deprecated.")
+FR_HK_012 = RuleSpec("FR-HK-012", "Deprecated hook or event", SubjectKind.HOOK_KEY, (RuleBranch("hooks-deprecated", SourceDomain.HOOKS, ("HOOKS",), applicability=_HOOKS_DEP_APP, evidence_schema=GENERIC_REASON_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.WARNING), _detect_deprecated_hook_or_event, lambda e: f"Hook '{dict((f.name, f.value) for f in e[0].fields).get('hook')}' is deprecated.")
 FR_HK_013 = RuleSpec("FR-HK-013", "Missing hook asset path in owning app", SubjectKind.HOOK_TARGET, (RuleBranch("hooks-asset-path", SourceDomain.HOOKS, ("HOOKS",), applicability=_HOOKS_APP, evidence_schema=GENERIC_REASON_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.ERROR), _detect_missing_hook_asset, lambda e: f"Invalid or missing hook asset path '{dict((f.name, f.value) for f in e[0].fields).get('target')}'.")
 FR_HK_014 = RuleSpec("FR-HK-014", "Dynamic/opaque hook expression could not be checked", SubjectKind.HOOK_KEY, (RuleBranch("hooks-opaque", SourceDomain.HOOKS, ("HOOKS",), applicability=_HOOKS_APP, evidence_schema=GENERIC_REASON_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.INFO), _detect_opaque_hook_expr, lambda e: f"Dynamic/opaque expression in hook '{dict((f.name, f.value) for f in e[0].fields).get('hook')}' could not be statically evaluated.")
-FR_HK_015 = RuleSpec("FR-HK-015", "Controller replacement policy review", SubjectKind.HOOK_KEY, (RuleBranch("hooks-replacement-policy", SourceDomain.HOOKS, ("HOOKS",), applicability=_HOOKS_APP, evidence_schema=GENERIC_REASON_SCHEMA),), RuleDefaultPolicy(False, DiagnosticSeverity.WARNING), _detect_controller_replacement_policy, lambda e: f"Consider `extend_doctype_class` mixin instead of replacing controller for '{dict((f.name, f.value) for f in e[0].fields).get('doctype')}' via `override_doctype_class`.")
-FR_HK_016 = RuleSpec("FR-HK-016", "Controller lifecycle method naming review", SubjectKind.FUNCTION, (RuleBranch("python-lifecycle-typo", SourceDomain.PYTHON, ("PYTHON",), applicability=BranchApplicability(path=PathProfile.DOCTYPE_TREE), evidence_schema=GENERIC_REASON_SCHEMA),), RuleDefaultPolicy(False, DiagnosticSeverity.INFO), _detect_controller_lifecycle_typo, lambda e: f"Method `{dict((f.name, f.value) for f in e[0].fields).get('function')}()` is not a standard Frappe Document lifecycle hook.")
+FR_HK_015 = RuleSpec("FR-HK-015", "Controller replacement policy review", SubjectKind.HOOK_KEY, (RuleBranch("hooks-replacement-policy", SourceDomain.HOOKS, ("HOOKS",), upstream_selectors=("override-doctype-class",), applicability=_HOOKS_APP, evidence_schema=GENERIC_REASON_SCHEMA),), RuleDefaultPolicy(False, DiagnosticSeverity.WARNING), _detect_controller_replacement_policy, lambda e: f"Consider `extend_doctype_class` mixin instead of replacing controller for '{dict((f.name, f.value) for f in e[0].fields).get('doctype')}' via `override_doctype_class`.")
+FR_HK_016 = RuleSpec("FR-HK-016", "Controller lifecycle method naming review", SubjectKind.FUNCTION, (RuleBranch("python-lifecycle-typo", SourceDomain.PYTHON, ("PYTHON",), upstream_selectors=("frappe-after-save-controller-hook",), applicability=BranchApplicability(path=PathProfile.DOCTYPE_TREE), evidence_schema=GENERIC_REASON_SCHEMA),), RuleDefaultPolicy(False, DiagnosticSeverity.INFO), _detect_controller_lifecycle_typo, lambda e: f"Method `{dict((f.name, f.value) for f in e[0].fields).get('function')}()` is not a standard Frappe Document lifecycle hook.")
 
 RULES: tuple[RuleSpec, ...] = (
     FR_HK_001, FR_HK_002, FR_HK_003, FR_HK_004, FR_HK_005, FR_HK_006, FR_HK_007, FR_HK_008,

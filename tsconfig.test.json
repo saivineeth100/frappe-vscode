@@ -1,0 +1,12 @@
+{
+    "extends": "./typescript/tsconfig.json",
+    "compilerOptions": {
+        "module": "ESNext",
+        "moduleResolution": "Bundler",
+        "lib": ["ES2024"],
+        "rootDir": "typescript",
+        "noEmit": true,
+        "allowImportingTsExtensions": true
+    },
+    "include": ["typescript/src/**/*.ts", "typescript/test/**/*.ts"]
+}

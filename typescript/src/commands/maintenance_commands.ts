@@ -32,14 +32,7 @@ export function buildMaintenanceRecipeArgv(req: MaintenanceRecipeRequest): strin
         case 'migrate':
             return ['--site', req.site.trim(), 'migrate'];
         case 'reload-doc':
-            return [
-                '--site',
-                req.site.trim(),
-                'reload-doc',
-                req.app.trim(),
-                req.module.trim(),
-                req.doctype.trim(),
-            ];
+            return ['--site', req.site.trim(), 'reload-doc', req.app.trim(), req.module.trim(), req.doctype.trim()];
         case 'export-fixtures':
             return req.app?.trim()
                 ? ['--site', req.site.trim(), 'export-fixtures', '--app', req.app.trim()]
@@ -48,8 +41,7 @@ export function buildMaintenanceRecipeArgv(req: MaintenanceRecipeRequest): strin
 }
 
 export type ConsoleLaunchRequest =
-    | { kind: 'python'; site: string }
-    | { kind: 'db'; site: string; dbType?: 'mariadb' | 'postgres' | string };
+    { kind: 'python'; site: string } | { kind: 'db'; site: string; dbType?: 'mariadb' | 'postgres' | string };
 
 export function buildConsoleArgv(req: ConsoleLaunchRequest): string[] {
     if (req.kind === 'python') {

@@ -1,10 +1,6 @@
 import * as vscode from 'vscode';
 import { renderBenchDashboardHtml, type BenchDashboardState } from './bench_dashboard_html';
-import {
-    WebviewRegistry,
-    WebviewSession,
-    createWebviewPanelOptions,
-} from './webview_session';
+import { WebviewRegistry, WebviewSession, createWebviewPanelOptions } from './webview_session';
 import { createWebviewCsp } from './webview_utils';
 
 export interface BenchDashboardDelegate {
@@ -55,6 +51,9 @@ export class BenchDashboardPanel implements vscode.Disposable {
         session.registerDisposable(
             panel.onDidChangeViewState((event) => {
                 session.handleVisibilityChange(event.webviewPanel.visible);
+                if (event.webviewPanel.visible) {
+                    void this.refresh();
+                }
             }),
         );
 
@@ -62,6 +61,12 @@ export class BenchDashboardPanel implements vscode.Disposable {
             panel.webview.onDidReceiveMessage(async (raw: unknown) => {
                 const validated = session.validateIncoming(raw);
                 if (!validated.ok || !validated.message) {
+                    return;
+                }
+                if (
+                    validated.message.generation !== undefined &&
+                    validated.message.generation !== session.currentGeneration
+                ) {
                     return;
                 }
                 if (validated.message.type === 'refresh') {
@@ -122,8 +127,10 @@ export class BenchDashboardPanel implements vscode.Disposable {
             if (signal.aborted || !this.panel || !this.session || this.session.currentGeneration !== gen) {
                 return;
             }
+            const nextState: BenchDashboardState = { ...loaded, generation: gen };
             const freshSecurity = createWebviewCsp(this.panel.webview);
-            this.panel.webview.html = renderBenchDashboardHtml({ ...loaded, generation: gen }, freshSecurity);
+            this.panel.webview.html = renderBenchDashboardHtml(nextState, freshSecurity);
+            this.session.postProjection(gen, { type: 'projection', generation: gen, payload: nextState });
         } catch (error) {
             if (signal.aborted || !this.panel || !this.session || this.session.currentGeneration !== gen) {
                 return;

@@ -21,10 +21,7 @@ test('suggestCrossAppExtraPaths returns read-only canonical app roots and reject
 
         const suggestion = suggestCrossAppExtraPaths(tmp, ['frappe', 'erpnext', 'escaped_app', 'missing_app']);
         assert.equal(suggestion.readOnly, true);
-        assert.deepEqual(
-            suggestion.extraPaths.map((p) => path.basename(p)).sort(),
-            ['erpnext', 'frappe'],
-        );
+        assert.deepEqual(suggestion.extraPaths.map((p) => path.basename(p)).sort(), ['erpnext', 'frappe']);
         assert.ok(suggestion.rejected.some((r) => r.app === 'escaped_app'));
         assert.ok(suggestion.rejected.some((r) => r.app === 'missing_app'));
     } finally {

@@ -5,7 +5,7 @@ out/**
 node_modules/**
 typescript/**
 python/tests/**
-python/pyproject.toml
+**/pyproject.toml
 python/requirements*.txt
 python/requirements*.in
 python/_debug_server.py
@@ -24,7 +24,7 @@ newplan/**
 eslint.config.mjs
 webpack.config.js
 vsc-extension-quickstart.md
-**/tsconfig.json
+**/tsconfig*.json
 **/.eslintrc.json
 **/*.ts
 *.vsix

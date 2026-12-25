@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
 import threading
 
 from .sqlite_store import MetaKey, SqliteStore
@@ -9,6 +10,7 @@ from .sqlite_store import MetaKey, SqliteStore
 DEFAULT_MAX_SLOT_BYTES = 1_048_576  # 1 MiB per file slot (SLA-5)
 DEFAULT_MAX_TOTAL_BYTES = 536_870_912  # 512 MiB total diagnostic payload cap (SLA-5)
 _PRUNE_BATCH_SIZE = 64
+_MAX_PENDING_TOUCHES = 4096
 
 
 class DiagnosticCacheStore:
@@ -29,7 +31,14 @@ class DiagnosticCacheStore:
         self._max_slot_bytes = max(1, max_slot_bytes)
         self._max_total_bytes = max(self._max_slot_bytes, max_total_bytes)
         self._touch_lock = threading.Lock()
-        self._touched_paths: list[str] = []
+        self._touched_paths: OrderedDict[str, None] = OrderedDict()
+
+    def _record_touch(self, file_path: str) -> None:
+        """Record a deduplicated LRU touch (caller must hold `_touch_lock`)."""
+        self._touched_paths[file_path] = None
+        self._touched_paths.move_to_end(file_path)
+        while len(self._touched_paths) > _MAX_PENDING_TOUCHES:
+            self._touched_paths.popitem(last=False)
 
     def read_slot(
         self,
@@ -52,11 +61,9 @@ class DiagnosticCacheStore:
             if expected_content_digest is not None and row["content_digest"] != expected_content_digest:
                 return None
             payload = str(row["diagnostics_json"])
-        # Record access recency in memory (zero WAL writes on hot reads; flushed on prune).
+        # Record deduplicated access recency in memory (zero WAL writes on hot reads; flushed on prune).
         with self._touch_lock:
-            self._touched_paths.append(file_path)
-            if len(self._touched_paths) > 4096:
-                self._touched_paths = self._touched_paths[-2048:]
+            self._record_touch(file_path)
         return payload
 
     def write_slot(
@@ -77,10 +84,11 @@ class DiagnosticCacheStore:
         if encoded_size > self._max_slot_bytes or encoded_size > self._max_total_bytes:
             return False
 
+        # Snapshot deduplicated touches; pop ONLY after the write transaction commits.
         with self._touch_lock:
-            pending_touches = list(dict.fromkeys(self._touched_paths))
-            self._touched_paths.clear()
+            pending_touches = list(self._touched_paths.keys())
 
+        committed = False
         with self._store.write_transaction() as conn:
             meta_rows = dict(
                 conn.execute(
@@ -176,7 +184,13 @@ class DiagnosticCacheStore:
                     (MetaKey.DIAGNOSTICS_NEXT_WRITE_SEQ.value, str(next_seq + 1)),
                 ),
             )
-            return True
+            committed = True
+
+        if committed and pending_touches:
+            with self._touch_lock:
+                for touched_path in pending_touches:
+                    self._touched_paths.pop(touched_path, None)
+        return committed
 
     def clear_slot(self, file_path: str) -> None:
         """Clear a single file's diagnostic slot and reconcile total byte accounting."""

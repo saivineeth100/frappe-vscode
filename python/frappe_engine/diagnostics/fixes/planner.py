@@ -134,6 +134,7 @@ class FixPlanner:
         if not composed:
             return None
 
+        needs_confirmation = False
         if prospective is not None:
             fe = FileEdit(
                 file_path=source.canonical_path or "<memory>",
@@ -147,6 +148,12 @@ class FixPlanner:
             proof = prospective.verify_edit(first_rule, (fe,))
             if proof.status is ProspectiveStatus.REGRESSION:
                 return None
+            if proof.status in (
+                ProspectiveStatus.INCONCLUSIVE,
+                ProspectiveStatus.EXCEEDS_BOUNDS,
+                ProspectiveStatus.TIMED_OUT,
+            ):
+                needs_confirmation = True
 
         return ActionPlan(
             action_id="frappe.fix.fix-all",
@@ -157,9 +164,9 @@ class FixPlanner:
             edit=WorkspaceEditPlan(
                 text_edits=composed,
                 annotation_label="Frappe: Fix All Safe Local Diagnostics",
-                needs_confirmation=False,
+                needs_confirmation=needs_confirmation,
             ),
             is_preferred=True,
             fix_all_eligible=False,
-            needs_confirmation=False,
+            needs_confirmation=needs_confirmation,
         )

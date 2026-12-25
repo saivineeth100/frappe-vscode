@@ -254,7 +254,7 @@ Reserve room for at least one issue record for partial/terminal status and trunc
 
 No partial evidence fields. Counts returned+omitted exactly equal neutral collection lengths; `truncated` true if any omitted, including coverage/issues; `status` remains actual analysis, not transport completeness.
 
-If even mandatory envelope cannot fit due to an oversized authorized field, emit bounded failed resource_limit envelope with no source/context and explicit message rather than generic key list. verification and parity contracts tests pathological Unicode/evidence record, 127 branches and zero findings, full vs partial and capped statuses; performance and packaging contracts measures size. Client can refine snippet/file target; no pagination token or persistent result store added in LSP and MCP integration contracts.
+If even mandatory envelope cannot fit due to an oversized authorized field, emit bounded failed resource_limit envelope with no source/context and explicit message rather than generic key list. verification and parity contracts tests pathological Unicode/evidence record, 97 branches and zero findings, full vs partial and capped statuses; performance and packaging contracts measures size. Client can refine snippet/file target; no pagination token or persistent result store added in LSP and MCP integration contracts.
 
 No claim that a truncated result exposes all findings. Existing telemetry duration/payload/truncated/error maintained with counts only, no raw code or secrets.
 
@@ -383,7 +383,7 @@ No second index, complete workspace cache or stat-only freshness. Retain exact s
 
 ### Page a context bundle
 
-**Input:** Q1 201 small records in new New paged projections page; page 1 then valid cursor page 2.
+**Input:** Q1 201 small records in New paged projections page; page 1 then valid cursor page 2.
 
 **Expected:** First 200 then one, stable IDs and receipts exactly once; output complete only after final page; no duplicate index or persistent result store.
 

@@ -54,14 +54,49 @@ export function sanitizeRemoteUrlForDisplay(rawUrl: string): string {
     }
 }
 
-export function buildGetAppArgv(repoUrl: string, branch?: string): string[] {
-    const argv = ['get-app'];
+export function validateGitBranch(branch: string): { ok: boolean; reason?: string } {
+    const clean = branch.trim();
+    if (!clean) {
+        return { ok: true };
+    }
+    if (!GIT_BRANCH_RE.test(clean) || clean.startsWith('-') || clean.includes('..')) {
+        return {
+            ok: false,
+            reason: `Invalid Git branch name "${clean}". Only letters, digits, ".", "_", "/", and "-" are allowed (no leading "-" or "..").`,
+        };
+    }
+    return { ok: true };
+}
+
+export function validateGetAppArgs(
+    repoUrl: string,
+    branch?: string,
+): { ok: true; argv: string[] } | { ok: false; reason: string } {
+    const cleanUrl = repoUrl.trim();
+    if (!cleanUrl) {
+        return { ok: false, reason: 'Repository URL or app slug must not be empty.' };
+    }
     const cleanBranch = branch?.trim();
-    if (cleanBranch && GIT_BRANCH_RE.test(cleanBranch)) {
+    if (cleanBranch) {
+        const branchCheck = validateGitBranch(cleanBranch);
+        if (!branchCheck.ok) {
+            return { ok: false, reason: branchCheck.reason ?? 'Invalid Git branch name.' };
+        }
+    }
+    const argv = ['get-app'];
+    if (cleanBranch) {
         argv.push('--branch', cleanBranch);
     }
-    argv.push(repoUrl.trim());
-    return argv;
+    argv.push(cleanUrl);
+    return { ok: true, argv };
+}
+
+export function buildGetAppArgv(repoUrl: string, branch?: string): string[] {
+    const validated = validateGetAppArgs(repoUrl, branch);
+    if (!validated.ok) {
+        throw new Error(validated.reason);
+    }
+    return validated.argv;
 }
 
 export function buildInstallAppArgv(siteName: string, appName: string): string[] {
@@ -72,14 +107,73 @@ export function buildUninstallAppArgv(siteName: string, appName: string): string
     return ['--site', siteName.trim(), 'uninstall-app', appName.trim(), '--yes'];
 }
 
+export interface NewAppWizardMetadata {
+    readonly appName: string;
+    readonly appTitle: string;
+    readonly appDescription: string;
+    readonly publisher: string;
+    readonly email: string;
+    readonly license: string;
+}
+
 export function buildNewAppArgv(appName: string): string[] {
     return ['new-app', appName.trim()];
 }
+
+export function formatNewAppSummary(meta: NewAppWizardMetadata, targetPath: string): string {
+    return [
+        `App: ${meta.appName} (${meta.appTitle})`,
+        `Target: ${targetPath}`,
+        `Description: ${meta.appDescription}`,
+        `Publisher: ${meta.publisher} <${meta.email}>`,
+        `License: ${meta.license}`,
+    ].join('\n');
+}
+
+import { runTier0Probe } from './effects';
 
 export interface RepoAppEntry {
     readonly name: string;
     readonly path: string;
     readonly hasGitDir: boolean;
+    readonly gitBranch?: string;
+}
+
+export interface RepoGitStatus {
+    readonly branch?: string;
+    readonly isDirty: boolean;
+    readonly known: boolean;
+}
+
+function readGitHeadBranch(repoPath: string): string | undefined {
+    try {
+        const dotGit = path.join(repoPath, '.git');
+        let headPath = path.join(dotGit, 'HEAD');
+        if (fs.existsSync(dotGit) && fs.statSync(dotGit).isFile()) {
+            const pointer = fs.readFileSync(dotGit, 'utf8').trim();
+            const m = pointer.match(/^gitdir:\s*(.+)$/i);
+            if (m) {
+                headPath = path.resolve(repoPath, m[1].trim(), 'HEAD');
+            }
+        }
+        if (!fs.existsSync(headPath)) {
+            return undefined;
+        }
+        const head = fs.readFileSync(headPath, 'utf8').trim();
+        const refMatch = head.match(/^ref:\s*refs\/heads\/(.+)$/);
+        return refMatch ? refMatch[1] : head.slice(0, 12);
+    } catch {
+        return undefined;
+    }
+}
+
+export async function inspectRepoGitStatus(repoPath: string): Promise<RepoGitStatus> {
+    const branch = readGitHeadBranch(repoPath);
+    const res = await runTier0Probe('git', ['status', '--porcelain'], { cwd: repoPath, timeoutMs: 2500 });
+    if (!res.ok) {
+        return { branch, isDirty: false, known: false };
+    }
+    return { branch, isDirty: res.stdout.trim().length > 0, known: true };
 }
 
 export interface BenchAppInventory {
@@ -103,10 +197,13 @@ export function inspectBenchAppInventory(benchRoot: string, site?: string): Benc
                     continue;
                 }
                 const fullPath = path.join(appsDir, entry.name);
+                const hasGitDir = fs.existsSync(path.join(fullPath, '.git'));
+                const gitBranch = hasGitDir ? readGitHeadBranch(fullPath) : undefined;
                 repoApps.push({
                     name: entry.name,
                     path: fullPath,
-                    hasGitDir: fs.existsSync(path.join(fullPath, '.git')),
+                    hasGitDir,
+                    ...(gitBranch ? { gitBranch } : {}),
                 });
             }
         }

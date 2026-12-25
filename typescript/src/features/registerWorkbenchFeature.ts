@@ -1,50 +1,72 @@
 import * as vscode from 'vscode';
+import { EffectGateway } from '../commands/effects';
 import { registerCommand } from '../common';
-import { FRAPPE_NOTEBOOK_TYPE, FrappeNotebookSerializer } from '../notebook/frappeNotebook';
-import { serializeFrappeNotebook } from '../notebook/frappeNotebookCore';
+import { FRAPPE_NOTEBOOK_TYPE, FrappeNotebookController, FrappeNotebookSerializer } from '../notebook/frappeNotebook';
+import { FrappeLanguageClient } from '../tree_view_helper';
+import { SiteWorkbenchPanel } from '../views/site_workbench';
+import { WebviewRegistry } from '../views/webview_session';
 
 export interface WorkbenchFeatureDeps {
     serverId: string;
+    webviewRegistry: WebviewRegistry;
+    gateway?: EffectGateway;
+    getClient: () => FrappeLanguageClient | undefined;
+    getActiveBenchRoot: () => string | undefined;
+    getActiveSite: () => string | undefined;
+    getActiveInterpreterPath: () => string | undefined;
 }
 
 /**
  * Domain registrar for Live-Site Workbench features (Plan 09-C: F066, F067, F069, F080).
- * Enforces explicit user intent before any live read or effect.
+ * Enforces explicit user intent and Tier-2 modal confirmation before any live read or effect.
  */
-export function registerWorkbenchFeature(deps?: WorkbenchFeatureDeps): vscode.Disposable[] {
-    const serverId = deps?.serverId ?? 'frappe-vscode';
+export function registerWorkbenchFeature(deps: WorkbenchFeatureDeps): vscode.Disposable[] {
+    const serverId = deps.serverId || 'frappe-vscode';
+
+    const notebookController = new FrappeNotebookController({
+        getActiveBenchRoot: deps.getActiveBenchRoot,
+        getActiveSite: deps.getActiveSite,
+        getActiveInterpreterPath: deps.getActiveInterpreterPath,
+        gateway: deps.gateway,
+    });
+
+    const workbenchPanel = new SiteWorkbenchPanel({
+        webviewRegistry: deps.webviewRegistry,
+        getClient: deps.getClient,
+        getActiveBenchRoot: deps.getActiveBenchRoot,
+        getActiveSite: deps.getActiveSite,
+    });
 
     return [
-        vscode.workspace.registerNotebookSerializer(
-            FRAPPE_NOTEBOOK_TYPE,
-            new FrappeNotebookSerializer(),
-            { transientOutputs: true },
-        ),
-        registerCommand(`${serverId}.newSiteNotebook`, async () => {
-            const starter = serializeFrappeNotebook([
-                {
-                    id: 'cell-1',
-                    language: 'python',
-                    source: '# Site-connected scratchpad cell (runs only on explicit confirmation)\nfrappe.get_list("ToDo", limit_page_length=5)\n',
-                },
-            ]);
-            const doc = await vscode.workspace.openTextDocument({
-                content: starter,
-                language: 'json',
-            });
-            await vscode.window.showTextDocument(doc, { preview: true });
+        notebookController,
+        workbenchPanel,
+        vscode.workspace.registerNotebookSerializer(FRAPPE_NOTEBOOK_TYPE, new FrappeNotebookSerializer(), {
+            transientOutputs: true,
         }),
-        registerCommand(`${serverId}.peekRecords`, async () => {
-            const doctype = await vscode.window.showInputBox({
-                title: 'Frappe: Quick Record Peeker (Read-Only, Permission-Enforced)',
-                prompt: 'DocType name (max 100 rows via frappe.client.get_list)',
-            });
+        registerCommand(`${serverId}.newSiteNotebook`, async () => {
+            const cell = new vscode.NotebookCellData(
+                vscode.NotebookCellKind.Code,
+                '# Site-connected scratchpad cell (runs only on explicit Tier-2 confirmation)\nprint(frappe.get_list("ToDo", limit_page_length=5))\n',
+                'python',
+            );
+            cell.metadata = { id: 'cell-1' };
+            const doc = await vscode.workspace.openNotebookDocument(
+                FRAPPE_NOTEBOOK_TYPE,
+                new vscode.NotebookData([cell]),
+            );
+            await vscode.window.showNotebookDocument(doc);
+        }),
+        registerCommand(`${serverId}.peekRecords`, async (doctypeArg?: string) => {
+            const doctype =
+                (typeof doctypeArg === 'string' && doctypeArg.trim()) ||
+                (await vscode.window.showInputBox({
+                    title: 'Frappe: Quick Record Peeker (Read-Only, Permission-Enforced)',
+                    prompt: 'DocType name (max 100 rows via frappe.client.get_list)',
+                }));
             if (!doctype) {
                 return;
             }
-            void vscode.window.showInformationMessage(
-                `Prepared permission-enforced record peek for "${doctype}". Connect an active Bench site session to fetch live rows.`,
-            );
+            await workbenchPanel.open('peek', { doctype });
         }),
         registerCommand(`${serverId}.compareSiteMetadata`, async (doctypeArg?: string) => {
             const doctype =
@@ -56,21 +78,19 @@ export function registerWorkbenchFeature(deps?: WorkbenchFeatureDeps): vscode.Di
             if (!doctype) {
                 return;
             }
-            void vscode.window.showInformationMessage(
-                `Prepared read-only workspace vs. live site metadata diff for "${doctype}".`,
-            );
+            await workbenchPanel.open('compare', { doctype });
         }),
-        registerCommand(`${serverId}.openEndpointWorkbench`, async () => {
-            const endpoint = await vscode.window.showInputBox({
-                title: 'Frappe: Open Endpoint HTTP Workbench',
-                prompt: 'Dotted whitelisted Python endpoint (e.g. my_app.api.get_summary)',
-            });
+        registerCommand(`${serverId}.openEndpointWorkbench`, async (endpointArg?: string) => {
+            const endpoint =
+                (typeof endpointArg === 'string' && endpointArg.trim()) ||
+                (await vscode.window.showInputBox({
+                    title: 'Frappe: Open Endpoint HTTP Workbench',
+                    prompt: 'Dotted whitelisted Python endpoint (e.g. my_app.api.get_summary)',
+                }));
             if (!endpoint) {
                 return;
             }
-            void vscode.window.showInformationMessage(
-                `Prepared single-use confirmed HTTP workbench request for "${endpoint}".`,
-            );
+            await workbenchPanel.open('endpoint', { endpoint });
         }),
     ];
 }

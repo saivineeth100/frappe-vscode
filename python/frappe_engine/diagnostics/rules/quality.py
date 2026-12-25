@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import re
-
 from ..context import ValidationContext
 from ..facts import Capability
 from ..models import (
@@ -16,19 +14,18 @@ from ..models import (
     SourceDomain,
     SubjectKind,
 )
-from ..runner import BranchOutcome
+from ..models import BranchOutcome
 from ._helpers import (
     GENERIC_CALL_SCHEMA,
     GENERIC_REASON_SCHEMA,
     ParsoNodeType,
+    iter_js_calls,
     iter_parso_calls,
     iter_parso_functions,
     make_evidence,
     parso_node_span,
     sorted_fields,
 )
-
-_JS_IN_LIST_RE = re.compile(r"\bin_list\s*\(")
 
 
 def _detect_single_param_args(ctx: ValidationContext, branch: RuleBranch) -> BranchOutcome:
@@ -64,29 +61,25 @@ def _detect_single_param_args(ctx: ValidationContext, branch: RuleBranch) -> Bra
 
 
 def _detect_js_in_list(ctx: ValidationContext, branch: RuleBranch) -> BranchOutcome:
-    """FR-QL-002: Legacy JS in_list() helper instead of Array.prototype.includes()."""
+    """FR-QL-002: Legacy JS in_list() helper instead of Array.prototype.includes() (Tree-sitter AST)."""
     js_res = ctx.fact(Capability.JAVASCRIPT)
     if js_res.status is FactStatus.NOT_APPLICABLE:
         return BranchOutcome(state=BranchState.NOT_APPLICABLE)
-    if js_res.value is None:
+    if js_res.value is None or js_res.value.scan.tree is None:
         return BranchOutcome(state=BranchState.UNAVAILABLE)
 
     smap = js_res.value.source_map
-    text = ctx.source.text
-    comment_ranges = [(c.span.start, c.span.end) for c in js_res.value.scan.comments]
     evidence = []
-    for idx, m in enumerate(_JS_IN_LIST_RE.finditer(text)):
-        start, end = m.start(), m.end()
-        if any(cs <= start < ce for cs, ce in comment_ranges):
+    for idx, call in enumerate(iter_js_calls(js_res.value.scan.tree, smap)):
+        if call.callee != "in_list":
             continue
-        span = smap.span(start, end)
         evidence.append(
             make_evidence(
                 "FR-QL-002",
                 branch.key,
                 SubjectKind.CALL,
-                span,
-                f"ql002:{idx}:{start}",
+                call.span,
+                f"ql002:{idx}:{call.span.start}",
                 sorted_fields(callee="in_list", replacement="Array.prototype.includes", reason="legacy_in_list_helper"),
             )
         )
@@ -209,7 +202,15 @@ FR_QL_001 = RuleSpec(
     id="FR-QL-001",
     title="Single parameter named args",
     subject_kind=SubjectKind.PARAMETER,
-    branches=(RuleBranch("python-single-args", SourceDomain.PYTHON, ("PYTHON",), evidence_schema=GENERIC_REASON_SCHEMA),),
+    branches=(
+        RuleBranch(
+            "python-single-args",
+            SourceDomain.PYTHON,
+            ("PYTHON",),
+            upstream_selectors=("overusing-args",),
+            evidence_schema=GENERIC_REASON_SCHEMA,
+        ),
+    ),
     default_policy=RuleDefaultPolicy(enabled=False, severity=DiagnosticSeverity.INFO),
     detector=_detect_single_param_args,
     format_message=lambda evs: "Avoid a single untyped `args` parameter; declare explicit named parameters.",
@@ -219,7 +220,15 @@ FR_QL_002 = RuleSpec(
     id="FR-QL-002",
     title="Legacy JS in_list() helper",
     subject_kind=SubjectKind.CALL,
-    branches=(RuleBranch("js-in-list", SourceDomain.JAVASCRIPT, ("JAVASCRIPT",), upstream_selectors=("frappe-no-in-list",), evidence_schema=GENERIC_CALL_SCHEMA),),
+    branches=(
+        RuleBranch(
+            "js-in-list",
+            SourceDomain.JAVASCRIPT,
+            ("JAVASCRIPT",),
+            upstream_selectors=("use-vanilla-js-include",),
+            evidence_schema=GENERIC_CALL_SCHEMA,
+        ),
+    ),
     default_policy=RuleDefaultPolicy(enabled=True, severity=DiagnosticSeverity.WARNING),
     detector=_detect_js_in_list,
     format_message=lambda evs: "Prefer `array.includes(item)` over legacy `in_list(array, item)`.",
@@ -229,7 +238,15 @@ FR_QL_003 = RuleSpec(
     id="FR-QL-003",
     title="Redundant frappe.get_doc dict wrapper",
     subject_kind=SubjectKind.CALL,
-    branches=(RuleBranch("python-redundant-get-doc", SourceDomain.PYTHON, ("PYTHON",), evidence_schema=GENERIC_CALL_SCHEMA),),
+    branches=(
+        RuleBranch(
+            "python-redundant-get-doc",
+            SourceDomain.PYTHON,
+            ("PYTHON",),
+            upstream_selectors=("useless-get-doc-dict",),
+            evidence_schema=GENERIC_CALL_SCHEMA,
+        ),
+    ),
     default_policy=RuleDefaultPolicy(enabled=False, severity=DiagnosticSeverity.INFO),
     detector=_detect_redundant_get_doc_dict,
     format_message=lambda evs: "Prefer `frappe.get_doc(doctype, name)` over passing a dict with `doctype` and `name`.",
@@ -239,7 +256,15 @@ FR_QL_004 = RuleSpec(
     id="FR-QL-004",
     title="print() statement review",
     subject_kind=SubjectKind.CALL,
-    branches=(RuleBranch("python-print", SourceDomain.PYTHON, ("PYTHON",), upstream_selectors=("frappe-no-print",), evidence_schema=GENERIC_CALL_SCHEMA),),
+    branches=(
+        RuleBranch(
+            "python-print",
+            SourceDomain.PYTHON,
+            ("PYTHON",),
+            upstream_selectors=("frappe-print-function-in-doctypes",),
+            evidence_schema=GENERIC_CALL_SCHEMA,
+        ),
+    ),
     default_policy=RuleDefaultPolicy(enabled=False, severity=DiagnosticSeverity.INFO),
     detector=_detect_print_call,
     format_message=lambda evs: "Avoid `print()` in application code; use `frappe.logger()` instead.",
@@ -249,7 +274,15 @@ FR_QL_005 = RuleSpec(
     id="FR-QL-005",
     title="map() / filter() coding style review",
     subject_kind=SubjectKind.CALL,
-    branches=(RuleBranch("python-map-filter", SourceDomain.PYTHON, ("PYTHON",), evidence_schema=GENERIC_CALL_SCHEMA),),
+    branches=(
+        RuleBranch(
+            "python-map-filter",
+            SourceDomain.PYTHON,
+            ("PYTHON",),
+            upstream_selectors=("frappe-no-functional-code",),
+            evidence_schema=GENERIC_CALL_SCHEMA,
+        ),
+    ),
     default_policy=RuleDefaultPolicy(enabled=False, severity=DiagnosticSeverity.INFO),
     detector=_detect_map_filter_call,
     format_message=lambda evs: "Consider a list comprehension or generator expression instead of `map()`/`filter()`.",
@@ -259,7 +292,15 @@ FR_QL_006 = RuleSpec(
     id="FR-QL-006",
     title="debug=True query argument left in code",
     subject_kind=SubjectKind.ARGUMENT,
-    branches=(RuleBranch("python-debug-true", SourceDomain.PYTHON, ("PYTHON",), evidence_schema=GENERIC_CALL_SCHEMA),),
+    branches=(
+        RuleBranch(
+            "python-debug-true",
+            SourceDomain.PYTHON,
+            ("PYTHON",),
+            upstream_selectors=("frappe-query-debug-statement",),
+            evidence_schema=GENERIC_CALL_SCHEMA,
+        ),
+    ),
     default_policy=RuleDefaultPolicy(enabled=False, severity=DiagnosticSeverity.INFO),
     detector=_detect_debug_true_query,
     format_message=lambda evs: "Remove `debug=True` before committing production query calls.",

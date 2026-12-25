@@ -658,32 +658,55 @@ def _plan_typescript_interface(engine: FrappeEngine, params: dict[str, Any]) -> 
 
 
 def _plan_fixtures_snippet(engine: FrappeEngine, params: dict[str, Any]) -> ScaffoldPlan:
-    doctype = str(params.get("doctype") or "").strip()
-    module_filter = str(params.get("module_filter") or "").strip()
-    if not doctype:
-        return ScaffoldPlan(ScaffoldKind.FIXTURES_SNIPPET, False, error="DocType is required.")
-    if engine.get_doctype(doctype) is None:
+    raw_doctypes = params.get("doctypes")
+    single_dt = str(params.get("doctype") or "").strip()
+    doctypes: list[str] = []
+    if isinstance(raw_doctypes, (list, tuple)):
+        doctypes = [str(d).strip() for d in raw_doctypes if isinstance(d, str) and d.strip()]
+    if not doctypes and single_dt:
+        doctypes = [single_dt]
+    module_filter = str(params.get("module_filter") or params.get("module") or "").strip()
+    if not doctypes:
+        return ScaffoldPlan(ScaffoldKind.FIXTURES_SNIPPET, False, error="At least one DocType is required.")
+
+    builtin_custom = {"Custom Field", "Property Setter"}
+    missing = [dt for dt in doctypes if dt not in builtin_custom and engine.get_doctype(dt) is None]
+    if missing:
         return ScaffoldPlan(
             ScaffoldKind.FIXTURES_SNIPPET,
             False,
-            error=f"DocType `{doctype}` not found in workspace index.",
+            error=f"DocType `{missing[0]}` not found in workspace index.",
         )
 
-    if module_filter:
-        snippet = (
-            "{\n"
-            f'    "dt": {json.dumps(doctype)},\n'
-            f'    "filters": [["module", "=", {json.dumps(module_filter)}]],\n'
-            "}\n"
-        )
+    if len(doctypes) == 1 and not isinstance(raw_doctypes, (list, tuple)):
+        dt = doctypes[0]
+        if module_filter:
+            snippet = (
+                "{\n"
+                f'    "dt": {json.dumps(dt)},\n'
+                f'    "filters": [["module", "=", {json.dumps(module_filter)}]],\n'
+                "}\n"
+            )
+        else:
+            snippet = f'{{\n    "dt": {json.dumps(dt)},\n}}\n'
+        summary = f"Fixtures snippet for `{dt}`"
     else:
-        snippet = f'{{\n    "dt": {json.dumps(doctype)},\n}}\n'
+        entries: list[str] = []
+        for dt in doctypes:
+            if module_filter:
+                entries.append(
+                    f'    {{"dt": {json.dumps(dt)}, "filters": [["module", "=", {json.dumps(module_filter)}]]}},'
+                )
+            else:
+                entries.append(f'    {{"dt": {json.dumps(dt)}}},')
+        snippet = "fixtures = [\n" + "\n".join(entries) + "\n]\n"
+        summary = f"Fixtures snippet for {len(doctypes)} DocType(s)"
 
     return ScaffoldPlan(
         kind=ScaffoldKind.FIXTURES_SNIPPET,
         ok=True,
         needs_confirmation=False,
-        summary=f"Fixtures snippet for `{doctype}`",
+        summary=summary,
         preview_text=snippet,
         clipboard_text=snippet,
     )

@@ -11,6 +11,7 @@ from .context import ValidationContext
 from .facts import Capability
 from .models import (
     BranchCoverage,
+    BranchOutcome,
     BranchRef,
     BranchState,
     DiagnosticFinding,
@@ -24,6 +25,7 @@ from .models import (
     SourceDomain,
     SourceRole,
     ValidationIssue,
+    VersionProfile,
 )
 from .policy import PolicyStatus
 from .registry import RuleRegistry
@@ -45,17 +47,6 @@ class SelectionReason(StrEnum):
     ROLE_MISMATCH = "role_mismatch"
     ROLE_UNKNOWN = "role_unknown"
     POLICY_UNAVAILABLE = "policy_unavailable"
-
-
-@dataclass(frozen=True, slots=True)
-class BranchOutcome:
-    """Pure output returned by a rule detector for one branch."""
-
-    evidence: tuple[Evidence, ...] = ()
-    state: BranchState = BranchState.EVALUATED
-    evaluated_candidates: int = 0
-    indeterminate_candidates: int = 0
-    issues: tuple[ValidationIssue, ...] = ()
 
 
 # ---------------------------------------------------------------------------
@@ -304,6 +295,30 @@ def run_rules(
             if role_ok is False:
                 branch_coverages.append(BranchCoverage(ref=bref, state=BranchState.NOT_APPLICABLE))
                 continue
+
+            # 4b. Version qualification check (withhold version-specific rules when version is clamped/unknown;
+            #     known older majors like v14 may still evaluate per-entry deprecations via applies_to_version).
+            if branch.applicability.version is not VersionProfile.ANY and getattr(ctx.registry, "clamped", False):
+                req_ver_str = getattr(ctx.registry, "requested_version", None)
+                allow_older_dep = False
+                if branch.applicability.version is VersionProfile.DEPRECATION and req_ver_str:
+                    from ..registry.types import parse_frappe_version
+
+                    parsed_req = parse_frappe_version(req_ver_str)
+                    supported = getattr(ctx.registry, "supported_majors", ()) or ()
+                    if parsed_req is not None and not parsed_req.is_develop and supported and parsed_req.major < min(supported):
+                        allow_older_dep = True
+                if not allow_older_dep:
+                    issue = ValidationIssue(
+                        reason=IssueReason.APPLICABILITY_UNKNOWN,
+                        message=f"Target Frappe version is unqualified (clamped); withholding {branch.applicability.version.value} check",
+                        branch=bref,
+                    )
+                    branch_coverages.append(
+                        BranchCoverage(ref=bref, state=BranchState.UNAVAILABLE, issues=(issue,))
+                    )
+                    all_issues.append(issue)
+                    continue
 
             # 5. Execute detector
             if rule.detector is None:

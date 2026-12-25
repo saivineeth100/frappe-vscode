@@ -777,3 +777,14 @@ class TranslationEvidence:
                 ("placeholders", self.placeholders),
             ]
         )
+
+
+@dataclass(frozen=True, slots=True)
+class BranchOutcome:
+    """Pure output returned by a rule detector for one branch."""
+
+    evidence: tuple[Evidence, ...] = ()
+    state: BranchState = BranchState.EVALUATED
+    evaluated_candidates: int = 0
+    indeterminate_candidates: int = 0
+    issues: tuple[ValidationIssue, ...] = ()

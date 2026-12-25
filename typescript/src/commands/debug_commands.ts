@@ -1,5 +1,9 @@
+import * as cp from 'node:child_process';
+import * as net from 'node:net';
+
 /**
- * Pure One-Click debugpy configuration builder & additive launch.json merger (F064).
+ * Pure One-Click debugpy configuration builder, additive launch.json merger,
+ * and non-installing debugpy/port probes (F064).
  * Never installs debugpy implicitly; distinguishes extension-owned Stop vs external Detach.
  */
 
@@ -15,6 +19,7 @@ export interface DebugpyConfigRequest {
     moduleDotted?: string;
     testClass?: string;
     testMethod?: string;
+    testSelectors?: readonly string[];
     patchModule?: string;
     attachExternal?: boolean;
 }
@@ -31,6 +36,64 @@ export interface DebugpyLaunchConfig {
     pathMappings?: Array<{ localRoot: string; remoteRoot: string }>;
     justMyCode: boolean;
     stopMode: DebugStopMode;
+}
+
+export interface DebugpyProbeResult {
+    readonly importable: boolean;
+    readonly error?: string;
+}
+
+export function probeDebugpyImportable(
+    pythonPath: string,
+    execFn: (file: string, args: readonly string[]) => { status: number | null; stderr?: string; error?: Error } = (
+        file,
+        args,
+    ) => cp.spawnSync(file, args, { encoding: 'utf8', timeout: 5000, shell: false }),
+): DebugpyProbeResult {
+    if (!pythonPath.trim()) {
+        return { importable: false, error: 'Python interpreter path is empty.' };
+    }
+    try {
+        const res = execFn(pythonPath, ['-c', 'import debugpy']);
+        if (res.error) {
+            return { importable: false, error: res.error.message };
+        }
+        if (res.status === 0) {
+            return { importable: true };
+        }
+        return {
+            importable: false,
+            error:
+                (res.stderr || '').trim() ||
+                `debugpy is not installed in "${pythonPath}". Install manually with: "${pythonPath}" -m pip install debugpy`,
+        };
+    } catch (err) {
+        return { importable: false, error: err instanceof Error ? err.message : String(err) };
+    }
+}
+
+export function checkTcpPortAvailable(
+    port: number,
+    host = '127.0.0.1',
+): Promise<{ available: boolean; error?: string }> {
+    return new Promise((resolve) => {
+        const srv = net.createServer();
+        srv.unref();
+        srv.once('error', (err: NodeJS.ErrnoException) => {
+            resolve({
+                available: false,
+                error: err.code === 'EADDRINUSE' ? `Port ${port} is already in use.` : err.message,
+            });
+        });
+        srv.once('listening', () => {
+            srv.close(() => resolve({ available: true }));
+        });
+        try {
+            srv.listen(port, host);
+        } catch (err) {
+            resolve({ available: false, error: err instanceof Error ? err.message : String(err) });
+        }
+    });
 }
 
 export function buildDebugpyConfig(req: DebugpyConfigRequest): {
@@ -71,9 +134,16 @@ export function buildDebugpyConfig(req: DebugpyConfigRequest): {
         if (req.moduleDotted) {
             args.push('--module', req.moduleDotted);
         }
-        if (req.testClass) {
-            const selector = req.testMethod ? `${req.testClass}.${req.testMethod}` : req.testClass;
-            args.push('--test', selector);
+        const selectors =
+            req.testSelectors && req.testSelectors.length > 0
+                ? req.testSelectors
+                : req.testClass
+                  ? [req.testMethod ? `${req.testClass}.${req.testMethod}` : req.testClass]
+                  : [];
+        for (const selector of selectors) {
+            if (selector.trim()) {
+                args.push('--test', selector.trim());
+            }
         }
     } else if (req.targetKind === 'patch') {
         if (!req.patchModule?.trim()) {

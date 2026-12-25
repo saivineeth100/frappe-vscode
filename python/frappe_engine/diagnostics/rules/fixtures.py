@@ -16,7 +16,7 @@ from ..models import (
     SourceDomain,
     SubjectKind,
 )
-from ..runner import BranchOutcome
+from ..models import BranchOutcome
 from ._helpers import (
     GENERIC_REASON_SCHEMA,
     line_span,

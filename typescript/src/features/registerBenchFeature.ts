@@ -1,31 +1,36 @@
+import * as fs from 'node:fs';
+import * as net from 'node:net';
+import * as path from 'node:path';
 import * as vscode from 'vscode';
 import {
-    buildGetAppArgv,
     buildInstallAppArgv,
     buildNewAppArgv,
     buildUninstallAppArgv,
+    formatNewAppSummary,
     inspectBenchAppInventory,
+    inspectRepoGitStatus,
     sanitizeRemoteUrlForDisplay,
+    validateGetAppArgs,
+    validateGitBranch,
     validateNewAppName,
+    type NewAppWizardMetadata,
 } from '../commands/app_commands';
 import {
     buildBackupArgv,
     buildRestoreArgv,
+    checkBackupDiskSpace,
     listSiteBackupArtifacts,
     validateClonePlan,
-    verifyBackupArtifact,
+    verifyBackupArtifactAsync,
 } from '../commands/backup_commands';
 import {
     buildQuickMenuEntries,
     buildSiteStatusBarPresentation,
     computeDisabledAppsUpdate,
+    suggestCrossAppExtraPaths,
 } from '../commands/bench_ui';
 import { dispatchTerminalCommand, formatBenchCommand } from '../commands/bench_terminal_core';
-import {
-    EffectGateway,
-    type BenchEffectOperation,
-    type EffectOutcome,
-} from '../commands/effects';
+import { EffectGateway, type BenchEffectOperation, type EffectOutcome } from '../commands/effects';
 import {
     SaveNudgeCoalescer,
     buildConsoleArgv,
@@ -71,12 +76,7 @@ export interface BenchFeatureDeps {
     onSitesUpdated: () => void;
 }
 
-function launchBenchTerminal(
-    name: string,
-    cwd: string,
-    executable: string,
-    args: readonly string[],
-): vscode.Terminal {
+function launchBenchTerminal(name: string, cwd: string, executable: string, args: readonly string[]): vscode.Terminal {
     const command = formatBenchCommand(executable, args, vscode.env.shell, process.platform);
     const term = vscode.window.createTerminal({
         name,
@@ -131,7 +131,9 @@ function showEffectOutcome(label: string, outcome: EffectOutcome, outputChannel:
     } else if (outcome.status === 'busy') {
         void vscode.window.showWarningMessage(`${label}: ${outcome.reason ?? 'Bench is busy.'}`);
     } else if (outcome.status === 'indeterminate') {
-        void vscode.window.showWarningMessage(`${label}: ${outcome.reason ?? 'Outcome indeterminate; verify bench state.'}`);
+        void vscode.window.showWarningMessage(
+            `${label}: ${outcome.reason ?? 'Outcome indeterminate; verify bench state.'}`,
+        );
     } else {
         void vscode.window.showErrorMessage(`${label} failed: ${outcome.reason ?? 'See Frappe logs for details.'}`);
     }
@@ -220,7 +222,7 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
         const config = vscode.workspace.getConfiguration(serverId);
         const workspace = config.get<string[]>('lsp.disabledApps', []);
         const bySite = config.get<Record<string, string[]>>('lsp.disabledAppsBySite', {});
-        const disabled = new Set(forSite && site ? bySite[site] ?? [] : workspace);
+        const disabled = new Set(forSite && site ? (bySite[site] ?? []) : workspace);
         const inherited = new Set(forSite ? workspace : []);
         const siteApps = deps.getSiteApps();
         const names = new Set([...deps.getActiveBenchApps().map((app) => app.name), ...disabled, ...inherited]);
@@ -254,8 +256,24 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
         deps.configureEditor();
     };
 
+    const probeLocalPort = (port: number, timeoutMs = 300): Promise<boolean> =>
+        new Promise((resolve) => {
+            const sock = net.createConnection({ host: '127.0.0.1', port });
+            sock.setTimeout(timeoutMs);
+            sock.once('connect', () => {
+                sock.destroy();
+                resolve(true);
+            });
+            const fail = () => {
+                sock.destroy();
+                resolve(false);
+            };
+            sock.once('error', fail);
+            sock.once('timeout', fail);
+        });
+
     const dashboardPanel = new BenchDashboardPanel(deps.webviewRegistry, {
-        async loadState(_signal) {
+        async loadState(signal) {
             const benchRoot = deps.getActiveBenchRoot();
             const activeSite = deps.getActiveSite();
             const availableSites = deps.getAvailableSites();
@@ -270,15 +288,41 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
                 };
             }
             const benchExe = (await resolveBenchExecutable(benchRoot)) ?? 'bench';
+            const modes = activeSite ? inspectSiteEffectiveModes(benchRoot, activeSite) : undefined;
             const health = await probeEnvironmentHealth({
                 benchRoot,
+                activeSite,
+                dbType: modes?.dbType,
                 isTrusted: vscode.workspace.isTrusted,
                 pythonExecutable: deps.getActiveInterpreterPath(),
                 benchExecutable: benchExe,
+                signal,
             });
             const inventory = inspectBenchAppInventory(benchRoot, activeSite);
-            const modes = activeSite ? inspectSiteEffectiveModes(benchRoot, activeSite) : undefined;
             const versionByName = new Map(deps.getActiveBenchApps().map((a) => [a.name, a.version]));
+            const appsWithGit = await Promise.all(
+                inventory.repoApps.map(async (repo) => {
+                    let gitBranch = repo.gitBranch;
+                    let gitDirty: boolean | 'unknown' = 'unknown';
+                    if (repo.hasGitDir && vscode.workspace.isTrusted && !signal.aborted) {
+                        const gs = await inspectRepoGitStatus(repo.path);
+                        gitBranch = gs.branch ?? gitBranch;
+                        gitDirty = gs.known ? gs.isDirty : 'unknown';
+                    }
+                    return {
+                        name: repo.name,
+                        version: versionByName.get(repo.name) ?? undefined,
+                        installedOnSite: inventory.siteInstalledKnown
+                            ? inventory.siteInstalledApps.includes(repo.name)
+                            : ('unknown' as const),
+                        gitBranch,
+                        gitDirty,
+                    };
+                }),
+            );
+            const managed = gateway.listManagedProcessGroups();
+            const hasOwnedServer = managed.some((g) => g.operation === 'start' && g.status !== 'stopped');
+            const externalServerDetected = !hasOwnedServer && !signal.aborted ? await probeLocalPort(8000, 250) : false;
             return {
                 viewState: 'ready',
                 benchRoot,
@@ -287,25 +331,33 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
                 availableSites,
                 developerMode: modes?.developerMode.value,
                 maintenanceMode: modes?.maintenanceMode.value,
-                processes: gateway.listManagedProcessGroups().map((g) => ({
+                externalServerDetected,
+                processes: managed.map((g) => ({
                     id: g.id,
                     operation: g.operation,
                     status: g.status,
                     pid: g.pid,
+                    owned: true,
                 })),
-                apps: inventory.repoApps.map((repo) => ({
-                    name: repo.name,
-                    version: versionByName.get(repo.name) ?? undefined,
-                    installedOnSite: inventory.siteInstalledKnown
-                        ? inventory.siteInstalledApps.includes(repo.name)
-                        : 'unknown',
-                })),
+                apps: appsWithGit,
                 healthChecks: health.checks,
             };
         },
         async handleAction(action, arg) {
             if (action === 'switchSite' && arg) {
                 await deps.selectEditorSite(arg);
+                return;
+            }
+            if (action === 'viewProcessOutput' && arg) {
+                const buf = gateway.getProcessGroupOutput(arg);
+                outputChannel.show(true);
+                if (buf && buf.output) {
+                    outputChannel.info(
+                        `[Process ${arg} output${buf.omittedBytes > 0 ? ` (${buf.omittedBytes} bytes trimmed)` : ''}]\n${buf.output}`,
+                    );
+                } else {
+                    outputChannel.info(`[Process ${arg}] No buffered output yet.`);
+                }
                 return;
             }
             if (action === 'stopProcess' && arg) {
@@ -323,12 +375,33 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
                 await vscode.commands.executeCommand(`${serverId}.benchClearCache`);
                 return;
             }
+            if (action === 'buildWatch') {
+                await vscode.commands.executeCommand(`${serverId}.benchMaintenance`);
+                return;
+            }
             if (action === 'migrate') {
                 await vscode.commands.executeCommand(`${serverId}.benchMigrate`);
                 return;
             }
-            if (action === 'manageSite') {
+            if (
+                action === 'backup' ||
+                action === 'restoreClone' ||
+                action === 'reviewModes' ||
+                action === 'manageSite'
+            ) {
                 await vscode.commands.executeCommand(`${serverId}.manageSite`);
+                return;
+            }
+            if (action === 'openDesk') {
+                await vscode.commands.executeCommand(`${serverId}.openInDesk`);
+                return;
+            }
+            if (action === 'logs') {
+                await vscode.commands.executeCommand(`${serverId}.streamBenchLogs`);
+                return;
+            }
+            if (action === 'console') {
+                await vscode.commands.executeCommand(`${serverId}.benchConsole`);
                 return;
             }
             if (action === 'manageApps') {
@@ -450,24 +523,49 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
         }),
         registerCommand(`${serverId}.checkEnvironmentHealth`, async () => {
             const benchRoot = deps.getActiveBenchRoot();
-            const benchExe = benchRoot ? (await resolveBenchExecutable(benchRoot)) ?? 'bench' : 'bench';
+            const benchExe = benchRoot ? ((await resolveBenchExecutable(benchRoot)) ?? 'bench') : 'bench';
             const report = await probeEnvironmentHealth({
                 benchRoot,
+                activeSite: deps.getActiveSite(),
                 isTrusted: vscode.workspace.isTrusted,
                 pythonExecutable: deps.getActiveInterpreterPath(),
                 benchExecutable: benchExe,
             });
-            const items = report.checks.map((c) => ({
+            const items: Array<vscode.QuickPickItem & { extraPathsJson?: string }> = report.checks.map((c) => ({
                 label: `${c.status === 'healthy' ? '$(pass)' : c.status === 'unhealthy' ? '$(error)' : '$(question)'} ${c.label}`,
                 description: c.status.toUpperCase(),
                 detail: c.repairHint ? `${c.detail} · Hint: ${c.repairHint}` : c.detail,
             }));
-            await vscode.window.showQuickPick(items, {
+            if (benchRoot) {
+                const suggestion = suggestCrossAppExtraPaths(
+                    benchRoot,
+                    deps.getActiveBenchApps().map((a) => a.name),
+                );
+                if (suggestion.extraPaths.length > 0) {
+                    items.push({
+                        label: '$(copy) Suggest python.analysis.extraPaths (Read-Only)',
+                        description: `${suggestion.extraPaths.length} app path(s)`,
+                        detail: 'Copy read-only Pylance extraPaths snippet to clipboard (never mutates settings automatically)',
+                        extraPathsJson: JSON.stringify(
+                            { 'python.analysis.extraPaths': suggestion.extraPaths },
+                            null,
+                            2,
+                        ),
+                    });
+                }
+            }
+            const healthPick = await vscode.window.showQuickPick(items, {
                 title: 'Frappe Environment Health Check',
                 placeHolder: report.trusted
                     ? `Observed at ${report.observedAt}`
                     : 'Workspace is untrusted — probes disabled',
             });
+            if (healthPick?.extraPathsJson) {
+                await vscode.env.clipboard.writeText(healthPick.extraPathsJson);
+                void vscode.window.showInformationMessage(
+                    'Copied read-only python.analysis.extraPaths suggestion to clipboard.',
+                );
+            }
         }),
         registerCommand(`${serverId}.serverControl`, async () => {
             const benchRoot = deps.getActiveBenchRoot();
@@ -476,46 +574,115 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
                 return;
             }
             const running = gateway.listManagedProcessGroups().filter((g) => g.benchRoot === benchRoot);
+            const serverRunning = running.filter((g) => g.operation !== 'watch');
             const picked = await vscode.window.showQuickPick(
                 [
                     { label: '$(play) Start Bench Dev Server', action: 'start' as const },
                     {
                         label: '$(debug-stop) Stop Extension-Owned Dev Server',
-                        description: running.length > 0 ? `${running.length} running` : 'None running',
+                        description: serverRunning.length > 0 ? `${serverRunning.length} running` : 'None running',
                         action: 'stop' as const,
                     },
                     { label: '$(debug-restart) Restart Extension-Owned Dev Server', action: 'restart' as const },
+                    ...(running.length > 0
+                        ? [
+                              {
+                                  label: '$(output) Show Managed Process Output',
+                                  description: `${running.length} active process group(s)`,
+                                  action: 'output' as const,
+                              },
+                          ]
+                        : []),
                 ],
                 { placeHolder: 'Manage extension-owned Bench dev server process group' },
             );
             if (!picked) {
                 return;
             }
+            if (picked.action === 'output') {
+                outputChannel.show(true);
+                for (const group of running) {
+                    const buf = gateway.getProcessGroupOutput(group.id);
+                    if (buf?.output) {
+                        outputChannel.info(`[${group.operation} · ${group.id}]\n${buf.output}`);
+                    }
+                }
+                return;
+            }
             const benchExe = (await resolveBenchExecutable(benchRoot)) ?? 'bench';
             if (picked.action === 'stop' || picked.action === 'restart') {
-                for (const group of running) {
+                for (const group of serverRunning) {
                     const stopRes = await gateway.stopProcessGroup(group.id);
                     if (stopRes.status !== 'stopped') {
                         void vscode.window.showWarningMessage(stopRes.reason ?? 'Could not confirm process exit.');
                         return;
                     }
                 }
+                void dashboardPanel.refresh();
                 if (picked.action === 'stop') {
                     void vscode.window.showInformationMessage('Extension-owned Bench process group stopped.');
                     return;
                 }
             }
-            const startRes = await gateway.startProcessGroup({
-                hostId,
-                benchRoot,
-                operation: 'start',
-                executable: benchExe,
-                argv: ['start'],
-            });
-            if (startRes.status === 'running') {
-                void vscode.window.showInformationMessage(
-                    `Bench dev server started (PID ${startRes.pid ?? 'unknown'}).`,
-                );
+            const startRes = await gateway.startProcessGroup(
+                {
+                    hostId,
+                    benchRoot,
+                    operation: 'start',
+                    executable: benchExe,
+                    argv: ['start'],
+                },
+                {
+                    onOutput: (chunk) => outputChannel.info(`[bench start] ${chunk.trimEnd()}`),
+                    onExit: () => void dashboardPanel.refresh(),
+                },
+            );
+            if (startRes.status === 'running' && startRes.groupId) {
+                const groupId = startRes.groupId;
+                const probeOutcome = await new Promise<'ready' | 'exited' | 'pending'>((resolve) => {
+                    const deadline = Date.now() + 3000;
+                    const probe = () => {
+                        if (!gateway.isProcessGroupAlive(groupId)) {
+                            resolve('exited');
+                            return;
+                        }
+                        const sock = net.createConnection({ host: '127.0.0.1', port: 8000 });
+                        sock.setTimeout(500);
+                        sock.once('connect', () => {
+                            sock.destroy();
+                            resolve(gateway.isProcessGroupAlive(groupId) ? 'ready' : 'exited');
+                        });
+                        const retry = () => {
+                            sock.destroy();
+                            if (!gateway.isProcessGroupAlive(groupId)) {
+                                resolve('exited');
+                                return;
+                            }
+                            if (Date.now() < deadline) {
+                                setTimeout(probe, 400);
+                            } else {
+                                resolve('pending');
+                            }
+                        };
+                        sock.once('error', retry);
+                        sock.once('timeout', retry);
+                    };
+                    probe();
+                });
+                void dashboardPanel.refresh();
+                if (probeOutcome === 'exited') {
+                    void vscode.window.showErrorMessage(
+                        'Bench dev server exited immediately after launch. Check the Frappe Output channel for details.',
+                    );
+                } else if (probeOutcome === 'ready') {
+                    void vscode.window.showInformationMessage(
+                        `Bench dev server started and listening on port 8000 (PID ${startRes.pid ?? 'unknown'}).`,
+                    );
+                } else {
+                    void vscode.window.showInformationMessage(
+                        `Bench dev server process launched (PID ${startRes.pid ?? 'unknown'}); port 8000 is still initializing.`,
+                    );
+                }
             } else {
                 void vscode.window.showWarningMessage(startRes.reason ?? 'Could not start Bench dev server.');
             }
@@ -531,8 +698,11 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
                 [
                     { label: '$(add) Create New Site', action: 'create' as const },
                     { label: '$(trash) Drop Existing Site', action: 'drop' as const },
-                    { label: '$(settings-gear) Inspect / Toggle Developer & Maintenance Mode', action: 'modes' as const },
-                    { label: '$(globe) Preview Host Mapping (/etc/hosts)', action: 'hosts' as const },
+                    {
+                        label: '$(settings-gear) Inspect / Toggle Developer & Maintenance Mode',
+                        action: 'modes' as const,
+                    },
+                    { label: '$(globe) Preview Host Mapping (add-to-hosts / /etc/hosts)', action: 'hosts' as const },
                     { label: '$(archive) Backup Site', action: 'backup' as const },
                     { label: '$(history) Restore Site from Backup', action: 'restore' as const },
                     { label: '$(copy) Clone Site via Verified Backup', action: 'clone' as const },
@@ -572,6 +742,7 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
                         deps.updateDiscoveredSites(refreshed.sites, refreshed.defaultSite ?? undefined);
                         deps.onSitesUpdated();
                     }
+                    void dashboardPanel.refresh();
                 }
                 return;
             }
@@ -603,6 +774,7 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
                         deps.updateDiscoveredSites(refreshed.sites, refreshed.defaultSite ?? undefined);
                         deps.onSitesUpdated();
                     }
+                    void dashboardPanel.refresh();
                 }
                 return;
             }
@@ -633,12 +805,22 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
                 if (!modePick) {
                     return;
                 }
-                await runBenchFinite(
+                const modeOutcome = await runBenchFinite(
                     `Set ${modePick.key}=${modePick.nextValue ? '1' : '0'} (${activeSite})`,
                     'set-config',
                     buildModeToggleArgv(activeSite, modePick.key, modePick.nextValue),
                     activeSite,
                 );
+                if (modeOutcome?.status === 'succeeded') {
+                    const updated = inspectSiteEffectiveModes(benchRoot, activeSite);
+                    const observed =
+                        modePick.key === 'developer_mode' ? updated.developerMode : updated.maintenanceMode;
+                    deps.onSitesUpdated();
+                    void dashboardPanel.refresh();
+                    void vscode.window.showInformationMessage(
+                        `Refreshed ${activeSite}: ${modePick.key} is now ${observed.value === true ? 'ON' : observed.value === false ? 'OFF' : 'UNKNOWN'} (${observed.provenance}).`,
+                    );
+                }
                 return;
             }
 
@@ -648,13 +830,32 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
                     return;
                 }
                 const preview = buildHostMappingPreview(target);
-                void vscode.window.showInformationMessage(`${preview.previewLine} — ${preview.note}`);
+                const cmdHint = `bench --site ${preview.siteName} add-to-hosts`;
+                const action = await vscode.window.showInformationMessage(
+                    `${preview.previewLine} — ${preview.note} Run "${cmdHint}" manually if desired.`,
+                    'Copy /etc/hosts Line',
+                    'Copy bench add-to-hosts Command',
+                );
+                if (action === 'Copy /etc/hosts Line') {
+                    await vscode.env.clipboard.writeText(preview.previewLine);
+                    vscode.window.setStatusBarMessage(`Copied "${preview.previewLine}"`, 2500);
+                } else if (action === 'Copy bench add-to-hosts Command') {
+                    await vscode.env.clipboard.writeText(cmdHint);
+                    vscode.window.setStatusBarMessage(`Copied "${cmdHint}"`, 2500);
+                }
                 return;
             }
 
             if (picked.action === 'backup') {
                 if (!activeSite) {
                     void vscode.window.showWarningMessage('Select an active Frappe site first.');
+                    return;
+                }
+                const spaceCheck = checkBackupDiskSpace(benchRoot, activeSite);
+                if (!spaceCheck.ok) {
+                    void vscode.window.showErrorMessage(
+                        spaceCheck.reason ?? 'Insufficient free disk space for backup.',
+                    );
                     return;
                 }
                 const mode = await vscode.window.showQuickPick(
@@ -667,6 +868,7 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
                 if (!mode) {
                     return;
                 }
+                const priorTimestamps = new Set(listSiteBackupArtifacts(benchRoot, activeSite).map((a) => a.timestamp));
                 const outcome = await runBenchFinite(
                     `Backup Site (${activeSite})`,
                     'backup',
@@ -674,14 +876,23 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
                     activeSite,
                 );
                 if (outcome?.status === 'succeeded') {
-                    const latest = listSiteBackupArtifacts(benchRoot, activeSite)[0];
-                    if (latest) {
-                        const verified = verifyBackupArtifact(benchRoot, activeSite, latest.dbPath);
-                        if (verified.ok) {
-                            void vscode.window.showInformationMessage(
-                                `Verified backup artifact (${verified.sizeBytes} bytes, sha256:${verified.sha256?.slice(0, 12)}…).`,
-                            );
-                        }
+                    const afterArtifacts = listSiteBackupArtifacts(benchRoot, activeSite);
+                    const latest = afterArtifacts.find((a) => !priorTimestamps.has(a.timestamp)) ?? afterArtifacts[0];
+                    if (!latest) {
+                        void vscode.window.showWarningMessage(
+                            `Backup command exited 0 for "${activeSite}", but no backup artifact was found in sites/${activeSite}/private/backups.`,
+                        );
+                        return;
+                    }
+                    const verified = await verifyBackupArtifactAsync(benchRoot, activeSite, latest.dbPath);
+                    if (verified.ok) {
+                        void vscode.window.showInformationMessage(
+                            `Verified ${latest.hasFiles ? 'full' : 'DB-only'} backup artifact (${verified.sizeBytes} bytes, sha256:${verified.sha256?.slice(0, 12)}…).`,
+                        );
+                    } else {
+                        void vscode.window.showWarningMessage(
+                            `Backup command exited 0, but artifact verification failed: ${verified.reason}`,
+                        );
                     }
                 }
                 return;
@@ -714,7 +925,7 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
                 if (!pickedArt) {
                     return;
                 }
-                const verified = verifyBackupArtifact(benchRoot, sourceSite, pickedArt.artifact.dbPath);
+                const verified = await verifyBackupArtifactAsync(benchRoot, sourceSite, pickedArt.artifact.dbPath);
                 if (!verified.ok || !verified.canonicalPath) {
                     void vscode.window.showErrorMessage(`Backup verification failed: ${verified.reason}`);
                     return;
@@ -740,6 +951,16 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
                         return;
                     }
                 }
+                const typedTarget = await vscode.window.showInputBox({
+                    title: `Confirm ${picked.action === 'clone' ? 'Clone' : 'Restore'} Overwrite`,
+                    prompt: `Type exact target site name "${targetSite}" to overwrite its database${pickedArt.artifact.hasFiles ? ' and files' : ''}`,
+                });
+                if (typedTarget !== targetSite) {
+                    void vscode.window.showInformationMessage(
+                        `${picked.action === 'clone' ? 'Clone' : 'Restore'} cancelled (target site name did not match).`,
+                    );
+                    return;
+                }
                 await runBenchFinite(
                     `${picked.action === 'clone' ? 'Clone' : 'Restore'} → ${targetSite}`,
                     picked.action === 'clone' ? 'clone' : 'restore',
@@ -752,6 +973,7 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
                     targetSite,
                     `Restore verified backup (${verified.sha256?.slice(0, 12)}…) into "${targetSite}"`,
                 );
+                void dashboardPanel.refresh();
             }
         }),
         registerCommand(`${serverId}.manageApps`, async () => {
@@ -762,30 +984,210 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
             }
             const site = deps.getActiveSite();
             const inv = inspectBenchAppInventory(benchRoot, site);
+            const gitByRepo = new Map<string, { branch?: string; dirtyLabel: string }>();
+            if (vscode.workspace.isTrusted) {
+                await Promise.all(
+                    inv.repoApps.map(async (repo) => {
+                        if (!repo.hasGitDir) {
+                            return;
+                        }
+                        const gs = await inspectRepoGitStatus(repo.path);
+                        gitByRepo.set(repo.name, {
+                            branch: gs.branch ?? repo.gitBranch,
+                            dirtyLabel: gs.known ? (gs.isDirty ? 'dirty' : 'clean') : 'unknown',
+                        });
+                    }),
+                );
+            }
             const picked = await vscode.window.showQuickPick(
                 [
                     { label: '$(add) New App Wizard (bench new-app)', action: 'new' as const },
                     { label: '$(cloud-download) Fetch App (bench get-app)', action: 'get' as const },
                     { label: '$(extensions) Install App on Active Site', action: 'install' as const },
                     { label: '$(trash) Uninstall App from Active Site', action: 'uninstall' as const },
+                    {
+                        label: '$(repo) Inspect Local App Repositories (Git Branch & Status)',
+                        action: 'inspect' as const,
+                    },
                 ],
                 { placeHolder: `Bench Apps (${inv.repoApps.length} local repos · Site: ${site ?? 'None'})` },
             );
             if (!picked) {
                 return;
             }
-            if (picked.action === 'new') {
-                const appName = await vscode.window.showInputBox({
-                    prompt: 'Enter new app identifier (lowercase snake_case)',
-                    validateInput: (val) => {
-                        const res = validateNewAppName(benchRoot, val);
-                        return res.ok ? undefined : res.reason;
-                    },
+            if (picked.action === 'inspect') {
+                const items = inv.repoApps.map((repo) => {
+                    const g = gitByRepo.get(repo.name);
+                    const installed = inv.siteInstalledKnown
+                        ? inv.siteInstalledApps.includes(repo.name)
+                            ? 'Installed on active site'
+                            : 'Not installed on active site'
+                        : 'Site install status unknown';
+                    return {
+                        label: `$(repo) ${repo.name}`,
+                        description: g?.branch ? `${g.branch} (${g.dirtyLabel})` : (repo.gitBranch ?? 'no git'),
+                        detail: `${installed} · ${repo.path}`,
+                        repoPath: repo.path,
+                    };
                 });
-                if (!appName) {
-                    return;
+                const chosen = await vscode.window.showQuickPick(items, {
+                    title: 'Frappe Bench Local App Repositories',
+                    placeHolder: 'Select an app to reveal its folder',
+                });
+                if (chosen) {
+                    await vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(chosen.repoPath));
                 }
-                await runBenchFinite(`New App (${appName})`, 'new-app', buildNewAppArgv(appName));
+                return;
+            }
+            if (picked.action === 'new') {
+                let meta: NewAppWizardMetadata = {
+                    appName: '',
+                    appTitle: '',
+                    appDescription: '',
+                    publisher: '',
+                    email: '',
+                    license: 'MIT',
+                };
+                let targetPath = '';
+                while (true) {
+                    const appName = await vscode.window.showInputBox({
+                        title: 'New App Wizard (1/6) — App Identifier',
+                        prompt: 'Enter new app identifier (lowercase snake_case)',
+                        value: meta.appName,
+                        validateInput: (val) => {
+                            const res = validateNewAppName(benchRoot, val);
+                            return res.ok ? undefined : res.reason;
+                        },
+                    });
+                    if (!appName) {
+                        return;
+                    }
+                    const nameCheck = validateNewAppName(benchRoot, appName);
+                    if (!nameCheck.ok || !nameCheck.canonicalAppPath) {
+                        void vscode.window.showWarningMessage(nameCheck.reason ?? 'Invalid app name.');
+                        return;
+                    }
+                    targetPath = nameCheck.canonicalAppPath;
+                    const defaultTitle = appName
+                        .split('_')
+                        .map((s) => (s ? s[0].toUpperCase() + s.slice(1) : ''))
+                        .join(' ');
+                    const appTitle = await vscode.window.showInputBox({
+                        title: 'New App Wizard (2/6) — App Title',
+                        prompt: 'Human-readable app title',
+                        value: meta.appTitle || defaultTitle,
+                    });
+                    if (appTitle === undefined) {
+                        return;
+                    }
+                    const appDescription = await vscode.window.showInputBox({
+                        title: 'New App Wizard (3/6) — Description',
+                        prompt: 'Short description of the app',
+                        value: meta.appDescription || `${appTitle || defaultTitle} Frappe application`,
+                    });
+                    if (appDescription === undefined) {
+                        return;
+                    }
+                    const publisher = await vscode.window.showInputBox({
+                        title: 'New App Wizard (4/6) — Publisher',
+                        prompt: 'Publisher or organization name',
+                        value: meta.publisher || 'Frappe Developer',
+                    });
+                    if (publisher === undefined) {
+                        return;
+                    }
+                    const email = await vscode.window.showInputBox({
+                        title: 'New App Wizard (5/6) — Publisher Email',
+                        prompt: 'Contact email address',
+                        value: meta.email || 'developer@example.com',
+                    });
+                    if (email === undefined) {
+                        return;
+                    }
+                    const license = await vscode.window.showQuickPick(
+                        ['MIT', 'GPL-3.0', 'AGPL-3.0', 'Apache-2.0', 'Proprietary'],
+                        { title: 'New App Wizard (6/6) — License', placeHolder: meta.license },
+                    );
+                    if (!license) {
+                        return;
+                    }
+                    meta = {
+                        appName: appName.trim(),
+                        appTitle: appTitle.trim() || defaultTitle,
+                        appDescription: appDescription.trim() || `${defaultTitle} Frappe application`,
+                        publisher: publisher.trim() || 'Frappe Developer',
+                        email: email.trim() || 'developer@example.com',
+                        license,
+                    };
+                    const summary = formatNewAppSummary(meta, targetPath);
+                    const previewPick = await vscode.window.showQuickPick(
+                        [
+                            {
+                                label: '$(check) Proceed & Create App',
+                                description: `bench new-app ${meta.appName}`,
+                                detail: summary.replace(/\n/g, ' · '),
+                                choice: 'proceed' as const,
+                            },
+                            {
+                                label: '$(edit) Back / Edit Metadata',
+                                description: 'Revise app details before creating',
+                                choice: 'edit' as const,
+                            },
+                            {
+                                label: '$(close) Cancel',
+                                description: 'Abort without creating files',
+                                choice: 'cancel' as const,
+                            },
+                        ],
+                        { title: `New App Wizard — Preview "${meta.appName}"` },
+                    );
+                    if (!previewPick || previewPick.choice === 'cancel') {
+                        return;
+                    }
+                    if (previewPick.choice === 'proceed') {
+                        break;
+                    }
+                }
+                const outcome = await runBenchFinite(
+                    `New App (${meta.appName})`,
+                    'new-app',
+                    buildNewAppArgv(meta.appName),
+                    undefined,
+                    formatNewAppSummary(meta, targetPath),
+                );
+                if (outcome?.status === 'succeeded') {
+                    const createdExists = fs.existsSync(targetPath);
+                    const gitInfo = createdExists ? await inspectRepoGitStatus(targetPath) : undefined;
+                    await treeViewHelper.refreshFromServer();
+                    deps.onSitesUpdated();
+                    void dashboardPanel.refresh();
+                    if (!createdExists) {
+                        void vscode.window.showWarningMessage(
+                            `bench new-app exited 0, but "${targetPath}" was not found on disk.`,
+                        );
+                        return;
+                    }
+                    const actions = [...(site ? [`Install on ${site}`] : []), 'Reveal App Folder', 'Done'];
+                    const next = await vscode.window.showInformationMessage(
+                        `Created app "${meta.appName}" (${gitInfo?.branch ? `git:${gitInfo.branch}` : 'verified on disk'}).`,
+                        ...actions,
+                    );
+                    if (next === `Install on ${site}` && site) {
+                        const inst = await runBenchFinite(
+                            `Install ${meta.appName} on ${site}`,
+                            'install-app',
+                            buildInstallAppArgv(site, meta.appName),
+                            site,
+                        );
+                        if (inst?.status === 'succeeded') {
+                            await treeViewHelper.refreshFromServer();
+                            deps.onSitesUpdated();
+                            void dashboardPanel.refresh();
+                        }
+                    } else if (next === 'Reveal App Folder') {
+                        await vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(targetPath));
+                    }
+                }
                 return;
             }
             if (picked.action === 'get') {
@@ -797,15 +1199,32 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
                 }
                 const branch = await vscode.window.showInputBox({
                     prompt: 'Optional branch name (leave empty for default)',
+                    validateInput: (val) => {
+                        const res = validateGitBranch(val);
+                        return res.ok ? undefined : res.reason;
+                    },
                 });
+                if (branch === undefined) {
+                    return;
+                }
+                const validated = validateGetAppArgs(repoUrl, branch);
+                if (!validated.ok) {
+                    void vscode.window.showErrorMessage(validated.reason);
+                    return;
+                }
                 const safeUrl = sanitizeRemoteUrlForDisplay(repoUrl);
-                await runBenchFinite(
+                const outcome = await runBenchFinite(
                     `Fetch App (${safeUrl})`,
                     'get-app',
-                    buildGetAppArgv(repoUrl, branch),
+                    validated.argv,
                     undefined,
-                    `Fetch remote app from ${safeUrl}`,
+                    `Fetch remote app from ${safeUrl}${branch.trim() ? ` (branch ${branch.trim()})` : ''}`,
                 );
+                if (outcome?.status === 'succeeded') {
+                    await treeViewHelper.refreshFromServer();
+                    deps.onSitesUpdated();
+                    void dashboardPanel.refresh();
+                }
                 return;
             }
             if (!site) {
@@ -813,14 +1232,30 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
                 return;
             }
             if (picked.action === 'install') {
-                const app = await vscode.window.showQuickPick(
-                    inv.repoApps.map((a) => a.name),
+                const appPick = await vscode.window.showQuickPick(
+                    inv.repoApps.map((a) => {
+                        const g = gitByRepo.get(a.name);
+                        return {
+                            label: a.name,
+                            description: g?.branch ? `${g.branch} (${g.dirtyLabel})` : a.gitBranch,
+                        };
+                    }),
                     { placeHolder: `Select app to install on ${site}` },
                 );
-                if (!app) {
+                if (!appPick) {
                     return;
                 }
-                await runBenchFinite(`Install ${app} on ${site}`, 'install-app', buildInstallAppArgv(site, app), site);
+                const outcome = await runBenchFinite(
+                    `Install ${appPick.label} on ${site}`,
+                    'install-app',
+                    buildInstallAppArgv(site, appPick.label),
+                    site,
+                );
+                if (outcome?.status === 'succeeded') {
+                    await treeViewHelper.refreshFromServer();
+                    deps.onSitesUpdated();
+                    void dashboardPanel.refresh();
+                }
                 return;
             }
             const uninstallCandidates = inv.siteInstalledKnown
@@ -832,13 +1267,18 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
             if (!app) {
                 return;
             }
-            await runBenchFinite(
+            const uninstallOutcome = await runBenchFinite(
                 `Uninstall ${app} from ${site}`,
                 'uninstall-app',
                 buildUninstallAppArgv(site, app),
                 site,
                 `Uninstall "${app}" from "${site}" (source repository is preserved)`,
             );
+            if (uninstallOutcome?.status === 'succeeded') {
+                await treeViewHelper.refreshFromServer();
+                deps.onSitesUpdated();
+                void dashboardPanel.refresh();
+            }
         }),
         registerCommand(`${serverId}.benchMaintenance`, async () => {
             const benchRoot = deps.getActiveBenchRoot();
@@ -854,6 +1294,7 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
                     { label: '$(tools) Build Assets (Tier 1)', recipeKind: 'build' as const },
                     { label: '$(eye) Watch Assets (Tier 1)', recipeKind: 'watch' as const },
                     { label: '$(database) Migrate Active Site (Tier 2)', recipeKind: 'migrate' as const },
+                    { label: '$(sync) Reload Doc (reload-doc · Tier 2)', recipeKind: 'reload-doc' as const },
                     { label: '$(export) Export Fixtures (Tier 2)', recipeKind: 'export-fixtures' as const },
                 ],
                 { placeHolder: `Bench Maintenance Recipes (Active Site: ${site ?? 'None'})` },
@@ -867,13 +1308,20 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
             }
             if (picked.recipeKind === 'watch') {
                 const benchExe = (await resolveBenchExecutable(benchRoot)) ?? 'bench';
-                const startRes = await gateway.startProcessGroup({
-                    hostId,
-                    benchRoot,
-                    operation: 'watch',
-                    executable: benchExe,
-                    argv: buildMaintenanceRecipeArgv({ kind: 'watch' }),
-                });
+                const startRes = await gateway.startProcessGroup(
+                    {
+                        hostId,
+                        benchRoot,
+                        operation: 'watch',
+                        executable: benchExe,
+                        argv: buildMaintenanceRecipeArgv({ kind: 'watch' }),
+                    },
+                    {
+                        onOutput: (chunk) => outputChannel.info(`[bench watch] ${chunk.trimEnd()}`),
+                        onExit: () => void dashboardPanel.refresh(),
+                    },
+                );
+                void dashboardPanel.refresh();
                 if (startRes.status === 'running') {
                     void vscode.window.showInformationMessage('Bench asset watcher started.');
                 } else {
@@ -883,6 +1331,42 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
             }
             if (!site) {
                 void vscode.window.showWarningMessage('Select an active Frappe site first.');
+                return;
+            }
+            if (picked.recipeKind === 'reload-doc') {
+                const appNames = deps.getActiveBenchApps().map((a) => a.name);
+                const app =
+                    appNames.length > 0
+                        ? await vscode.window.showQuickPick(appNames, { placeHolder: 'Select app for reload-doc' })
+                        : await vscode.window.showInputBox({ prompt: 'App name (e.g. erpnext)' });
+                if (!app) {
+                    return;
+                }
+                const moduleName = await vscode.window.showInputBox({
+                    prompt: 'Module slug (e.g. accounts)',
+                    value: 'core',
+                });
+                if (!moduleName?.trim()) {
+                    return;
+                }
+                const doctypeName = await vscode.window.showInputBox({
+                    prompt: 'DocType slug (e.g. sales_invoice)',
+                });
+                if (!doctypeName?.trim()) {
+                    return;
+                }
+                await runBenchFinite(
+                    `Reload Doc (${app}/${moduleName}/${doctypeName})`,
+                    'reload-doc',
+                    buildMaintenanceRecipeArgv({
+                        kind: 'reload-doc',
+                        site,
+                        app,
+                        module: moduleName.trim(),
+                        doctype: doctypeName.trim(),
+                    }),
+                    site,
+                );
                 return;
             }
             if (picked.recipeKind === 'export-fixtures') {
@@ -896,15 +1380,37 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
                 if (!app) {
                     return;
                 }
+                const targetApp = app === 'All Apps' ? undefined : app;
+                let fixturePreview = 'Exports configured fixtures from hooks.py into app fixtures/*.json';
+                if (targetApp) {
+                    const hooksPath = path.join(benchRoot, 'apps', targetApp, targetApp, 'hooks.py');
+                    const fixturesDir = path.join(benchRoot, 'apps', targetApp, targetApp, 'fixtures');
+                    try {
+                        const hooksText = fs.existsSync(hooksPath) ? fs.readFileSync(hooksPath, 'utf8') : '';
+                        const hasFixtures = /^\s*fixtures\s*=/m.test(hooksText);
+                        const existingFiles = fs.existsSync(fixturesDir)
+                            ? fs
+                                  .readdirSync(fixturesDir)
+                                  .filter((f) => f.endsWith('.json'))
+                                  .slice(0, 8)
+                            : [];
+                        fixturePreview = hasFixtures
+                            ? `Target: ${fixturesDir} (existing: ${existingFiles.length > 0 ? existingFiles.join(', ') : 'none yet'})`
+                            : `Warning: no top-level fixtures = [...] declaration detected in ${hooksPath}. Target: ${fixturesDir}`;
+                    } catch {
+                        fixturePreview = `Target fixtures directory: ${fixturesDir}`;
+                    }
+                }
                 await runBenchFinite(
                     `Export Fixtures (${site})`,
                     'export-fixtures',
                     buildMaintenanceRecipeArgv({
                         kind: 'export-fixtures',
                         site,
-                        app: app === 'All Apps' ? undefined : app,
+                        app: targetApp,
                     }),
                     site,
+                    fixturePreview,
                 );
                 return;
             }

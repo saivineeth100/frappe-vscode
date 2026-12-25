@@ -128,3 +128,338 @@ class PaginatedDataCursorStore:
                 "remaining": max(0, total - idx),
             },
         }
+
+
+def _collect_reports_for_app(snap: Any, app_name: str, module_name: str | None = None) -> list[dict[str, Any]]:
+    import os
+
+    reports: list[dict[str, Any]] = []
+    indexed_reports = getattr(snap, "reports", None)
+    if isinstance(indexed_reports, dict) and indexed_reports:
+        for rep in indexed_reports.values():
+            if getattr(rep, "app_name", None) != app_name:
+                continue
+            rep_mod = getattr(rep, "module", "") or "Core"
+            if module_name and rep_mod.lower() != module_name.lower():
+                continue
+            json_path = getattr(rep, "json_path", "") or ""
+            dir_path = getattr(rep, "dir_path", "") or (os.path.dirname(json_path) if json_path else "")
+            reports.append(
+                {
+                    "kind": "report",
+                    "name": getattr(rep, "name", ""),
+                    "app": app_name,
+                    "module": rep_mod,
+                    "reportType": getattr(rep, "report_type", None) or "Report",
+                    "dirPath": dir_path,
+                    "jsonPath": json_path,
+                }
+            )
+        reports.sort(key=lambda r: r["name"].lower())
+        return reports
+    return reports
+
+
+def execute_get_data(
+    engine: Any,
+    cursor_store: PaginatedDataCursorStore,
+    params: Any,
+    *,
+    legacy_apps_getter: Any = None,
+) -> Any:
+    """Execute paginated ``frappe/get_data`` request using SQLite FTS5 for search."""
+    import os
+
+    def _get(key: str, default: Any = None) -> Any:
+        return params.get(key, default) if isinstance(params, dict) else getattr(params, key, default)
+
+    data_type = _get("dataType")
+    snap = engine.get_snapshot()
+    generation = int(snap.dto_revision + snap.hooks_revision + snap.customization_revision)
+    coverage = "complete" if snap.source_index_ready else "metadata"
+
+    if data_type == "app" and callable(legacy_apps_getter):
+        return legacy_apps_getter()
+
+    cursor = _get("cursor")
+    parent = _get("parent")
+    filt = str(_get("filter") or "").strip()
+    filt_lower = filt.lower()
+    category = str(_get("category") or "").strip().lower()
+
+    if data_type == "app-summary":
+        items = [
+            {
+                "kind": "app",
+                "name": name,
+                "version": snap.discovery.app_versions.get(name),
+                "path": snap.discovery.app_paths.get(name),
+            }
+            for name in snap.discovery.app_order
+            if not filt_lower or filt_lower in name.lower()
+        ]
+        return cursor_store.paginate(
+            generation=generation,
+            data_type="app-summary",
+            items=items,
+            cursor=cursor if isinstance(cursor, str) else None,
+            coverage=coverage,
+        )
+
+    if data_type == "children":
+        parent_str = str(parent or "").strip()
+        if parent_str.startswith("module:"):
+            # parent = "module:<app>/<module>"
+            rest = parent_str[len("module:") :]
+            app_part, _, mod_part = rest.partition("/")
+            dt_items = [
+                {
+                    "kind": "doctype",
+                    "name": dt.name,
+                    "module": dt.module or "Core",
+                    "app": dt.app_name,
+                    "isChildTable": bool(dt.istable),
+                    "isSingle": bool(dt.issingle),
+                    "dirPath": dt.dir_path,
+                    "jsonPath": dt.json_path,
+                    "fieldCount": len(dt.fields),
+                }
+                for dt in sorted(snap.doctypes.values(), key=lambda d: d.name.lower())
+                if dt.app_name == app_part
+                and (dt.module or "Core") == mod_part
+                and (not filt_lower or filt_lower in dt.name.lower())
+            ]
+            rep_items = [
+                r
+                for r in _collect_reports_for_app(snap, app_part, mod_part)
+                if not filt_lower or filt_lower in r["name"].lower()
+            ]
+            items = [*dt_items, *rep_items]
+        elif parent_str.startswith("doctype:"):
+            dt_name = parent_str[len("doctype:") :]
+            dt_obj = engine.get_doctype(dt_name)
+            items = []
+            if dt_obj is not None:
+                if dt_obj.dir_path:
+                    slug = os.path.basename(dt_obj.dir_path)
+                    for fname, label in (
+                        (f"{slug}.py", "Controller (.py)"),
+                        (f"{slug}.js", "Client Script (.js)"),
+                        (f"{slug}.json", "Schema (.json)"),
+                        (f"test_{slug}.py", "Tests (test_*.py)"),
+                    ):
+                        cand = os.path.join(dt_obj.dir_path, fname)
+                        if os.path.isfile(cand) and (not filt_lower or filt_lower in fname.lower()):
+                            items.append(
+                                {
+                                    "kind": "file",
+                                    "name": fname,
+                                    "label": label,
+                                    "app": dt_obj.app_name,
+                                    "module": dt_obj.module or "Core",
+                                    "doctype": dt_obj.name,
+                                    "filePath": cand,
+                                    "dirPath": dt_obj.dir_path,
+                                }
+                            )
+                items.extend(
+                    {
+                        "kind": "field",
+                        "name": fld.fieldname,
+                        "fieldtype": fld.fieldtype,
+                        "options": fld.options or "",
+                        "label": fld.label or "",
+                        "doctype": dt_obj.name,
+                        "app": dt_obj.app_name,
+                        "module": dt_obj.module or "Core",
+                        "dirPath": dt_obj.dir_path,
+                    }
+                    for fld in dt_obj.fields.values()
+                    if not filt_lower or filt_lower in fld.fieldname.lower()
+                )
+        elif parent_str.startswith("app:"):
+            app_part = parent_str[len("app:") :]
+            app_files: list[dict[str, Any]] = []
+            app_root = snap.discovery.app_paths.get(app_part)
+            if app_root:
+                pkg_dir = os.path.join(app_root, app_part)
+                for fname, label in (("hooks.py", "App Hooks"), ("patches.txt", "Migration Patches")):
+                    cand = os.path.join(pkg_dir, fname)
+                    if os.path.isfile(cand) and (not filt_lower or filt_lower in fname.lower()):
+                        app_files.append(
+                            {
+                                "kind": "file",
+                                "name": fname,
+                                "label": label,
+                                "app": app_part,
+                                "filePath": cand,
+                                "dirPath": pkg_dir,
+                            }
+                        )
+            mod_counts: dict[str, list[int]] = {}
+            for dt in snap.doctypes.values():
+                if dt.app_name == app_part:
+                    m = dt.module or "Core"
+                    mod_counts.setdefault(m, [0, 0])[0] += 1
+            for rep in _collect_reports_for_app(snap, app_part):
+                m = rep["module"] or "Core"
+                mod_counts.setdefault(m, [0, 0])[1] += 1
+            items = [
+                *app_files,
+                *[
+                    {
+                        "kind": "module",
+                        "name": mod_name,
+                        "app": app_part,
+                        "doctypeCount": counts[0],
+                        "reportCount": counts[1],
+                    }
+                    for mod_name, counts in sorted(mod_counts.items(), key=lambda kv: kv[0].lower())
+                    if not filt_lower or filt_lower in mod_name.lower()
+                ],
+            ]
+        else:
+            parent_app = parent_str
+            items = [
+                {
+                    "kind": "doctype",
+                    "name": dt.name,
+                    "module": dt.module or "Core",
+                    "app": dt.app_name,
+                    "isChildTable": bool(dt.istable),
+                    "isSingle": bool(dt.issingle),
+                    "dirPath": dt.dir_path,
+                    "jsonPath": dt.json_path,
+                    "fieldCount": len(dt.fields),
+                }
+                for dt in sorted(snap.doctypes.values(), key=lambda d: d.name.lower())
+                if (not parent_app or dt.app_name == parent_app)
+                and (not filt_lower or filt_lower in dt.name.lower() or filt_lower in (dt.module or "").lower())
+            ]
+        return cursor_store.paginate(
+            generation=generation,
+            data_type="children",
+            items=items,
+            cursor=cursor if isinstance(cursor, str) else None,
+            coverage=coverage,
+        )
+
+    if data_type == "search":
+        sqlite_store = getattr(engine, "sqlite_store", None)
+        search_engine = "metadata"
+        items: list[dict[str, Any]] = []
+        valid_kinds = {"doctype", "field", "symbol", "endpoint", "hook", "report"}
+        filter_kind = category if category in valid_kinds else None
+        if sqlite_store is not None and filt:
+            try:
+                from frappe_engine.storage.sqlite_store import EntitySearchKind
+
+                entity_kind_enum = EntitySearchKind(filter_kind) if filter_kind else None
+                fts_hits = sqlite_store.search_fts(filt, entity_kind=entity_kind_enum, limit=200)
+                search_engine = "fts5"
+                seen_keys: set[tuple[str, str]] = set()
+                for hit in fts_hits:
+                    kind = str(hit.get("entity_kind") or "doctype").lower()
+                    if kind not in valid_kinds:
+                        kind = "doctype"
+                    if filter_kind and kind != filter_kind:
+                        continue
+                    name = str(hit.get("display_name") or hit.get("entity_key") or "")
+                    if not name or (kind, name) in seen_keys:
+                        continue
+                    seen_keys.add((kind, name))
+                    dt_meta = snap.doctypes.get(name) if kind == "doctype" else None
+                    rep_meta = snap.reports.get(name) if kind == "report" and isinstance(getattr(snap, "reports", None), dict) else None
+                    file_path = str(hit.get("file_path") or "")
+                    line_no = int(hit.get("line") or 1) if hit.get("line") else 1
+                    entry: dict[str, Any] = {
+                        "kind": kind,
+                        "name": name,
+                        "app": (
+                            dt_meta.app_name
+                            if dt_meta
+                            else rep_meta.app_name
+                            if rep_meta
+                            else str(hit.get("app_id") or "")
+                        ),
+                        "module": (
+                            dt_meta.module
+                            if dt_meta
+                            else rep_meta.module
+                            if rep_meta
+                            else str(hit.get("secondary_text") or "")
+                        ),
+                        "dirPath": (
+                            dt_meta.dir_path
+                            if dt_meta
+                            else getattr(rep_meta, "dir_path", "")
+                            if rep_meta
+                            else (os.path.dirname(file_path) if file_path else "")
+                        ),
+                        "jsonPath": (
+                            dt_meta.json_path
+                            if dt_meta
+                            else getattr(rep_meta, "json_path", "")
+                            if rep_meta
+                            else file_path
+                        ),
+                        "filePath": file_path or (dt_meta.json_path if dt_meta else ""),
+                        "line": line_no,
+                    }
+                    if kind == "field":
+                        ek = str(hit.get("entity_key") or "")
+                        if "." in ek:
+                            owner_dt, _, fn = ek.partition(".")
+                            entry["doctype"] = owner_dt
+                            entry["name"] = fn or name
+                    items.append(entry)
+            except Exception:
+                items = []
+
+        if not items:
+            if not filter_kind or filter_kind == "doctype":
+                items.extend(
+                    {
+                        "kind": "doctype",
+                        "name": dt.name,
+                        "app": dt.app_name,
+                        "module": dt.module or "Core",
+                        "dirPath": dt.dir_path,
+                        "jsonPath": dt.json_path,
+                        "filePath": dt.json_path,
+                        "isSingle": bool(dt.issingle),
+                        "isChildTable": bool(dt.istable),
+                        "fieldCount": len(dt.fields),
+                    }
+                    for dt in sorted(snap.doctypes.values(), key=lambda d: d.name.lower())
+                    if not filt_lower or filt_lower in dt.name.lower() or filt_lower in (dt.module or "").lower()
+                )
+            if not filter_kind or filter_kind == "report":
+                for rep in sorted(getattr(snap, "reports", {}).values(), key=lambda r: r.name.lower()):
+                    if not filt_lower or filt_lower in rep.name.lower() or filt_lower in (rep.module or "").lower():
+                        items.append(
+                            {
+                                "kind": "report",
+                                "name": rep.name,
+                                "app": rep.app_name,
+                                "module": rep.module or "Core",
+                                "reportType": getattr(rep, "report_type", None) or "Report",
+                                "dirPath": getattr(rep, "dir_path", "") or os.path.dirname(rep.json_path),
+                                "jsonPath": rep.json_path,
+                                "filePath": rep.json_path,
+                            }
+                        )
+
+        page = cursor_store.paginate(
+            generation=generation,
+            data_type="search",
+            items=items,
+            cursor=cursor if isinstance(cursor, str) else None,
+            coverage=coverage,
+        )
+        page["searchEngine"] = search_engine
+        return page
+
+    return []
+
+

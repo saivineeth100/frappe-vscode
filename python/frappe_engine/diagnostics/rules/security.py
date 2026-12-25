@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from enum import StrEnum
 import re
 
 from ..context import ValidationContext
@@ -19,7 +20,7 @@ from ..models import (
     SourceDomain,
     SubjectKind,
 )
-from ..runner import BranchOutcome
+from ..models import BranchOutcome
 from ._helpers import (
     GENERIC_CALL_SCHEMA,
     GENERIC_REASON_SCHEMA,
@@ -32,9 +33,29 @@ from ._helpers import (
     sorted_fields,
 )
 
-_FS_CALLEES = frozenset({"open", "os.remove", "os.unlink", "os.rmdir", "shutil.rmtree"})
-_DYNAMIC_EXEC_CALLEES = frozenset({"eval", "exec", "frappe.safe_eval"})
-_TEMPLATE_CALLEES = frozenset({"frappe.render_template", "mark_safe", "Markup"})
+class FilesystemCallee(StrEnum):
+    OPEN = "open"
+    OS_REMOVE = "os.remove"
+    OS_UNLINK = "os.unlink"
+    OS_RMDIR = "os.rmdir"
+    SHUTIL_RMTREE = "shutil.rmtree"
+
+
+class DynamicExecCallee(StrEnum):
+    EVAL = "eval"
+    EXEC = "exec"
+    SAFE_EVAL = "frappe.safe_eval"
+
+
+class TemplateCallee(StrEnum):
+    RENDER_TEMPLATE = "frappe.render_template"
+    MARK_SAFE = "mark_safe"
+    MARKUP = "Markup"
+
+
+_FS_CALLEES = frozenset(FilesystemCallee)
+_DYNAMIC_EXEC_CALLEES = frozenset(DynamicExecCallee)
+_TEMPLATE_CALLEES = frozenset(TemplateCallee)
 _MUTATING_FRAGMENTS = (".save(", ".insert(", ".delete(", ".submit(", ".cancel(", "frappe.db.set_value(", "frappe.db.delete(", "frappe.db.sql(")
 
 
@@ -406,21 +427,21 @@ def _detect_mutating_get_endpoint(ctx: ValidationContext, branch: RuleBranch) ->
     return BranchOutcome(evidence=tuple(evidence), state=BranchState.EVALUATED, evaluated_candidates=len(evidence))
 
 
-FR_SEC_001 = RuleSpec("FR-SEC-001", "SQL string interpolation in frappe.db.sql", SubjectKind.CALL, (RuleBranch("python-sql-injection", SourceDomain.PYTHON, ("PYTHON",), upstream_selectors=("frappe-sql-injection",), evidence_schema=GENERIC_CALL_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.WARNING), _detect_sql_injection, lambda e: "Avoid string interpolation or formatting in `frappe.db.sql()`; use parameterized queries or `frappe.qb`.")
-FR_SEC_002 = RuleSpec("FR-SEC-002", "Guest-accessible endpoint review", SubjectKind.FUNCTION, (RuleBranch("python-allow-guest", SourceDomain.PYTHON, ("PYTHON",), evidence_schema=GENERIC_REASON_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.INFO), _detect_allow_guest, lambda e: "Review `@frappe.whitelist(allow_guest=True)` endpoint for authorization and rate-limiting safety.")
+FR_SEC_001 = RuleSpec("FR-SEC-001", "SQL string interpolation in frappe.db.sql", SubjectKind.CALL, (RuleBranch("python-sql-injection", SourceDomain.PYTHON, ("PYTHON",), upstream_selectors=("frappe-sql-format-injection",), evidence_schema=GENERIC_CALL_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.WARNING), _detect_sql_injection, lambda e: "Avoid string interpolation or formatting in `frappe.db.sql()`; use parameterized queries or `frappe.qb`.")
+FR_SEC_002 = RuleSpec("FR-SEC-002", "Guest-accessible endpoint review", SubjectKind.FUNCTION, (RuleBranch("python-allow-guest", SourceDomain.PYTHON, ("PYTHON",), upstream_selectors=("guest-whitelisted-method",), evidence_schema=GENERIC_REASON_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.INFO), _detect_allow_guest, lambda e: "Review `@frappe.whitelist(allow_guest=True)` endpoint for authorization and rate-limiting safety.")
 FR_SEC_003 = RuleSpec("FR-SEC-003", "Broad destructive database operation", SubjectKind.CALL, (RuleBranch("python-destructive-db", SourceDomain.PYTHON, ("PYTHON",), evidence_schema=GENERIC_CALL_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.WARNING), _detect_broad_destructive_db, lambda e: "Broad destructive DB operation without explicit filters.")
-FR_SEC_004 = RuleSpec("FR-SEC-004", "Ignored permission check", SubjectKind.CALL, (RuleBranch("python-ignored-perm", SourceDomain.PYTHON, ("PYTHON",), evidence_schema=GENERIC_CALL_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.ERROR), _detect_ignored_has_permission, lambda e: "`frappe.has_permission()` return value is ignored; check it or pass `throw=True`.")
-FR_SEC_005 = RuleSpec("FR-SEC-005", "Permission bypass inside whitelisted endpoint", SubjectKind.CALL, (RuleBranch("python-perm-bypass", SourceDomain.PYTHON, ("PYTHON",), evidence_schema=GENERIC_CALL_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.WARNING), _detect_permission_bypass_in_whitelist, lambda e: "Permission bypass (`ignore_permissions=True` or `frappe.get_all`) inside a `@frappe.whitelist()` endpoint.")
-FR_SEC_006 = RuleSpec("FR-SEC-006", "Site-wide frappe.publish_realtime without scope", SubjectKind.CALL, (RuleBranch("python-publish-realtime", SourceDomain.PYTHON, ("PYTHON",), evidence_schema=GENERIC_CALL_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.WARNING), _detect_unscoped_publish_realtime, lambda e: "Scope `frappe.publish_realtime()` with `user`, `doctype`/`docname`, or `room` to prevent leaking events site-wide.")
-FR_SEC_007 = RuleSpec("FR-SEC-007", "Unprotected test endpoint decorated with @frappe.whitelist()", SubjectKind.FUNCTION, (RuleBranch("python-test-whitelist", SourceDomain.PYTHON, ("PYTHON",), applicability=BranchApplicability(path=PathProfile.TEST_OR_HELPER), evidence_schema=GENERIC_REASON_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.ERROR), _detect_whitelisted_test_endpoint, lambda e: "Remove `@frappe.whitelist()` from test helper functions; they are exposed in production.")
+FR_SEC_004 = RuleSpec("FR-SEC-004", "Ignored permission check", SubjectKind.CALL, (RuleBranch("python-ignored-perm", SourceDomain.PYTHON, ("PYTHON",), upstream_selectors=("unchecked-frappe-permission-call",), evidence_schema=GENERIC_CALL_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.ERROR), _detect_ignored_has_permission, lambda e: "`frappe.has_permission()` return value is ignored; check it or pass `throw=True`.")
+FR_SEC_005 = RuleSpec("FR-SEC-005", "Permission bypass inside whitelisted endpoint", SubjectKind.CALL, (RuleBranch("python-perm-bypass", SourceDomain.PYTHON, ("PYTHON",), upstream_selectors=("relaxed-permissions",), evidence_schema=GENERIC_CALL_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.WARNING), _detect_permission_bypass_in_whitelist, lambda e: "Permission bypass (`ignore_permissions=True` or `frappe.get_all`) inside a `@frappe.whitelist()` endpoint.")
+FR_SEC_006 = RuleSpec("FR-SEC-006", "Site-wide frappe.publish_realtime without scope", SubjectKind.CALL, (RuleBranch("python-publish-realtime", SourceDomain.PYTHON, ("PYTHON",), upstream_selectors=("frappe-realtime-pick-room",), evidence_schema=GENERIC_CALL_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.WARNING), _detect_unscoped_publish_realtime, lambda e: "Scope `frappe.publish_realtime()` with `user`, `doctype`/`docname`, or `room` to prevent leaking events site-wide.")
+FR_SEC_007 = RuleSpec("FR-SEC-007", "Unprotected test endpoint decorated with @frappe.whitelist()", SubjectKind.FUNCTION, (RuleBranch("python-test-whitelist", SourceDomain.PYTHON, ("PYTHON",), upstream_selectors=("frappe-test-whitelist-missing-protection",), applicability=BranchApplicability(path=PathProfile.TEST_OR_HELPER), evidence_schema=GENERIC_REASON_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.ERROR), _detect_whitelisted_test_endpoint, lambda e: "Remove `@frappe.whitelist()` from test helper functions; they are exposed in production.")
 FR_SEC_008 = RuleSpec("FR-SEC-008", "Broad All-role permission grant in DocType JSON", SubjectKind.SCHEMA_MEMBER, (RuleBranch("json-all-role-perm", SourceDomain.JSON, ("JSON",), evidence_schema=GENERIC_REASON_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.WARNING), _detect_broad_all_role_permission, lambda e: "Avoid granting write/create/delete/submit permissions to the `All` role in DocType JSON.")
-FR_SEC_009 = RuleSpec("FR-SEC-009", "Session identity switching review", SubjectKind.CALL, (RuleBranch("python-set-user", SourceDomain.PYTHON, ("PYTHON",), evidence_schema=GENERIC_CALL_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.INFO), _detect_set_user, lambda e: "Review `frappe.set_user()` usage; always restore the original user in a `finally` block.")
-FR_SEC_010 = RuleSpec("FR-SEC-010", "Direct filesystem access review", SubjectKind.CALL, (RuleBranch("python-fs-access", SourceDomain.PYTHON, ("PYTHON",), evidence_schema=GENERIC_CALL_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.INFO), _detect_direct_fs_access, lambda e: "Review direct filesystem access for path-traversal and multi-tenant isolation safety.")
-FR_SEC_011 = RuleSpec("FR-SEC-011", "Exception formatting / leakage review", SubjectKind.CALL, (RuleBranch("python-exc-leak", SourceDomain.PYTHON, ("PYTHON",), evidence_schema=GENERIC_CALL_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.INFO), _detect_exception_leakage, lambda e: "Avoid exposing raw tracebacks to clients; log via `frappe.log_error()` instead.")
-FR_SEC_012 = RuleSpec("FR-SEC-012", "Dynamic code execution review", SubjectKind.CALL, (RuleBranch("python-dynamic-exec", SourceDomain.PYTHON, ("PYTHON",), evidence_schema=GENERIC_CALL_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.INFO), _detect_dynamic_exec, lambda e: "Review dynamic code execution (`eval`/`exec`/`safe_eval`) for untrusted input.")
-FR_SEC_013 = RuleSpec("FR-SEC-013", "Unsafe template rendering review", SubjectKind.CALL, (RuleBranch("python-unsafe-template", SourceDomain.PYTHON, ("PYTHON",), evidence_schema=GENERIC_CALL_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.INFO), _detect_unsafe_template, lambda e: "Review template rendering / raw HTML marking for XSS safety.")
-FR_SEC_014 = RuleSpec("FR-SEC-014", "Missing parameter type annotations on whitelisted endpoint", SubjectKind.PARAMETER, (RuleBranch("python-wl-annotations", SourceDomain.PYTHON, ("PYTHON",), evidence_schema=GENERIC_REASON_SCHEMA),), RuleDefaultPolicy(False, DiagnosticSeverity.INFO), _detect_missing_wl_annotations, lambda e: "Annotate `@frappe.whitelist()` parameters so Frappe enforces runtime argument type validation.")
-FR_SEC_015 = RuleSpec("FR-SEC-015", "State-mutating side effects inside GET-allowed whitelisted endpoint", SubjectKind.FUNCTION, (RuleBranch("python-get-mutation", SourceDomain.PYTHON, ("PYTHON",), evidence_schema=GENERIC_REASON_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.ERROR), _detect_mutating_get_endpoint, lambda e: "Restrict mutating `@frappe.whitelist()` endpoints with `methods=['POST']` to prevent CSRF/GET mutations.")
+FR_SEC_009 = RuleSpec("FR-SEC-009", "Session identity switching review", SubjectKind.CALL, (RuleBranch("python-set-user", SourceDomain.PYTHON, ("PYTHON",), upstream_selectors=("frappe-setuser",), evidence_schema=GENERIC_CALL_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.INFO), _detect_set_user, lambda e: "Review `frappe.set_user()` usage; always restore the original user in a `finally` block.")
+FR_SEC_010 = RuleSpec("FR-SEC-010", "Direct filesystem access review", SubjectKind.CALL, (RuleBranch("python-fs-access", SourceDomain.PYTHON, ("PYTHON",), upstream_selectors=("frappe-security-file-traversal",), evidence_schema=GENERIC_CALL_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.INFO), _detect_direct_fs_access, lambda e: "Review direct filesystem access for path-traversal and multi-tenant isolation safety.")
+FR_SEC_011 = RuleSpec("FR-SEC-011", "Exception formatting / leakage review", SubjectKind.CALL, (RuleBranch("python-exc-leak", SourceDomain.PYTHON, ("PYTHON",), upstream_selectors=("frappe-format-string-injection",), evidence_schema=GENERIC_CALL_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.INFO), _detect_exception_leakage, lambda e: "Avoid exposing raw tracebacks to clients; log via `frappe.log_error()` instead.")
+FR_SEC_012 = RuleSpec("FR-SEC-012", "Dynamic code execution review", SubjectKind.CALL, (RuleBranch("python-dynamic-exec", SourceDomain.PYTHON, ("PYTHON",), upstream_selectors=("frappe-codeinjection-eval",), evidence_schema=GENERIC_CALL_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.INFO), _detect_dynamic_exec, lambda e: "Review dynamic code execution (`eval`/`exec`/`safe_eval`) for untrusted input.")
+FR_SEC_013 = RuleSpec("FR-SEC-013", "Unsafe template rendering review", SubjectKind.CALL, (RuleBranch("python-unsafe-template", SourceDomain.PYTHON, ("PYTHON",), upstream_selectors=("frappe-ssti",), evidence_schema=GENERIC_CALL_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.INFO), _detect_unsafe_template, lambda e: "Review template rendering / raw HTML marking for XSS safety.")
+FR_SEC_014 = RuleSpec("FR-SEC-014", "Missing parameter type annotations on whitelisted endpoint", SubjectKind.PARAMETER, (RuleBranch("python-wl-annotations", SourceDomain.PYTHON, ("PYTHON",), upstream_selectors=("missing-argument-type-hint",), evidence_schema=GENERIC_REASON_SCHEMA),), RuleDefaultPolicy(False, DiagnosticSeverity.INFO), _detect_missing_wl_annotations, lambda e: "Annotate `@frappe.whitelist()` parameters so Frappe enforces runtime argument type validation.")
+FR_SEC_015 = RuleSpec("FR-SEC-015", "State-mutating side effects inside GET-allowed whitelisted endpoint", SubjectKind.FUNCTION, (RuleBranch("python-get-mutation", SourceDomain.PYTHON, ("PYTHON",), upstream_selectors=("whitelisted-side-effect-on-get",), evidence_schema=GENERIC_REASON_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.ERROR), _detect_mutating_get_endpoint, lambda e: "Restrict mutating `@frappe.whitelist()` endpoints with `methods=['POST']` to prevent CSRF/GET mutations.")
 
 RULES: tuple[RuleSpec, ...] = (
     FR_SEC_001, FR_SEC_002, FR_SEC_003, FR_SEC_004, FR_SEC_005,

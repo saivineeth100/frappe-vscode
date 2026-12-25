@@ -28,7 +28,7 @@ from ..models import (
     SyntaxEvidence,
     ValidationIssue,
 )
-from ..runner import BranchOutcome
+from ..models import BranchOutcome
 from ...spans import SourceMap, SourceMapError, SourceSpan
 
 

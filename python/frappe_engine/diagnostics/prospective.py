@@ -123,6 +123,88 @@ class _CandidateOverlayLookup:
     def __init__(self, base_lookup: Any | None, candidate_texts: Mapping[str, str]) -> None:
         self._base = base_lookup
         self._candidate_texts = dict(candidate_texts)
+        self._shadow_doctypes: dict[str, Any] = {}
+        self._shadow_patches: dict[str, tuple[Any, ...]] = {}
+        self._parse_candidate_semantics()
+
+    def _parse_candidate_semantics(self) -> None:
+        import json as _json
+        import os as _os
+
+        for path, text in self._candidate_texts.items():
+            norm = path.replace("\\", "/")
+            base_name = _os.path.basename(norm)
+            if base_name == "patches.txt":
+                parts = [p for p in norm.split("/") if p]
+                app_name = parts[-2] if len(parts) >= 2 else ""
+                from ..patches import parse_patches_document  # pylint: disable=import-outside-toplevel
+                from ..storage.sqlite_store import PatchRow  # pylint: disable=import-outside-toplevel
+
+                parsed = parse_patches_document(text)
+                rows = tuple(
+                    PatchRow(
+                        file_path=path,
+                        ordinal=idx,
+                        app_id=app_name,
+                        phase=entry.phase.value,
+                        execution_key=entry.execution_key,
+                        module_identity=entry.module_identity,
+                        line=entry.line,
+                        is_inline=entry.is_inline,
+                    )
+                    for idx, entry in enumerate(parsed.entries)
+                )
+                self._shadow_patches[app_name] = rows
+            elif base_name.endswith(".json"):
+                try:
+                    data = _json.loads(text)
+                except ValueError:
+                    continue
+                if isinstance(data, dict) and isinstance(data.get("name"), str) and isinstance(data.get("fields"), list):
+                    from ..queries import EffectiveSchemaRecord  # pylint: disable=import-outside-toplevel
+                    from ..storage.sqlite_store import DocTypeRow, FieldRow  # pylint: disable=import-outside-toplevel
+
+                    dt_name = data["name"]
+                    app_id = ""
+                    if self._base is not None and hasattr(self._base, "get_doctype"):
+                        try:
+                            existing = self._base.get_doctype(dt_name)
+                            if existing is not None and getattr(existing, "value", None) is not None:
+                                app_id = str(getattr(existing.value, "app_id", "") or "")
+                        except Exception:  # pylint: disable=broad-except
+                            app_id = ""
+                    dt_row = DocTypeRow(
+                        file_path=path,
+                        doctype_name=dt_name,
+                        app_id=app_id,
+                        module=str(data.get("module") or ""),
+                        issingle=bool(data.get("issingle")),
+                        istable=bool(data.get("istable")),
+                        is_submittable=bool(data.get("is_submittable")),
+                        is_virtual=bool(data.get("is_virtual")),
+                        payload_json=text,
+                    )
+                    frows: list[FieldRow] = []
+                    for idx, f in enumerate(data["fields"]):
+                        if not isinstance(f, dict) or not f.get("fieldname"):
+                            continue
+                        frows.append(
+                            FieldRow(
+                                file_path=path,
+                                doctype_name=dt_name,
+                                field_ordinal=idx,
+                                fieldname=str(f["fieldname"]),
+                                fieldtype=str(f.get("fieldtype") or "Data"),
+                                label=str(f.get("label") or ""),
+                                options=str(f["options"]) if f.get("options") is not None else None,
+                                reqd=bool(f.get("reqd")),
+                                fetch_from=str(f["fetch_from"]) if f.get("fetch_from") is not None else None,
+                            )
+                        )
+                    self._shadow_doctypes[dt_name] = (
+                        dt_row,
+                        EffectiveSchemaRecord(doctype=dt_row, fields=tuple(frows)),
+                    )
 
     def get_file_text(self, file_path: str) -> str | None:
         if file_path in self._candidate_texts:
@@ -137,6 +219,51 @@ class _CandidateOverlayLookup:
         if self._base is not None and hasattr(self._base, "file_exists"):
             return bool(self._base.file_exists(file_path))
         return False
+
+    def get_doctype(self, doctype: str, *, app_scope: tuple[str, ...] | None = None) -> Any:
+        from ..queries import QueryCoverage, QueryResult  # pylint: disable=import-outside-toplevel
+
+        if doctype in self._shadow_doctypes:
+            dt_row, _ = self._shadow_doctypes[doctype]
+            if app_scope is not None and dt_row.app_id and dt_row.app_id not in app_scope:
+                return QueryResult(QueryCoverage.ABSENT, None)
+            return QueryResult(QueryCoverage.PRESENT, dt_row)
+        if self._base is not None and hasattr(self._base, "get_doctype"):
+            try:
+                return self._base.get_doctype(doctype, app_scope=app_scope)
+            except TypeError:
+                return self._base.get_doctype(doctype)
+        return QueryResult(QueryCoverage.UNKNOWN, None)
+
+    def get_effective_schema(self, doctype: str, *, app_scope: tuple[str, ...] | None = None) -> Any:
+        from ..queries import QueryCoverage, QueryResult  # pylint: disable=import-outside-toplevel
+
+        if doctype in self._shadow_doctypes:
+            dt_row, eff = self._shadow_doctypes[doctype]
+            if app_scope is not None and dt_row.app_id and dt_row.app_id not in app_scope:
+                return QueryResult(QueryCoverage.ABSENT, None)
+            return QueryResult(QueryCoverage.PRESENT, eff)
+        if self._base is not None and hasattr(self._base, "get_effective_schema"):
+            try:
+                return self._base.get_effective_schema(doctype, app_scope=app_scope)
+            except TypeError:
+                return self._base.get_effective_schema(doctype)
+        return QueryResult(QueryCoverage.UNKNOWN, None)
+
+    def get_patches(self, app_name: str | None = None) -> Any:
+        from ..queries import QueryCoverage, QueryResult  # pylint: disable=import-outside-toplevel
+
+        if app_name is not None and app_name in self._shadow_patches:
+            return QueryResult(QueryCoverage.PRESENT, self._shadow_patches[app_name])
+        if self._base is not None and hasattr(self._base, "get_patches"):
+            if app_name is not None:
+                return self._base.get_patches(app_name)
+        if app_name is None and self._shadow_patches:
+            combined: list[Any] = []
+            for rows in self._shadow_patches.values():
+                combined.extend(rows)
+            return QueryResult(QueryCoverage.PRESENT, tuple(combined))
+        return QueryResult(QueryCoverage.UNKNOWN, ())
 
     def __getattr__(self, name: str) -> Any:
         if self._base is None:
@@ -274,7 +401,7 @@ class ProspectiveValidator:
                         rel_path=edit.rel_path,
                         host_config=host_config,
                         all_bench_apps=all_bench_apps,
-                        lookup=private_lookup,
+                        lookup=self._query_service,
                     ),
                     cancellation=token,
                 )
@@ -338,6 +465,18 @@ class ProspectiveValidator:
                     reason=f"Dependent closure exceeds {MAX_CLOSURE_FILES} files",
                 )
 
+            missing_dependents = [
+                p for p in sorted(dep_paths) if not dependent_sources or p not in dependent_sources
+            ]
+            if missing_dependents:
+                return ProspectiveProofResult(
+                    status=ProspectiveStatus.INCONCLUSIVE,
+                    target_eliminated=(target_after_total < target_before_total),
+                    checked_files=checked_files,
+                    needs_confirmation=True,
+                    reason=f"Dependent closure has {len(missing_dependents)} unprovided observer source(s)",
+                )
+
             if dependent_sources:
                 for dep_path in sorted(dep_paths):
                     if dep_path not in dependent_sources:
@@ -379,11 +518,7 @@ class ProspectiveValidator:
                         ),
                         cancellation=token,
                     )
-                    preexisting_syntax = {
-                        (f.rule_id, f.primary_span)
-                        for f in dep_before.findings
-                        if f.rule_id == "FR-SYS-001"
-                    }
+                    dep_before_sigs = {_finding_signature(f) for f in dep_before.findings}
                     dep_res = self._validation_service.validate(
                         ValidationRequest(
                             source=dep_src,
@@ -397,8 +532,12 @@ class ProspectiveValidator:
                     )
                     checked_files += 1
                     for f in dep_res.findings:
-                        if f.rule_id == "FR-SYS-001" and (f.rule_id, f.primary_span) not in preexisting_syntax:
+                        if _finding_signature(f) in dep_before_sigs:
+                            continue
+                        if f.rule_id == "FR-SYS-001":
                             new_syntax.append(f)
+                        else:
+                            regressions.append(f)
         finally:
             candidate_texts.clear()
 

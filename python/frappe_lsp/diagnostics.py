@@ -177,6 +177,7 @@ class LspDiagnosticsController:
         *,
         site_name: str | None = None,
         revision: int = 0,
+        host_issues: list[Any] | None = None,
     ) -> dict[str, Any]:
         """Decode and apply the 5 diagnostic settings; clears problems if disabled."""
         with self._lock:
@@ -197,12 +198,20 @@ class LspDiagnosticsController:
                 self._policy_status = decoded.status
                 self._policy_issues = decoded.issues
 
+            if host_issues:
+                self._policy_status = PolicyStatus.INVALID
+
             status_str = (
                 "accepted"
                 if self._policy_status is PolicyStatus.VALID
                 else "invalid-policy"
             )
             issue_codes = [i.code for i in self._policy_issues]
+            if host_issues:
+                for hi in host_issues:
+                    k = hi.get("key") if isinstance(hi, dict) else getattr(hi, "key", None)
+                    if isinstance(k, str) and k:
+                        issue_codes.append(f"invalid_host_setting:{k}")
             should_clear = not self._host_config.enabled
             uris_to_clear = list(self._published.keys()) if should_clear else []
             if should_clear:
@@ -465,6 +474,11 @@ class LspDiagnosticsController:
         token = cancellation or self._next_token_for(uri)
         text_digest = content_digest or digest_source_text(text)
         raw_bytes = text.encode("utf-8")
+        try:
+            st = os.stat(fs_path)
+            st_dev, st_ino, st_mtime_ns = int(st.st_dev), int(st.st_ino), int(st.st_mtime_ns)
+        except OSError:
+            st_dev, st_ino, st_mtime_ns = 0, 0, 0
         source = AnalysisSource(
             canonical_path=fs_path,
             origin="disk",
@@ -472,9 +486,9 @@ class LspDiagnosticsController:
             text=text,
             revision=DiskRevision(
                 canonical_path=fs_path,
-                dev=0,
-                ino=0,
-                mtime_ns=0,
+                dev=st_dev,
+                ino=st_ino,
+                mtime_ns=st_mtime_ns,
                 size_bytes=len(raw_bytes),
                 byte_digest=text_digest,
                 text_digest=text_digest,
@@ -502,7 +516,9 @@ class LspDiagnosticsController:
             py_version=py_version,
             lookup=lookup,
         )
-        result = self._service.validate(req, cancellation=token)
+        cached_result = self._try_read_disk_cache(fs_path, text_digest, req)
+        cache_hit = cached_result is not None
+        result = cached_result if cached_result is not None else self._service.validate(req, cancellation=token)
 
         with self._lock:
             if (
@@ -542,7 +558,7 @@ class LspDiagnosticsController:
             self._emit_publish(uri, None, lsp_diags)
 
             # Sole admission gate: ONLY eligible complete stable-disk results write to C05.
-            if result.status is ValidationStatus.COMPLETE:
+            if result.status is ValidationStatus.COMPLETE and not cache_hit:
                 self._admit_disk_cache_write(fs_path, text_digest, result)
         elif result.status in (
             ValidationStatus.NOT_APPLICABLE,
@@ -554,6 +570,174 @@ class LspDiagnosticsController:
             self._emit_publish(uri, None, [])
 
         return result
+
+    def _try_read_disk_cache(
+        self,
+        canonical_path: str,
+        content_digest: str,
+        req: ValidationRequest,
+    ) -> DiagnosticResult | None:
+        """Return a verified cached DiagnosticResult from C05 on exact digest & policy match."""
+        cache_store = self._cache_store
+        if cache_store is None:
+            return None
+        raw = cache_store.read_slot(canonical_path, expected_content_digest=content_digest)
+        if not raw:
+            return None
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            return None
+        if not isinstance(data, dict) or data.get("format") != 1:
+            return None
+        if data.get("text_digest") != content_digest:
+            return None
+
+        # Verify policy and registry semantic digests match the current request.
+        from frappe_engine.diagnostics.models import (  # pylint: disable=import-outside-toplevel
+            BranchRef,
+            CapturedContextIdentity,
+            CapturedSourceIdentity,
+            CoverageInfo,
+            Evidence,
+            EvidenceField,
+            FindingKey,
+            ProofOrigin,
+            SubjectKind,
+        )
+        from frappe_engine.diagnostics.policy import resolve_source_policy  # pylint: disable=import-outside-toplevel
+        from frappe_engine.spans import SourceSpan  # pylint: disable=import-outside-toplevel
+
+        eff_pol = resolve_source_policy(
+            self._service.rule_registry.default_policies(),
+            req.host_config,
+            app_name=req.app_name,
+            app_repo_policy=req.app_repo_policy,
+            site_name=req.site_name,
+            rel_path=req.rel_path,
+        )
+        api_reg = req.registry or DEFAULT_REGISTRY
+        reg_digest = f"frappe-v{api_reg.resolved_major}"
+        if data.get("policy_digest") != eff_pol.policy_digest:
+            return None
+        if data.get("registry_digest") != reg_digest:
+            return None
+
+        src_identity = CapturedSourceIdentity(
+            canonical_path=canonical_path,
+            origin="disk",
+            language=req.source.language,
+            role=req.source_role,
+            text_digest=req.source.revision.text_digest,
+            revision=req.source.revision,
+            engine_epoch=req.engine_epoch,
+            source_generation=req.source.source_generation,
+        )
+        findings: list[DiagnosticFinding] = []
+        for item in data.get("findings", ()):
+            if not isinstance(item, dict):
+                return None
+            ss = item.get("subject_span")
+            ps = item.get("primary_span")
+            if not (isinstance(ss, list) and len(ss) == 2 and isinstance(ps, list) and len(ps) == 2):
+                return None
+            sev_raw = str(item.get("severity") or "warning")
+            try:
+                sev = DiagnosticSeverity(sev_raw)
+            except ValueError:
+                sev = DiagnosticSeverity.WARNING
+            rule_id = str(item.get("rule_id") or "")
+            subj_span = SourceSpan(int(ss[0]), int(ss[1]))
+            prim_span = SourceSpan(int(ps[0]), int(ps[1]))
+            disc = str(item.get("discriminator") or "")
+
+            ev_list: list[Evidence] = []
+            for raw_ev in item.get("evidence") or ():
+                if not isinstance(raw_ev, dict):
+                    continue
+                ev_fields: list[EvidenceField] = []
+                for rf in raw_ev.get("fields") or ():
+                    if not isinstance(rf, dict) or not isinstance(rf.get("name"), str):
+                        continue
+                    val = rf.get("value")
+                    if isinstance(val, dict) and val.get("__span__"):
+                        val = SourceSpan(int(val["start"]), int(val["end"]))
+                    elif isinstance(val, list):
+                        val = tuple(str(x) for x in val)
+                    ev_fields.append(EvidenceField(name=rf["name"], value=val))
+                ev_fields.sort(key=lambda ef: ef.name)
+                try:
+                    ev_kind = SubjectKind(str(raw_ev.get("kind") or SubjectKind.EXPRESSION.value))
+                except ValueError:
+                    ev_kind = SubjectKind.EXPRESSION
+                try:
+                    ev_origin = ProofOrigin(str(raw_ev.get("proof_origin") or ProofOrigin.NATIVE.value))
+                except ValueError:
+                    ev_origin = ProofOrigin.NATIVE
+                e_ss = raw_ev.get("subject_span") or ss
+                e_ps = raw_ev.get("primary_span") or ps
+                e_sup = raw_ev.get("suppression_span") or ps
+                ev_list.append(
+                    Evidence(
+                        branch=BranchRef(rule_id=rule_id, branch=str(raw_ev.get("branch") or "cached")),
+                        kind=ev_kind,
+                        subject_span=SourceSpan(int(e_ss[0]), int(e_ss[1])),
+                        primary_span=SourceSpan(int(e_ps[0]), int(e_ps[1])),
+                        suppression_span=SourceSpan(int(e_sup[0]), int(e_sup[1])),
+                        discriminator=str(raw_ev.get("discriminator") or disc),
+                        proof_origin=ev_origin,
+                        fields=tuple(ev_fields),
+                    )
+                )
+            if not ev_list:
+                ev_list.append(
+                    Evidence(
+                        branch=BranchRef(rule_id=rule_id, branch="cached"),
+                        kind=SubjectKind.EXPRESSION,
+                        subject_span=subj_span,
+                        primary_span=prim_span,
+                        suppression_span=prim_span,
+                        discriminator=disc,
+                        proof_origin=ProofOrigin.NATIVE,
+                        fields=(),
+                    )
+                )
+
+            findings.append(
+                DiagnosticFinding(
+                    key=FindingKey(
+                        rule_id=rule_id,
+                        source=src_identity,
+                        subject_span=subj_span,
+                        discriminator=disc,
+                    ),
+                    primary_span=prim_span,
+                    severity=sev,
+                    message=str(item.get("message") or ""),
+                    evidence=tuple(ev_list),
+                    related=(),
+                )
+            )
+        ctx_view = CapturedContextIdentity(
+            engine_epoch=req.engine_epoch,
+            capture_seq=req.capture_seq,
+            bench_identity=req.bench_identity,
+            scope_kind="site" if req.site_name else "bench",
+            site_name=req.site_name,
+            registry_digest=reg_digest,
+            parser_digest=str(data.get("parser_digest") or ""),
+            policy_digest=eff_pol.policy_digest,
+            authorization_digest=req.authorization_digest,
+        )
+        return DiagnosticResult(
+            status=ValidationStatus.COMPLETE,
+            source=src_identity,
+            context=ctx_view,
+            findings=tuple(findings),
+            coverage=CoverageInfo(),
+            issues=(),
+            dependencies=(),
+        )
 
     def _admit_disk_cache_write(
         self,
@@ -570,16 +754,45 @@ class LspDiagnosticsController:
         if result.source.origin != "disk":
             return False
         # Never persist results that depended on volatile/overlay/unknown observations.
-        if any(not dep.stable for dep in result.dependencies):
+        if any(
+            getattr(dep, "stability", "stable" if getattr(dep, "stable", True) else "volatile") != "stable"
+            for dep in result.dependencies
+        ):
             return False
 
-        payload = {
-            "format": 1,
-            "policy_digest": result.context.policy_digest,
-            "registry_digest": result.context.registry_digest,
-            "parser_digest": result.context.parser_digest,
-            "text_digest": content_digest,
-            "findings": [
+        from frappe_engine.spans import SourceSpan  # pylint: disable=import-outside-toplevel
+
+        def _serialize_field_val(val: Any) -> Any:
+            if isinstance(val, SourceSpan):
+                return {"__span__": True, "start": val.start, "end": val.end}
+            if isinstance(val, tuple):
+                return [str(x) for x in val if isinstance(x, (str, int, bool))]
+            if isinstance(val, (str, int, bool)):
+                return val
+            return None
+
+        serialized_findings: list[dict[str, Any]] = []
+        for f in result.findings:
+            ev_items: list[dict[str, Any]] = []
+            for ev in f.evidence:
+                ser_fields = []
+                for ef in ev.fields:
+                    sv = _serialize_field_val(ef.value)
+                    if sv is not None:
+                        ser_fields.append({"name": ef.name, "value": sv})
+                ev_items.append(
+                    {
+                        "branch": ev.branch.branch,
+                        "kind": ev.kind.value,
+                        "subject_span": [ev.subject_span.start, ev.subject_span.end],
+                        "primary_span": [ev.primary_span.start, ev.primary_span.end],
+                        "suppression_span": [ev.suppression_span.start, ev.suppression_span.end],
+                        "discriminator": ev.discriminator,
+                        "proof_origin": ev.proof_origin.value,
+                        "fields": ser_fields,
+                    }
+                )
+            serialized_findings.append(
                 {
                     "rule_id": f.rule_id,
                     "severity": f.severity.value,
@@ -587,9 +800,17 @@ class LspDiagnosticsController:
                     "subject_span": [f.subject_span.start, f.subject_span.end],
                     "primary_span": [f.primary_span.start, f.primary_span.end],
                     "discriminator": f.key.discriminator,
+                    "evidence": ev_items,
                 }
-                for f in result.findings
-            ],
+            )
+
+        payload = {
+            "format": 1,
+            "policy_digest": result.context.policy_digest,
+            "registry_digest": result.context.registry_digest,
+            "parser_digest": result.context.parser_digest,
+            "text_digest": content_digest,
+            "findings": serialized_findings,
         }
         payload_json = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
         expected_epoch: int | None = None

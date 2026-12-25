@@ -57,7 +57,7 @@ Use the host session manager for Bench discovery and the shared SQLite index for
 
 Symlink resolution must be qualified on same host and remain within authorized root; deny escape. Remote WSL/SSH/container path identities are host-specific, never convert remote URI into a local execution path. Display detected interpreter and import roots as a reviewable suggestion from observed app/Bench environment, including unknowns; do not mutate Python/Pylance user settings or environment, install tools or claim Pylance integration from server extraPaths alone.
 
-If native Python tooling unavailable, retain supported source-only features; no false import resolution. If host disconnects, revoke remote action eligibility and show unavailable/partial; source-only only for still authorized captured data, no local fallback. Reuse compatible analysis session and enforce Resident host analysis sessions cold/resident caps; busy is explicit, no eviction of active worker or user-owned terminals. Installed platform/ABI, path case and interpreter behavior require independent qualification; no blanket support claims.
+If native Python tooling unavailable, retain supported source-only features; no false import resolution. If host disconnects, revoke remote action eligibility and show unavailable/partial; source-only for still authorized captured data, no local fallback. Reuse compatible analysis session and enforce Resident host analysis sessions cold/resident caps; busy is explicit, no eviction of active worker or user-owned terminals. Installed platform/ABI, path case and interpreter behavior require independent qualification; no blanket support claims.
 
 ### Site selection and the status bar
 
@@ -101,7 +101,7 @@ Restart is separately explicit stop then start only after actual owned exit and 
 
 ### Repository and site app lifecycle
 
-Reuse Resident host analysis sessions scope and New App Wizard wizard (separate UX ownership), Bench and explorer UI projection and Host effect gateway effect authority.
+Reuse Resident host analysis sessions scope and New App Wizard (separate UX ownership), Bench and explorer UI projection and Host effect gateway effect authority.
 
 Keep three facts independent: canonical local repository presence/version/branch (dirty/detached/unknown explicit), observed installed-app list for each captured site, and native operation outcome. Empty/malformed/unavailable installed-app JSON without qualified complete success is unknown, not proof of absence. Preview create/fetch against exact Bench, validated app identifier/path, explicitly selected remote URL/branch and dependencies; network fetch is separate from install and requires review, no credentials in displayed URL or history.
 
@@ -131,7 +131,7 @@ Reuse patch and fixture contracts/parser (legacy, INI, inline and suffix); dynam
 
 Reject unsupported filters, dirty/conflicting target or stale revisions, verify actual changed files/diff and independent effect outcome; if qualified native command cannot protect expected scope, withhold operation. Side-by-Side Diff (Active DB vs. Workspace Files) alone owns source/live compare, no writeback. Watch uses Persistent process groups persistent group, cancellation waits actual exit; finite effects Bench effects conflict/limits.
 
-Verify operation-specific outcome by independent observation (e.g. migration history/schema, cache witness, asset artifact, export diff); if no qualified oracle available, report outcome unverified rather than success. Finite subprocess output drains bounded output with omission counts, Credential and telemetry retention redaction, bounded history, Shutdown and cleanup lifetime; no assumed rollback. Smart Cache & Build Nudges nudges and Scheduler Job Helper scheduler helper do not execute automatically.
+Verify operation-specific outcome by independent observation (e.g. migration history/schema, cache witness, asset artifact, export diff); if no qualified oracle available, report outcome unverified rather than success. Finite subprocess output drains bounded output with omission counts, Credential and telemetry retention redaction, bounded history, Shutdown and cleanup lifetime; no assumed rollback. Smart Cache & Build Nudges and Scheduler Job Helper do not execute automatically.
 
 ### Interactive Console
 
@@ -147,7 +147,7 @@ No duplicate notebook/query UI.
 
 Reuse Bench and explorer UI health projection, Host session manager/Host effect gateway authorized host capabilities and Resident host analysis sessions root selection. Health is per observed environment: interpreter, Bench executable, Python/Node/Yarn or applicable asset tool, DB backend/connectivity (socket vs TCP qualified), Redis, worker and scheduler status, with evidence source, target and observation time.
 
-Separate absent, unsupported, denied, timeout, stale, disconnected, malformed and observed healthy/unhealthy; directory existence or prior success is not current health. No executable probes in untrusted workspace, no implicit installs/repair/credential reads or silent alternate interpreter/host. Bound read work by Live site read concurrency where live site operations apply, Finite subprocess output output, Credential and telemetry retention redaction; no raw config/queue payload retention. Offer targeted repair guidance without executing it.
+Separate absent, unsupported, denied, timeout, stale, disconnected, malformed and observed healthy/unhealthy; directory existence or prior success is not current health. No executable probes in untrusted workspace, no implicit installs/repair/credential reads or silent alternate interpreter/host. Bound read work by Live site read concurrency where live site operations apply, Finite subprocess output, Credential and telemetry retention redaction; no raw config/queue payload retention. Offer targeted repair guidance without executing it.
 
 Scheduler enable/disable/trigger only individually qualified explicit captured-site actions, validated job identity and fresh permission; no inferred scheduler state from worker status, unknown job or disabled scheduler blocks unsupported trigger.
 
@@ -161,7 +161,7 @@ The dashboard reuses the existing Bench UI, shared host session, protocol client
 
 No second process, health, app, site or log owner. Each row is keyed by canonical host/Bench and optional captured site, with observation generation/time, completeness and provenance; show independently observed process ownership, repository availability and per-site installation, developer mode, version and health. Source-only/offline, unsupported, denied, stale, loading, empty, partial, error and disconnected states remain distinct; unknown never healthy.
 
-Start/stop/restart delegate Server Control; migrate/cache/build Maintenance & Build; console Interactive Console; health Environment Health Check; switch Site Switcher (Status Bar); Desk Desk Quick-Open; recovery Site backup, restore and clone. Preview/navigation has no effect, each effect follows fresh Resident host analysis sessions/Per-engine worker admission target/authorization, no stale click retargeting. Native tree/status/QuickPick/terminal first; focused rich detail delegates existing inspector/graph only.
+Start/stop/restart delegate Server Control; migrate/cache/build Maintenance & Build; console Interactive Console; health Environment Health Check; switch Site Switcher (Status Bar); Desk Quick-Open; recovery Site backup, restore and clone. Preview/navigation has no effect, each effect follows fresh Resident host analysis sessions/Per-engine worker admission target/authorization, no stale click retargeting. Native tree/status/QuickPick/terminal first; focused rich detail delegates existing inspector/graph only.
 
 Native site→app→DocType navigation, keyboard focus, light/dark/high contrast, theme tokens, search/paging, error/partial state, escaped text and qualified links; if rich detail used, existing CSP and typed message/epoch guards. Repeated refresh coalesces replaceable reads, latest generation wins, hidden/disposed releases projections and subscriptions; no independent repeated probing, no cancellation of unrelated effects.
 
@@ -177,7 +177,7 @@ These are suggestions conditional on actual qualified capability, not proof of m
 
 Coalesce by canonical context, recipe and current source revision group, maintain latest relevant evidence, distinguish sites/apps, respect existing host bounds and cancellation without new timers or numerical budgets. Explicit dismiss or review only; review delegates Maintenance & Build current target preview with fresh confirmation and no stale implicit execution.
 
-No auto-execution in this slice, no hidden retry/queue, no automatic cache/migrate/build/export. validation and cache contracts/cache retention index and validation invalidation remains independent even if nudge dismissed. Resident host analysis sessions context, Per-engine worker admission Maintenance & Build and Server Control watch, Host metrics and event history pending bounds where applicable, New UI responsiveness target projection and Shutdown and cleanup cleanup remain controlling.
+No auto-execution in this slice, no hidden retry/queue, no automatic cache/migrate/build/export. validation and cache contracts/cache retention index and validation invalidation remains independent even if nudge dismissed. Resident host analysis sessions context, Per-engine worker admission Maintenance & Build and Server Control watch, Host metrics and event history pending bounds where applicable, New UI responsiveness target projection and Shutdown and cleanup remain controlling.
 
 ### Site backup, restore and clone
 
@@ -195,7 +195,7 @@ Success requires independent target schema/data marker and requested file witnes
 
 ### CodeLens `bench execute`
 
-Reuse Editor semantic projections semantic lens provider, Semantic lookup service shared facts, Bench and explorer UI host projection and Host effect gateway/Host editor adapters guarded action route. –own semantic identities, exact ranges and proven reference classifications.
+Reuse Editor semantic projections semantic lens provider, Semantic lookup service shared facts, Bench and explorer UI host projection and Host effect gateway/Host editor adapters guarded action route (`frappe-vscode.benchExecuteCallable`). Own semantic identities, exact ranges and proven reference classifications.
 
 Derive only applicable lenses from known syntax/role and qualified capabilities: controller/schema source, hooks, tests, Desk; controller event handlers/references; whitelisted endpoint contract/JS callers and qualified run/debug; registered patch source/registration/history; test run/debug/rerun via Granular Execution/Inline Status/One-Click Debug Configurations (`debugpy`); report source/filter/backend via Report source explorer and coding assistance and native link via Desk Quick-Open; scheduler registration/schedule via Scheduler Job Helper/Effective Execution Chain (CodeLens & Side Panel); JSON/Jinja schema/related source.
 
@@ -209,11 +209,11 @@ New UI responsiveness target/performance and packaging contracts interactive bud
 
 ### Native app Explorer
 
-Reuse Bench and explorer UI app explorer projection, Semantic lookup service canonical source index and Host protocol client captured context. Native tree/navigation first; retain existing app/module/DocType and related file inventory without independent filesystem scan or parallel index. Identity uses qualified root/app/module/DocType/source path, not display text; source availability and installed app observations independent. Source-only workspace usable; absent Bench, no metadata, inaccessible paths, dynamic-only and custom definitions distinct.
+Reuse Bench and explorer UI app explorer projection (`frappe_explorer`, with FTS5 search command `frappe-vscode.searchExplorer`), Semantic lookup service canonical source index and Host protocol client captured context. Native tree/navigation first; retain existing app/module/DocType and related file inventory without independent filesystem scan or parallel index. Identity uses qualified root/app/module/DocType/source path, not display text; source availability and installed app observations independent. Source-only workspace usable; absent Bench, no metadata, inaccessible paths, dynamic-only and custom definitions distinct.
 
 Show actual controller/schema/form/list/dashboard/test files and authorized app metadata/site config links; sensitive config contents never enter projections. Related source kinds: list settings, indicators, dashboard transaction groups/internal/nonstandard links, exported Workspace/Page/Number Card/dashboard/report; distinguish declared relation kinds from schema links, unknown callable target or unsupported JSON unknown; no inferred visibility or ACL.
 
-Separate native Desk and source actions, inspector entry Merged Effective Schema View, graph Interactive DocType Relationship Graph and report Report source explorer and coding assistance.
+Separate native Desk and source actions, inspector entry Merged Effective Schema View, graph Interactive DocType Relationship Graph and Report source explorer and coding assistance (`frappe-vscode.openReportDetail` via `frappe/reportDetail`).
 
 Preserve exact revision/range and authorized path at open, never guess missing files. Search and paging use existing bounds New paged projections; typed messages Non-diagnostic IPC ingress, CSP/escape, Host webview ownership/Webview data memory if rich detail, New UI responsiveness target responsiveness, teardown Shutdown and cleanup; hidden/disposed release read projections only. Keyboard navigation, focus, breadcrumbs, theme/high contrast, loading/empty/error/partial; no native Desk builder.
 
@@ -229,7 +229,7 @@ Do not assert permissions, login or record existence from link; browser/host res
 
 ### Effective Execution Chain (CodeLens & Side Panel)
 
-Reuse Semantic lookup service existing hook evaluator/semantic facts and exact definitions, Editor semantic projections CodeLens, Bench and explorer UI projection, DocType Inspector Inspector Hooks tab. One source-backed chain projection for controller inheritance, override and qualified extend mixins, doc_events (named, wildcard, tuple, ordered handler list), parent/child form handlers and permission hooks. Show exact registrations and definitions separately, source/app identity, applicability, event and observation provenance.
+Reuse Semantic lookup service existing hook evaluator/semantic facts and exact definitions, Editor semantic projections CodeLens, Bench and explorer UI projection, DocType Inspector Hooks tab. One source-backed chain projection for controller inheritance, override and qualified extend mixins, doc_events (named, wildcard, tuple, ordered handler list), parent/child form handlers and permission hooks. Show exact registrations and definitions separately, source/app identity, applicability, event and observation provenance.
 
 Do not flatten Python method dispatch, server event hooks and client events into a single invented total order; separate known local ordering from site-qualified active app order and actual runtime observation. Unknown installed order, conflicting overrides, dynamic registration, missing import, inheritance cycle or version-ineligible extension mark partial/ambiguous; never evaluate/import application code to discover order. Reuse source compatibility hook rules and grammar unchanged.
 

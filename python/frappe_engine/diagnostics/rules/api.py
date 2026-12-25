@@ -5,6 +5,7 @@ from __future__ import annotations
 from ..context import ValidationContext
 from ..facts import Capability
 from ..models import (
+    BranchApplicability,
     BranchState,
     DiagnosticSeverity,
     FactStatus,
@@ -13,8 +14,9 @@ from ..models import (
     RuleSpec,
     SourceDomain,
     SubjectKind,
+    VersionProfile,
 )
-from ..runner import BranchOutcome
+from ..models import BranchOutcome
 from ._helpers import (
     GENERIC_CALL_SCHEMA,
     eval_string_literal,
@@ -25,8 +27,13 @@ from ._helpers import (
 )
 
 
+def _replacement_name(info: object) -> str | None:
+    val = getattr(info, "replaced_by", None) or getattr(info, "replacement", None)
+    return str(val) if isinstance(val, str) and val.strip() else None
+
+
 def _detect_unavailable_api(ctx: ValidationContext, branch: RuleBranch) -> BranchOutcome:
-    """FR-API-001: API unavailable in target Frappe version (registry tombstones)."""
+    """FR-API-001: API or hook unavailable in target Frappe version (registry tombstones)."""
     reg = ctx.registry
     evidence = []
     candidates = 0
@@ -37,10 +44,15 @@ def _detect_unavailable_api(ctx: ValidationContext, branch: RuleBranch) -> Branc
             return BranchOutcome(state=BranchState.UNAVAILABLE)
         smap = py_res.value.source_map
         removed = getattr(reg, "removed_py_methods", {})
+        removed_doc = getattr(reg, "removed_doc_methods", {})
         for idx, call in enumerate(py_res.value.analysis.frappe_calls):
-            if call.callee in removed:
+            info = removed.get(call.callee)
+            if info is None and "." in call.callee:
+                method_tail = call.callee.rsplit(".", 1)[-1]
+                if call.callee.startswith(("doc.", "self.")) and method_tail in removed_doc:
+                    info = removed_doc[method_tail]
+            if info is not None:
                 candidates += 1
-                info = removed[call.callee]
                 span = line_col_span(smap, call.line, call.col, call.end_line, call.end_col)
                 evidence.append(
                     make_evidence(
@@ -52,11 +64,86 @@ def _detect_unavailable_api(ctx: ValidationContext, branch: RuleBranch) -> Branc
                         sorted_fields(
                             callee=call.callee,
                             version=f"v{reg.resolved_major}",
-                            replacement=getattr(info, "replacement", None),
+                            replacement=_replacement_name(info),
                             reason="api_unavailable_in_version",
                         ),
                     )
                 )
+        # Also check removed hooks / doc_events / scheduler_events when validating hooks.py
+        if ctx.request.rel_path and ctx.request.rel_path.replace("\\", "/").endswith("/hooks.py"):
+            hk_res = ctx.fact(Capability.HOOKS)
+            if hk_res.value is not None:
+                removed_hooks = getattr(reg, "removed_hooks", {})
+                removed_doc_events = getattr(reg, "removed_doc_events", {})
+                removed_sched = getattr(reg, "removed_scheduler_events", {})
+                text = ctx.source.text
+                for hname, hval in hk_res.value.values.items():
+                    if hname in removed_hooks:
+                        candidates += 1
+                        info = removed_hooks[hname]
+                        pos = text.find(hname)
+                        span = smap.span(max(0, pos), max(0, pos) + len(hname)) if pos >= 0 else line_col_span(smap, 1, 0, 1, 1)
+                        evidence.append(
+                            make_evidence(
+                                "FR-API-001",
+                                branch.key,
+                                SubjectKind.HOOK_KEY,
+                                span,
+                                f"api001:hook:{hname}:{span.start}",
+                                sorted_fields(
+                                    callee=hname,
+                                    version=f"v{reg.resolved_major}",
+                                    replacement=_replacement_name(info),
+                                    reason="hook_unavailable_in_version",
+                                ),
+                            )
+                        )
+                    if hname == "doc_events" and isinstance(hval, dict):
+                        for dt_name, evs in hval.items():
+                            if isinstance(evs, dict):
+                                for ev_name in evs:
+                                    if ev_name in removed_doc_events:
+                                        candidates += 1
+                                        info = removed_doc_events[ev_name]
+                                        pos = text.find(ev_name)
+                                        span = smap.span(max(0, pos), max(0, pos) + len(ev_name)) if pos >= 0 else line_col_span(smap, 1, 0, 1, 1)
+                                        evidence.append(
+                                            make_evidence(
+                                                "FR-API-001",
+                                                branch.key,
+                                                SubjectKind.HOOK_KEY,
+                                                span,
+                                                f"api001:docevent:{dt_name}:{ev_name}:{span.start}",
+                                                sorted_fields(
+                                                    callee=ev_name,
+                                                    version=f"v{reg.resolved_major}",
+                                                    replacement=_replacement_name(info),
+                                                    reason="doc_event_unavailable_in_version",
+                                                ),
+                                            )
+                                        )
+                    if hname == "scheduler_events" and isinstance(hval, dict):
+                        for freq in hval:
+                            if freq in removed_sched:
+                                candidates += 1
+                                info = removed_sched[freq]
+                                pos = text.find(freq)
+                                span = smap.span(max(0, pos), max(0, pos) + len(freq)) if pos >= 0 else line_col_span(smap, 1, 0, 1, 1)
+                                evidence.append(
+                                    make_evidence(
+                                        "FR-API-001",
+                                        branch.key,
+                                        SubjectKind.HOOK_KEY,
+                                        span,
+                                        f"api001:sched:{freq}:{span.start}",
+                                        sorted_fields(
+                                            callee=freq,
+                                            version=f"v{reg.resolved_major}",
+                                            replacement=_replacement_name(info),
+                                            reason="scheduler_event_unavailable_in_version",
+                                        ),
+                                    )
+                                )
     elif branch.domain is SourceDomain.JAVASCRIPT:
         js_res = ctx.fact(Capability.JAVASCRIPT)
         if js_res.value is None:
@@ -78,7 +165,7 @@ def _detect_unavailable_api(ctx: ValidationContext, branch: RuleBranch) -> Branc
                         sorted_fields(
                             callee=call.callee,
                             version=f"v{reg.resolved_major}",
-                            replacement=getattr(info, "replacement", None),
+                            replacement=_replacement_name(info),
                             reason="api_unavailable_in_version",
                         ),
                     )
@@ -111,7 +198,7 @@ def _detect_deprecated_api(ctx: ValidationContext, branch: RuleBranch) -> Branch
                         f"api002:py:{idx}:{call.callee}:{span.start}",
                         sorted_fields(
                             callee=call.callee,
-                            replacement=getattr(dep, "replacement", None),
+                            replacement=_replacement_name(dep),
                             version=f"v{reg.resolved_major}",
                             reason="deprecated_api",
                         ),
@@ -137,7 +224,7 @@ def _detect_deprecated_api(ctx: ValidationContext, branch: RuleBranch) -> Branch
                         f"api002:js:{idx}:{call.callee}:{span.start}",
                         sorted_fields(
                             callee=call.callee,
-                            replacement=getattr(dep, "replacement", None),
+                            replacement=_replacement_name(dep),
                             version=f"v{reg.resolved_major}",
                             reason="deprecated_api",
                         ),
@@ -352,8 +439,20 @@ FR_API_001 = RuleSpec(
     title="API or hook unavailable in target Frappe version",
     subject_kind=SubjectKind.API_USE,
     branches=(
-        RuleBranch("python-api-unavailable", SourceDomain.PYTHON, ("PYTHON",), evidence_schema=GENERIC_CALL_SCHEMA),
-        RuleBranch("js-api-unavailable", SourceDomain.JAVASCRIPT, ("JAVASCRIPT",), evidence_schema=GENERIC_CALL_SCHEMA),
+        RuleBranch(
+            "python-api-unavailable",
+            SourceDomain.PYTHON,
+            ("PYTHON",),
+            applicability=BranchApplicability(version=VersionProfile.AVAILABILITY),
+            evidence_schema=GENERIC_CALL_SCHEMA,
+        ),
+        RuleBranch(
+            "js-api-unavailable",
+            SourceDomain.JAVASCRIPT,
+            ("JAVASCRIPT",),
+            applicability=BranchApplicability(version=VersionProfile.AVAILABILITY),
+            evidence_schema=GENERIC_CALL_SCHEMA,
+        ),
     ),
     default_policy=RuleDefaultPolicy(enabled=True, severity=DiagnosticSeverity.WARNING),
     detector=_detect_unavailable_api,
@@ -368,8 +467,20 @@ FR_API_002 = RuleSpec(
     title="Deprecated Python or JS API",
     subject_kind=SubjectKind.API_USE,
     branches=(
-        RuleBranch("python-api-deprecated", SourceDomain.PYTHON, ("PYTHON",), evidence_schema=GENERIC_CALL_SCHEMA),
-        RuleBranch("js-api-deprecated", SourceDomain.JAVASCRIPT, ("JAVASCRIPT",), evidence_schema=GENERIC_CALL_SCHEMA),
+        RuleBranch(
+            "python-api-deprecated",
+            SourceDomain.PYTHON,
+            ("PYTHON",),
+            applicability=BranchApplicability(version=VersionProfile.DEPRECATION),
+            evidence_schema=GENERIC_CALL_SCHEMA,
+        ),
+        RuleBranch(
+            "js-api-deprecated",
+            SourceDomain.JAVASCRIPT,
+            ("JAVASCRIPT",),
+            applicability=BranchApplicability(version=VersionProfile.DEPRECATION),
+            evidence_schema=GENERIC_CALL_SCHEMA,
+        ),
     ),
     default_policy=RuleDefaultPolicy(enabled=True, severity=DiagnosticSeverity.WARNING),
     detector=_detect_deprecated_api,
@@ -380,7 +491,15 @@ FR_API_003 = RuleSpec(
     id="FR-API-003",
     title="Deprecated keyword argument",
     subject_kind=SubjectKind.ARGUMENT,
-    branches=(RuleBranch("python-deprecated-kwarg", SourceDomain.PYTHON, ("PYTHON",), evidence_schema=GENERIC_CALL_SCHEMA),),
+    branches=(
+        RuleBranch(
+            "python-deprecated-kwarg",
+            SourceDomain.PYTHON,
+            ("PYTHON",),
+            applicability=BranchApplicability(version=VersionProfile.DEPRECATION),
+            evidence_schema=GENERIC_CALL_SCHEMA,
+        ),
+    ),
     default_policy=RuleDefaultPolicy(enabled=True, severity=DiagnosticSeverity.WARNING),
     detector=_detect_deprecated_kwarg,
     format_message=lambda evs: (

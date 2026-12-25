@@ -25,11 +25,9 @@ No new runtime recommendations are introduced in this guide. Version-specific li
 
 ## How to use a quick action
 
-**Reading correction examples:** Start with **What changes** to see the exact field, argument or operation that differs. Expand **View original code** only when you need the full comparison. The corrected example is visible for copying; the rule’s eligibility and review conditions still apply.
-
 Select a current diagnostic in the editor and request Quick Fix. Only surviving, unsuppressed evidence from the exact current document and context can support an offer. A required choice must be explicitly supplied from the verified list or structured fields; an unavailable or ambiguous operation is withheld, not guessed. The host presents the plan and effects, including any other impacted findings.
 
-Reviewed edits, policy changes, resource creation and commands require the applicable explicit confirmation. A certified safe local operation still needs current proof and guarded application; it is not an automatic background edit. Any change to the document, site, version, policy or required dependency invalidates stale plans. Source analysis, preview and validation do not invoke Frappe, run migrations or write files.
+Policy changes, resource creation, commands, and risky or cross-file reviewed edits require explicit confirmation (`needs_confirmation=True`, triggering VS Code's native Refactor Preview or confirmation dialog). Narrow single-file `REVIEWED_EDIT` providers whose replacement is locally unambiguous (for example local syntax/translation/suppression edits in `local_code.py`, `translations_and_ux.py`, `policy_and_guidance.py`, and `schema_and_hooks.py`) set `needs_confirmation=False` so VS Code applies them as a standard single-step undo edit; certified `SAFE_LOCAL` operations still need current proof and guarded application and are never automatic background edits. Any change to the document, site, version, policy or required dependency invalidates stale plans. Source analysis, preview and validation do not invoke Frappe, run migrations or write files.
 
 ```mermaid
 flowchart TD
@@ -55,7 +53,7 @@ An offer is not a completed edit; a plan is not execution. No automatic save, si
 | Risk | Effect and review |
 |---|---|
 | `SAFE_LOCAL` | Only a certified equivalent local variant; no inferred equivalence from the action ID. |
-| `REVIEWED_EDIT` | Preview the exact source change and confirm behavior and affected context. |
+| `REVIEWED_EDIT` | Reviewed edit; multi-file, security, transaction, and uncertain edits set `needs_confirmation=True` (VS Code Refactor Preview), while narrow unambiguous local edits set `needs_confirmation=False` for single-step undo application. |
 | `RESOURCE_EDIT` | Explicitly reviewed exclusive resource creation; no overwrite or arbitrary directories. |
 | `POLICY_CHANGE` | Change an explicitly selected configuration layer, not the source problem. |
 | `CONFIRMED_COMMAND` | Structured app-install intent only, fresh authorization and explicit confirmation. |
@@ -84,7 +82,7 @@ Each action ID starts with `frappe.fix.`. The section heading uses the exact sta
 | [remove-manual-commit](#remove-manual-commit) | REVIEWED_EDIT | No |
 | [enqueue-after-commit](#enqueue-after-commit) | REVIEWED_EDIT | No |
 | [scaffold-patch](#scaffold-patch) | RESOURCE_EDIT | No |
-| [register-patch](#register-patch) | REVIEWED_EDIT / RESOURCE_EDIT | No |
+| [register-patch](#register-patch) | REVIEWED_EDIT | No |
 | [correct-patch-section](#correct-patch-section) | REVIEWED_EDIT | No |
 | [add-fixture-filter](#add-fixture-filter) | REVIEWED_EDIT | No |
 | [use-includes](#use-includes) | REVIEWED_EDIT | No |
@@ -448,7 +446,7 @@ Create an incomplete stub for an exactly identified missing registered patch mod
 The current guards above are required in addition to unchanged generic action proof and lifecycle; any older preview wording does not authorize a different finding or broader edit.
 
 **Action ID:** `frappe.fix.register-patch`
-**Risk:** `REVIEWED_EDIT / RESOURCE_EDIT` · **Fix All:** No
+**Risk:** `REVIEWED_EDIT` · **Fix All:** No
 
 Register an existing verified unregistered patch in the developer-selected phase.
 
@@ -1002,7 +1000,7 @@ Translate one verified raw message, title or actual form button label.
 
 ## Shared policy and guidance providers
 
-These eight providers operate on canonical findings, not on arbitrary editor selections. Seven ordinary providers have 123 configurable branch allocations each; review-finding has those 123 plus four mandatory syntax branches (988 total allocations). Mandatory syntax is review-only. The source-level core advisory can use ordinary providers only when their own guards succeed; access-denial/service issues are not findings.
+These eight providers operate on canonical findings, not on arbitrary editor selections. Seven ordinary providers have 92 configurable branch allocations each; review-finding has those 92 plus five mandatory `FR-SYS-001` syntax branches (97 total for review-finding; 741 allocations across all eight shared providers). Mandatory syntax is review-only. The source-level core advisory can use ordinary providers only when their own guards succeed; access-denial/service issues are not findings.
 
 ## Suppress-occurrence
 

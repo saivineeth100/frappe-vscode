@@ -73,10 +73,7 @@ test('Plan 08 commands and native WorkspaceEdit confirmation guards are wired in
     assert.equal(byId.get('frappe-vscode.previewRenameImpact')?.title, 'Preview Rename Impact');
     assert.equal(byId.get('frappe-vscode.previewStaticSql')?.title, 'Preview Static SQL');
     assert.equal(byId.get('frappe-vscode.newScheduledJob')?.title, 'New Scheduled Job');
-    assert.equal(
-        byId.get('frappe-vscode.generateTypeScriptInterface')?.title,
-        'Generate TypeScript Interface (.d.ts)',
-    );
+    assert.equal(byId.get('frappe-vscode.generateTypeScriptInterface')?.title, 'Generate TypeScript Interface (.d.ts)');
 
     const editorFeatureSrc = fs.readFileSync(
         path.join(REPO_ROOT, 'typescript/src/features/registerEditorFeature.ts'),

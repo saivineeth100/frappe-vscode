@@ -167,7 +167,7 @@ Require disposable test site or independently verified isolation and explicit au
 
 Do not invent CLI flags, debug/coverage capability or test database guarantees. Run, Debug and rerun failed are native Testing intents; Debug delegates One-Click Debug Configurations (`debugpy`), rerun selects only prior proven failed IDs re-resolved at current source/capability, stale/missing excluded with explicit reason. Skip reasons, failures and coverage come only from actual attributable runner output, no assertion-based coverage or exit-only per-test success. Testing, debugger and logs/Inline Status own correlation.
 
-Bench effects conflicting effects, Persistent process groups four owned groups/host and one test/debug group/site by default, Finite subprocess output output caps and redaction, Credential and telemetry retention no durable secrets, Shutdown and cleanup actual child exit before release.
+Bench effects conflicting effects, Persistent process groups four owned groups/host and one test/debug group/site by default, Finite subprocess output caps and redaction, Credential and telemetry retention no durable secrets, Shutdown and cleanup actual child exit before release.
 
 Cancellation stops admission and requests qualified owned-tree termination; not-yet-started leaves not reported passed, ambiguous external effects remain indeterminate until reconciliation. Output loss, unsupported flags, spawn failure, remote loss and partial runs report observed status without retry or hidden execution.
 
@@ -187,7 +187,7 @@ The shared subprocess-output, credential, telemetry, metrics, metadata and lifec
 
 ### Debug session integration
 
-Reuse Testing, debugger and logs native Testing/debug ownership and Host effect gateway effect admission, with Resident host analysis sessions captured remote host/Bench/site/root/epoch, Per-engine worker admission executable and process ownership and New paged projections exact leaf selection. Application debug configuration is separate from existing language-server debug bootstrap; never alter that bootstrap, discover debugpy by installing it, or use desktop interpreter/path fallback.
+Reuse Testing, debugger and logs native Testing/debug ownership (`frappe-vscode.debugFrappe`) and Host effect gateway effect admission, with Resident host analysis sessions captured remote host/Bench/site/root/epoch, Per-engine worker admission executable and process ownership and New paged projections exact leaf selection. Application debug configuration is separate from existing language-server debug bootstrap; never alter that bootstrap, discover debugpy by installing it, or use desktop interpreter/path fallback.
 
 Candidate launch intent identifies explicit mode (web, worker, test; active method/patch only where exact existing scope and qualified runner support), authorized interpreter and executable identity, argv/cwd, source revision, site, test leaf selection if relevant, transport and source mapping. Plan/preview is not dispatch; capture and revalidate intent immediately before any configuration write, spawn or attach.
 

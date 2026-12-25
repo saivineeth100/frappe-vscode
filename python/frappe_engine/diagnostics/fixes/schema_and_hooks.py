@@ -161,7 +161,17 @@ def _plan_replace_asset(ctx: FixContext) -> ActionPlan | None:
 
 def _plan_replace_compatible_hook(ctx: FixContext) -> ActionPlan | None:
     """frappe.fix.replace-compatible-hook (FR-API-001, FR-HK-012) — certified Fix All."""
-    old = ctx.evidence_fields.get("hook")
+    reason = str(ctx.evidence_fields.get("reason") or "")
+    old = ctx.evidence_fields.get("hook") or (
+        ctx.evidence_fields.get("callee")
+        if reason
+        in (
+            "hook_unavailable_in_version",
+            "doc_event_unavailable_in_version",
+            "scheduler_event_unavailable_in_version",
+        )
+        else None
+    )
     replacement = ctx.evidence_fields.get("replacement") or ctx.candidate_choice
     if not old or not replacement or old == replacement:
         return None

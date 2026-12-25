@@ -10,7 +10,12 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from build.verify_docs import gfm_slugify, verify_docs_parity
+from build.verify_docs import (
+    collect_markdown_files,
+    collect_registered_lsp_routes,
+    gfm_slugify,
+    verify_docs_parity,
+)
 
 
 class DocsParityTests(unittest.TestCase):
@@ -19,6 +24,25 @@ class DocsParityTests(unittest.TestCase):
             gfm_slugify("CI example — capture without masking the exit"),
             "ci-example--capture-without-masking-the-exit",
         )
+
+    def test_collect_markdown_files_includes_skills_directory(self) -> None:
+        files = {p.relative_to(REPO_ROOT).as_posix() for p in collect_markdown_files(REPO_ROOT)}
+        self.assertIn("skills/frappe-workspace.instructions.md", files)
+        self.assertTrue(any(f.startswith("skills/") and f.endswith("/SKILL.md") for f in files))
+
+    def test_collect_registered_lsp_routes_finds_modular_handlers(self) -> None:
+        routes = collect_registered_lsp_routes(REPO_ROOT)
+        for expected in (
+            "frappe/configureEditor",
+            "frappe/get_data",
+            "frappe/live/peekRecords",
+            "frappe/live/compareMetadata",
+            "frappe/live/prepareEndpoint",
+            "frappe/translations/lookup",
+            "frappe/reportDetail",
+            "frappe/reindex",
+        ):
+            self.assertIn(expected, routes)
 
     def test_repository_documentation_parity_is_clean(self) -> None:
         errors = verify_docs_parity(REPO_ROOT)

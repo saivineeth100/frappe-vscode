@@ -42,7 +42,7 @@ flowchart TD
   O --> E[External independent CI consumer]
 ```
 
-Compare CI to saved-file LSP and MCP file route on same pinned source/config/registry/scope, not unsaved live editor results. Preserve the exact LSP/MCP UTF-16 vs Unicode mappings and transport caps. Independent independent test oracle is normative, equality of two wrong projections is insufficient. Compare neutral complete result, or exact expected bounded projection plus omitted counts when transport truncates.
+Compare CI to saved-file LSP and MCP file route on same pinned source/config/registry/scope, not unsaved live editor results. Preserve the exact LSP/MCP UTF-16 vs Unicode mappings and transport caps. Independent test oracle is normative, equality of two wrong projections is insufficient. Compare neutral complete result, or exact expected bounded projection plus omitted counts when transport truncates.
 
 Do not normalize away suppression, range, unknown, discriminator, branch, version, policy or provenance differences. The shared worker, capture lease, disk, source-scope, fairness, scanning, cache and shutdown limits apply; no new concurrency/persistence, no arbitrary timeout or release of active slot before exit. The final currentness check follows the validation and cache lifecycle, no stale results certified.
 
@@ -195,7 +195,7 @@ Use the shared verification, performance, packaging and diagnostic integration c
 
 ### Bounded source records
 
-**Input:** Use LSP and MCP integration contracts pathological 65,537-byte record, 127 coverage branches and large Unicode field plus partial issues.
+**Input:** Use LSP and MCP integration contracts pathological 65,537-byte record, 97 coverage branches and large Unicode field plus partial issues.
 
 **Expected:** Reuse whole-record projection cap 65,536 bytes for per-source envelope as candidate CI limit; no split fields; explicit returned/omitted counts; if required evidence omitted terminal exit 2 even if neutral analysis complete. No transport cap change.
 

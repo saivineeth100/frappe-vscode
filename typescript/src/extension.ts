@@ -37,7 +37,7 @@ import { registerDiagnosticsFeature } from './diagnostics/actions';
 import { readDiagnosticSettings } from './diagnostics/settings';
 import { registerAiFeature } from './features/registerAiFeature';
 import { registerBenchFeature } from './features/registerBenchFeature';
-import { openFrappeDirFile, registerEditorFeature } from './features/registerEditorFeature';
+import { getAuthorizedRoots, openFrappeDirFile, registerEditorFeature } from './features/registerEditorFeature';
 import { registerInspectorFeature } from './features/registerInspectorFeature';
 import { registerWorkbenchFeature } from './features/registerWorkbenchFeature';
 import { FrappeMcpProvider, ensureMcpStdioLauncher } from './mcp/mcpProvider';
@@ -46,7 +46,6 @@ import { SkillAppVersion } from './skills/skillSync';
 import { FrappeTestController } from './testing/frappeTestController';
 import { FrappeLanguageClient, TreeViewHelper } from './tree_view_helper';
 import { FrappeAiWebviewProvider } from './views/ai_mcp_webview';
-import { FrappeAppsWebviewProvider } from './views/apps_webview';
 import { DocTypeGraphPanel } from './views/doctype_graph_webview';
 import { FrappeLogStreamer } from './views/log_streamer';
 import { WebviewRegistry } from './views/webview_session';
@@ -226,11 +225,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }
 
     // SLA-4: Mandatory retainContextWhenHidden: false on all webviews.
-    const appsWebviewProvider = new FrappeAppsWebviewProvider(treeViewHelper, openFrappeDirFile);
-    const appsWebviewRegistration = vscode.window.registerWebviewViewProvider('frappe_apps', appsWebviewProvider, {
-        webviewOptions: { retainContextWhenHidden: false },
-    });
-    const aiWebviewProvider = new FrappeAiWebviewProvider(treeViewHelper, () => mcpOutputChannel.show());
+    const aiWebviewProvider = new FrappeAiWebviewProvider(
+        treeViewHelper,
+        () => mcpOutputChannel.show(),
+        webviewRegistry,
+    );
     const aiWebviewRegistration = vscode.window.registerWebviewViewProvider('frappe_ai_mcp', aiWebviewProvider, {
         webviewOptions: { retainContextWhenHidden: false },
     });
@@ -264,6 +263,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
             disabledApps: config.get<string[]>('lsp.disabledApps', []),
             disabledBySite: Object.entries(disabledBySite).map(([siteName, apps]) => ({ site: siteName, apps })),
             diagnostics: snapshot,
+            diagnosticsIssues: issues,
+            inlayHintsEnabled: config.get<boolean>('inlayHints.enabled', true),
         };
     };
 
@@ -273,8 +274,17 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         }
     };
 
-    const testController = new FrappeTestController(treeViewHelper, getActiveSite);
-    const graphPanel = new DocTypeGraphPanel(treeViewHelper, openFrappeDirFile);
+    const testController = new FrappeTestController(
+        treeViewHelper,
+        getActiveSite,
+        effectGateway,
+        () => activeInterpreterPath,
+    );
+    const graphPanel = new DocTypeGraphPanel(
+        treeViewHelper,
+        (dirPath, exts) => openFrappeDirFile(dirPath, exts, getAuthorizedRoots(activeBenchRoot)),
+        webviewRegistry,
+    );
     const logStreamer = new FrappeLogStreamer(treeViewHelper);
 
     const benchFeature = registerBenchFeature({
@@ -301,6 +311,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
             await context.workspaceState.update(activeSiteStateKey, site);
             configureEditor(lsClient, site);
             testController.setBenchContext(activeBenchRoot, site);
+            logStreamer.setBenchRoot(activeBenchRoot, site);
         },
         updateDiscoveredSites: (sites: string[], defaultSite?: string) => {
             availableBenchSites = sites;
@@ -315,7 +326,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         onSitesUpdated: () => {
             const site = getActiveSite();
             testController.setBenchContext(activeBenchRoot, site);
-            logStreamer.setBenchRoot(activeBenchRoot);
+            logStreamer.setBenchRoot(activeBenchRoot, site);
             benchFeature.updateSiteStatusBar();
         },
     });
@@ -323,13 +334,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     const syncBenchContextUI = () => {
         const site = getActiveSite();
         testController.setBenchContext(activeBenchRoot, site);
-        logStreamer.setBenchRoot(activeBenchRoot);
+        logStreamer.setBenchRoot(activeBenchRoot, site);
         benchFeature.updateSiteStatusBar();
     };
 
     context.subscriptions.push(
-        appsWebviewProvider,
-        appsWebviewRegistration,
         aiWebviewProvider,
         aiWebviewRegistration,
         treeViewHelper,
@@ -367,7 +376,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                     .getConfiguration(serverId)
                     .get<string>('benchPath')
                     ?.trim();
-                const discovery = await discoverBenchLocation(workspaceRoots, configuredBenchPath);
+                const discovery = await discoverBenchLocation(workspaceRoots, configuredBenchPath, {
+                    isTrusted: vscode.workspace.isTrusted,
+                });
                 benchLocation = discovery.benchLocation;
                 discoveryMode = discovery.mode;
             } catch (error) {
@@ -484,12 +495,23 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                                 : {}),
                         }),
                         configureClient: ({ client, registerDisposable }) => {
+                            const boundSessionId = activeSessionId;
+                            const isBoundSessionActive = (): boolean =>
+                                !boundSessionId ||
+                                (boundSessionId === activeSessionId &&
+                                    Boolean(sessionManager?.getSession(boundSessionId)));
                             treeViewHelper?.attachClient(client, registerDisposable, () => {
+                                if (!isBoundSessionActive()) {
+                                    return;
+                                }
                                 semanticTokensManager?.refresh();
                             });
                             semanticTokensManager?.attachClient(client);
                             registerDisposable(
                                 client.onNotification('frappe/editorContextChanged', (raw: unknown) => {
+                                    if (!isBoundSessionActive()) {
+                                        return;
+                                    }
                                     const payload = validateEditorContextChangedPayload(raw);
                                     siteApps = new Set(payload.apps);
                                     siteAppsSource = payload.source;
@@ -499,6 +521,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                             );
                             registerDisposable(
                                 client.onNotification('frappe/benchDetected', (raw: unknown) => {
+                                    if (!isBoundSessionActive()) {
+                                        return;
+                                    }
                                     const payload = validateBenchDetectedPayload(raw);
                                     activeBenchApps = payload.apps;
                                     defaultBenchSite = payload.defaultSite;
@@ -521,6 +546,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                             );
                             registerDisposable(
                                 client.onNotification('frappe/mcpReady', (raw: unknown) => {
+                                    if (!isBoundSessionActive()) {
+                                        return;
+                                    }
                                     const payload = validateMcpReadyPayload(raw);
                                     if (payload) {
                                         treeViewHelper?.handleMcpReady(payload);
@@ -541,6 +569,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                                         truncated?: boolean;
                                         error?: boolean;
                                     }) => {
+                                        if (!isBoundSessionActive()) {
+                                            return;
+                                        }
                                         const tag = event?.error ? 'ERROR' : 'OK';
                                         const trunc = event?.truncated ? ' [truncated]' : '';
                                         mcpOutputChannel.info(
@@ -599,7 +630,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     context.subscriptions.push(
         pythonProvider.onDidChangeInterpreter(async () => runServer()),
         onDidChangeConfiguration(async (e: vscode.ConfigurationChangeEvent) => {
-            if (e.affectsConfiguration(`${serverId}.lsp`) || e.affectsConfiguration(`${serverId}.diagnostics`)) {
+            if (
+                e.affectsConfiguration(`${serverId}.lsp`) ||
+                e.affectsConfiguration(`${serverId}.diagnostics`) ||
+                e.affectsConfiguration(`${serverId}.inlayHints`)
+            ) {
                 configureEditor();
             }
             if (e.affectsConfiguration(`${serverId}.semanticHighlighting`)) {
@@ -610,7 +645,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
             }
         }),
         registerLanguageStatusItem(serverId, serverName, `${serverId}.showLogs`),
-        ...registerDiagnosticsFeature({ serverId, getClient: () => lsClient, ensureClientRunning }),
+        ...registerDiagnosticsFeature({
+            serverId,
+            getClient: () => lsClient,
+            ensureClientRunning,
+            gateway: effectGateway,
+            getActiveBenchRoot: () => activeBenchRoot,
+        }),
         ...registerCacheCommands({ serverId, getClient: () => lsClient, ensureClientRunning }),
         ...registerEditorFeature({
             serverId,
@@ -619,8 +660,20 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
             outputChannel,
             runServer,
             getClient: () => lsClient,
+            getActiveBenchRoot: () => activeBenchRoot,
         }),
-        ...registerInspectorFeature({ serverId, treeViewHelper, graphPanel, getClient: () => lsClient }),
+        ...registerInspectorFeature({
+            serverId,
+            treeViewHelper,
+            graphPanel,
+            webviewRegistry,
+            gateway: effectGateway,
+            outputChannel,
+            getClient: () => lsClient,
+            getActiveBenchRoot: () => activeBenchRoot,
+            getActiveSite,
+            getActiveInterpreterPath: () => activeInterpreterPath,
+        }),
         ...registerAiFeature({
             serverId,
             context,
@@ -628,7 +681,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
             getActiveInterpreterPath: () => activeInterpreterPath,
             getActiveBenchApps: () => activeBenchApps,
         }),
-        ...registerWorkbenchFeature({ serverId }),
+        ...registerWorkbenchFeature({
+            serverId,
+            webviewRegistry,
+            gateway: effectGateway,
+            getClient: () => lsClient,
+            getActiveBenchRoot: () => activeBenchRoot,
+            getActiveSite,
+            getActiveInterpreterPath: () => activeInterpreterPath,
+        }),
     );
 
     setImmediate(async () => {

@@ -23,7 +23,10 @@ test('formatForTarget puts YAML --- on line 1 and marker immediately after closi
 
         const closingIdx = lines.indexOf('---', 1);
         assert.ok(closingIdx > 1, `expected closing --- for target ${target}`);
-        assert.match(lines[closingIdx + 1], /^<!-- frappe-vscode-managed: ext=0\.0\.2 bench=frappe:15\.0\.0 sha256=[a-f0-9]{64} -->$/);
+        assert.match(
+            lines[closingIdx + 1],
+            /^<!-- frappe-vscode-managed: ext=0\.0\.2 bench=frappe:15\.0\.0 sha256=[a-f0-9]{64} -->$/,
+        );
 
         const parsed = parseFrontmatter(content, 'fallback');
         assert.equal(parsed.description, doc.description);

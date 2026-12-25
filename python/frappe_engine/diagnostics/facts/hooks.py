@@ -11,7 +11,7 @@ from typing import Any
 from ...hooks_evaluator import evaluate_hooks_text
 from ...models import OpaqueHookValue
 from ...registry import DEFAULT_REGISTRY, VersionedRegistry
-from ..models import FactResult, FactStatus
+from ..models import FactIssue, FactResult, FactStatus
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,6 +36,7 @@ def build_hook_facts(
     file_path: str | None,
     *,
     registry: VersionedRegistry | None = None,
+    python_issues: tuple[FactIssue, ...] = (),
 ) -> FactResult[HookFacts]:
     """Evaluate a verified ``hooks.py`` source statically without executing code."""
     reg = registry or DEFAULT_REGISTRY
@@ -48,12 +49,14 @@ def build_hook_facts(
         include_all=True,
         registry=reg,
     )
+    status = FactStatus.PARTIAL if python_issues else FactStatus.COMPLETE
     return FactResult(
-        status=FactStatus.COMPLETE,
+        status=status,
         value=HookFacts(
             values=MappingProxyType(values),
             opaque=tuple(opaque),
             file_path=target_path,
             app_name=app_name,
         ),
+        issues=python_issues,
     )

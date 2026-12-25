@@ -30,7 +30,7 @@ python validate_ci.py --workspace /fixture/A --settings /fixture/config.json
 
 Replace the example paths with your CI workspace and settings file. Resolve the installed CLI and interpreter from the package manifest. Do not fall back to a source checkout or install dependencies during validation. Both flags are required; unknown/duplicate flags, invalid settings and missing required context fail closed.
 
-`--help` alone exits 0 without starting the engine (not a scan). No implicit cwd, previous settings, inferred site or arbitrary code execution. The CLI uses the same diagnostic configuration, including mandatory syntax checks. The source index must be ready; metadata discovery alone is not sufficient.
+`-h` / `--help` alone exits 0 without starting the engine (not a scan). No implicit cwd, previous settings, inferred site or arbitrary code execution. The CLI uses the same diagnostic configuration, including mandatory syntax checks. The source index must be ready; metadata discovery alone is not sufficient.
 
 This CLI emits NDJSON, not SARIF, so do not pass `--format sarif`.
 
@@ -74,7 +74,7 @@ Metadata-only, unsupported version, same-size source edit with changed digest be
 
 ## Shared verification and parity
 
-Compare the same saved disk source, registry, policy, scope and qualified version. Standalone does not equal an unsaved LSP buffer. Compare canonical rules, branches, evidence, suppression, coverage, discriminators and source mappings against independent independent test oracles; equality of adapters alone is insufficient.
+Compare the same saved disk source, registry, policy, scope and qualified version. Standalone does not equal an unsaved LSP buffer. Compare canonical rules, branches, evidence, suppression, coverage, discriminators and source mappings against independent test oracles; equality of adapters alone is insufficient.
 
 Normalize only representation differences such as UTF-16 LSP and Unicode code-point CI/MCP coordinates; never erase semantic differences or omission counts. CI has no diagnostic persistence write authority.
 

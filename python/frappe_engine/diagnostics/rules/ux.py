@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import re
+from enum import StrEnum
 
 from ..context import ValidationContext
 from ..facts import Capability
@@ -16,18 +16,26 @@ from ..models import (
     SourceDomain,
     SubjectKind,
 )
-from ..runner import BranchOutcome
+from ..models import BranchOutcome
 from ._helpers import (
     GENERIC_CALL_SCHEMA,
     eval_string_literal,
+    iter_js_calls,
     iter_parso_calls,
+    js_node_span,
+    js_string_literal_value,
     make_evidence,
     sorted_fields,
 )
 
-_PY_UX_CALLEES = frozenset({"frappe.throw", "frappe.msgprint"})
-_JS_UX_RE = re.compile(r"\bfrappe\.(throw|msgprint|show_alert)\s*\(\s*(['\"])([^'\"]+)\2")
-_JS_CUSTOM_BTN_RE = re.compile(r"\bfrm\.add_custom_button\s*\(\s*(['\"])([^'\"]+)\1")
+
+class PyUxCallee(StrEnum):
+    THROW = "frappe.throw"
+    MSGPRINT = "frappe.msgprint"
+
+
+_PY_UX_CALLEES = frozenset(PyUxCallee)
+_JS_UX_CALLEES = frozenset({"frappe.throw", "frappe.msgprint", "frappe.show_alert"})
 
 
 def _detect_untranslated_ux_message(ctx: ValidationContext, branch: RuleBranch) -> BranchOutcome:
@@ -62,55 +70,62 @@ def _detect_untranslated_ux_message(ctx: ValidationContext, branch: RuleBranch) 
     js_res = ctx.fact(Capability.JAVASCRIPT)
     if js_res.status is FactStatus.NOT_APPLICABLE:
         return BranchOutcome(state=BranchState.NOT_APPLICABLE)
-    if js_res.value is None:
+    if js_res.value is None or js_res.value.scan.tree is None:
         return BranchOutcome(state=BranchState.UNAVAILABLE)
     smap = js_res.value.source_map
-    text = ctx.source.text
-    comment_ranges = [(c.span.start, c.span.end) for c in js_res.value.scan.comments]
     evidence = []
-    for idx, m in enumerate(_JS_UX_RE.finditer(text)):
-        if any(cs <= m.start() < ce for cs, ce in comment_ranges):
+    for idx, call in enumerate(iter_js_calls(js_res.value.scan.tree, smap)):
+        if call.callee not in _JS_UX_CALLEES or not call.args:
             continue
-        span = smap.span(m.start(), m.end())
-        evidence.append(
-            make_evidence(
-                "FR-UX-001",
-                branch.key,
-                SubjectKind.CALL,
-                span,
-                f"ux001:js:{idx}:{m.start()}",
-                sorted_fields(callee=f"frappe.{m.group(1)}", reason="untranslated_user_message"),
+        lit = js_string_literal_value(call.args[0])
+        if lit is not None and lit.strip() and not ("{{" in lit and "_(" in lit):
+            evidence.append(
+                make_evidence(
+                    "FR-UX-001",
+                    branch.key,
+                    SubjectKind.CALL,
+                    call.span,
+                    f"ux001:js:{idx}:{call.span.start}",
+                    sorted_fields(callee=call.callee, reason="untranslated_user_message"),
+                )
             )
-        )
     return BranchOutcome(evidence=tuple(evidence), state=BranchState.EVALUATED, evaluated_candidates=len(evidence))
 
 
 def _detect_untranslated_custom_button(ctx: ValidationContext, branch: RuleBranch) -> BranchOutcome:
-    """FR-UX-002: Untranslated string literal passed as label to frm.add_custom_button()."""
+    """FR-UX-002: Untranslated string literal passed as label or group to frm.add_custom_button() (Tree-sitter AST)."""
     js_res = ctx.fact(Capability.JAVASCRIPT)
     if js_res.status is FactStatus.NOT_APPLICABLE:
         return BranchOutcome(state=BranchState.NOT_APPLICABLE)
-    if js_res.value is None:
+    if js_res.value is None or js_res.value.scan.tree is None:
         return BranchOutcome(state=BranchState.UNAVAILABLE)
 
     smap = js_res.value.source_map
-    text = ctx.source.text
-    comment_ranges = [(c.span.start, c.span.end) for c in js_res.value.scan.comments]
     evidence = []
-    for idx, m in enumerate(_JS_CUSTOM_BTN_RE.finditer(text)):
-        if any(cs <= m.start() < ce for cs, ce in comment_ranges):
+    for idx, call in enumerate(iter_js_calls(js_res.value.scan.tree, smap)):
+        if call.callee != "frm.add_custom_button" or not call.args:
             continue
-        span = smap.span(m.start(), m.end())
-        evidence.append(
-            make_evidence(
-                "FR-UX-002",
-                branch.key,
-                SubjectKind.CALL,
-                span,
-                f"ux002:{idx}:{m.start()}",
-                sorted_fields(callee="frm.add_custom_button", reason="untranslated_custom_button_label"),
-            )
-        )
+        # Check label (arg 0) and optional group (arg 2)
+        for arg_pos, role in ((0, "label"), (2, "group")):
+            if arg_pos >= len(call.args):
+                continue
+            lit = js_string_literal_value(call.args[arg_pos])
+            if lit is not None and lit.strip():
+                span = js_node_span(smap, call.args[arg_pos]) or call.span
+                evidence.append(
+                    make_evidence(
+                        "FR-UX-002",
+                        branch.key,
+                        SubjectKind.CALL,
+                        span,
+                        f"ux002:{idx}:{role}:{span.start}",
+                        sorted_fields(
+                            callee="frm.add_custom_button",
+                            target=role,
+                            reason="untranslated_custom_button_label",
+                        ),
+                    )
+                )
     return BranchOutcome(evidence=tuple(evidence), state=BranchState.EVALUATED, evaluated_candidates=len(evidence))
 
 
@@ -132,7 +147,13 @@ FR_UX_002 = RuleSpec(
     title="Untranslated frm.add_custom_button label",
     subject_kind=SubjectKind.CALL,
     branches=(
-        RuleBranch("js-custom-button", SourceDomain.JAVASCRIPT, ("JAVASCRIPT",), evidence_schema=GENERIC_CALL_SCHEMA),
+        RuleBranch(
+            "js-custom-button",
+            SourceDomain.JAVASCRIPT,
+            ("JAVASCRIPT",),
+            upstream_selectors=("frappe-missing-translation-button-text",),
+            evidence_schema=GENERIC_CALL_SCHEMA,
+        ),
     ),
     default_policy=RuleDefaultPolicy(enabled=True, severity=DiagnosticSeverity.WARNING),
     detector=_detect_untranslated_custom_button,

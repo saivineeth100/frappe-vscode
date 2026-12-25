@@ -1,9 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {
-    buildDebugpyConfig,
-    mergeLaunchConfigAdditively,
-} from '../../src/commands/debug_commands.ts';
+import { buildDebugpyConfig, mergeLaunchConfigAdditively } from '../../src/commands/debug_commands.ts';
 
 test('F064 One-Click debugpy builds web/worker/test/patch configs with Stop vs Detach and additive launch.json merge', () => {
     const testCfg = buildDebugpyConfig({

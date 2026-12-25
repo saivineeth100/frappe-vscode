@@ -97,10 +97,21 @@ class HookJinjaContribution:
     app_name: str
 
 
+_MACRO_RE = re.compile(
+    r"^\{\%-?\s*macro\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)\s*-?\%\}$",
+    re.DOTALL,
+)
+_INCLUDE_EXTENDS_RE = re.compile(
+    r"^\{\%-?\s*(?:include|extends)\s+(['\"])([^'\"]+)\1\s*.*-?\%\}$",
+    re.DOTALL,
+)
+_BARE_IDENT_RE = re.compile(r"(?:^|[\s(,\[+\-*/=])([A-Za-z_][A-Za-z0-9_]*|)$")
+
+
 def _resolve_print_format_doctype(
     html_path: str, authorized_roots: tuple[str, ...]
 ) -> str | None:
-    """Resolve proven DocType from sibling Print Format JSON metadata (never filename)."""
+    """Resolve proven DocType from sibling Print Format or Web Form/Web View JSON metadata (never filename)."""
     if not html_path:
         return None
     base, _ = os.path.splitext(html_path)
@@ -112,10 +123,18 @@ def _resolve_print_format_doctype(
         data = json.loads(text)
     except Exception:
         return None
-    if isinstance(data, dict) and data.get("doctype") == "Print Format":
-        dt = data.get("doc_type")
-        if isinstance(dt, str) and dt.strip():
-            return dt.strip()
+    if not isinstance(data, dict):
+        return None
+    kind = data.get("doctype")
+    if kind in ("Print Format", "Web Form", "Web Template", "Email Template"):
+        for key in ("doc_type", "reference_doctype"):
+            dt = data.get(key)
+            if isinstance(dt, str) and dt.strip():
+                return dt.strip()
+    elif kind == "DocType":
+        name = data.get("name")
+        if isinstance(name, str) and name.strip():
+            return name.strip()
     return None
 
 
@@ -197,7 +216,7 @@ def _active_jinja_block(source: str, cursor_offset: int) -> tuple[str, int, str]
 
 
 class JinjaTemplateContextService:
-    """C13 static Jinja template context & completion service."""
+    """C13 static Jinja template context, completion, and hover service."""
 
     def __init__(self, engine: FrappeEngine) -> None:
         self._engine = engine
@@ -221,6 +240,55 @@ class JinjaTemplateContextService:
         if self._engine.get_doctype(fobj.options) is None:
             return None
         return fobj.options
+
+    def _collect_static_macros(
+        self,
+        source: str,
+        file_path: str,
+        roots: tuple[str, ...],
+        *,
+        depth: int = 0,
+        visited: set[str] | None = None,
+    ) -> dict[str, str]:
+        """Collect static `{% macro name(params) %}` definitions including single-hop `include`/`extends`."""
+        macros: dict[str, str] = {}
+        seen = visited if visited is not None else set()
+        if file_path:
+            seen.add(os.path.realpath(file_path))
+        snap = self._engine.get_snapshot()
+        for m in _TOKEN_RE.finditer(source):
+            tok = m.group(0)
+            if not tok.startswith("{%"):
+                continue
+            mm = _MACRO_RE.match(tok)
+            if mm:
+                macros[mm.group(1)] = f"macro {mm.group(1)}({mm.group(2).strip()})"
+                continue
+            if depth < 2:
+                inc_m = _INCLUDE_EXTENDS_RE.match(tok)
+                if inc_m:
+                    rel_tpl = inc_m.group(2).lstrip("/")
+                    for app_name, app_root in snap.discovery.app_paths.items():
+                        cand = os.path.join(app_root, app_name, rel_tpl)
+                        if os.path.isfile(cand):
+                            real_cand = os.path.realpath(cand)
+                            if real_cand in seen:
+                                break
+                            try:
+                                inc_src = safe_read_text(cand, roots)
+                            except Exception:
+                                break
+                            macros.update(
+                                self._collect_static_macros(
+                                    inc_src,
+                                    cand,
+                                    roots,
+                                    depth=depth + 1,
+                                    visited=seen,
+                                )
+                            )
+                            break
+        return macros
 
     def resolve_lexical_bindings(
         self,
@@ -288,6 +356,88 @@ class JinjaTemplateContextService:
         for frame in frames:
             resolved.update(frame)
         return resolved
+
+    def hover(
+        self,
+        source: str,
+        *,
+        file_path: str,
+        position: lsp.Position,
+        explicit_doctype: str | None = None,
+    ) -> lsp.Hover | None:
+        """Provide static hover metadata inside Jinja `{{ ... }}` / `{% ... %}` expressions."""
+        smap = SourceMap(source)
+        cursor_offset = smap.from_position(position.line, position.character)
+        if _active_jinja_block(source, cursor_offset) is None:
+            return None
+
+        # Extract dotted identifier around cursor
+        start = cursor_offset
+        while start > 0 and (source[start - 1].isalnum() or source[start - 1] in "._"):
+            start -= 1
+        end = cursor_offset
+        while end < len(source) and (source[end].isalnum() or source[end] in "._"):
+            end += 1
+        expr = source[start:end].strip(".")
+        if not expr:
+            return None
+
+        roots = self._authorized_roots()
+        root_dt = explicit_doctype or _resolve_print_format_doctype(file_path, roots)
+
+        # 1. Frappe Jinja safe namespace hover
+        if expr in _FRAPPE_JINJA_EXPORTS:
+            sig, doc = _FRAPPE_JINJA_EXPORTS[expr]
+            return lsp.Hover(
+                contents=lsp.MarkupContent(
+                    kind=lsp.MarkupKind.Markdown,
+                    value=f"```python\nfrappe.{sig}\n```\n\n{doc}",
+                )
+            )
+
+        # 2. Bound DocType field hover (`doc.field` / `row.field`)
+        if "." in expr:
+            var_name, field_name = expr.split(".", 1)
+            if "." not in field_name:
+                bindings = self.resolve_lexical_bindings(source, cursor_offset, root_doctype=root_dt)
+                bound_dt = bindings.get(var_name)
+                if bound_dt:
+                    eff = self._merger.get_effective_doctype(bound_dt, include_behavior=False)
+                    fobj = eff.fields.get(field_name) if eff is not None else None
+                    if fobj is not None:
+                        lines = [
+                            f"**{eff.name}.{fobj.fieldname}** (`{fobj.fieldtype}`)",
+                            f"- Label: {fobj.label or fobj.fieldname}",
+                        ]
+                        if fobj.options:
+                            lines.append(f"- Options: `{fobj.options}`")
+                        if fobj.is_custom:
+                            lines.append(f"- Custom Field ({fobj.source_app})")
+                        return lsp.Hover(
+                            contents=lsp.MarkupContent(
+                                kind=lsp.MarkupKind.Markdown,
+                                value="\n".join(lines),
+                            )
+                        )
+
+        # 3. Hooks jinja method/filter or built-in filter hover
+        for contrib in _collect_hooks_jinja_contributions(self._engine, roots):
+            if contrib.name == expr:
+                return lsp.Hover(
+                    contents=lsp.MarkupContent(
+                        kind=lsp.MarkupKind.Markdown,
+                        value=f"**Jinja {contrib.kind}** `{contrib.name}`\n\nTarget: `{contrib.dotted_path}` (`{contrib.app_name}`)",
+                    )
+                )
+        for fname, doc in _BUILTIN_JINJA_FILTERS:
+            if fname == expr:
+                return lsp.Hover(
+                    contents=lsp.MarkupContent(
+                        kind=lsp.MarkupKind.Markdown,
+                        value=f"**Jinja built-in filter** `{fname}`\n\n{doc}",
+                    )
+                )
+        return None
 
     def complete(
         self,
@@ -426,6 +576,63 @@ class JinjaTemplateContextService:
                 end=position,
             )
             return self._complete_bound_fields(bound_dt, field_prefix, replace_range)
+
+        # 5. Top-level Jinja globals: hooks `jinja["methods"]`, static macros (including include/extends), and bound vars
+        bare_m = _BARE_IDENT_RE.search(expr_prefix)
+        if bare_m:
+            ident_prefix = bare_m.group(1)
+            q = ident_prefix.lower()
+            replace_range = lsp.Range(
+                start=lsp.Position(
+                    line=position.line, character=max(0, position.character - len(ident_prefix))
+                ),
+                end=position,
+            )
+            items = []
+            seen_globals: set[str] = set()
+            for contrib in _collect_hooks_jinja_contributions(self._engine, roots):
+                if contrib.kind != "method":
+                    continue
+                if contrib.name not in seen_globals and (not q or q in contrib.name.lower()):
+                    seen_globals.add(contrib.name)
+                    items.append(
+                        lsp.CompletionItem(
+                            label=contrib.name,
+                            kind=lsp.CompletionItemKind.Function,
+                            detail=f"Jinja method · {contrib.app_name} ({contrib.dotted_path})",
+                            insert_text=contrib.name,
+                            text_edit=lsp.TextEdit(range=replace_range, new_text=contrib.name),
+                            sort_text="0" if contrib.name.lower().startswith(q) else "1",
+                        )
+                    )
+            for mname, msig in self._collect_static_macros(source, file_path, roots).items():
+                if mname not in seen_globals and (not q or q in mname.lower()):
+                    seen_globals.add(mname)
+                    items.append(
+                        lsp.CompletionItem(
+                            label=mname,
+                            kind=lsp.CompletionItemKind.Function,
+                            detail=msig,
+                            insert_text=mname,
+                            text_edit=lsp.TextEdit(range=replace_range, new_text=mname),
+                            sort_text="0" if mname.lower().startswith(q) else "1",
+                        )
+                    )
+            for vname, vdt in bindings.items():
+                if vdt and vname not in seen_globals and (not q or q in vname.lower()):
+                    seen_globals.add(vname)
+                    items.append(
+                        lsp.CompletionItem(
+                            label=vname,
+                            kind=lsp.CompletionItemKind.Variable,
+                            detail=f"Bound DocType: {vdt}",
+                            insert_text=vname,
+                            text_edit=lsp.TextEdit(range=replace_range, new_text=vname),
+                            sort_text="0" if vname.lower().startswith(q) else "1",
+                        )
+                    )
+            if items:
+                return lsp.CompletionList(is_incomplete=False, items=items)
 
         return None
 

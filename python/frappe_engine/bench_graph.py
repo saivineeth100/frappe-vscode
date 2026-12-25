@@ -384,11 +384,18 @@ def _is_frappe_app_dir(candidate: pathlib.Path) -> str | None:
         candidate / app_name / "modules.txt"
     ).is_file():
         return app_name
-    for entry in os.scandir(candidate):
-        if entry.is_dir() and entry.name not in IGNORED_DIRS:
-            sub = pathlib.Path(entry.path)
-            if (sub / "hooks.py").is_file() or (sub / "modules.txt").is_file():
-                return entry.name
+    try:
+        entries = list(os.scandir(candidate))
+    except OSError:
+        return None
+    for entry in entries:
+        try:
+            if entry.is_dir() and entry.name not in IGNORED_DIRS:
+                sub = pathlib.Path(entry.path)
+                if (sub / "hooks.py").is_file() or (sub / "modules.txt").is_file():
+                    return entry.name
+        except OSError:
+            continue
     return None
 
 
@@ -1226,10 +1233,15 @@ class FrappeEngine:
                 self._configured_frappe_version = (
                     None if not clean_ver or clean_ver.lower() == "auto" else clean_ver
                 )
+            effective_configured_ver = self._configured_frappe_version
+            if effective_configured_ver is None:
+                env_ver = (os.getenv("FRAPPE_VERSION") or "").strip()
+                if env_ver and env_ver.lower() != "auto":
+                    effective_configured_ver = env_ver
             discovery = discover_bench(workspace_roots, configured_bench_path)
-            if self._configured_frappe_version is not None:
+            if effective_configured_ver is not None:
                 discovery = replace(
-                    discovery, configured_frappe_version=self._configured_frappe_version
+                    discovery, configured_frappe_version=effective_configured_ver
                 )
             self._initial_app_versions = discovery.app_versions
             self._app_roots = {path: name for name, path in discovery.app_paths.items()}
@@ -1836,6 +1848,7 @@ class FrappeEngine:
             apps[app_name] = app_info
 
         doctypes: dict[str, DocTypeSchema] = {}
+        reports: dict[str, ReportInfo] = {}
         file_index: dict[str, tuple[str, str]] = {}
         file_payloads: dict[str, dict[str, Any]] = {}
 
@@ -1869,6 +1882,7 @@ class FrappeEngine:
                     ),
                 )
                 mod.reports[rep.name] = rep
+                reports[rep.name] = rep
 
         for app_info in apps.values():
             for mod in app_info.modules.values():
@@ -1884,6 +1898,7 @@ class FrappeEngine:
             discovery=discovery,
             apps=apps,
             doctypes=doctypes,
+            reports=reports,
             doctype_lookup=doctype_lookup,
             file_index=file_index,
             file_payloads=file_payloads,
@@ -2465,7 +2480,9 @@ class FrappeEngine:
 
     @staticmethod
     def _digest(text: str) -> str:
-        return hashlib.blake2b(text.encode("utf-8"), digest_size=16).hexdigest()
+        from .models import digest_source_text  # pylint: disable=import-outside-toplevel
+
+        return digest_source_text(text)
 
     @classmethod
     def _json_hook_value(cls, value):

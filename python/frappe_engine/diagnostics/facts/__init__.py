@@ -142,9 +142,16 @@ class FactStore:
                 return FactResult(status=FactStatus.NOT_APPLICABLE, value=None)
             if self._source.canonical_path and pathlib.Path(self._source.canonical_path).name != "hooks.py":
                 return FactResult(status=FactStatus.NOT_APPLICABLE, value=None)
-            # Ensure PYTHON parse is memoized for the same request.
-            self.get(Capability.PYTHON)
-            return build_hook_facts(text, self._source.canonical_path, registry=self._registry)
+            # Ensure PYTHON parse is memoized and propagate syntax/availability status.
+            py_res = self.get(Capability.PYTHON)
+            if py_res.status is FactStatus.UNAVAILABLE:
+                return FactResult(status=FactStatus.UNAVAILABLE, value=None, issues=py_res.issues)
+            return build_hook_facts(
+                text,
+                self._source.canonical_path,
+                registry=self._registry,
+                python_issues=py_res.issues if py_res.status is FactStatus.PARTIAL else (),
+            )
 
         if capability is Capability.TRANSLATIONS:
             if lang is SourceLanguage.PYTHON:

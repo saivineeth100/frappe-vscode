@@ -56,7 +56,7 @@
         "workspaceContains:**/hooks.py",
         "workspaceContains:**/modules.txt",
         "workspaceContains:Procfile",
-        "onView:frappe_apps",
+        "onView:frappe_explorer",
         "onView:frappe_ai_mcp"
     ],
     "main": "./dist/extension.js",
@@ -65,9 +65,9 @@
         "compile": "webpack",
         "watch": "webpack --watch",
         "package": "webpack --mode production --devtool source-map --config ./webpack.config.js",
-        "typecheck": "tsc -p . --noEmit",
+        "typecheck": "tsc -p . --noEmit && tsc -p tsconfig.test.json --noEmit",
         "lint": "eslint typescript/src --config typescript/eslint.config.mjs",
-        "test": "node --test typescript/test/*.test.ts typescript/test/host/*.test.ts",
+        "test": "node --import ./typescript/test/resolve_ts.mjs --test typescript/test/*.test.ts typescript/test/host/*.test.ts",
         "format-check": "prettier --check \"typescript/src/**/*.ts\" \".github/**/*.yml\"",
         "vsce-package": "vsce package -o frappe-vscode.vsix",
         "vsce-publish": "vsce publish"
@@ -88,12 +88,6 @@
                     "id": "frappe_explorer",
                     "name": "Explorer",
                     "icon": "$(list-tree)"
-                },
-                {
-                    "id": "frappe_apps",
-                    "name": "Apps",
-                    "type": "webview",
-                    "icon": "$(database)"
                 },
                 {
                     "id": "frappe_ai_mcp",
@@ -243,7 +237,7 @@
                     "type": "object",
                     "default": {},
                     "scope": "window",
-                    "description": "Per-rule diagnostic severity overrides (off, info, warning, error) keyed by canonical FR-* rule ID."
+                    "description": "Per-rule diagnostic overrides keyed by canonical FR-* rule ID ({ enabled?: boolean, severity?: \"info\" | \"warning\" | \"error\" })."
                 },
                 "frappe-vscode.diagnostics.suppressions": {
                     "type": "array",
@@ -284,6 +278,12 @@
                     ],
                     "scope": "window",
                     "type": "string"
+                },
+                "frappe-vscode.inlayHints.enabled": {
+                    "default": true,
+                    "description": "Show Frappe DocType binding inlay hints on bound document variables in Python and JavaScript files.",
+                    "scope": "window",
+                    "type": "boolean"
                 }
             }
         },
@@ -620,33 +620,130 @@
                 "category": "Frappe",
                 "command": "frappe-vscode.streamBenchLogs",
                 "icon": "$(terminal)"
+            },
+            {
+                "title": "Bench Execute Callable",
+                "category": "Frappe",
+                "command": "frappe-vscode.benchExecuteCallable"
+            },
+            {
+                "title": "Inspect Report Source",
+                "category": "Frappe",
+                "command": "frappe-vscode.openReportDetail"
+            },
+            {
+                "title": "Search Explorer",
+                "category": "Frappe",
+                "command": "frappe-vscode.searchExplorer",
+                "icon": "$(filter)"
+            },
+            {
+                "title": "Debug Frappe (debugpy)",
+                "category": "Frappe",
+                "command": "frappe-vscode.debugFrappe",
+                "icon": "$(debug-alt)"
+            },
+            {
+                "title": "Lookup Translation Catalogue",
+                "category": "Frappe",
+                "command": "frappe-vscode.lookupTranslations"
             }
         ],
         "menus": {
             "commandPalette": [
-                {
-                    "command": "frappe-vscode.openDocTypeController",
-                    "when": "false"
-                },
-                {
-                    "command": "frappe-vscode.openDocTypeSchema",
-                    "when": "false"
-                },
-                {
-                    "command": "frappe-vscode.copyName",
-                    "when": "false"
-                }
+                { "command": "frappe-vscode.openDocTypeController", "when": "false" },
+                { "command": "frappe-vscode.openDocTypeSchema", "when": "false" },
+                { "command": "frappe-vscode.copyName", "when": "false" },
+                { "command": "frappe-vscode.applyDiagnosticAction", "when": "false" },
+                { "command": "frappe-vscode.benchExecuteCallable", "when": "false" },
+                { "command": "frappe-vscode.openReportDetail", "when": "false" },
+                { "command": "frappe-vscode.searchExplorer", "when": "false" },
+                { "command": "frappe-vscode.refreshApps", "when": "false" },
+                { "command": "frappe-vscode.restart", "when": "false" },
+                { "command": "frappe-vscode.showLogs", "when": "false" },
+                { "command": "frappe-vscode.reindexBench", "when": "false" },
+                { "command": "frappe-vscode.clearDiagnosticCache", "when": "false" },
+                { "command": "frappe-vscode.showIndexStatistics", "when": "false" },
+                { "command": "frappe-vscode.cancelWorkspaceValidation", "when": "false" },
+                { "command": "frappe-vscode.configureWorkspaceLspApps", "when": "false" },
+                { "command": "frappe-vscode.configureSiteLspApps", "when": "false" },
+                { "command": "frappe-vscode.copyMcpConfig", "when": "false" },
+                { "command": "frappe-vscode.benchMigrate", "when": "false" },
+                { "command": "frappe-vscode.benchBuild", "when": "false" },
+                { "command": "frappe-vscode.benchClearCache", "when": "false" },
+                { "command": "frappe-vscode.newPatch", "when": "false" },
+                { "command": "frappe-vscode.newWhitelistedApi", "when": "false" },
+                { "command": "frappe-vscode.generateFixturesSnippet", "when": "false" },
+                { "command": "frappe-vscode.newScheduledJob", "when": "false" },
+                { "command": "frappe-vscode.generateTypeScriptInterface", "when": "false" },
+                { "command": "frappe-vscode.previewStaticSql", "when": "false" },
+                { "command": "frappe-vscode.previewRenameImpact", "when": "false" },
+                { "command": "frappe-vscode.peekRecords", "when": "false" },
+                { "command": "frappe-vscode.compareSiteMetadata", "when": "false" },
+                { "command": "frappe-vscode.lookupTranslations", "when": "false" }
             ],
             "view/title": [
                 {
-                    "command": "frappe-vscode.findDocType",
-                    "when": "view == frappe_apps",
+                    "command": "frappe-vscode.searchExplorer",
+                    "when": "view == frappe_explorer",
                     "group": "navigation@1"
                 },
                 {
-                    "command": "frappe-vscode.refreshApps",
-                    "when": "view == frappe_apps",
+                    "command": "frappe-vscode.findDocType",
+                    "when": "view == frappe_explorer",
                     "group": "navigation@2"
+                },
+                {
+                    "command": "frappe-vscode.refreshApps",
+                    "when": "view == frappe_explorer",
+                    "group": "navigation@3"
+                }
+            ],
+            "view/item/context": [
+                {
+                    "command": "frappe-vscode.openDocTypeInspector",
+                    "when": "view == frappe_explorer && viewItem == doctype",
+                    "group": "inline@1"
+                },
+                {
+                    "command": "frappe-vscode.openDocTypeController",
+                    "when": "view == frappe_explorer && viewItem == doctype",
+                    "group": "navigation@1"
+                },
+                {
+                    "command": "frappe-vscode.openDocTypeSchema",
+                    "when": "view == frappe_explorer && viewItem == doctype",
+                    "group": "navigation@2"
+                },
+                {
+                    "command": "frappe-vscode.showDocTypeGraph",
+                    "when": "view == frappe_explorer && viewItem == doctype",
+                    "group": "navigation@3"
+                },
+                {
+                    "command": "frappe-vscode.openInDesk",
+                    "when": "view == frappe_explorer && viewItem == doctype",
+                    "group": "navigation@4"
+                },
+                {
+                    "command": "frappe-vscode.peekRecords",
+                    "when": "view == frappe_explorer && viewItem == doctype",
+                    "group": "navigation@5"
+                },
+                {
+                    "command": "frappe-vscode.compareSiteMetadata",
+                    "when": "view == frappe_explorer && viewItem == doctype",
+                    "group": "navigation@6"
+                },
+                {
+                    "command": "frappe-vscode.openReportDetail",
+                    "when": "view == frappe_explorer && viewItem == report",
+                    "group": "navigation@1"
+                },
+                {
+                    "command": "frappe-vscode.copyName",
+                    "when": "view == frappe_explorer && (viewItem == doctype || viewItem == report || viewItem == app || viewItem == module || viewItem == field)",
+                    "group": "1_copy@1"
                 }
             ],
             "editor/context": [

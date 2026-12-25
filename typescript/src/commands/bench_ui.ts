@@ -26,10 +26,7 @@ function isContainedWithin(rootReal: string, candidateReal: string): boolean {
  * F012: Compute read-only cross-app `extraPaths` suggestions from canonical app directories
  * contained strictly inside `benchRoot`. Rejects symlink escapes and missing apps.
  */
-export function suggestCrossAppExtraPaths(
-    benchRoot: string,
-    appNames: readonly string[],
-): ExtraPathsSuggestion {
+export function suggestCrossAppExtraPaths(benchRoot: string, appNames: readonly string[]): ExtraPathsSuggestion {
     const extraPaths: string[] = [];
     const rejected: Array<{ app: string; reason: string }> = [];
 
@@ -107,9 +104,7 @@ export function buildSiteStatusBarPresentation(input: SiteStatusBarInput): SiteS
     }
 
     const benchLabel = path.basename(input.benchRoot) || input.benchRoot;
-    const cliDefaultNote = input.cliDefaultSite
-        ? `CLI default: ${input.cliDefaultSite}`
-        : 'CLI default: unknown';
+    const cliDefaultNote = input.cliDefaultSite ? `CLI default: ${input.cliDefaultSite}` : 'CLI default: unknown';
 
     if (input.siteState === 'unavailable') {
         return {
@@ -128,9 +123,7 @@ export function buildSiteStatusBarPresentation(input: SiteStatusBarInput): SiteS
     }
 
     const sourceNote =
-        input.siteAppsSource === 'bench'
-            ? 'Using bench-wide app list'
-            : `Site-scoped app list (${input.activeSite})`;
+        input.siteAppsSource === 'bench' ? 'Using bench-wide app list' : `Site-scoped app list (${input.activeSite})`;
     return {
         visible: true,
         text: `$(server-environment) ${benchLabel}: ${input.activeSite}`,
@@ -181,39 +174,73 @@ export interface QuickMenuEntry {
 /**
  * F087: Concise PoLA Quick Menu anchoring Bench, Site, Diagnostics, Scaffolds, and AI workflows.
  */
-export function buildQuickMenuEntries(
-    serverId: string,
-    capabilities: { isBenchWorkspace: boolean },
-): QuickMenuEntry[] {
+export function buildQuickMenuEntries(serverId: string, capabilities: { isBenchWorkspace: boolean }): QuickMenuEntry[] {
     const entries: QuickMenuEntry[] = [
         { label: '$(search) Find DocType or Report', command: `${serverId}.findDocType` },
+        { label: '$(inspect) Open DocType Inspector', command: `${serverId}.openDocTypeInspector` },
         { label: '$(type-hierarchy) Show DocType Relationship Graph', command: `${serverId}.showDocTypeGraph` },
+        { label: '$(globe) Open DocType in Desk', command: `${serverId}.openInDesk` },
+        { label: '$(file-code) Preview Static SQL (Read-Only)', command: `${serverId}.previewStaticSql` },
+        { label: '$(references) Preview Rename Impact (Read-Only)', command: `${serverId}.previewRenameImpact` },
+        { label: '$(book) Lookup Translation Catalogue', command: `${serverId}.lookupTranslations` },
     ];
 
     if (capabilities.isBenchWorkspace) {
         entries.push(
-            { label: '$(dashboard) Open Bench Dashboard', description: 'Health, Processes, Sites & Apps', command: `${serverId}.showBenchDashboard` },
+            {
+                label: '$(dashboard) Open Bench Dashboard',
+                description: 'Health, Processes, Sites & Apps',
+                command: `${serverId}.showBenchDashboard`,
+            },
             { label: '$(server-environment) Switch Active Frappe Site', command: `${serverId}.switchSite` },
-            { label: '$(layers) Bench: Manage Site', description: 'Create, Drop, Modes, Backup & Restore', command: `${serverId}.manageSite` },
+            {
+                label: '$(layers) Bench: Manage Site',
+                description: 'Create, Drop, Modes, Backup & Restore',
+                command: `${serverId}.manageSite`,
+            },
             { label: '$(package) Bench: Manage Apps & New App Wizard', command: `${serverId}.manageApps` },
             { label: '$(pulse) Bench: Environment Health Check', command: `${serverId}.checkEnvironmentHealth` },
             { label: '$(play) Bench: Start / Stop / Restart Dev Server', command: `${serverId}.serverControl` },
             { label: '$(tools) Bench: Maintenance, Build & Fixtures', command: `${serverId}.benchMaintenance` },
+            { label: '$(database) Bench: Migrate Active Site', command: `${serverId}.benchMigrate` },
+            { label: '$(tools) Bench: Build Assets', command: `${serverId}.benchBuild` },
+            { label: '$(clear-all) Bench: Clear Cache', command: `${serverId}.benchClearCache` },
             { label: '$(terminal) Bench: Open Interactive Console', command: `${serverId}.benchConsole` },
+            { label: '$(debug-alt) Debug Frappe (debugpy)', command: `${serverId}.debugFrappe` },
             { label: '$(output) Stream Bench Logs', command: `${serverId}.streamBenchLogs` },
+            { label: '$(notebook) New Site Notebook (.frappenb)', command: `${serverId}.newSiteNotebook` },
+            { label: '$(table) Quick Record Peeker (Active Site)', command: `${serverId}.peekRecords` },
+            { label: '$(diff) Compare Site Metadata with Workspace', command: `${serverId}.compareSiteMetadata` },
+            { label: '$(radio-tower) Open Endpoint HTTP Workbench', command: `${serverId}.openEndpointWorkbench` },
         );
     }
 
     entries.push(
         { label: '$(add) Scaffold: New Patch', command: `${serverId}.newPatch` },
         { label: '$(symbol-method) Scaffold: New Whitelisted API / Job', command: `${serverId}.newWhitelistedApi` },
-        { label: '$(filter) Scaffold: Generate Fixture Filter Snippet', command: `${serverId}.generateFixturesSnippet` },
+        { label: '$(clock) Scaffold: New Scheduled Job', command: `${serverId}.newScheduledJob` },
+        {
+            label: '$(filter) Scaffold: Generate Fixture Filter Snippet',
+            command: `${serverId}.generateFixturesSnippet`,
+        },
+        {
+            label: '$(symbol-interface) Scaffold: Generate TypeScript Interface (.d.ts)',
+            command: `${serverId}.generateTypeScriptInterface`,
+        },
         { label: '$(checklist) Validate Workspace Diagnostics', command: `${serverId}.validateWorkspace` },
+        { label: '$(wand) Fix All Safe Local Diagnostics', command: `${serverId}.fixAllDiagnostics` },
+        { label: '$(stop-circle) Cancel Workspace Validation', command: `${serverId}.cancelWorkspaceValidation` },
+        { label: '$(clear-all) Clear Diagnostic Cache', command: `${serverId}.clearDiagnosticCache` },
+        { label: '$(graph) Show Index Statistics', command: `${serverId}.showIndexStatistics` },
+        { label: '$(settings) Configure Workspace LSP Apps', command: `${serverId}.configureWorkspaceLspApps` },
+        { label: '$(settings) Configure Active Site LSP Apps', command: `${serverId}.configureSiteLspApps` },
+        { label: '$(refresh) Refresh Apps Explorer', command: `${serverId}.refreshApps` },
         { label: '$(sync) Reindex Bench Cache', command: `${serverId}.reindexBench` },
         { label: '$(plug) View MCP Server Status & Port', command: '__mcpStatus' },
         { label: '$(export) Copy / Export .mcp.json for External Agents', command: `${serverId}.copyMcpConfig` },
         { label: '$(sparkle) Sync AI Agent Skills to Workspace', command: `${serverId}.syncSkills` },
         { label: '$(debug-restart) Restart Language Server', command: `${serverId}.restart` },
+        { label: '$(output) Show Frappe Language Server Logs', command: `${serverId}.showLogs` },
         { label: '$(output) Open Frappe AI / MCP Output Logs', command: '__openMcpLogs' },
     );
 

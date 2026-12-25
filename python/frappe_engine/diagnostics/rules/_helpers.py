@@ -77,6 +77,7 @@ GENERIC_REASON_SCHEMA = EvidenceSchema(
         FieldSpec("hook", FieldKind.TEXT),
         FieldSpec("key", FieldKind.TEXT),
         FieldSpec("module", FieldKind.TEXT),
+        FieldSpec("replacement", FieldKind.TEXT),
         FieldSpec("role", FieldKind.TEXT),
         FieldSpec("section", FieldKind.TEXT),
         FieldSpec("target", FieldKind.TEXT),
@@ -200,8 +201,88 @@ def _extract_call_args(trailer: Any) -> tuple[tuple[Any, ...], dict[str, Any]]:
     return tuple(pos), kw
 
 
+@dataclass(frozen=True, slots=True)
+class JSCallInfo:
+    """Structured JS call expression extracted from a Tree-sitter CST."""
+
+    callee: str
+    node: Any
+    args: tuple[Any, ...]
+    span: SourceSpan
+    in_function: bool
+
+
+def js_node_span(smap: SourceMap, node: Any) -> SourceSpan | None:
+    """Convert a Tree-sitter JS node's UTF-8 byte offsets to a verified SourceSpan."""
+    try:
+        start_cp = smap.from_utf8_offset(node.start_byte)
+        end_cp = smap.from_utf8_offset(node.end_byte)
+        if end_cp < start_cp:
+            end_cp = start_cp
+        return smap.span(start_cp, end_cp)
+    except (AttributeError, SourceMapError):
+        return None
+
+
+def js_string_literal_value(node: Any) -> str | None:
+    """Decode a Tree-sitter JS string literal node (returns None if not a plain string)."""
+    if getattr(node, "type", None) != "string":
+        return None
+    raw = node.text.decode("utf-8", errors="replace")
+    if len(raw) >= 2 and raw[0] in ("'", '"') and raw[-1] == raw[0]:
+        try:
+            val = ast.literal_eval(raw)
+            if isinstance(val, str):
+                return val
+        except (SyntaxError, ValueError):
+            pass
+        return raw[1:-1]
+    return None
+
+
+def iter_js_calls(tree: Any, smap: SourceMap) -> Iterator[JSCallInfo]:
+    """Walk a Tree-sitter JS CST yielding every call_expression with enclosing function state."""
+    if tree is None or getattr(tree, "root_node", None) is None:
+        return
+    fn_types = frozenset(
+        {
+            "function_declaration",
+            "function_expression",
+            "function",
+            "arrow_function",
+            "method_definition",
+        }
+    )
+    stack: list[tuple[Any, bool]] = [(tree.root_node, False)]
+    while stack:
+        node, in_fn = stack.pop()
+        ntype = getattr(node, "type", "")
+        next_in_fn = in_fn or (ntype in fn_types)
+        if ntype == "call_expression":
+            fn_node = node.child_by_field_name("function")
+            args_node = node.child_by_field_name("arguments")
+            if fn_node is not None:
+                callee = fn_node.text.decode("utf-8", errors="replace").strip()
+                span = js_node_span(smap, node)
+                if callee and span is not None:
+                    args: list[Any] = []
+                    if args_node is not None:
+                        for child in getattr(args_node, "named_children", ()):
+                            if getattr(child, "type", "") != "comment":
+                                args.append(child)
+                    yield JSCallInfo(
+                        callee=callee,
+                        node=node,
+                        args=tuple(args),
+                        span=span,
+                        in_function=in_fn,
+                    )
+        for child in reversed(getattr(node, "children", ())):
+            stack.append((child, next_in_fn))
+
+
 def iter_parso_calls(tree: Any, smap: SourceMap) -> Iterator[ParsoCallInfo]:
-    """Walk a Parso CST yielding every call expression with enclosing scope metadata."""
+    """Walk a Parso CST yielding every call expression (including chained calls) with enclosing scope metadata."""
     stack: list[tuple[Any, str | None, str | None, bool, bool]] = [
         (tree, None, None, False, False)
     ]
@@ -225,6 +306,8 @@ def iter_parso_calls(tree: Any, smap: SourceMap) -> Iterator[ParsoCallInfo]:
                 first = children[0]
                 if getattr(first, "type", None) == ParsoNodeType.NAME:
                     parts.append(first.value)
+                else:
+                    parts.append("<expr>")
                 idx = 1
                 while idx < len(children):
                     ch = children[idx]
@@ -236,8 +319,13 @@ def iter_parso_calls(tree: Any, smap: SourceMap) -> Iterator[ParsoCallInfo]:
                         idx += 1
                     elif t_ch and getattr(t_ch[0], "value", None) == "(":
                         callee = ".".join(p for p in parts if p)
-                        span = parso_node_span(smap, node)
-                        if callee and span is not None:
+                        try:
+                            start_cp = smap.from_python_pos(node.start_pos[0], node.start_pos[1])
+                            end_cp = smap.from_python_pos(ch.end_pos[0], ch.end_pos[1])
+                            span = smap.span(start_cp, max(start_cp, end_cp))
+                        except (AttributeError, SourceMapError):
+                            span = parso_node_span(smap, node)
+                        if callee and callee != "<expr>" and span is not None:
                             pos, kw = _extract_call_args(ch)
                             yield ParsoCallInfo(
                                 callee=callee,
@@ -251,7 +339,13 @@ def iter_parso_calls(tree: Any, smap: SourceMap) -> Iterator[ParsoCallInfo]:
                                 is_module_level=(fn_name is None and cls_name is None),
                                 is_expression_stmt=parent_is_stmt and idx == len(children) - 1,
                             )
-                        break
+                        if parts:
+                            parts[-1] = f"{parts[-1]}()"
+                        idx += 1
+                    elif t_ch and getattr(t_ch[0], "value", None) == "[":
+                        if parts:
+                            parts[-1] = f"{parts[-1]}[]"
+                        idx += 1
                     else:
                         break
 

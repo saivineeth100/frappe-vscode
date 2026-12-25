@@ -25,6 +25,7 @@ Single authoritative reference for all commands, settings, views, semantic token
 |---|---|---|---|---|
 | `frappe-vscode.semanticHighlighting.enabled` | `boolean` | `true` | `window` | Enable Frappe semantic tokens layered on top of Pylance (Python) and JavaScript highlighting. |
 | `frappe-vscode.semanticHighlighting.mode` | `"auto" \| "frappeOnly" \| "off"` | `"auto"` | `window` | `auto` merges safely with upstream range tokens and yields to full-only providers; `frappeOnly` emits only Frappe tokens; `off` disables them. |
+| `frappe-vscode.inlayHints.enabled` | `boolean` | `true` | `window` | Enable Frappe inline type and field inlay hints (for example `Link` target types and DocType hints). |
 | `frappe-vscode.lsp.disabledApps` | `string[]` | `[]` | `window` | App names with Frappe editor features muted across this workspace. |
 | `frappe-vscode.lsp.disabledAppsBySite` | `object` | `{}` | `window` | Map of `siteName -> string[]` of additional apps with Frappe editor features muted for that site. |
 
@@ -47,7 +48,7 @@ Single authoritative reference for all commands, settings, views, semantic token
 
 ## 2. Commands
 
-Commands marked **Tier 1** run directly against the visible active site; **Tier 2** commands show an explicit confirmation/preview before mutating state.
+Commands marked **Tier 1** run directly against the visible active site; **Tier 2** commands show an explicit confirmation/preview before mutating state. The Command Palette stays clean with **20 primary top-level commands** visible by default; the remaining contextual/secondary commands are accessible via **Frappe: Show Quick Menu** (`frappe-vscode.showQuickMenu`), CodeLens, Explorer title/item context menus, or keybindings.
 
 ### Quick Menu, Navigation & Views
 | Command ID | Title | Guide |
@@ -57,16 +58,19 @@ Commands marked **Tier 1** run directly against the visible active site; **Tier 
 | `frappe-vscode.openDocTypeInspector` | Frappe: Open DocType Inspector | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
 | `frappe-vscode.openInDesk` | Frappe: Open in Desk | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
 | `frappe-vscode.showDocTypeGraph` | Frappe: Show DocType Relationship Graph | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
+| `frappe-vscode.openReportDetail` | Frappe: Inspect Report Source | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
+| `frappe-vscode.searchExplorer` | Frappe: Search Explorer | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
 | `frappe-vscode.showBenchDashboard` | Frappe: Bench: Dashboard | [Bench and sites](bench-and-sites.md) |
 | `frappe-vscode.previewRenameImpact` | Frappe: Preview Rename Impact | [Editor intelligence](editor-intelligence.md) |
 | `frappe-vscode.previewStaticSql` | Frappe: Preview Static SQL | [Editor intelligence](editor-intelligence.md) |
+| `frappe-vscode.lookupTranslations` | Frappe: Lookup Translation Catalogue | [Editor intelligence](editor-intelligence.md) |
 | `frappe-vscode.refreshApps` | Frappe: Refresh Apps | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
 | `frappe-vscode.restart` | Frappe: Restart Language Server | [Troubleshooting](troubleshooting.md) |
 | `frappe-vscode.showLogs` | Frappe: Show Logs | [Troubleshooting](troubleshooting.md) |
 
-*(Context-menu item actions hidden from Command Palette: `frappe-vscode.openDocTypeController`, `frappe-vscode.openDocTypeSchema`, `frappe-vscode.copyName`.)*
+*(Explorer context-menu item actions: `frappe-vscode.openDocTypeController` — Frappe: Open Python Controller; `frappe-vscode.openDocTypeSchema` — Frappe: Open JSON Schema; `frappe-vscode.copyName` — Frappe: Copy Name.)*
 
-### Bench, Sites, Cache & App Configuration
+### Bench, Sites, Testing, Debugging & Cache
 | Command ID | Title | Safety | Guide |
 |---|---|---|---|
 | `frappe-vscode.switchSite` | Frappe: Switch Active Site | Tier 0 (editor only; `bench use` Tier 2) | [Bench and sites](bench-and-sites.md) |
@@ -81,6 +85,8 @@ Commands marked **Tier 1** run directly against the visible active site; **Tier 
 | `frappe-vscode.benchBuild` | Frappe: Bench: Build Assets | Tier 1 | [Bench and sites](bench-and-sites.md) |
 | `frappe-vscode.benchConsole` | Frappe: Bench: Open Console | Tier 1 | [Bench and sites](bench-and-sites.md) |
 | `frappe-vscode.benchMigrate` | Frappe: Bench: Migrate Active Site | Tier 2 (confirm) | [Bench and sites](bench-and-sites.md) |
+| `frappe-vscode.benchExecuteCallable` | Frappe: Bench Execute Callable | Tier 2 (confirm) | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
+| `frappe-vscode.debugFrappe` | Frappe: Debug Frappe (debugpy) | Tier 1 / Tier 2 | [Testing, debugging and logs](testing-debugging-and-logs.md) |
 | `frappe-vscode.streamBenchLogs` | Frappe: Stream Bench Logs | Tier 0 | [Testing, debugging and logs](testing-debugging-and-logs.md) |
 | `frappe-vscode.reindexBench` | Frappe: Reindex Bench Cache | Tier 0 | [Troubleshooting](troubleshooting.md) |
 | `frappe-vscode.clearDiagnosticCache` | Frappe: Clear Diagnostic Cache | Tier 0 | [Troubleshooting](troubleshooting.md) |
@@ -95,14 +101,14 @@ Commands marked **Tier 1** run directly against the visible active site; **Tier 
 | `frappe-vscode.cancelWorkspaceValidation` | Frappe: Cancel Workspace Validation | [Diagnostics](diagnostics/README.md) |
 | `frappe-vscode.newPatch` | Frappe: New Patch | [Snippets and scaffolding](snippets-and-scaffolding.md) |
 | `frappe-vscode.newWhitelistedApi` | Frappe: New Whitelisted API / Background Job | [Snippets and scaffolding](snippets-and-scaffolding.md) |
-| `frappe-vscode.newScheduledJob` | Frappe: Create Scheduled Job | [Snippets and scaffolding](snippets-and-scaffolding.md) |
-| `frappe-vscode.generateTypeScriptInterface` | Frappe: Generate TypeScript Interface | [Snippets and scaffolding](snippets-and-scaffolding.md) |
+| `frappe-vscode.newScheduledJob` | Frappe: New Scheduled Job | [Snippets and scaffolding](snippets-and-scaffolding.md) |
+| `frappe-vscode.generateTypeScriptInterface` | Frappe: Generate TypeScript Interface (.d.ts) | [Snippets and scaffolding](snippets-and-scaffolding.md) |
 | `frappe-vscode.generateFixturesSnippet` | Frappe: Generate Fixture Filter Snippet | [Snippets and scaffolding](snippets-and-scaffolding.md) |
 
 ### Live-Site Workbench & AI / MCP
 | Command ID | Title | Safety | Guide |
 |---|---|---|---|
-| `frappe-vscode.newSiteNotebook` | Frappe: New Site Notebook (`.frappenb`) | Tier 2 on cell run | [Live-site workbench](live-site-workbench.md) |
+| `frappe-vscode.newSiteNotebook` | Frappe: New Site Notebook (.frappenb) | Tier 2 on cell run | [Live-site workbench](live-site-workbench.md) |
 | `frappe-vscode.peekRecords` | Frappe: Quick Record Peeker | Tier 0 (server ACL) | [Live-site workbench](live-site-workbench.md) |
 | `frappe-vscode.compareSiteMetadata` | Frappe: Compare Site Metadata with Workspace | Tier 0 (explicit read) | [Live-site workbench](live-site-workbench.md) |
 | `frappe-vscode.openEndpointWorkbench` | Frappe: Open Endpoint HTTP Workbench | Tier 2 on Send | [Live-site workbench](live-site-workbench.md) |
@@ -113,8 +119,8 @@ Commands marked **Tier 1** run directly against the visible active site; **Tier 
 
 ## 3. Views, Notebooks & Semantic Tokens
 
-- **Activity Bar Views:** `frappe_explorer` (native App Explorer TreeView, replacing legacy `frappe_apps` webview tree) and `frappe_ai_mcp` (AI & MCP view).
-- **Panels & Notebooks:** `frappe.doctypeInspector` (5-tab DocType Inspector), Bench Dashboard, Relationship Graph, and `.frappenb` Notebook (`frappe-vscode.notebook`).
+- **Activity Bar Views:** `frappe_explorer` (native App Explorer TreeView; the legacy `frappe_apps` webview tree has been retired) and `frappe_ai_mcp` (AI & MCP view).
+- **Panels & Notebooks:** `frappe.doctypeInspector` (5-tab DocType Inspector), Bench Dashboard, Relationship Graph, Site Workbench, and `.frappenb` Notebook (`frappe-vscode.notebook`).
 - **Semantic Token Types:** `frappeDocType` (`class`), `frappeField` (`property`), `frappeEndpoint` (`function`), `frappeHook` (`event`).
 - **Semantic Token Modifiers:** `frappeCustom` (Custom Field), `frappeWhitelisted` (`@frappe.whitelist`), `frappeGuest` (`allow_guest=True`).
 - **AI Contributions:** `mcpServerDefinitionProviders` (`frappe-vscode.mcp`), `chatInstructions` (`skills/frappe-workspace.instructions.md`), and 5 `chatSkills` (`frappe-controllers`, `erpnext-safe-extensions`, `frappe-queries-and-perf`, `frappe-client-scripts`, `frappe-patches-and-fixtures`).

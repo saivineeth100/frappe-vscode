@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import ast
+from enum import StrEnum
 import posixpath
-import re
 
 from ..context import ValidationContext
 from ..facts import Capability
@@ -20,11 +20,13 @@ from ..models import (
     SourceDomain,
     SubjectKind,
 )
-from ..runner import BranchOutcome
+from ..models import BranchOutcome
 from ._helpers import (
     GENERIC_CALL_SCHEMA,
     GENERIC_REASON_SCHEMA,
     ParsoNodeType,
+    eval_string_literal,
+    iter_js_calls,
     iter_parso_calls,
     line_col_span,
     line_span,
@@ -47,12 +49,31 @@ _IMPORT_TIME_CALLEES = frozenset(
         "frappe.db.exists",
     }
 )
-_RAW_CACHE_METHODS = frozenset({"get", "set", "delete", "hget", "hset", "hdel", "keys", "scan_iter"})
-_LOCAL_PROXY_TARGETS = frozenset(
-    {"frappe.db", "frappe.session", "frappe.local", "frappe.form_dict", "frappe.flags", "frappe.request", "frappe.response"}
-)
-_JS_DEBOUNCE_RE = re.compile(r"\bfrappe\.utils\.debounce\s*\(")
-_CACHED_DOC_ASSIGN_RE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*frappe\.get_cached_doc\s*\(", re.MULTILINE)
+
+
+class RawCacheMethod(StrEnum):
+    GET = "get"
+    SET = "set"
+    DELETE = "delete"
+    HGET = "hget"
+    HSET = "hset"
+    HDEL = "hdel"
+    KEYS = "keys"
+    SCAN_ITER = "scan_iter"
+
+
+class LocalProxyTarget(StrEnum):
+    DB = "frappe.db"
+    SESSION = "frappe.session"
+    LOCAL = "frappe.local"
+    FORM_DICT = "frappe.form_dict"
+    FLAGS = "frappe.flags"
+    REQUEST = "frappe.request"
+    RESPONSE = "frappe.response"
+
+
+_RAW_CACHE_METHODS = frozenset(RawCacheMethod)
+_LOCAL_PROXY_TARGETS = frozenset(LocalProxyTarget)
 
 
 def _detect_import_time_state(ctx: ValidationContext, branch: RuleBranch) -> BranchOutcome:
@@ -79,26 +100,28 @@ def _detect_import_time_state(ctx: ValidationContext, branch: RuleBranch) -> Bra
 
 
 def _detect_raw_cache_access(ctx: ValidationContext, branch: RuleBranch) -> BranchOutcome:
-    """FR-CR-002: Non-site-scoped raw Redis method on frappe.cache()."""
+    """FR-CR-002: Non-site-scoped raw Redis method on frappe.cache() (Parso AST)."""
     py_res = ctx.fact(Capability.PYTHON)
     if py_res.value is None:
         return BranchOutcome(state=BranchState.UNAVAILABLE)
+    tree = py_res.value.source.tree
     smap = py_res.value.source_map
-    text = ctx.source.text
-    pat = re.compile(r"\bfrappe\.cache\s*\(\s*\)\.(get|set|delete|hget|hset|hdel|keys|scan_iter)\s*\(")
     evidence = []
-    for idx, m in enumerate(pat.finditer(text)):
-        span = smap.span(m.start(), m.end())
-        evidence.append(
-            make_evidence(
-                "FR-CR-002",
-                branch.key,
-                SubjectKind.CALL,
-                span,
-                f"cr002:{idx}:{m.group(1)}:{m.start()}",
-                sorted_fields(callee=f"frappe.cache().{m.group(1)}", reason="raw_cache_access"),
+    for idx, call in enumerate(iter_parso_calls(tree, smap)):
+        if not call.callee.startswith(("frappe.cache().", "frappe.cache.")):
+            continue
+        method = call.callee.rsplit(".", 1)[-1]
+        if method in _RAW_CACHE_METHODS:
+            evidence.append(
+                make_evidence(
+                    "FR-CR-002",
+                    branch.key,
+                    SubjectKind.CALL,
+                    call.span,
+                    f"cr002:{idx}:{method}:{call.span.start}",
+                    sorted_fields(callee=f"frappe.cache().{method}", reason="raw_cache_access"),
+                )
             )
-        )
     return BranchOutcome(evidence=tuple(evidence), state=BranchState.EVALUATED, evaluated_candidates=len(evidence))
 
 
@@ -210,24 +233,26 @@ def _detect_duplicate_dict_key(ctx: ValidationContext, branch: RuleBranch) -> Br
 
 
 def _detect_redis_flush(ctx: ValidationContext, branch: RuleBranch) -> BranchOutcome:
-    """FR-CR-005: Global Redis flushall() / flushdb()."""
+    """FR-CR-005: Global Redis flushall() / flushdb() (Parso AST)."""
     py_res = ctx.fact(Capability.PYTHON)
     if py_res.value is None:
         return BranchOutcome(state=BranchState.UNAVAILABLE)
+    tree = py_res.value.source.tree
     smap = py_res.value.source_map
     evidence = []
-    for idx, m in enumerate(re.finditer(r"\.(flushall|flushdb)\s*\(", ctx.source.text)):
-        span = smap.span(m.start(), m.end())
-        evidence.append(
-            make_evidence(
-                "FR-CR-005",
-                branch.key,
-                SubjectKind.CALL,
-                span,
-                f"cr005:{idx}:{m.group(1)}:{m.start()}",
-                sorted_fields(callee=m.group(1), reason="global_redis_flush"),
+    for idx, call in enumerate(iter_parso_calls(tree, smap)):
+        tail = call.callee.rsplit(".", 1)[-1]
+        if "." in call.callee and tail in ("flushall", "flushdb"):
+            evidence.append(
+                make_evidence(
+                    "FR-CR-005",
+                    branch.key,
+                    SubjectKind.CALL,
+                    call.span,
+                    f"cr005:{idx}:{tail}:{call.span.start}",
+                    sorted_fields(callee=tail, reason="global_redis_flush"),
+                )
             )
-        )
     return BranchOutcome(evidence=tuple(evidence), state=BranchState.EVALUATED, evaluated_candidates=len(evidence))
 
 
@@ -267,25 +292,29 @@ def _detect_local_proxy_overwrite(ctx: ValidationContext, branch: RuleBranch) ->
 
 
 def _detect_qb_orderby_misuse(ctx: ValidationContext, branch: RuleBranch) -> BranchOutcome:
-    """FR-CR-007: Query builder .orderby() using string 'desc'/'asc' instead of Order enum."""
+    """FR-CR-007: Query builder .orderby() using string 'desc'/'asc' instead of Order enum (Parso AST)."""
     py_res = ctx.fact(Capability.PYTHON)
     if py_res.value is None:
         return BranchOutcome(state=BranchState.UNAVAILABLE)
+    tree = py_res.value.source.tree
     smap = py_res.value.source_map
-    pat = re.compile(r"\.orderby\s*\([^)]*,\s*(['\"])(asc|desc)\1", re.IGNORECASE)
     evidence = []
-    for idx, m in enumerate(pat.finditer(ctx.source.text)):
-        span = smap.span(m.start(), m.end())
-        evidence.append(
-            make_evidence(
-                "FR-CR-007",
-                branch.key,
-                SubjectKind.ARGUMENT,
-                span,
-                f"cr007:{idx}:{m.start()}",
-                sorted_fields(callee="orderby", reason="orderby_string_direction"),
+    for idx, call in enumerate(iter_parso_calls(tree, smap)):
+        if "." not in call.callee or call.callee.rsplit(".", 1)[-1] != "orderby":
+            continue
+        order_node = call.kw_args.get("order") or (call.pos_args[1] if len(call.pos_args) >= 2 else None)
+        lit = eval_string_literal(order_node) if order_node is not None else None
+        if lit is not None and lit.strip().lower() in ("asc", "desc"):
+            evidence.append(
+                make_evidence(
+                    "FR-CR-007",
+                    branch.key,
+                    SubjectKind.ARGUMENT,
+                    call.span,
+                    f"cr007:{idx}:{call.span.start}",
+                    sorted_fields(callee="orderby", reason="orderby_string_direction"),
+                )
             )
-        )
     return BranchOutcome(evidence=tuple(evidence), state=BranchState.EVALUATED, evaluated_candidates=len(evidence))
 
 
@@ -313,24 +342,33 @@ def _detect_cur_frm(ctx: ValidationContext, branch: RuleBranch) -> BranchOutcome
 
 
 def _detect_debounce_in_handler(ctx: ValidationContext, branch: RuleBranch) -> BranchOutcome:
-    """FR-CR-009: frappe.utils.debounce created inside a form/event handler."""
+    """FR-CR-009: frappe.utils.debounce created inside a form/event handler (Tree-sitter AST)."""
     js_res = ctx.fact(Capability.JAVASCRIPT)
-    if js_res.value is None:
+    if js_res.value is None or js_res.value.scan.tree is None:
         return BranchOutcome(state=BranchState.UNAVAILABLE)
     smap = js_res.value.source_map
     evidence = []
-    for idx, m in enumerate(_JS_DEBOUNCE_RE.finditer(ctx.source.text)):
-        span = smap.span(m.start(), m.end())
-        evidence.append(
-            make_evidence(
-                "FR-CR-009",
-                branch.key,
-                SubjectKind.CALL,
-                span,
-                f"cr009:{idx}:{m.start()}",
-                sorted_fields(callee="frappe.utils.debounce", reason="debounce_inside_handler"),
-            )
+    for idx, call in enumerate(iter_js_calls(js_res.value.scan.tree, smap)):
+        if call.callee != "frappe.utils.debounce":
+            continue
+        # Flag immediate invocation `frappe.utils.debounce(...)()` or creation inside a function/handler body
+        parent = getattr(call.node, "parent", None)
+        is_immediately_called = (
+            parent is not None
+            and getattr(parent, "type", "") == "call_expression"
+            and parent.child_by_field_name("function") == call.node
         )
+        if call.in_function or is_immediately_called:
+            evidence.append(
+                make_evidence(
+                    "FR-CR-009",
+                    branch.key,
+                    SubjectKind.CALL,
+                    call.span,
+                    f"cr009:{idx}:{call.span.start}",
+                    sorted_fields(callee="frappe.utils.debounce", reason="debounce_inside_handler"),
+                )
+            )
     return BranchOutcome(evidence=tuple(evidence), state=BranchState.EVALUATED, evaluated_candidates=len(evidence))
 
 
@@ -375,31 +413,57 @@ def _detect_monkey_patch(ctx: ValidationContext, branch: RuleBranch) -> BranchOu
 
 
 def _detect_mutating_cached_doc(ctx: ValidationContext, branch: RuleBranch) -> BranchOutcome:
-    """FR-CR-011: Mutating a document returned by frappe.get_cached_doc()."""
+    """FR-CR-011: Mutating a document returned by frappe.get_cached_doc() (Parso AST)."""
     py_res = ctx.fact(Capability.PYTHON)
     if py_res.value is None:
         return BranchOutcome(state=BranchState.UNAVAILABLE)
+    tree = py_res.value.source.tree
     smap = py_res.value.source_map
-    text = ctx.source.text
     evidence = []
-    for idx, m in enumerate(_CACHED_DOC_ASSIGN_RE.finditer(text)):
-        var = m.group(1)
-        tail = text[m.end() :]
-        mut = re.search(rf"\b{re.escape(var)}\.[A-Za-z_][A-Za-z0-9_]*\s*=", tail)
-        if mut:
-            abs_start = m.end() + mut.start()
-            abs_end = m.end() + mut.end()
-            span = smap.span(abs_start, abs_end)
-            evidence.append(
-                make_evidence(
-                    "FR-CR-011",
-                    branch.key,
-                    SubjectKind.MUTATION,
-                    span,
-                    f"cr011:{idx}:{var}:{abs_start}",
-                    sorted_fields(target=var, reason="mutating_cached_doc"),
-                )
-            )
+
+    # Collect per-scope cached doc variable bindings and subsequent attribute assignments on them.
+    scope_stack: list[tuple[object, set[str]]] = [(tree, set())]
+    cached_vars_by_scope: dict[int, set[str]] = {id(tree): set()}
+    ordered_stmts: list[tuple[int, object]] = []
+
+    def _collect(node: object, scope_id: int) -> None:
+        ntype = getattr(node, "type", None)
+        next_scope = scope_id
+        if ntype in (ParsoNodeType.FUNCDEF, ParsoNodeType.CLASSDEF):
+            next_scope = id(node)
+            cached_vars_by_scope.setdefault(next_scope, set())
+        if ntype == ParsoNodeType.EXPR_STMT:
+            ordered_stmts.append((next_scope, node))
+        for child in getattr(node, "children", ()):
+            _collect(child, next_scope)
+
+    _collect(tree, id(tree))
+    idx = 0
+    for scope_id, stmt in ordered_stmts:
+        ch = getattr(stmt, "children", ())
+        if len(ch) < 3 or getattr(ch[1], "value", None) != "=":
+            continue
+        lhs = ch[0].get_code().strip()
+        rhs = ch[2].get_code().strip()
+        if lhs.isidentifier() and rhs.startswith("frappe.get_cached_doc("):
+            cached_vars_by_scope[scope_id].add(lhs)
+            continue
+        if "." in lhs:
+            root_var = lhs.split(".", 1)[0]
+            if root_var in cached_vars_by_scope.get(scope_id, ()):
+                span = parso_node_span(smap, stmt)
+                if span is not None:
+                    idx += 1
+                    evidence.append(
+                        make_evidence(
+                            "FR-CR-011",
+                            branch.key,
+                            SubjectKind.MUTATION,
+                            span,
+                            f"cr011:{idx}:{root_var}:{span.start}",
+                            sorted_fields(target=root_var, reason="mutating_cached_doc"),
+                        )
+                    )
     return BranchOutcome(evidence=tuple(evidence), state=BranchState.EVALUATED, evaluated_candidates=len(evidence))
 
 
@@ -434,16 +498,16 @@ def _detect_standalone_child_table_js(ctx: ValidationContext, branch: RuleBranch
     return BranchOutcome(evidence=tuple(evidence), state=BranchState.EVALUATED, evaluated_candidates=len(evidence))
 
 
-FR_CR_001 = RuleSpec("FR-CR-001", "Site-specific state evaluated at module import time", SubjectKind.CALL, (RuleBranch("python-import-state", SourceDomain.PYTHON, ("PYTHON",), evidence_schema=GENERIC_CALL_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.ERROR), _detect_import_time_state, lambda e: "Avoid executing site-specific Frappe DB/document calls at module import time.")
-FR_CR_002 = RuleSpec("FR-CR-002", "Raw cache access review", SubjectKind.CALL, (RuleBranch("python-raw-cache", SourceDomain.PYTHON, ("PYTHON",), evidence_schema=GENERIC_CALL_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.WARNING), _detect_raw_cache_access, lambda e: "Prefer site-scoped `frappe.cache().get_value()`/`set_value()` over raw Redis methods.")
-FR_CR_003 = RuleSpec("FR-CR-003", "Child table mutated while iterating over it", SubjectKind.MUTATION, (RuleBranch("python-child-table-mutation", SourceDomain.PYTHON, ("PYTHON",), evidence_schema=GENERIC_REASON_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.ERROR), _detect_mutating_iterated_child_table, lambda e: "Do not mutate a child table while iterating over it; iterate over a copy (`list(...)`).")
-FR_CR_004 = RuleSpec("FR-CR-004", "Duplicate literal dictionary key", SubjectKind.DICTIONARY_KEY, (RuleBranch("python-dup-key", SourceDomain.PYTHON, ("PYTHON",), evidence_schema=GENERIC_REASON_SCHEMA), RuleBranch("json-dup-key", SourceDomain.JSON, ("JSON",), evidence_schema=GENERIC_REASON_SCHEMA)), RuleDefaultPolicy(True, DiagnosticSeverity.ERROR), _detect_duplicate_dict_key, lambda e: f"Duplicate dictionary key '{dict((f.name, f.value) for f in e[0].fields).get('key')}'.")
-FR_CR_005 = RuleSpec("FR-CR-005", "Global Redis flush", SubjectKind.CALL, (RuleBranch("python-redis-flush", SourceDomain.PYTHON, ("PYTHON",), evidence_schema=GENERIC_CALL_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.ERROR), _detect_redis_flush, lambda e: "Avoid global Redis `flushall()`/`flushdb()`; it wipes cache for all sites on the bench.")
-FR_CR_006 = RuleSpec("FR-CR-006", "Overwriting a Frappe LocalProxy", SubjectKind.ASSIGNMENT, (RuleBranch("python-local-proxy", SourceDomain.PYTHON, ("PYTHON",), evidence_schema=GENERIC_REASON_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.ERROR), _detect_local_proxy_overwrite, lambda e: f"Do not overwrite Frappe LocalProxy `{dict((f.name, f.value) for f in e[0].fields).get('target')}`.")
-FR_CR_007 = RuleSpec("FR-CR-007", "Query orderby positional vs keyword compatibility", SubjectKind.ARGUMENT, (RuleBranch("python-qb-orderby", SourceDomain.PYTHON, ("PYTHON",), evidence_schema=GENERIC_CALL_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.ERROR), _detect_qb_orderby_misuse, lambda e: "Pass `Order.asc`/`Order.desc` (from `frappe.query_builder`) instead of raw strings to `.orderby()`.")
+FR_CR_001 = RuleSpec("FR-CR-001", "Site-specific state evaluated at module import time", SubjectKind.CALL, (RuleBranch("python-import-state", SourceDomain.PYTHON, ("PYTHON",), upstream_selectors=("frappe-breaks-multitenancy",), evidence_schema=GENERIC_CALL_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.ERROR), _detect_import_time_state, lambda e: "Avoid executing site-specific Frappe DB/document calls at module import time.")
+FR_CR_002 = RuleSpec("FR-CR-002", "Raw cache access review", SubjectKind.CALL, (RuleBranch("python-raw-cache", SourceDomain.PYTHON, ("PYTHON",), upstream_selectors=("frappe-cache-breaks-multitenancy",), evidence_schema=GENERIC_CALL_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.WARNING), _detect_raw_cache_access, lambda e: "Prefer site-scoped `frappe.cache().get_value()`/`set_value()` over raw Redis methods.")
+FR_CR_003 = RuleSpec("FR-CR-003", "Child table mutated while iterating over it", SubjectKind.MUTATION, (RuleBranch("python-child-table-mutation", SourceDomain.PYTHON, ("PYTHON",), upstream_selectors=("frappe-modifying-child-tables-while-iterating",), evidence_schema=GENERIC_REASON_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.ERROR), _detect_mutating_iterated_child_table, lambda e: "Do not mutate a child table while iterating over it; iterate over a copy (`list(...)`).")
+FR_CR_004 = RuleSpec("FR-CR-004", "Duplicate literal dictionary key", SubjectKind.DICTIONARY_KEY, (RuleBranch("python-dup-key", SourceDomain.PYTHON, ("PYTHON",), upstream_selectors=("frappe-same-key-assigned-twice",), evidence_schema=GENERIC_REASON_SCHEMA), RuleBranch("json-dup-key", SourceDomain.JSON, ("JSON",), evidence_schema=GENERIC_REASON_SCHEMA)), RuleDefaultPolicy(True, DiagnosticSeverity.ERROR), _detect_duplicate_dict_key, lambda e: f"Duplicate dictionary key '{dict((f.name, f.value) for f in e[0].fields).get('key')}'.")
+FR_CR_005 = RuleSpec("FR-CR-005", "Global Redis flush", SubjectKind.CALL, (RuleBranch("python-redis-flush", SourceDomain.PYTHON, ("PYTHON",), upstream_selectors=("frappe-redis-flush",), evidence_schema=GENERIC_CALL_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.ERROR), _detect_redis_flush, lambda e: "Avoid global Redis `flushall()`/`flushdb()`; it wipes cache for all sites on the bench.")
+FR_CR_006 = RuleSpec("FR-CR-006", "Overwriting a Frappe LocalProxy", SubjectKind.ASSIGNMENT, (RuleBranch("python-local-proxy", SourceDomain.PYTHON, ("PYTHON",), upstream_selectors=("frappe-overriding-local-proxies",), evidence_schema=GENERIC_REASON_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.ERROR), _detect_local_proxy_overwrite, lambda e: f"Do not overwrite Frappe LocalProxy `{dict((f.name, f.value) for f in e[0].fields).get('target')}`.")
+FR_CR_007 = RuleSpec("FR-CR-007", "Query orderby positional vs keyword compatibility", SubjectKind.ARGUMENT, (RuleBranch("python-qb-orderby", SourceDomain.PYTHON, ("PYTHON",), upstream_selectors=("frappe-qb-incorrect-order-usage",), evidence_schema=GENERIC_CALL_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.ERROR), _detect_qb_orderby_misuse, lambda e: "Pass `Order.asc`/`Order.desc` (from `frappe.query_builder`) instead of raw strings to `.orderby()`.")
 FR_CR_008 = RuleSpec("FR-CR-008", "Deprecated global cur_frm usage in JS", SubjectKind.REFERENCE, (RuleBranch("js-cur-frm", SourceDomain.JAVASCRIPT, ("JAVASCRIPT",), upstream_selectors=("frappe-cur-frm-usage",), evidence_schema=GENERIC_REASON_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.INFO), _detect_cur_frm, lambda e: "Avoid deprecated global `cur_frm`; use the `frm` parameter passed to form event handlers.")
-FR_CR_009 = RuleSpec("FR-CR-009", "Debounce created inside handler lifetime review", SubjectKind.CALL, (RuleBranch("js-debounce", SourceDomain.JAVASCRIPT, ("JAVASCRIPT",), evidence_schema=GENERIC_CALL_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.INFO), _detect_debounce_in_handler, lambda e: "Create `frappe.utils.debounce(...)` outside event handlers so each invocation shares the same timer.")
-FR_CR_010 = RuleSpec("FR-CR-010", "Runtime monkey patch review", SubjectKind.ASSIGNMENT, (RuleBranch("python-monkey-patch", SourceDomain.PYTHON, ("PYTHON",), evidence_schema=GENERIC_REASON_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.WARNING), _detect_monkey_patch, lambda e: "Avoid runtime monkey-patching core Frappe/ERPNext objects; prefer official hooks.")
+FR_CR_009 = RuleSpec("FR-CR-009", "Debounce created inside handler lifetime review", SubjectKind.CALL, (RuleBranch("js-debounce", SourceDomain.JAVASCRIPT, ("JAVASCRIPT",), upstream_selectors=("frappe-incorrect-debounce",), evidence_schema=GENERIC_CALL_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.INFO), _detect_debounce_in_handler, lambda e: "Create `frappe.utils.debounce(...)` outside event handlers so each invocation shares the same timer.")
+FR_CR_010 = RuleSpec("FR-CR-010", "Runtime monkey patch review", SubjectKind.ASSIGNMENT, (RuleBranch("python-monkey-patch", SourceDomain.PYTHON, ("PYTHON",), upstream_selectors=("frappe-monkey-patching-not-allowed",), evidence_schema=GENERIC_REASON_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.WARNING), _detect_monkey_patch, lambda e: "Avoid runtime monkey-patching core Frappe/ERPNext objects; prefer official hooks.")
 FR_CR_011 = RuleSpec("FR-CR-011", "Mutating a cached document from frappe.get_cached_doc", SubjectKind.MUTATION, (RuleBranch("python-cached-doc-mut", SourceDomain.PYTHON, ("PYTHON",), evidence_schema=GENERIC_REASON_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.WARNING), _detect_mutating_cached_doc, lambda e: "Do not mutate documents returned by `frappe.get_cached_doc()`; use `frappe.get_doc()` for mutations.")
 FR_CR_012 = RuleSpec("FR-CR-012", "Child table form script placed in standalone child JS file", SubjectKind.DOCTYPE_REFERENCE, (RuleBranch("js-child-table-script", SourceDomain.JAVASCRIPT, ("JAVASCRIPT",), applicability=BranchApplicability(path=PathProfile.DOCTYPE_TREE), evidence_schema=GENERIC_REASON_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.WARNING), _detect_standalone_child_table_js, lambda e: "Child table `frappe.ui.form.on` handlers are not loaded from standalone child JS files; place them in the parent DocType's JS file.")
 

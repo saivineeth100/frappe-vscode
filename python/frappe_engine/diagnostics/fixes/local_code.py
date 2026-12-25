@@ -152,11 +152,16 @@ def _plan_use_includes(ctx: FixContext) -> ActionPlan | None:
     """frappe.fix.use-includes (FR-QL-002): in_list(arr, item) -> arr.includes(item)."""
     span = ctx.finding.primary_span
     text = ctx.source.text
-    # Find matching closing paren from span.start
-    end_paren = text.find(")", span.end)
-    if end_paren == -1:
-        return None
-    full_call = text[span.start : end_paren + 1]
+    raw = text[span.start : span.end]
+    if raw.rstrip().endswith(")"):
+        target_span = span
+        full_call = raw.strip()
+    else:
+        end_paren = text.find(")", span.end)
+        if end_paren == -1:
+            return None
+        target_span = SourceSpan(span.start, end_paren + 1)
+        full_call = text[target_span.start : target_span.end].strip()
     m = re.match(r"in_list\s*\(\s*([^,]+?)\s*,\s*([^)]+?)\s*\)$", full_call)
     if not m:
         return None
@@ -169,7 +174,7 @@ def _plan_use_includes(ctx: FixContext) -> ActionPlan | None:
         file_path=ctx.file_path,
         version=ctx.editor_version,
         smap=ctx.source_map,
-        span=SourceSpan(span.start, end_paren + 1),
+        span=target_span,
         new_text=f"{arr_expr}.includes({item_expr})",
         needs_confirmation=False,
         is_preferred=True,
@@ -268,17 +273,17 @@ def _plan_use_local_proxy(ctx: FixContext) -> ActionPlan | None:
     if not target:
         return None
     span = ctx.finding.primary_span
-    snippet = ctx.source.text[span.start : span.end]
+    snippet = ctx.source.text[span.start : span.end].strip()
     return make_single_file_edit_plan(
         action_id="frappe.fix.use-local-proxy",
-        title=f"Comment out LocalProxy overwrite of `{target}`",
+        title=f"Replace LocalProxy overwrite of `{target}` with safe placeholder",
         risk=ActionRisk.REVIEWED_EDIT,
         rule_id=ctx.finding.rule_id,
         file_path=ctx.file_path,
         version=ctx.editor_version,
         smap=ctx.source_map,
         span=span,
-        new_text=f"# FIXME: do not overwrite {target}\n# {snippet}",
+        new_text=f"pass  # FIXME: do not overwrite {target} ({snippet})",
         needs_confirmation=True,
     )
 

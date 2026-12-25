@@ -43,6 +43,7 @@ export type BenchEffectOperation =
     | 'set-config'
     | 'use'
     | 'execute'
+    | 'run-tests'
     | 'enable-scheduler'
     | 'disable-scheduler'
     | 'trigger-scheduler-event';
@@ -79,6 +80,7 @@ const TIER_2_OPERATIONS: ReadonlySet<BenchEffectOperation> = new Set<BenchEffect
     'set-config',
     'use',
     'execute',
+    'run-tests',
     'enable-scheduler',
     'disable-scheduler',
     'trigger-scheduler-event',
@@ -101,10 +103,7 @@ export interface ArgvValidationResult {
     reason?: string;
 }
 
-export function validateBenchArgv(
-    operation: BenchEffectOperation,
-    argv: readonly string[],
-): ArgvValidationResult {
+export function validateBenchArgv(operation: BenchEffectOperation, argv: readonly string[]): ArgvValidationResult {
     if (!TIER_1_OPERATIONS.has(operation) && !TIER_2_OPERATIONS.has(operation)) {
         return { ok: false, reason: `Disallowed bench operation: "${String(operation)}".` };
     }
@@ -125,7 +124,7 @@ export function validateBenchArgv(
 const SECRET_PATTERNS: ReadonlyArray<RegExp> = [
     /(--(?:admin-password|mariadb-root-password|db-root-password|db-password|password|token|api-key|api-secret)\s*(?:=|\s+))("[^"]*"|'[^']*'|\S+)/gi,
     /(Authorization\s*:\s*(?:Bearer|token)\s+)(\S+)/gi,
-    /((?:api_secret|api_key|db_password|admin_password|encryption_key|secret_key|password)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|\S+)/gi,
+    /((?:api_secret|api_key|db_password|admin_password|encryption_key|secret_key|password|cookie|set-cookie)(?:["'])?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|\S+)/gi,
 ];
 
 export function redactSecrets(input: string): string {
@@ -192,6 +191,8 @@ export interface EffectRequest {
     env?: Readonly<Record<string, string | undefined>>;
     summary?: string;
     timeoutMs?: number;
+    /** Set true only when the caller already obtained an explicit consolidated Tier-2 confirmation modal for this batch. */
+    alreadyConfirmed?: boolean;
 }
 
 export interface EffectConfirmationContext {
@@ -209,6 +210,8 @@ export interface ProcessGroupHandle {
     readonly pid?: number;
     readonly isOwned: boolean;
     stop(): Promise<{ exited: boolean }>;
+    onExit?(listener: () => void): void;
+    isAlive?(): boolean;
 }
 
 export interface EffectExecutor {
@@ -293,6 +296,28 @@ export class EffectGateway {
         return { output: entry.output.toString(), omittedBytes: entry.output.omittedBytes };
     }
 
+    /**
+     * Acquire an exclusive mutating bench lock (used by isolated Notebook execution so it cannot
+     * overlap with bench migrate, restore, drop-site, or other mutating effects).
+     */
+    public tryAcquireBenchLock(hostId: string, benchRoot: string): (() => void) | undefined {
+        if (!benchRoot) {
+            return undefined;
+        }
+        const benchKey = canonicalBenchKey(hostId, benchRoot);
+        if (this.mutatingBenchLocks.has(benchKey)) {
+            return undefined;
+        }
+        this.mutatingBenchLocks.add(benchKey);
+        let released = false;
+        return () => {
+            if (!released) {
+                released = true;
+                this.mutatingBenchLocks.delete(benchKey);
+            }
+        };
+    }
+
     public async executeFinite(request: EffectRequest, signal?: AbortSignal): Promise<EffectOutcome> {
         const tier = classifyEffectTier(request.operation);
         if (!this.hooks.isWorkspaceTrusted()) {
@@ -338,7 +363,7 @@ export class EffectGateway {
             };
         }
 
-        if (tier === 2) {
+        if (tier === 2 && !request.alreadyConfirmed) {
             const preview = redactSecrets([request.executable, ...request.argv].join(' '));
             const confirmed = await this.hooks.confirmTier2({
                 tier,
@@ -443,7 +468,10 @@ export class EffectGateway {
         }
     }
 
-    public async startProcessGroup(request: EffectRequest): Promise<ProcessGroupStartResult> {
+    public async startProcessGroup(
+        request: EffectRequest,
+        options?: { onOutput?: (chunk: string) => void; onExit?: () => void },
+    ): Promise<ProcessGroupStartResult> {
         if (!this.hooks.isWorkspaceTrusted()) {
             return { status: 'rejected', reason: 'Workspace is untrusted; process launch denied.' };
         }
@@ -451,11 +479,12 @@ export class EffectGateway {
         if (!argvCheck.ok) {
             return { status: 'rejected', reason: argvCheck.reason };
         }
-        const benchKey = canonicalBenchKey(request.hostId, request.benchRoot);
-        if (this.activeGroupByBench.has(benchKey)) {
+        const slotKind = request.operation === 'watch' ? 'watch' : 'server';
+        const benchSlotKey = `${canonicalBenchKey(request.hostId, request.benchRoot)}::${slotKind}`;
+        if (this.activeGroupByBench.has(benchSlotKey)) {
             return {
                 status: 'busy',
-                reason: `An extension-owned process group is already running for ${request.benchRoot}.`,
+                reason: `An extension-owned ${slotKind} process group is already running for ${request.benchRoot}.`,
             };
         }
         const hostGroups = Array.from(this.managedGroups.values()).filter(
@@ -469,7 +498,11 @@ export class EffectGateway {
         }
 
         const ring = new RedactedOutputRing(MAX_OUTPUT_RING_BYTES);
-        const handle = this.executor.spawnProcessGroup(request, (chunk) => ring.append(chunk));
+        const handle = this.executor.spawnProcessGroup(request, (chunk) => {
+            const safe = redactSecrets(chunk);
+            ring.append(safe);
+            options?.onOutput?.(safe);
+        });
         if (!handle.isOwned) {
             return { status: 'rejected', reason: 'Refusing to track an unowned process group.' };
         }
@@ -484,8 +517,28 @@ export class EffectGateway {
             status: 'running',
         };
         this.managedGroups.set(handle.id, { state, handle, output: ring });
-        this.activeGroupByBench.set(benchKey, handle.id);
+        this.activeGroupByBench.set(benchSlotKey, handle.id);
+
+        handle.onExit?.(() => {
+            const current = this.managedGroups.get(handle.id);
+            if (current) {
+                current.state = { ...current.state, status: 'stopped' };
+                this.managedGroups.delete(handle.id);
+            }
+            if (this.activeGroupByBench.get(benchSlotKey) === handle.id) {
+                this.activeGroupByBench.delete(benchSlotKey);
+            }
+            options?.onExit?.();
+        });
         return { status: 'running', groupId: handle.id, pid: handle.pid };
+    }
+
+    public isProcessGroupAlive(groupId: string): boolean {
+        const tracked = this.managedGroups.get(groupId);
+        if (!tracked || tracked.state.status === 'stopped') {
+            return false;
+        }
+        return tracked.handle.isAlive ? tracked.handle.isAlive() : true;
     }
 
     public async stopProcessGroup(groupId: string): Promise<ProcessGroupStopResult> {
@@ -498,7 +551,8 @@ export class EffectGateway {
         }
         tracked.state = { ...tracked.state, status: 'stopping' };
         const result = await tracked.handle.stop();
-        const benchKey = canonicalBenchKey(tracked.state.hostId, tracked.state.benchRoot);
+        const slotKind = tracked.state.operation === 'watch' ? 'watch' : 'server';
+        const benchSlotKey = `${canonicalBenchKey(tracked.state.hostId, tracked.state.benchRoot)}::${slotKind}`;
         if (!result.exited) {
             return {
                 status: 'indeterminate',
@@ -507,8 +561,8 @@ export class EffectGateway {
         }
         tracked.state = { ...tracked.state, status: 'stopped' };
         this.managedGroups.delete(groupId);
-        if (this.activeGroupByBench.get(benchKey) === groupId) {
-            this.activeGroupByBench.delete(benchKey);
+        if (this.activeGroupByBench.get(benchSlotKey) === groupId) {
+            this.activeGroupByBench.delete(benchSlotKey);
         }
         return { status: 'stopped' };
     }
@@ -566,15 +620,38 @@ export function createNodeEffectExecutor(): EffectExecutor {
                 stdio: ['ignore', 'pipe', 'pipe'],
             });
             let exited = false;
+            const exitListeners: Array<() => void> = [];
+            const markExited = () => {
+                if (exited) {
+                    return;
+                }
+                exited = true;
+                for (const fn of exitListeners.splice(0)) {
+                    try {
+                        fn();
+                    } catch {
+                        // Ignore listener error during teardown.
+                    }
+                }
+            };
             child.stdout?.on('data', (buf: Buffer) => onChunk(buf.toString('utf8')));
             child.stderr?.on('data', (buf: Buffer) => onChunk(buf.toString('utf8')));
-            child.on('close', () => {
-                exited = true;
-            });
+            child.on('error', markExited);
+            child.on('close', markExited);
             return {
                 id,
                 pid: child.pid,
                 isOwned: true,
+                isAlive() {
+                    return !exited && child.exitCode === null && child.signalCode === null;
+                },
+                onExit(listener: () => void) {
+                    if (exited) {
+                        listener();
+                    } else {
+                        exitListeners.push(listener);
+                    }
+                },
                 async stop() {
                     if (exited || !child.pid) {
                         return { exited: true };
@@ -600,4 +677,86 @@ export function createNodeEffectExecutor(): EffectExecutor {
             };
         },
     };
+}
+
+export interface Tier0ProbeResult {
+    readonly ok: boolean;
+    readonly stdout: string;
+    readonly stderr: string;
+    readonly notFound?: boolean;
+    readonly timedOut?: boolean;
+    readonly error?: string;
+}
+
+/**
+ * Tier-0 read-only subprocess probe routed through C16 EffectGateway security invariants:
+ * zero shell interpolation (`shell: false`), strict shell-metacharacter rejection,
+ * bounded redacted output, and bounded timeout.
+ */
+export function runTier0Probe(
+    command: string,
+    args: readonly string[],
+    options?: { cwd?: string; timeoutMs?: number },
+): Promise<Tier0ProbeResult> {
+    if (!command.trim() || DISALLOWED_SHELL_META_RE.test(command)) {
+        return Promise.resolve({ ok: false, stdout: '', stderr: '', error: 'Invalid probe command.' });
+    }
+    for (const token of args) {
+        if (typeof token !== 'string' || DISALLOWED_SHELL_META_RE.test(token)) {
+            return Promise.resolve({
+                ok: false,
+                stdout: '',
+                stderr: '',
+                error: 'Probe arguments contain disallowed shell metacharacters.',
+            });
+        }
+    }
+    const timeoutMs = options?.timeoutMs ?? 3000;
+    return new Promise((resolve) => {
+        cp.execFile(
+            command,
+            [...args],
+            {
+                cwd: options?.cwd,
+                timeout: timeoutMs,
+                maxBuffer: MAX_READ_CHUNK_BYTES * 4,
+                encoding: 'utf8',
+            },
+            (err, stdout, stderr) => {
+                const safeOut = redactSecrets(stdout || '').trim();
+                const safeErr = redactSecrets(stderr || '').trim();
+                if (!err) {
+                    resolve({ ok: true, stdout: safeOut, stderr: safeErr });
+                    return;
+                }
+                const code = (err as NodeJS.ErrnoException).code;
+                if (code === 'ENOENT') {
+                    resolve({
+                        ok: false,
+                        stdout: safeOut,
+                        stderr: safeErr,
+                        notFound: true,
+                        error: `${command} not found`,
+                    });
+                    return;
+                }
+                if ((err as { killed?: boolean }).killed) {
+                    resolve({
+                        ok: false,
+                        stdout: safeOut,
+                        stderr: safeErr,
+                        timedOut: true,
+                        error: `${command} timed out`,
+                    });
+                    return;
+                }
+                resolve({
+                    ok: false,
+                    stdout: safeOut,
+                    stderr: safeErr,
+                    error: safeErr || redactSecrets(err.message) || 'Probe failed',
+                });
+            },
+        );
+    });
 }

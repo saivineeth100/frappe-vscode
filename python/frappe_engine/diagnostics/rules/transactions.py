@@ -18,7 +18,7 @@ from ..models import (
     SourceDomain,
     SubjectKind,
 )
-from ..runner import BranchOutcome
+from ..models import BranchOutcome
 from ._helpers import (
     GENERIC_CALL_SCHEMA,
     GENERIC_REASON_SCHEMA,
@@ -286,6 +286,10 @@ FR_TX_002 = RuleSpec(
             key="python-post-save-mutation",
             domain=SourceDomain.PYTHON,
             capabilities=("PYTHON",),
+            upstream_selectors=(
+                "frappe-modifying-but-not-comitting",
+                "frappe-modifying-but-not-comitting-other-method",
+            ),
             evidence_schema=GENERIC_REASON_SCHEMA,
         ),
     ),
@@ -307,6 +311,7 @@ FR_TX_003 = RuleSpec(
             key="python-enqueue-after-commit",
             domain=SourceDomain.PYTHON,
             capabilities=("PYTHON",),
+            upstream_selectors=("frappe-enqueue-without-after-commit",),
             evidence_schema=GENERIC_CALL_SCHEMA,
         ),
     ),

@@ -123,11 +123,27 @@ def collect_markdown_files(repo_root: pathlib.Path) -> list[pathlib.Path]:
         )
         if (repo_root / name).is_file()
     ]
-    for sub in ("docs", "developer-docs", "implementation-plans"):
+    for sub in ("docs", "developer-docs", "implementation-plans", "skills"):
         sub_dir = repo_root / sub
         if sub_dir.is_dir():
             roots.extend(sorted(sub_dir.rglob("*.md")))
     return roots
+
+
+def collect_registered_lsp_routes(repo_root: pathlib.Path) -> set[str]:
+    """Return all registered custom ``frappe/*`` LSP feature routes in Python server modules."""
+    routes: set[str] = set()
+    candidates = [repo_root / "python" / "lsp_server.py"]
+    lsp_pkg = repo_root / "python" / "frappe_lsp"
+    if lsp_pkg.is_dir():
+        candidates.extend(sorted(lsp_pkg.glob("*.py")))
+    for path in candidates:
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        for match in re.finditer(r'\.feature\(\s*["\'](frappe/[A-Za-z0-9_/-]+)["\']', text):
+            routes.add(match.group(1))
+    return routes
 
 
 def verify_links_and_anchors(repo_root: pathlib.Path) -> list[str]:
@@ -181,7 +197,7 @@ def _ensure_python_paths(repo_root: pathlib.Path) -> None:
 
 
 def verify_docs_parity(repo_root: pathlib.Path) -> list[str]:
-    """Run all Plan 10 Task 10.1 documentation parity and integrity checks."""
+    """Run all Plan 10 / 10b documentation parity and integrity checks."""
     errors: list[str] = []
     repo_root = repo_root.resolve()
     _ensure_python_paths(repo_root)
@@ -207,23 +223,36 @@ def verify_docs_parity(repo_root: pathlib.Path) -> list[str]:
         p.read_text(encoding="utf-8", errors="ignore")
         for p in sorted((repo_root / "developer-docs").rglob("*.md"))
     )
+    reference_doc = (repo_root / "docs" / "reference.md").read_text(encoding="utf-8", errors="ignore")
+    protocols_doc = (repo_root / "developer-docs" / "protocols.md").read_text(
+        encoding="utf-8", errors="ignore"
+    )
 
-    # 3. package.json contributions parity
+    # 3. package.json contributions parity (commands, titles, settings & scopes, views, notebooks, tokens)
     pkg: dict[str, Any] = json.loads((repo_root / "package.json").read_text(encoding="utf-8"))
     contributes: dict[str, Any] = pkg.get("contributes", {})
 
     for cmd in contributes.get("commands", []):
         cmd_id = str(cmd["command"])
+        cat = str(cmd.get("category") or "").strip()
+        raw_title = str(cmd.get("title") or "").strip()
+        full_title = f"{cat}: {raw_title}" if cat else raw_title
         if cmd_id not in docs_corpus:
             errors.append(f"Command missing from docs/: {cmd_id}")
         if cmd_id not in devdocs_corpus:
             errors.append(f"Command missing from developer-docs/: {cmd_id}")
+        if full_title and full_title not in reference_doc:
+            errors.append(f"Command title mismatch or missing in docs/reference.md: {cmd_id} ({full_title})")
 
-    for setting in (contributes.get("configuration", {}).get("properties", {}) or {}).keys():
+    for setting, schema in (contributes.get("configuration", {}).get("properties", {}) or {}).items():
         if setting not in docs_corpus:
             errors.append(f"Setting missing from docs/: {setting}")
         if setting not in devdocs_corpus:
             errors.append(f"Setting missing from developer-docs/: {setting}")
+        scope = str(schema.get("scope") or "window")
+        ref_match = re.search(rf"`{re.escape(setting)}`[^\n]+", reference_doc)
+        if not ref_match or f"`{scope}`" not in ref_match.group(0):
+            errors.append(f"Setting scope mismatch in docs/reference.md: {setting} (expected `{scope}`)")
 
     for container in (contributes.get("views", {}) or {}).values():
         for view in container:
@@ -254,6 +283,25 @@ def verify_docs_parity(repo_root: pathlib.Path) -> list[str]:
         if sm_id not in devdocs_corpus:
             errors.append(f"Semantic token modifier missing from developer-docs/: {sm_id}")
 
+    # 3b. Native snippet prefixes parity
+    snippets_dir = repo_root / "snippets"
+    if snippets_dir.is_dir():
+        for sp in sorted(snippets_dir.glob("*.json")):
+            sdata = json.loads(sp.read_text(encoding="utf-8"))
+            for entry in sdata.values():
+                prefix = str(entry.get("prefix") or "").strip()
+                if not prefix:
+                    continue
+                if prefix not in docs_corpus:
+                    errors.append(f"Snippet prefix missing from docs/: {prefix} ({sp.name})")
+                if prefix not in devdocs_corpus:
+                    errors.append(f"Snippet prefix missing from developer-docs/: {prefix} ({sp.name})")
+
+    # 3c. Registered custom frappe/* LSP methods parity
+    for route in sorted(collect_registered_lsp_routes(repo_root)):
+        if route not in protocols_doc:
+            errors.append(f"Registered LSP route missing from developer-docs/protocols.md: {route}")
+
     # 4. MCP tools, resources, prompts parity
     from mcp_protocol import McpProtocolRouter
 
@@ -283,14 +331,33 @@ def verify_docs_parity(repo_root: pathlib.Path) -> list[str]:
         if name not in devdocs_corpus:
             errors.append(f"MCP prompt missing from developer-docs/: {name}")
 
-    # 5. 86 FR-* rules and 55 frappe.fix.* quick actions 1-to-1 parity
+    # 5. 86 FR-* rules, 99 branches, 50 upstream selectors, and 55 frappe.fix.* quick actions parity
     from frappe_engine.diagnostics.fixes.registry import FixRegistry
     from frappe_engine.diagnostics.registry import RuleRegistry
 
     rule_reg = RuleRegistry.discover_builtin_rules()
-    rule_ids = sorted(spec.id for spec in rule_reg.all_rules())
+    all_rules = list(rule_reg.all_rules())
+    rule_ids = sorted(spec.id for spec in all_rules)
     if len(rule_ids) != 86:
         errors.append(f"Expected 86 built-in FR-* rules, found {len(rule_ids)}")
+
+    all_branches = [b for r in all_rules for b in getattr(r, "branches", ())]
+    unique_selectors = {s for b in all_branches for s in getattr(b, "upstream_selectors", ())}
+    if len(all_branches) != 99:
+        errors.append(f"Expected 99 built-in diagnostic branches, found {len(all_branches)}")
+    if len(unique_selectors) != 50:
+        errors.append(f"Expected 50 unique upstream_selectors, found {len(unique_selectors)}")
+
+    arch_doc = (repo_root / "developer-docs/diagnostics/architecture.md").read_text(encoding="utf-8")
+    ver_doc = (repo_root / "developer-docs/verification-and-release.md").read_text(encoding="utf-8")
+    if f"{len(all_branches)} detection branches" not in arch_doc:
+        errors.append(
+            f"developer-docs/diagnostics/architecture.md missing exact branch count ({len(all_branches)} detection branches)"
+        )
+    if f"{len(all_branches)} branches" not in ver_doc or f"{len(unique_selectors)} unique" not in ver_doc:
+        errors.append(
+            "developer-docs/verification-and-release.md missing exact branch/selector counts"
+        )
 
     docs_rules = "\n".join(
         p.read_text(encoding="utf-8", errors="ignore")
@@ -319,11 +386,12 @@ def verify_docs_parity(repo_root: pathlib.Path) -> list[str]:
         if fid not in dev_qa:
             errors.append(f"Quick action ID missing from developer-docs/diagnostics/quick-actions.md: {fid}")
 
-    # 6. Zero legacy FRAPPE_* codes & zero ghost requirements/ paths
+    # 6. Zero legacy FRAPPE_* codes, zero ghost requirements/ paths, zero stale 127-branch / 50-58 selector claims
     for p in (
         [repo_root / "README.md"]
         + sorted((repo_root / "docs").rglob("*.md"))
         + sorted((repo_root / "developer-docs").rglob("*.md"))
+        + sorted((repo_root / "skills").rglob("*.md"))
     ):
         txt = p.read_text(encoding="utf-8", errors="ignore")
         rel = p.relative_to(repo_root).as_posix()
@@ -333,6 +401,8 @@ def verify_docs_parity(repo_root: pathlib.Path) -> list[str]:
                 errors.append(f"Legacy FRAPPE_* code in {rel}: {token}")
         for match in re.finditer(r"(?<![A-Za-z0-9_-])requirements/[A-Za-z0-9._/-]+", txt):
             errors.append(f"Ghost requirements/ path in {rel}: {match.group(0)}")
+        if re.search(r"\b127\s+(?:detection\s+|coverage\s+)?branches\b|\b50/58\b|\b58\s+selector\b", txt):
+            errors.append(f"Stale branch/selector count in {rel}")
 
     # 7. CHANGELOG parity with package.json version & zero stale Planned roadmap
     changelog = (repo_root / "CHANGELOG.md").read_text(encoding="utf-8")

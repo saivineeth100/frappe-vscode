@@ -96,5 +96,139 @@ class TestLiveSiteBridge(unittest.TestCase):
         self.assertEqual(len(big_res["body_preview"]), MAX_LIVE_RESPONSE_BYTES)
 
 
+class TestLiveSiteLspRoutes(unittest.TestCase):
+    def test_live_handlers_peek_compare_and_prepare_endpoint(self) -> None:
+        import json
+        import pathlib
+        import tempfile
+        from types import SimpleNamespace
+
+        from frappe_engine.bench_bridge import BenchBridge
+        from frappe_engine.bench_graph import FrappeEngine
+        from frappe_lsp.live_handlers import (
+            handle_compare_metadata,
+            handle_peek_records,
+            handle_prepare_endpoint,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bench = pathlib.Path(tmp) / "bench"
+            site_dir = bench / "sites" / "dev.local"
+            site_dir.mkdir(parents=True)
+            (site_dir / "site_config.json").write_text("{}", encoding="utf-8")
+            (bench / "sites" / "apps.txt").write_text("my_app\n", encoding="utf-8")
+            dt_dir = bench / "apps" / "my_app" / "my_app" / "core" / "doctype" / "todo"
+            dt_dir.mkdir(parents=True)
+            (bench / "apps" / "my_app" / "my_app" / "hooks.py").write_text(
+                'app_name = "my_app"\n', encoding="utf-8"
+            )
+            (dt_dir / "todo.json").write_text(
+                json.dumps(
+                    {
+                        "name": "ToDo",
+                        "module": "Core",
+                        "fields": [
+                            {"fieldname": "description", "fieldtype": "Text Editor", "label": "Description"},
+                            {"fieldname": "status", "fieldtype": "Select", "default": None},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            (bench / "sites" / "common_site_config.json").write_text("{}", encoding="utf-8")
+            engine = FrappeEngine(storage_dir=str(pathlib.Path(tmp) / "storage"))
+            snap_before = engine.initialize(workspace_roots=[str(bench)], configured_bench_path=str(bench))
+            before_count = len(snap_before.doctypes)
+
+            def fake_runner(cmd, **kwargs):
+                return SimpleNamespace(
+                    returncode=0,
+                    stdout='__FRAPPE_JSON__:{"rows": [{"name": "TD-1", "status": "Open"}]}',
+                    stderr="",
+                )
+
+            bridge = BenchBridge(engine, allow_bench_execution=True, runner=fake_runner)
+
+            # 1. F067 peekRecords: plan-only rejects ignore_permissions and > 100 rows
+            denied = handle_peek_records(
+                engine,
+                {"site": "dev.local", "doctype": "ToDo", "ignorePermissions": True},
+                bridge=bridge,
+            )
+            self.assertFalse(denied["ok"])
+
+            too_many = handle_peek_records(
+                engine,
+                {"site": "dev.local", "doctype": "ToDo", "limit": 101},
+                bridge=bridge,
+            )
+            self.assertFalse(too_many["ok"])
+
+            # Authorized execute returns rows via permission-enforced frappe.client.get_list
+            peeked = handle_peek_records(
+                engine,
+                {
+                    "site": "dev.local",
+                    "doctype": "ToDo",
+                    "fields": ["name", "status"],
+                    "limit": 10,
+                    "execute": True,
+                },
+                bridge=bridge,
+            )
+            self.assertTrue(peeked["ok"])
+            self.assertEqual(peeked["plan"]["api_method"], "frappe.client.get_list")
+            self.assertEqual(len(peeked["rows"]), 1)
+            self.assertEqual(peeked["rows"][0]["name"], "TD-1")
+
+            # Rejects unknown site outside bench
+            bad_site = handle_peek_records(
+                engine,
+                {"site": "evil.local", "doctype": "ToDo", "execute": True},
+                bridge=bridge,
+            )
+            self.assertFalse(bad_site["ok"])
+
+            # 2. F069 compareMetadata: diffs workspace vs supplied live fields without touching SQLite
+            compared = handle_compare_metadata(
+                engine,
+                {
+                    "site": "dev.local",
+                    "doctype": "ToDo",
+                    "liveFields": [
+                        {"fieldname": "status", "fieldtype": "Select", "default": ""},
+                        {"fieldname": "description", "fieldtype": "Text Editor", "label": "Description"},
+                        {"fieldname": "custom_priority", "fieldtype": "Data"},
+                    ],
+                },
+                bridge=bridge,
+            )
+            self.assertTrue(compared["ok"])
+            self.assertEqual(compared["summary"]["added"], 1)
+            self.assertGreaterEqual(compared["summary"]["modified"], 1)
+            self.assertEqual(compared["summary"]["reordered"], 1)
+
+            # 3. F080 prepareEndpoint
+            prepared = handle_prepare_endpoint(
+                engine,
+                {
+                    "origin": "http://dev.local:8000",
+                    "site": "dev.local",
+                    "principal": "Administrator",
+                    "dottedEndpoint": "my_app.api.get_summary",
+                    "verb": "POST",
+                    "headers": {"Authorization": "token k:s"},
+                },
+            )
+            self.assertTrue(prepared["ok"])
+            self.assertEqual(prepared["redacted_headers"]["Authorization"], "<redacted>")
+            self.assertTrue(bool(prepared["confirmation_id"]))
+
+            # Invariant: zero writes to static SQLite index
+            self.assertEqual(len(engine.get_snapshot().doctypes), before_count)
+            self.assertNotIn("custom_priority", engine.get_doctype("ToDo").fields)
+
+
 if __name__ == "__main__":
     unittest.main()

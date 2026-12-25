@@ -157,6 +157,16 @@ class McpProtocolRouter:
                 return True
         return False
 
+    def update_host_config(
+        self,
+        host_config: HostDiagnosticConfig,
+        policy_status: PolicyStatus = PolicyStatus.VALID,
+    ) -> None:
+        """Synchronize live host diagnostic policy from the owning LSP server."""
+        with self._svc_lock:
+            self._host_config = host_config
+            self._policy_status = policy_status
+
     def cancel_scope(self, scope: str) -> int:
         """Cancel all active validations owned by *scope* (e.g. expired/deleted HTTP session)."""
         count = 0
@@ -1107,12 +1117,17 @@ class McpProtocolRouter:
                     buf = self.engine.get_buffer_info(file_path_str)
                     rev = BufferRevision(1, buf.version if buf else None, snap.buffer_revision, digest)
                 else:
+                    try:
+                        st = os.stat(canonical)
+                        st_dev, st_ino, st_mtime_ns, st_size = st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size
+                    except OSError:
+                        st_dev, st_ino, st_mtime_ns, st_size = 0, 0, 0, len(text.encode("utf-8"))
                     rev = DiskRevision(
                         canonical_path=canonical,
-                        dev=0,
-                        ino=0,
-                        mtime_ns=0,
-                        size_bytes=len(text.encode("utf-8")),
+                        dev=st_dev,
+                        ino=st_ino,
+                        mtime_ns=st_mtime_ns,
+                        size_bytes=st_size,
                         byte_digest=digest,
                         text_digest=digest,
                     )
@@ -1163,6 +1178,7 @@ class McpProtocolRouter:
             code_str = str(args["code"])
             lang_enum = SourceLanguage(str(args["language"]))
             context_path = args.get("context_path")
+            doctype_context = args.get("doctype_context")
             app_name = None
             app_root = None
             rel_path = None
@@ -1181,6 +1197,22 @@ class McpProtocolRouter:
                         rel_path = os.path.relpath(os.path.abspath(context_path), app_root).replace(os.sep, "/")
                     except ValueError:
                         rel_path = None
+
+            if rel_path is None and isinstance(doctype_context, str) and doctype_context.strip():
+                dt_name = doctype_context.strip()
+                slug = dt_name.lower().replace(" ", "_").replace("-", "_")
+                ext_map = {
+                    SourceLanguage.PYTHON: "py",
+                    SourceLanguage.JAVASCRIPT: "js",
+                    SourceLanguage.JSON: "json",
+                    SourceLanguage.PATCHES: "txt",
+                }
+                ext = ext_map.get(lang_enum, "py")
+                dt_meta = self.engine.get_doctype(dt_name)
+                if dt_meta is not None and dt_meta.app_name:
+                    app_name = app_name or dt_meta.app_name
+                    app_root = app_root or snap.discovery.app_paths.get(app_name)
+                rel_path = f"{app_name or 'app'}/doctype/{slug}/{slug}.{ext}"
 
             digest = digest_source_text(code_str)
             source = AnalysisSource(

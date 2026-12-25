@@ -1,10 +1,21 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { loadAllPaginatedItems } from '../explorer/frappeExplorerCore';
 import { TreeViewHelper } from '../tree_view_helper';
-import { isAllowedBenchLogFile, mapTracebackPathToLocal, parseTracebackLinks } from './log_streamer_core';
+import {
+    BoundedLogRing,
+    isAllowedBenchLogFile,
+    LOG_CHUNK_BYTES,
+    LogSeverity,
+    LogStreamRegistry,
+    mapTracebackPathToLocal,
+    MAX_LOG_STREAMS,
+    parseTracebackLinks,
+    readBoundedLogChunk,
+} from './log_streamer_core';
 
-const INITIAL_TAIL_BYTES = 64 * 1024;
+const INITIAL_TAIL_BYTES = LOG_CHUNK_BYTES;
 
 interface FrappeTerminalLink extends vscode.TerminalLink {
     filePath: string;
@@ -13,8 +24,10 @@ interface FrappeTerminalLink extends vscode.TerminalLink {
 
 export class FrappeLogStreamer implements vscode.Disposable {
     private readonly activeTerminals = new Set<vscode.Terminal>();
+    private readonly streamRegistry = new LogStreamRegistry();
     private readonly linkProviderDisposable: vscode.Disposable;
     private benchRoot?: string;
+    private activeSite?: string;
 
     constructor(private readonly treeViewHelper: TreeViewHelper) {
         this.linkProviderDisposable = vscode.window.registerTerminalLinkProvider({
@@ -26,8 +39,16 @@ export class FrappeLogStreamer implements vscode.Disposable {
                 if (spans.length === 0) {
                     return [];
                 }
-                const apps = await this.treeViewHelper.getDataFromServer();
-                const appList = apps.map((a) => ({ name: a.Name, path: a.Path }));
+                const appSummaries = await loadAllPaginatedItems<{ name?: string; path?: string }>(
+                    (req) => this.treeViewHelper.getPaginatedData(req),
+                    { dataType: 'app-summary' },
+                );
+                const appList = appSummaries
+                    .filter(
+                        (a): a is { name: string; path: string } =>
+                            typeof a.name === 'string' && typeof a.path === 'string',
+                    )
+                    .map((a) => ({ name: a.name, path: a.path }));
                 const links: FrappeTerminalLink[] = [];
                 for (const span of spans) {
                     const localPath = mapTracebackPathToLocal(span.rawPath, this.benchRoot, appList);
@@ -57,79 +78,170 @@ export class FrappeLogStreamer implements vscode.Disposable {
         });
     }
 
-    public setBenchRoot(benchRoot: string | undefined): void {
+    public setBenchRoot(benchRoot: string | undefined, activeSite?: string): void {
         this.benchRoot = benchRoot;
+        if (activeSite !== undefined) {
+            this.activeSite = activeSite;
+        }
     }
 
     public async streamLogCommand(): Promise<void> {
         if (!this.benchRoot) {
-            vscode.window.showWarningMessage(
+            void vscode.window.showWarningMessage(
                 'Bench log streaming requires a full Frappe bench workspace with a logs/ directory.',
             );
             return;
         }
-        const logsDir = path.join(this.benchRoot, 'logs');
-        if (!fs.existsSync(logsDir)) {
-            vscode.window.showInformationMessage(`No logs directory found at ${logsDir}.`);
+
+        if (this.streamRegistry.count >= MAX_LOG_STREAMS) {
+            void vscode.window.showWarningMessage(
+                `Maximum ${MAX_LOG_STREAMS} concurrent Frappe log streams reached. Close an active log terminal before opening another.`,
+            );
             return;
         }
 
-        let entries: string[];
-        try {
-            entries = fs
-                .readdirSync(logsDir)
-                .filter((name) => name.toLowerCase().endsWith('.log'))
-                .filter((name) => isAllowedBenchLogFile(path.join(logsDir, name), this.benchRoot!))
-                .sort();
-        } catch {
-            entries = [];
+        const benchRoot = this.benchRoot;
+        const site = this.activeSite;
+        const candidates: Array<{ label: string; description: string; filePath: string; processName: string }> = [];
+
+        const collectFromDir = (dir: string, scopeLabel: string) => {
+            if (!fs.existsSync(dir)) {
+                return;
+            }
+            try {
+                for (const name of fs.readdirSync(dir).sort()) {
+                    const full = path.join(dir, name);
+                    if (name.toLowerCase().endsWith('.log') && isAllowedBenchLogFile(full, benchRoot, site)) {
+                        candidates.push({
+                            label: `${scopeLabel}: ${name}`,
+                            description: full,
+                            filePath: full,
+                            processName: path.basename(name, '.log'),
+                        });
+                    }
+                }
+            } catch {
+                // Ignore unreadable log directory
+            }
+        };
+
+        collectFromDir(path.join(benchRoot, 'logs'), 'bench');
+        if (site) {
+            collectFromDir(path.join(benchRoot, 'sites', site, 'logs'), `site:${site}`);
         }
 
-        if (entries.length === 0) {
-            vscode.window.showInformationMessage(`No .log files found under ${logsDir}.`);
+        if (candidates.length === 0) {
+            void vscode.window.showInformationMessage(`No .log files found under ${path.join(benchRoot, 'logs')}.`);
             return;
         }
 
-        const picked = await vscode.window.showQuickPick(
-            entries.map((name) => ({
-                label: name,
-                description: path.join(logsDir, name),
-                filePath: path.join(logsDir, name),
-            })),
-            { placeHolder: 'Select Frappe bench log file to stream (read-only)' },
+        const picked = await vscode.window.showQuickPick(candidates, {
+            placeHolder: 'Select Frappe bench or site log file to stream (read-only, secret-redacted)',
+        });
+        if (!picked || !isAllowedBenchLogFile(picked.filePath, benchRoot, site)) {
+            return;
+        }
+
+        const filterChoice = await vscode.window.showQuickPick(
+            [
+                {
+                    label: 'All lines (hide static /assets/ 200/304)',
+                    severities: undefined as ReadonlyArray<LogSeverity> | undefined,
+                    hideStatic: true,
+                    askCorrelation: false,
+                },
+                {
+                    label: 'Errors & Critical only',
+                    severities: ['ERROR', 'CRITICAL'] as ReadonlyArray<LogSeverity>,
+                    hideStatic: true,
+                    askCorrelation: false,
+                },
+                {
+                    label: 'Warnings only',
+                    severities: ['WARNING'] as ReadonlyArray<LogSeverity>,
+                    hideStatic: true,
+                    askCorrelation: false,
+                },
+                {
+                    label: 'Filter by Request / Worker / Job ID…',
+                    severities: undefined as ReadonlyArray<LogSeverity> | undefined,
+                    hideStatic: true,
+                    askCorrelation: true,
+                },
+                {
+                    label: 'All lines (including static assets)',
+                    severities: undefined as ReadonlyArray<LogSeverity> | undefined,
+                    hideStatic: false,
+                    askCorrelation: false,
+                },
+            ],
+            { placeHolder: 'Select stream filter (secrets are always redacted)' },
         );
-        if (!picked || !isAllowedBenchLogFile(picked.filePath, this.benchRoot)) {
+        if (!filterChoice) {
             return;
         }
+        let correlationFilter: string | undefined;
+        if (filterChoice.askCorrelation) {
+            const input = await vscode.window.showInputBox({
+                title: 'Frappe Log Correlation Filter',
+                prompt: 'Enter request ID, worker name, or job ID substring to correlate',
+            });
+            if (input === undefined) {
+                return;
+            }
+            correlationFilter = input.trim() || undefined;
+        }
 
+        const streamId = `${picked.filePath}:${Date.now()}`;
+        const ring = new BoundedLogRing();
         const writeEmitter = new vscode.EventEmitter<string>();
         let offset = 0;
+        let lastEmittedSeq = 0;
         let watcher: fs.FSWatcher | undefined;
         let pollTimer: NodeJS.Timeout | undefined;
         let closed = false;
+
+        const emitFilteredEntries = () => {
+            const entries = ring.filter({
+                process: picked.processName,
+                severities: filterChoice.severities,
+                hideStaticAssets: filterChoice.hideStatic,
+                correlation: correlationFilter,
+                afterSeq: lastEmittedSeq,
+            });
+            for (const entry of entries) {
+                const prefix = entry.isGapMarker ? '' : `[${entry.severity}] `;
+                writeEmitter.fire(`${prefix}${entry.text}\r\n`);
+                lastEmittedSeq = entry.seq;
+            }
+        };
 
         const readChunk = () => {
             if (closed) {
                 return;
             }
             try {
-                const stat = fs.statSync(picked.filePath);
-                if (stat.size < offset) {
-                    offset = 0;
-                    writeEmitter.fire('\r\n--- [log rotated] ---\r\n');
-                }
-                if (stat.size === offset) {
-                    return;
-                }
-                const toRead = stat.size - offset;
-                const fd = fs.openSync(picked.filePath, 'r');
-                try {
-                    const buf = Buffer.alloc(toRead);
-                    fs.readSync(fd, buf, 0, toRead, offset);
-                    offset = stat.size;
-                    writeEmitter.fire(buf.toString('utf8').replace(/\r?\n/g, '\r\n'));
-                } finally {
-                    fs.closeSync(fd);
+                // Bounded 64 KiB read loop (max 4 chunks per tick so UI stays responsive).
+                for (let iter = 0; iter < 4; iter += 1) {
+                    const chunk = readBoundedLogChunk(picked.filePath, offset, LOG_CHUNK_BYTES);
+                    if (chunk.rotated) {
+                        ring.pushGapMarker(
+                            picked.processName,
+                            `--- [log rotated or truncated: offset reset ${offset} -> 0] ---`,
+                            { resetCursor: true },
+                        );
+                        offset = 0;
+                        emitFilteredEntries();
+                    }
+                    if (chunk.bytesRead === 0) {
+                        break;
+                    }
+                    ring.appendChunk(picked.processName, chunk.text, chunk.nextOffset);
+                    offset = chunk.nextOffset;
+                    emitFilteredEntries();
+                    if (!chunk.hasMore) {
+                        break;
+                    }
                 }
             } catch {
                 // Ignore transient rotation races
@@ -137,6 +249,9 @@ export class FrappeLogStreamer implements vscode.Disposable {
         };
 
         const cleanup = () => {
+            if (closed) {
+                return;
+            }
             closed = true;
             watcher?.close();
             watcher = undefined;
@@ -147,15 +262,27 @@ export class FrappeLogStreamer implements vscode.Disposable {
             writeEmitter.dispose();
         };
 
+        if (!this.streamRegistry.register(streamId, cleanup)) {
+            cleanup();
+            void vscode.window.showWarningMessage(`Maximum ${MAX_LOG_STREAMS} concurrent log streams reached.`);
+            return;
+        }
+
         const pty: vscode.Pseudoterminal = {
             onDidWrite: writeEmitter.event,
             open: () => {
-                writeEmitter.fire(`Streaming ${picked.filePath} (read-only; click traceback frames to jump)\r\n\r\n`);
+                writeEmitter.fire(
+                    `Streaming ${picked.filePath} (read-only · secret-redacted · 64 KiB chunks · 1 MiB ring)\r\n\r\n`,
+                );
                 try {
                     const stat = fs.statSync(picked.filePath);
                     offset = Math.max(0, stat.size - INITIAL_TAIL_BYTES);
                     if (offset > 0) {
-                        writeEmitter.fire('... (showing last 64KB) ...\r\n');
+                        ring.pushGapMarker(
+                            picked.processName,
+                            `... [skipped initial ${offset} byte(s); tailing last 64 KiB] ...`,
+                        );
+                        emitFilteredEntries();
                     }
                     readChunk();
                     watcher = fs.watch(picked.filePath, () => readChunk());
@@ -165,7 +292,7 @@ export class FrappeLogStreamer implements vscode.Disposable {
                 }
             },
             close: () => {
-                cleanup();
+                this.streamRegistry.close(streamId);
             },
         };
 
@@ -178,7 +305,7 @@ export class FrappeLogStreamer implements vscode.Disposable {
             if (closedTerm === terminal) {
                 this.activeTerminals.delete(terminal);
                 closeSub.dispose();
-                cleanup();
+                this.streamRegistry.close(streamId);
             }
         });
         terminal.show();
@@ -186,6 +313,7 @@ export class FrappeLogStreamer implements vscode.Disposable {
 
     public dispose(): void {
         this.linkProviderDisposable.dispose();
+        this.streamRegistry.disposeAll();
         for (const t of this.activeTerminals) {
             t.dispose();
         }

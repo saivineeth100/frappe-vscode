@@ -333,10 +333,16 @@ python -m unittest discover -s python/tests -p "test_*.py" -v
 Never mutate global `VERSION_DELTAS` in tests. Use `build_registry(..., deltas=...)` and `engine.set_registry_override(reg)`:
 
 ```python
+from frappe_engine.diagnostics.models import SnippetInput, ValidationRequest
+from frappe_engine.diagnostics.service import ValidationService
+
 reg15 = build_registry(15, deltas=(my_v15_delta,))
 engine.set_registry_override(reg15)
 try:
-    diags = FrappeValidator(engine).validate_snippet(code, "python")
+    result = ValidationService(engine).validate(
+        ValidationRequest(source=SnippetInput(text=code, language="python"))
+    )
+    diags = result.findings
 finally:
     engine.set_registry_override(None)
 ```

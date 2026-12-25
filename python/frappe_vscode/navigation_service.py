@@ -385,6 +385,13 @@ class NavigationService:
                     )
         return None
 
+    def find_field_definition(self, doctype: str, fieldname: str) -> lsp.Location | None:
+        """Resolve the exact field definition span in the owner DocType JSON."""
+        dt = self._engine.get_doctype(doctype)
+        if dt is None or not dt.json_path:
+            return None
+        return self._find_json_field_location(dt.json_path, fieldname)
+
     def find_doctype_references(self, doctype: str) -> ReferenceReport:
         """Find proven and uncertain references to *doctype* across the workspace."""
         proven: list[lsp.Location] = []

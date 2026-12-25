@@ -11,9 +11,23 @@ import json
 import os
 from typing import Any
 
+from ..dependency_tracking import (
+    DependencyKind,
+    DependencyObservation,
+    ObservationState,
+    record_observation,
+)
 from ..queries import EffectiveSchemaRecord, QueryCoverage, QueryResult
 from ..schema_merger import SchemaMerger
 from ..storage.sqlite_store import DocTypeRow, FieldRow, HookRow, PatchRow, SymbolRow
+
+
+def _cov_to_lookup_state(cov: QueryCoverage) -> ObservationState:
+    if cov is QueryCoverage.PRESENT:
+        return "present"
+    if cov is QueryCoverage.ABSENT:
+        return "absent"
+    return "unknown"
 
 
 class EngineLookupAdapter:
@@ -30,6 +44,52 @@ class EngineLookupAdapter:
         self._merger = merger or SchemaMerger(engine, dep_inspector=dep_inspector)
         self._dep_inspector = dep_inspector
 
+    def _observe(
+        self,
+        kind: DependencyKind,
+        key: str,
+        cov: QueryCoverage,
+        signature: str = "",
+        partition: str = "",
+    ) -> None:
+        record_observation(
+            DependencyObservation(
+                kind=kind,
+                key=key,
+                state=_cov_to_lookup_state(cov),
+                signature=signature,
+                stability="stable" if cov is not QueryCoverage.UNKNOWN else "volatile",
+                partition=partition,
+            )
+        )
+
+    def file_exists(self, file_path: str) -> bool:
+        """Check whether *file_path* exists within authorized workspace roots."""
+        if not file_path:
+            return False
+        try:
+            snap = self._engine.get_snapshot()
+            norm = os.path.normcase(os.path.realpath(file_path))
+            if norm in snap.file_payloads or norm in snap.file_index:
+                return True
+            allowed = self._engine.get_allowed_roots()
+            from ..security import assert_path_allowed  # pylint: disable=import-outside-toplevel
+
+            resolved = assert_path_allowed(file_path, allowed)
+            return os.path.isfile(resolved)
+        except Exception:  # pylint: disable=broad-except
+            return False
+
+    def get_file_text(self, file_path: str) -> str | None:
+        """Read *file_path* safely via the engine's authorized buffer/disk reader."""
+        if not file_path:
+            return None
+        try:
+            text, _origin = self._engine.get_text(file_path)
+            return text
+        except Exception:  # pylint: disable=broad-except
+            return None
+
     def get_doctype(
         self,
         name: str,
@@ -38,11 +98,13 @@ class EngineLookupAdapter:
     ) -> QueryResult[DocTypeRow]:
         snap = self._engine.get_snapshot()
         dt = self._engine.get_doctype(name)
+        partition = ",".join(app_scope) if app_scope else ""
         if dt is None:
-            if not snap.doctypes and not snap.source_index_ready:
-                return QueryResult(QueryCoverage.UNKNOWN, None)
-            return QueryResult(QueryCoverage.ABSENT, None)
+            cov = QueryCoverage.UNKNOWN if (not snap.doctypes and not snap.source_index_ready) else QueryCoverage.ABSENT
+            self._observe(DependencyKind.DOCTYPE, name, cov, partition=partition)
+            return QueryResult(cov, None)
         if app_scope is not None and dt.app_name and dt.app_name not in app_scope:
+            self._observe(DependencyKind.DOCTYPE, name, QueryCoverage.ABSENT, partition=partition)
             return QueryResult(QueryCoverage.ABSENT, None)
         row = DocTypeRow(
             file_path=dt.json_path or "",
@@ -55,6 +117,7 @@ class EngineLookupAdapter:
             is_virtual=bool(getattr(dt, "is_virtual", False)),
             payload_json="{}",
         )
+        self._observe(DependencyKind.DOCTYPE, name, QueryCoverage.PRESENT, signature=row.file_path, partition=partition)
         return QueryResult(QueryCoverage.PRESENT, row)
 
     def get_effective_schema(
@@ -68,6 +131,7 @@ class EngineLookupAdapter:
             return QueryResult(dt_res.coverage, None)
         eff = self._merger.get_effective_doctype(name)
         if eff is None:
+            self._observe(DependencyKind.DOCTYPE, name, QueryCoverage.UNKNOWN)
             return QueryResult(QueryCoverage.UNKNOWN, None)
         raw_fields = eff.fields.values() if isinstance(eff.fields, dict) else eff.fields
         fields: list[FieldRow] = []
@@ -93,6 +157,7 @@ class EngineLookupAdapter:
     def get_symbol(self, dotted_path: str) -> QueryResult[SymbolRow]:
         snap = self._engine.get_snapshot()
         if not dotted_path or "." not in dotted_path:
+            self._observe(DependencyKind.SYMBOL, dotted_path, QueryCoverage.ABSENT)
             return QueryResult(QueryCoverage.ABSENT, None)
         mod_path, _, sym_name = dotted_path.rpartition(".")
         mod_node = snap.python_modules.get(mod_path)
@@ -123,52 +188,50 @@ class EngineLookupAdapter:
                 signature = getattr(sym, "signature", None)
                 if signature is None and sym.kind in ("function", "method"):
                     signature = f"({', '.join(sig_parts)})"
-                return QueryResult(
-                    QueryCoverage.PRESENT,
-                    SymbolRow(
-                        file_path=sym.file_path or mod_node.file_path or "",
-                        ordinal=0,
-                        module_name=mod_path,
-                        dotted_path=dotted_path,
-                        qualname=sym.qualname or sym.name,
-                        owner_class=None,
-                        kind=sym.kind,
-                        line=sym.line or 1,
-                        end_line=sym.line or 1,
-                        signature=signature,
-                        is_whitelisted=bool(getattr(sym, "is_whitelisted", False)),
-                        allow_guest=bool(getattr(sym, "allow_guest", False)),
-                        meta_json=json.dumps({"params": params}, separators=(",", ":")),
-                    ),
+                row = SymbolRow(
+                    file_path=sym.file_path or mod_node.file_path or "",
+                    ordinal=0,
+                    module_name=mod_path,
+                    dotted_path=dotted_path,
+                    qualname=sym.qualname or sym.name,
+                    owner_class=None,
+                    kind=sym.kind,
+                    line=sym.line or 1,
+                    end_line=sym.line or 1,
+                    signature=signature,
+                    is_whitelisted=bool(getattr(sym, "is_whitelisted", False)),
+                    allow_guest=bool(getattr(sym, "allow_guest", False)),
+                    meta_json=json.dumps({"params": params}, separators=(",", ":")),
                 )
-        # Check if top-level package is an external (non-bench) package
+                self._observe(DependencyKind.SYMBOL, dotted_path, QueryCoverage.PRESENT, signature=f"{row.file_path}:{row.line}")
+                return QueryResult(QueryCoverage.PRESENT, row)
         top_pkg = dotted_path.split(".", 1)[0]
         if top_pkg not in set(snap.discovery.app_order or ()):
             if self._dep_inspector is not None:
                 resolved = self._dep_inspector.resolve_symbol(dotted_path)
                 if resolved and resolved.get("found"):
-                    return QueryResult(
-                        QueryCoverage.PRESENT,
-                        SymbolRow(
-                            file_path=str(resolved.get("file_path") or ""),
-                            ordinal=0,
-                            module_name=mod_path,
-                            dotted_path=dotted_path,
-                            qualname=sym_name,
-                            owner_class=None,
-                            kind=str(resolved.get("kind") or "symbol"),
-                            line=int(resolved.get("line") or 1),
-                            end_line=int(resolved.get("line") or 1),
-                            signature=None,
-                            is_whitelisted=bool(resolved.get("is_whitelisted", False)),
-                            allow_guest=bool(resolved.get("allow_guest", False)),
-                            meta_json="{}",
-                        ),
+                    row = SymbolRow(
+                        file_path=str(resolved.get("file_path") or ""),
+                        ordinal=0,
+                        module_name=mod_path,
+                        dotted_path=dotted_path,
+                        qualname=sym_name,
+                        owner_class=None,
+                        kind=str(resolved.get("kind") or "symbol"),
+                        line=int(resolved.get("line") or 1),
+                        end_line=int(resolved.get("line") or 1),
+                        signature=None,
+                        is_whitelisted=bool(resolved.get("is_whitelisted", False)),
+                        allow_guest=bool(resolved.get("allow_guest", False)),
+                        meta_json="{}",
                     )
+                    self._observe(DependencyKind.SYMBOL, dotted_path, QueryCoverage.PRESENT, signature=f"{row.file_path}:{row.line}")
+                    return QueryResult(QueryCoverage.PRESENT, row)
+            self._observe(DependencyKind.SYMBOL, dotted_path, QueryCoverage.UNKNOWN)
             return QueryResult(QueryCoverage.UNKNOWN, None)
-        if not snap.source_index_ready:
-            return QueryResult(QueryCoverage.UNKNOWN, None)
-        return QueryResult(QueryCoverage.ABSENT, None)
+        cov = QueryCoverage.UNKNOWN if not snap.source_index_ready else QueryCoverage.ABSENT
+        self._observe(DependencyKind.SYMBOL, dotted_path, cov)
+        return QueryResult(cov, None)
 
     def get_hooks(
         self,
@@ -178,37 +241,85 @@ class EngineLookupAdapter:
         app_scope: tuple[str, ...] | None = None,
     ) -> QueryResult[tuple[HookRow, ...]]:
         snap = self._engine.get_snapshot()
+        partition = f"{doctype_key or ''}|{','.join(app_scope) if app_scope else ''}"
         rows: list[HookRow] = []
-        for entry in snap.hooks:
-            if entry.hook_name != hook_name:
-                continue
-            if app_scope is not None and entry.app not in app_scope:
-                continue
-            if doctype_key is not None and entry.doctype != doctype_key:
-                continue
-            rows.append(
-                HookRow(
-                    app_id=entry.app or "",
-                    hook_name=entry.hook_name,
-                    doctype_key=entry.doctype,
-                    event_key=entry.event,
-                    target=entry.target or "",
-                    file_path=entry.file_path or "",
-                    line=entry.line or 1,
-                    is_opaque=bool(getattr(entry, "is_opaque", False)),
-                )
-            )
+
+        # Prefer normalized SQLite hooks table via query_service when populated.
+        qs = getattr(self._engine, "query_service", None)
+        if qs is not None:
+            try:
+                qres = qs.get_hooks(hook_name, doctype_key=doctype_key, app_scope=app_scope)
+                if qres.coverage is QueryCoverage.PRESENT and qres.value:
+                    self._observe(DependencyKind.HOOK, hook_name, QueryCoverage.PRESENT, partition=partition)
+                    return qres
+            except Exception:  # pylint: disable=broad-except
+                pass
+
+        # Fallback: extract HookRows from evaluated MergedHooks on snapshot.
+        merged = getattr(snap, "merged_hooks", None)
+        ordinal = 0
+        if merged is not None and hook_name == "doc_events":
+            doc_events = getattr(merged, "doc_events", {}) or {}
+            keys = [doctype_key] if doctype_key is not None else list(doc_events.keys())
+            for dt_key in keys:
+                events_map = doc_events.get(dt_key, {}) or {}
+                for ev_name, entries in events_map.items():
+                    for entry in entries:
+                        if app_scope is not None and getattr(entry, "app_name", None) not in app_scope:
+                            continue
+                        rows.append(
+                            HookRow(
+                                file_path=getattr(entry, "file_path", "") or "",
+                                ordinal=ordinal,
+                                hook_name="doc_events",
+                                doctype_key=dt_key,
+                                event_name=ev_name,
+                                target_path=str(getattr(entry, "target", "") or ""),
+                                target_kind="callable",
+                                line=int(getattr(entry, "line", 1) or 1),
+                                is_opaque=False,
+                            )
+                        )
+                        ordinal += 1
+        elif merged is not None:
+            source_map = getattr(merged, hook_name, None)
+            if isinstance(source_map, dict):
+                keys = [doctype_key] if doctype_key is not None else list(source_map.keys())
+                for dt_key in keys:
+                    entries = source_map.get(dt_key, ())
+                    if not isinstance(entries, (list, tuple)):
+                        entries = (entries,)
+                    for entry in entries:
+                        if app_scope is not None and getattr(entry, "app_name", None) not in app_scope:
+                            continue
+                        rows.append(
+                            HookRow(
+                                file_path=getattr(entry, "file_path", "") or "",
+                                ordinal=ordinal,
+                                hook_name=hook_name,
+                                doctype_key=dt_key,
+                                event_name=None,
+                                target_path=str(getattr(entry, "target", "") or ""),
+                                target_kind="hook",
+                                line=int(getattr(entry, "line", 1) or 1),
+                                is_opaque=False,
+                            )
+                        )
+                        ordinal += 1
+
         if rows:
+            self._observe(DependencyKind.HOOK, hook_name, QueryCoverage.PRESENT, partition=partition)
             return QueryResult(QueryCoverage.PRESENT, tuple(rows))
-        if not snap.source_index_ready:
-            return QueryResult(QueryCoverage.UNKNOWN, ())
-        return QueryResult(QueryCoverage.ABSENT, ())
+        cov = QueryCoverage.UNKNOWN if not snap.source_index_ready else QueryCoverage.ABSENT
+        self._observe(DependencyKind.HOOK, hook_name, cov, partition=partition)
+        return QueryResult(cov, ())
 
     def get_patches(self, app_id: str) -> QueryResult[tuple[PatchRow, ...]]:
         snap = self._engine.get_snapshot()
         rows: list[PatchRow] = []
         app_path = snap.discovery.app_paths.get(app_id)
         if not app_path:
+            self._observe(DependencyKind.PATCH, app_id, QueryCoverage.UNKNOWN)
             return QueryResult(QueryCoverage.UNKNOWN, ())
         patches_txt = os.path.normcase(os.path.join(app_path, app_id, "patches.txt"))
         text: str | None = None
@@ -237,5 +348,7 @@ class EngineLookupAdapter:
                         is_inline=entry.is_inline,
                     )
                 )
+            self._observe(DependencyKind.PATCH, app_id, QueryCoverage.PRESENT, signature=str(len(rows)))
             return QueryResult(QueryCoverage.PRESENT, tuple(rows))
+        self._observe(DependencyKind.PATCH, app_id, QueryCoverage.ABSENT)
         return QueryResult(QueryCoverage.ABSENT, ())

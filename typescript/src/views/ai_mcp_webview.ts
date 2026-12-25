@@ -1,18 +1,37 @@
 import * as vscode from 'vscode';
 import { IHooksSummary, IMcpStatusSummary, TreeViewHelper } from '../tree_view_helper';
+import { WebviewRegistry, WebviewSession } from './webview_session';
 import { createWebviewCsp } from './webview_utils';
+
+interface OpaqueHookViewItem {
+    app: string;
+    hook: string;
+    line: number;
+    raw: string;
+    token: string;
+}
 
 interface WebviewStatePayload {
     ready: boolean;
     error?: string;
     mode: string;
+    coverage: string;
     pythonVersion: string;
     mcpRunning: boolean;
     mcpPort?: number | null;
     mcpToolCount: number;
+    mcpResourceCount: number;
+    mcpPromptCount: number;
     mcpEnabled: boolean;
-    hooks?: IHooksSummary;
+    hooks?: {
+        docEventCount: number;
+        overrideCount: number;
+        opaqueCount: number;
+        opaqueHooks: OpaqueHookViewItem[];
+    };
 }
+
+const AI_ALLOWED_MESSAGES: ReadonlySet<string> = new Set(['ready', 'openLogs', 'openFile', 'command']);
 
 const ALLOWED_ACTION_COMMANDS: Record<string, string> = {
     exportMcp: 'frappe-vscode.copyMcpConfig',
@@ -21,12 +40,15 @@ const ALLOWED_ACTION_COMMANDS: Record<string, string> = {
 };
 
 export class FrappeAiWebviewProvider implements vscode.WebviewViewProvider, vscode.Disposable {
+    private static readonly viewId = 'frappe_ai_mcp';
     private view?: vscode.WebviewView;
+    private session?: WebviewSession;
     private readonly stateSubscription: vscode.Disposable;
 
     constructor(
         private readonly treeViewHelper: TreeViewHelper,
         private readonly onShowMcpLogs: () => void,
+        private readonly webviewRegistry?: WebviewRegistry,
     ) {
         this.stateSubscription = this.treeViewHelper.onDidChangeAiState(() => {
             void this.postState();
@@ -38,44 +60,70 @@ export class FrappeAiWebviewProvider implements vscode.WebviewViewProvider, vsco
         webviewView.webview.options = {
             enableScripts: true,
         };
+        const session = new WebviewSession({
+            viewId: FrappeAiWebviewProvider.viewId,
+            allowedMessageTypes: AI_ALLOWED_MESSAGES,
+            postMessage: (msg) => webviewView.webview.postMessage(msg),
+        });
+        this.session = session;
+        try {
+            this.webviewRegistry?.register(session);
+        } catch {
+            // Keep sidebar functional even if panel registry is saturated.
+        }
         webviewView.webview.html = this.buildHtml(webviewView.webview);
 
-        const messageDisposable = webviewView.webview.onDidReceiveMessage(
-            async (message: { type?: string; action?: string; file?: string; line?: number }) => {
-                if (!message || typeof message.type !== 'string') {
-                    return;
-                }
-                if (message.type === 'ready') {
-                    await this.postState();
-                    return;
-                }
-                if (message.type === 'openLogs') {
-                    this.onShowMcpLogs();
-                    return;
-                }
-                if (message.type === 'openFile' && typeof message.file === 'string') {
-                    const line = typeof message.line === 'number' ? message.line : 1;
-                    await vscode.commands.executeCommand('frappe-vscode.openFileAtLine', message.file, line);
-                    return;
-                }
-                if (message.type === 'command' && typeof message.action === 'string') {
-                    const targetCommand = ALLOWED_ACTION_COMMANDS[message.action];
-                    if (targetCommand) {
-                        await vscode.commands.executeCommand(targetCommand);
+        session.registerDisposable(
+            webviewView.webview.onDidReceiveMessage(async (raw: unknown) => {
+                await session.handleBoundedMessage(raw, async (validated) => {
+                    const payload =
+                        typeof validated.payload === 'object' && validated.payload !== null
+                            ? (validated.payload as Record<string, unknown>)
+                            : {};
+                    if (validated.type === 'ready') {
+                        await this.postState();
+                        return;
                     }
-                }
-            },
+                    if (validated.type === 'openLogs') {
+                        this.onShowMcpLogs();
+                        return;
+                    }
+                    if (validated.type === 'openFile' && typeof payload.token === 'string') {
+                        const target = session.resolveNavigationToken(payload.token);
+                        if (target) {
+                            await vscode.commands.executeCommand(
+                                'frappe-vscode.openFileAtLine',
+                                target.filePath,
+                                target.line ?? 1,
+                            );
+                        }
+                        return;
+                    }
+                    if (validated.type === 'command' && typeof payload.action === 'string') {
+                        const targetCommand = ALLOWED_ACTION_COMMANDS[payload.action];
+                        if (targetCommand) {
+                            await vscode.commands.executeCommand(targetCommand);
+                        }
+                    }
+                });
+            }),
         );
 
-        const visibilityDisposable = webviewView.onDidChangeVisibility(() => {
-            if (webviewView.visible) {
-                void this.postState();
-            }
-        });
+        session.registerDisposable(
+            webviewView.onDidChangeVisibility(() => {
+                session.handleVisibilityChange(webviewView.visible);
+                if (webviewView.visible) {
+                    void this.postState();
+                }
+            }),
+        );
 
         webviewView.onDidDispose(() => {
-            messageDisposable.dispose();
-            visibilityDisposable.dispose();
+            this.webviewRegistry?.unregister(FrappeAiWebviewProvider.viewId);
+            session.dispose();
+            if (this.session === session) {
+                this.session = undefined;
+            }
             if (this.view === webviewView) {
                 this.view = undefined;
             }
@@ -83,54 +131,80 @@ export class FrappeAiWebviewProvider implements vscode.WebviewViewProvider, vsco
     }
 
     async postState(): Promise<void> {
-        if (!this.view || !this.view.visible) {
+        if (!this.view || !this.view.visible || !this.session || this.session.isDisposed) {
             return;
         }
+        const session = this.session;
+        const gen = session.nextGeneration();
+        const signal = session.createReadSignal();
         const mcpEnabled = vscode.workspace.getConfiguration('frappe-vscode').get<boolean>('mcp.enabled', true);
 
         if (!this.treeViewHelper.serverInitialized) {
-            await this.view.webview.postMessage({
+            session.postProjection(gen, {
                 type: 'state',
+                generation: gen,
                 payload: {
                     ready: false,
                     error: this.treeViewHelper.lastErrorMessage,
                     mode: this.treeViewHelper.benchInfo?.mode ?? 'bench',
+                    coverage: 'initializing',
                     pythonVersion: this.treeViewHelper.benchInfo?.pythonVersion ?? '?',
                     mcpRunning: false,
                     mcpPort: null,
                     mcpToolCount: 0,
+                    mcpResourceCount: 0,
+                    mcpPromptCount: 0,
                     mcpEnabled,
                 } satisfies WebviewStatePayload,
             });
             return;
         }
 
-        const [mcpStatus, hooksSummary]: [IMcpStatusSummary | undefined, IHooksSummary | undefined] = await Promise.all([
-            this.treeViewHelper.getMcpStatus(),
-            this.treeViewHelper.getHooksSummary(),
-        ]);
+        const [mcpStatus, hooksSummary]: [IMcpStatusSummary | undefined, IHooksSummary | undefined] = await Promise.all(
+            [this.treeViewHelper.getMcpStatus(), this.treeViewHelper.getHooksSummary()],
+        );
 
-        if (!this.view) {
+        if (signal.aborted || !this.view || session.isDisposed || session.currentGeneration !== gen) {
             return;
         }
 
-        await this.view.webview.postMessage({
+        const tokenizedHooks = hooksSummary
+            ? {
+                  docEventCount: hooksSummary.docEventCount,
+                  overrideCount: hooksSummary.overrideCount,
+                  opaqueCount: hooksSummary.opaqueCount,
+                  opaqueHooks: (hooksSummary.opaqueHooks ?? []).map((item) => ({
+                      app: item.app,
+                      hook: item.hook,
+                      line: item.line,
+                      raw: item.raw,
+                      token: session.registerNavigationToken({ filePath: item.file, line: item.line }),
+                  })),
+              }
+            : undefined;
+
+        session.postProjection(gen, {
             type: 'state',
+            generation: gen,
             payload: {
                 ready: true,
                 mode: this.treeViewHelper.benchInfo?.mode ?? mcpStatus?.mode ?? 'bench',
+                coverage: hooksSummary && hooksSummary.opaqueCount > 0 ? 'partial (opaque hooks)' : 'complete',
                 pythonVersion: this.treeViewHelper.benchInfo?.pythonVersion ?? '?',
                 mcpRunning: Boolean(mcpStatus?.running),
                 mcpPort: mcpStatus?.port ?? null,
                 mcpToolCount: mcpStatus?.toolCount ?? 0,
+                mcpResourceCount: mcpStatus?.resourceCount ?? 0,
+                mcpPromptCount: mcpStatus?.promptCount ?? 0,
                 mcpEnabled,
-                hooks: hooksSummary,
+                hooks: tokenizedHooks,
             } satisfies WebviewStatePayload,
         });
     }
 
     dispose(): void {
         this.stateSubscription.dispose();
+        this.session?.dispose();
     }
 
     private buildHtml(webview: vscode.Webview): string {
@@ -288,6 +362,10 @@ export class FrappeAiWebviewProvider implements vscode.WebviewViewProvider, vsco
       <span class="value" id="mcp-val"><span class="dot"></span><span>Starting...</span></span>
     </div>
     <div class="row">
+      <span class="label">Coverage</span>
+      <span class="value" id="coverage-val">-</span>
+    </div>
+    <div class="row">
       <span class="label">Hooks</span>
       <span class="value" id="hooks-val">-</span>
     </div>
@@ -316,17 +394,19 @@ export class FrappeAiWebviewProvider implements vscode.WebviewViewProvider, vsco
   const vscode = acquireVsCodeApi();
   const benchEl = document.getElementById('bench-val');
   const mcpEl = document.getElementById('mcp-val');
+  const coverageEl = document.getElementById('coverage-val');
   const hooksEl = document.getElementById('hooks-val');
   const opaqueListEl = document.getElementById('opaque-list');
+  let latestGeneration = 0;
 
   document.querySelectorAll('button[data-command]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      vscode.postMessage({ type: 'command', action: btn.dataset.command });
+      vscode.postMessage({ type: 'command', generation: latestGeneration, payload: { action: btn.dataset.command } });
     });
   });
 
   document.getElementById('open-logs').addEventListener('click', () => {
-    vscode.postMessage({ type: 'openLogs' });
+    vscode.postMessage({ type: 'openLogs', generation: latestGeneration });
   });
 
   function setStatusContent(el, dotClass, text) {
@@ -346,11 +426,18 @@ export class FrappeAiWebviewProvider implements vscode.WebviewViewProvider, vsco
     if (!msg || msg.type !== 'state') {
       return;
     }
+    if (typeof msg.generation === 'number') {
+      if (msg.generation < latestGeneration) {
+        return;
+      }
+      latestGeneration = msg.generation;
+    }
     const s = msg.payload || {};
 
     if (!s.ready) {
       benchEl.textContent = s.error ? 'Setup needed' : 'Indexing...';
       setStatusContent(mcpEl, s.error ? 'err' : '', s.mcpEnabled ? (s.error ? 'Stopped' : 'Starting...') : 'Disabled');
+      coverageEl.textContent = s.coverage || 'initializing';
       hooksEl.textContent = '-';
       opaqueListEl.hidden = true;
       opaqueListEl.replaceChildren();
@@ -358,9 +445,14 @@ export class FrappeAiWebviewProvider implements vscode.WebviewViewProvider, vsco
     }
 
     benchEl.textContent = (s.mode || 'bench') + ' · Python ' + (s.pythonVersion || '?');
+    coverageEl.textContent = s.coverage || 'complete';
 
     if (s.mcpRunning && s.mcpPort) {
-      setStatusContent(mcpEl, 'ok', '127.0.0.1:' + s.mcpPort + ' · ' + (s.mcpToolCount || 0) + ' tools');
+      const counts =
+        (s.mcpToolCount || 0) + ' tools · ' +
+        (s.mcpResourceCount || 0) + ' res · ' +
+        (s.mcpPromptCount || 0) + ' prompts';
+      setStatusContent(mcpEl, 'ok', '127.0.0.1:' + s.mcpPort + ' · ' + counts);
     } else if (!s.mcpEnabled) {
       setStatusContent(mcpEl, '', 'Disabled');
     } else {
@@ -383,10 +475,10 @@ export class FrappeAiWebviewProvider implements vscode.WebviewViewProvider, vsco
         const a = document.createElement('a');
         a.className = 'opaque-item';
         a.textContent = item.app + ': ' + item.hook + ' (L' + item.line + ')';
-        a.title = item.file + ':' + item.line + ' — ' + item.raw;
+        a.title = item.app + ' · ' + item.hook + ' (L' + item.line + ') — ' + item.raw;
         a.addEventListener('click', (ev) => {
           ev.preventDefault();
-          vscode.postMessage({ type: 'openFile', file: item.file, line: item.line });
+          vscode.postMessage({ type: 'openFile', generation: latestGeneration, payload: { token: item.token } });
         });
         opaqueListEl.appendChild(a);
       }

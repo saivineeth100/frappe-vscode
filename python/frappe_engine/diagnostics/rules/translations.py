@@ -16,7 +16,7 @@ from ..models import (
     SourceDomain,
     SubjectKind,
 )
-from ..runner import BranchOutcome
+from ..models import BranchOutcome
 from ._helpers import (
     GENERIC_REASON_SCHEMA,
     iter_parso_calls,
@@ -192,8 +192,10 @@ def _detect_untranslated_field_label_in_format(ctx: ValidationContext, branch: R
     smap = py_res.value.source_map
     evidence = []
     for idx, call in enumerate(iter_parso_calls(tree, smap)):
+        if call.callee not in ("_().format", "frappe._().format"):
+            continue
         code = call.node.get_code().strip()
-        if not (code.startswith("_(") or code.startswith("frappe._(")) or ".format(" not in code:
+        if ".format(" not in code:
             continue
         fmt_tail = code.split(".format(", 1)[1]
         if _RAW_LABEL_RE.search(fmt_tail) and "_(" not in fmt_tail:
@@ -214,7 +216,15 @@ FR_TR_001 = RuleSpec(
     id="FR-TR-001",
     title="Empty translation key",
     subject_kind=SubjectKind.TRANSLATION,
-    branches=(RuleBranch("translations-empty", SourceDomain.SUPPORTED, ("TRANSLATIONS",), evidence_schema=GENERIC_REASON_SCHEMA),),
+    branches=(
+        RuleBranch(
+            "translations-empty",
+            SourceDomain.SUPPORTED,
+            ("TRANSLATIONS",),
+            upstream_selectors=("frappe-translation-empty-string",),
+            evidence_schema=GENERIC_REASON_SCHEMA,
+        ),
+    ),
     default_policy=RuleDefaultPolicy(enabled=True, severity=DiagnosticSeverity.INFO),
     detector=_detect_empty_translation,
     format_message=lambda evs: "Translation call has an empty string key.",
@@ -224,7 +234,15 @@ FR_TR_002 = RuleSpec(
     id="FR-TR-002",
     title="Placeholder-only translation key",
     subject_kind=SubjectKind.TRANSLATION,
-    branches=(RuleBranch("translations-placeholder", SourceDomain.SUPPORTED, ("TRANSLATIONS",), evidence_schema=GENERIC_REASON_SCHEMA),),
+    branches=(
+        RuleBranch(
+            "translations-placeholder",
+            SourceDomain.SUPPORTED,
+            ("TRANSLATIONS",),
+            upstream_selectors=("frappe-translation-variable-only",),
+            evidence_schema=GENERIC_REASON_SCHEMA,
+        ),
+    ),
     default_policy=RuleDefaultPolicy(enabled=False, severity=DiagnosticSeverity.INFO),
     detector=_detect_placeholder_only,
     format_message=lambda evs: "Translation key contains only placeholders/punctuation and no translatable text.",
@@ -234,7 +252,15 @@ FR_TR_003 = RuleSpec(
     id="FR-TR-003",
     title="Leading or trailing whitespace inside translation key",
     subject_kind=SubjectKind.TRANSLATION,
-    branches=(RuleBranch("translations-whitespace", SourceDomain.SUPPORTED, ("TRANSLATIONS",), evidence_schema=GENERIC_REASON_SCHEMA),),
+    branches=(
+        RuleBranch(
+            "translations-whitespace",
+            SourceDomain.SUPPORTED,
+            ("TRANSLATIONS",),
+            upstream_selectors=("frappe-translation-trailing-spaces",),
+            evidence_schema=GENERIC_REASON_SCHEMA,
+        ),
+    ),
     default_policy=RuleDefaultPolicy(enabled=True, severity=DiagnosticSeverity.INFO),
     detector=_detect_boundary_whitespace,
     format_message=lambda evs: "Avoid leading or trailing whitespace inside translation strings.",
@@ -244,7 +270,15 @@ FR_TR_004 = RuleSpec(
     id="FR-TR-004",
     title="Python formatting evaluated before _()",
     subject_kind=SubjectKind.TRANSLATION,
-    branches=(RuleBranch("python-preformatted-translate", SourceDomain.PYTHON, ("TRANSLATIONS",), upstream_selectors=("frappe-translation-python-formatting",), evidence_schema=GENERIC_REASON_SCHEMA),),
+    branches=(
+        RuleBranch(
+            "python-preformatted-translate",
+            SourceDomain.PYTHON,
+            ("TRANSLATIONS",),
+            upstream_selectors=("frappe-translation-python-formatting",),
+            evidence_schema=GENERIC_REASON_SCHEMA,
+        ),
+    ),
     default_policy=RuleDefaultPolicy(enabled=True, severity=DiagnosticSeverity.WARNING),
     detector=_detect_python_preformatted_translation,
     format_message=lambda evs: "Format the string AFTER `_()`: use `_('Hello {0}').format(name)` instead of `_(f'Hello {name}')`.",
@@ -254,7 +288,15 @@ FR_TR_005 = RuleSpec(
     id="FR-TR-005",
     title="JS template/concat formatting evaluated before __()",
     subject_kind=SubjectKind.TRANSLATION,
-    branches=(RuleBranch("js-preformatted-translate", SourceDomain.JAVASCRIPT, ("JAVASCRIPT",), upstream_selectors=("frappe-translation-js-formatting",), evidence_schema=GENERIC_REASON_SCHEMA),),
+    branches=(
+        RuleBranch(
+            "js-preformatted-translate",
+            SourceDomain.JAVASCRIPT,
+            ("JAVASCRIPT",),
+            upstream_selectors=("frappe-translation-js-formatting",),
+            evidence_schema=GENERIC_REASON_SCHEMA,
+        ),
+    ),
     default_policy=RuleDefaultPolicy(enabled=True, severity=DiagnosticSeverity.WARNING),
     detector=_detect_js_preformatted_translation,
     format_message=lambda evs: "Use `__('Hello {0}', [name])` instead of template interpolation or concatenation inside `__()`.",
@@ -264,7 +306,18 @@ FR_TR_006 = RuleSpec(
     id="FR-TR-006",
     title="Split translation string concatenation review",
     subject_kind=SubjectKind.TRANSLATION,
-    branches=(RuleBranch("translations-concat", SourceDomain.SUPPORTED, ("TRANSLATIONS",), evidence_schema=GENERIC_REASON_SCHEMA),),
+    branches=(
+        RuleBranch(
+            "translations-concat",
+            SourceDomain.SUPPORTED,
+            ("TRANSLATIONS",),
+            upstream_selectors=(
+                "frappe-translation-python-splitting",
+                "frappe-translation-js-splitting",
+            ),
+            evidence_schema=GENERIC_REASON_SCHEMA,
+        ),
+    ),
     default_policy=RuleDefaultPolicy(enabled=True, severity=DiagnosticSeverity.INFO),
     detector=_detect_split_translation_concat,
     format_message=lambda evs: "Avoid concatenating string fragments inside `_()`; use a single complete translatable string.",
@@ -274,7 +327,15 @@ FR_TR_007 = RuleSpec(
     id="FR-TR-007",
     title="Untranslated raw field label interpolated in translated message",
     subject_kind=SubjectKind.TRANSLATION,
-    branches=(RuleBranch("python-untranslated-label", SourceDomain.PYTHON, ("PYTHON",), evidence_schema=GENERIC_REASON_SCHEMA),),
+    branches=(
+        RuleBranch(
+            "python-untranslated-label",
+            SourceDomain.PYTHON,
+            ("PYTHON",),
+            upstream_selectors=("frappe-untranslated-label-in-translated-message",),
+            evidence_schema=GENERIC_REASON_SCHEMA,
+        ),
+    ),
     default_policy=RuleDefaultPolicy(enabled=True, severity=DiagnosticSeverity.WARNING),
     detector=_detect_untranslated_field_label_in_format,
     format_message=lambda evs: "Wrap field labels in `_()` before interpolating them into a translated message.",

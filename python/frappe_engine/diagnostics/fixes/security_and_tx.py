@@ -141,13 +141,50 @@ def _plan_scope_realtime_event(ctx: FixContext) -> ActionPlan | None:
     )
 
 
+def _find_enclosing_whitelist_line(text: str, smap, start_offset: int) -> int | None:
+    """Walk backwards strictly through the target function's own decorator stack for @frappe.whitelist."""
+    fn_line_0, _ = smap.to_position(start_offset)
+    line_idx = fn_line_0 - 1
+    paren_depth = 0
+    while line_idx >= 0:
+        line_start = smap.from_position(line_idx, 0)
+        line_end = (
+            smap.from_position(line_idx + 1, 0)
+            if line_idx + 1 < smap.line_count
+            else len(text)
+        )
+        raw_line = text[line_start:line_end].rstrip("\r\n")
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith("#"):
+            line_idx -= 1
+            continue
+        paren_depth += stripped.count(")") - stripped.count("(")
+        if stripped.startswith("@"):
+            if re.match(r"^@frappe\.whitelist(?:\s|\(|$)", stripped):
+                return line_idx
+            line_idx -= 1
+            continue
+        if paren_depth > 0:
+            line_idx -= 1
+            continue
+        # Reached non-decorator code (e.g. an earlier function body): stop immediately.
+        break
+    return None
+
+
 def _plan_use_test_whitelist(ctx: FixContext) -> ActionPlan | None:
     text = ctx.source.text
-    idx = text.rfind("@frappe.whitelist", 0, ctx.finding.primary_span.start)
-    if idx == -1:
+    smap = ctx.source_map
+    whitelist_line_0 = _find_enclosing_whitelist_line(text, smap, ctx.finding.primary_span.start)
+    if whitelist_line_0 is None:
         return None
-    line_end = text.find("\n", idx)
-    line_end = len(text) if line_end == -1 else line_end + 1
+    dec_start = smap.from_position(whitelist_line_0, 0)
+    # Remove through the closing parenthesis if multi-line decorator, else through newline.
+    line_end = (
+        smap.from_position(whitelist_line_0 + 1, 0)
+        if whitelist_line_0 + 1 < smap.line_count
+        else len(text)
+    )
     return make_single_file_edit_plan(
         action_id="frappe.fix.use-test-whitelist",
         title="Remove @frappe.whitelist() from test function",
@@ -155,8 +192,8 @@ def _plan_use_test_whitelist(ctx: FixContext) -> ActionPlan | None:
         rule_id=ctx.finding.rule_id,
         file_path=ctx.file_path,
         version=ctx.editor_version,
-        smap=ctx.source_map,
-        span=SourceSpan(idx, line_end),
+        smap=smap,
+        span=SourceSpan(dec_start, line_end),
         new_text="",
         needs_confirmation=True,
     )
@@ -164,16 +201,24 @@ def _plan_use_test_whitelist(ctx: FixContext) -> ActionPlan | None:
 
 def _plan_stringify_exception(ctx: FixContext) -> ActionPlan | None:
     span = ctx.finding.primary_span
+    text = ctx.source.text
+    line_start = text.rfind("\n", 0, span.start) + 1
+    before_on_line = text[line_start : span.start].strip()
+    if before_on_line == "":
+        new_text = "frappe.log_error(title='Error')"
+    else:
+        # Expression context (e.g., return / frappe.throw / assignment): keep string type safe
+        new_text = "frappe._('An unexpected error occurred. Please check Error Log.')"
     return make_single_file_edit_plan(
         action_id="frappe.fix.stringify-exception",
-        title="Log traceback via frappe.log_error() instead of returning raw traceback",
+        title="Avoid returning raw traceback to clients",
         risk=ActionRisk.REVIEWED_EDIT,
         rule_id=ctx.finding.rule_id,
         file_path=ctx.file_path,
         version=ctx.editor_version,
         smap=ctx.source_map,
         span=span,
-        new_text="frappe.log_error(title='Error')",
+        new_text=new_text,
         needs_confirmation=True,
     )
 
@@ -206,32 +251,7 @@ def _plan_annotate_endpoint_parameter(ctx: FixContext) -> ActionPlan | None:
 def _plan_restrict_http_methods(ctx: FixContext) -> ActionPlan | None:
     text = ctx.source.text
     smap = ctx.source_map
-    fn_line_0, _ = smap.to_position(ctx.finding.primary_span.start)
-
-    # Scan backwards strictly through the target function's own decorator stack.
-    whitelist_line_0: int | None = None
-    line_idx = fn_line_0 - 1
-    while line_idx >= 0:
-        line_start = smap.from_position(line_idx, 0)
-        line_end = (
-            smap.from_position(line_idx + 1, 0)
-            if line_idx + 1 < smap.line_count
-            else len(text)
-        )
-        raw_line = text[line_start:line_end].rstrip("\r\n")
-        stripped = raw_line.strip()
-        if not stripped or stripped.startswith("#"):
-            line_idx -= 1
-            continue
-        if stripped.startswith("@"):
-            if stripped.startswith("@frappe.whitelist"):
-                whitelist_line_0 = line_idx
-                break
-            line_idx -= 1
-            continue
-        # Reached non-decorator code (e.g. an earlier function body): stop immediately.
-        break
-
+    whitelist_line_0 = _find_enclosing_whitelist_line(text, smap, ctx.finding.primary_span.start)
     if whitelist_line_0 is None:
         return None
 

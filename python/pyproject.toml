@@ -9,4 +9,5 @@ line-length = 88
 target-version = ["py311"]
 
 [tool.pytest.ini_options]
+pythonpath = ["."]
 testpaths = ["tests"]

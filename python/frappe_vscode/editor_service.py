@@ -18,10 +18,12 @@ from lsprotocol import types as lsp
 
 from frappe_engine.bench_graph import FrappeEngine
 from frappe_engine.diagnostics.facts.json import (
+    EncodedLinkFilterUnit,
     JsonArray,
     JsonMember,
     JsonObject,
     JsonString,
+    extract_encoded_link_filters,
     parse_json_document,
 )
 from frappe_engine.js_analyzer import extract_js_cursor_context
@@ -350,9 +352,10 @@ class EditorIntelligenceService:
 
         # 3. link_filters: encoded JSON array string e.g. '[["Customer","disabled","=",0]]'
         if key_name == "link_filters":
-            return self._complete_encoded_link_filters(
-                val_node, decoded_idx, target_field_obj, smap
-            )
+            for unit in extract_encoded_link_filters(doc):
+                if unit.host_string.span == val_node.span:
+                    return self._complete_encoded_link_filters(unit, decoded_idx, smap)
+            return None
 
         # 4. options on Link / Table / Table MultiSelect / Dynamic Link
         if key_name == "options":
@@ -383,18 +386,15 @@ class EditorIntelligenceService:
 
     def _complete_encoded_link_filters(
         self,
-        outer_str: JsonString,
+        unit: EncodedLinkFilterUnit,
         decoded_cursor: int,
-        field_obj: JsonObject,
         outer_smap: SourceMap,
     ) -> lsp.CompletionList | None:
-        inner_text = outer_str.value
-        inner_doc = parse_json_document(inner_text)
+        inner_doc = unit.inner_doc
         if inner_doc.errors or not isinstance(inner_doc.root, JsonArray):
             return None
 
-        opt_node = field_obj.get("options")
-        default_target_dt = opt_node.value if isinstance(opt_node, JsonString) else None
+        default_target_dt = unit.default_target_doctype
 
         for item in inner_doc.root.elements:
             if not isinstance(item, JsonArray):
@@ -413,7 +413,7 @@ class EditorIntelligenceService:
                 inner_prefix = elem.value[:inner_idx]
                 # Compose inner decoded-to-raw span -> outer decoded-to-raw span -> LSP UTF-16 range
                 inner_raw = elem.decoded_to_raw_span(0, inner_idx)
-                outer_raw = outer_str.decoded_to_raw_span(inner_raw.start, inner_raw.end)
+                outer_raw = unit.to_host_span(inner_raw.start, inner_raw.end)
                 replace_range = _lsp_range_from_span(outer_smap, outer_raw)
 
                 # Determine whether tuple is 4-element [DocType, field, op, val] or 3-element [field, op, val]

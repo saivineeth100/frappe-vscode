@@ -25,7 +25,7 @@ The extension provides static Frappe-aware analysis for developers using VS Code
 
 This is what allows two callers with the same authorized source and captured context to obtain the same semantic result, even though the LSP and MCP presentations differ.
 
-The catalogue contains 86 canonical rules, 127 detection branches and 55 action providers. Their actual predicates, default settings, examples and correction guidance belong to the [individual diagnostic guides](README.md#rule-categories), not this architecture page.
+The catalogue contains 86 canonical rules, 99 detection branches (5 mandatory `FR-SYS-001` branches and 94 ordinary branches) and 55 action providers. Their actual predicates, default settings, examples and correction guidance belong to the [individual diagnostic guides](README.md#rule-categories), not this architecture page.
 
 The design has five essential boundaries:
 
@@ -90,7 +90,7 @@ The [whole-product architecture](../architecture.md) describes the host, engine 
 
 `python/frappe_lsp/diagnostics.py` owns scheduling and current publication; `diagnostic_mapping.py` and `code_actions.py` project neutral results and action offers. `python/lsp_server.py` owns LSP composition and registration. `python/mcp_protocol.py`, `mcp_server.py` and `mcp_stdio.py` reuse the validation service with their own transport boundaries. `typescript/src/diagnostics/settings.ts` and `actions.ts` integrate trusted settings and guarded host execution. Paths describe the intended implementation, not verified installed files.
 
-The framework API registry describes versioned API roles and availability; the rule registry describes detector identity and fact requirements. Shared source models never own diagnostic results. The former `validator.py` and the shared dependency module's former `diagnostic_cache.py` name retire at cutover without compatibility shims. Lower parsers and storage never import diagnostics, and detectors do not access storage, transport or UI directly.
+The framework API registry describes versioned API roles and availability; the rule registry describes detector identity and fact requirements. Shared source models never own diagnostic results. The former `validator.py` and the shared dependency module's former `diagnostic_cache.py` name have been retired without compatibility shims. Lower parsers and storage never import diagnostics, and detectors do not access storage, transport or UI directly.
 
 ## Authorized source requests
 

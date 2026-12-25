@@ -45,7 +45,7 @@ Run **Frappe: Fix All Safe Local Diagnostics** (`frappe-vscode.fixAllDiagnostics
 - `frappe.fix.replace-compatible-hook`
 - `frappe.fix.rename-keyword`
 
-It excludes commands, security or transaction changes, resource creation and policy edits, and is never an automatic save action or workspace-wide rewrite. Review the combined preview before confirming; confirmed edits apply as one undo step without saving automatically.
+It excludes commands, security or transaction changes, resource creation and policy edits, and is never an automatic save action or workspace-wide rewrite. When prospective verification proves the combined edit batch is clean, edits apply directly as one undo step without saving automatically; if verification is inconclusive, exceeds bounds, or times out, VS Code opens Refactor Preview (`needsConfirmation`) before applying.
 
 ## When no fix appears
 

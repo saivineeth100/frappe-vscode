@@ -248,9 +248,9 @@ def main(
             omitted_records = 0
 
             seq = 0
-            for rel_from_ws, canonical_path in eligible_items:
+            for idx, (rel_from_ws, canonical_path) in enumerate(eligible_items):
                 if token.is_cancelled:
-                    cancelled_count += 1
+                    cancelled_count += eligible_count - idx
                     break
 
                 lang = classify_language(canonical_path)
@@ -355,12 +355,17 @@ def main(
                         "result": env,
                     },
                 )
+                if res.status is ValidationStatus.CANCELLED or token.is_cancelled:
+                    remaining = eligible_count - (idx + 1)
+                    if remaining > 0:
+                        cancelled_count += remaining
+                    break
 
             # Determine terminal status & exit code
             if token.is_cancelled or cancelled_count > 0:
                 term_status = "cancelled"
                 exit_code = 130
-            elif eligible_count == 0 or not snap.source_index_ready:
+            elif eligible_count == 0 or not snap.source_index_ready or getattr(registry, "clamped", False):
                 term_status = "failed"
                 exit_code = 2
             elif stale_count > 0:
@@ -368,6 +373,9 @@ def main(
                 exit_code = 2
             elif failed_count > 0 or partial_count > 0 or omitted_records > 0:
                 term_status = "partial" if (completed_count > 0 or partial_count > 0) else "failed"
+                exit_code = 2
+            elif completed_count == 0:
+                term_status = "failed"
                 exit_code = 2
             elif surviving_findings > 0:
                 term_status = "complete"

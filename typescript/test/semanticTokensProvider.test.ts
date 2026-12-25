@@ -31,7 +31,7 @@ function host(t: TestContext, languageId = 'python', size = 8) {
         mode: 'auto',
         changes: 0,
         requests: [] as number[],
-        command: (name: string): unknown => undefined,
+        command: (_name: string): unknown => undefined,
     };
     const vscode = {
         Position: class {},

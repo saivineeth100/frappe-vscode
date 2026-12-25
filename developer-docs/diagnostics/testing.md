@@ -25,7 +25,7 @@ Verify the behavior, integration and distribution described in this guide in an 
 
 ## What must be verified
 
-Test the production catalogue independently of registration. Include the 86 rules and 97 branches, 47 specific and eight shared action providers, all 50 upstream selectors and 58 branch assignments. Run the 166 upstream annotated parameters (86 positive and 80 negative); the reference-only TODO is not an executable oracle.
+Test the production catalogue independently of registration. Include the 86 rules and 97 branches (5 mandatory `FR-SYS-001` and 92 ordinary), 47 specific and eight shared action providers, and all 9 unique upstream selectors across 9 branch assignments. Run the 166 upstream annotated parameters (86 positive and 80 negative); the reference-only TODO is not an executable oracle.
 
 Cover version-qualified hook forwarding, negative and incomplete evidence, exact source ranges, policy and suppression, provider eligibility and rejection, runtime equivalence, storage and transport concurrency, installed-host behavior, and all existing regression suites.
 
@@ -123,7 +123,7 @@ flowchart TD
 
 The native rules are intentionally not a text-pattern clone. Examples of approved differences include lexical identity proof instead of bare spelling, branch-local path filters, verified embedded JSON roles, actual form receiver and report containment, separate native and upstream evidence, and incomplete-coverage semantics. The complete rule parity and runtime contracts/catalogue and upstream reference matrices and category guides govern each difference. Synthetic cases for selectors lacking annotated fixtures remain separate from upstream originals.
 
-The 58 selector assignments must all be exercised. Native parity does not certify runtime equivalence, and original oracle failures must be retained rather than masked.
+The 9 selector assignments must all be exercised. Native parity does not certify runtime equivalence, and original oracle failures must be retained rather than masked.
 
 ## Runtime and host verification
 

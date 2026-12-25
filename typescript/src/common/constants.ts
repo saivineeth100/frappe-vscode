@@ -17,6 +17,8 @@ export interface FrappeSettings {
     'semanticHighlighting.enabled': boolean;
     // eslint-disable-next-line @typescript-eslint/naming-convention
     'semanticHighlighting.mode': string;
+    // eslint-disable-next-line @typescript-eslint/naming-convention
+    'inlayHints.enabled': boolean;
 }
 
 export const EXTENSION_ROOT_DIR = resolveExtensionRoot(__dirname);
@@ -44,6 +46,8 @@ export const TOOL_CONFIG: ToolDefinition<FrappeSettings> = {
         'semanticHighlighting.enabled': true,
         // eslint-disable-next-line @typescript-eslint/naming-convention
         'semanticHighlighting.mode': 'auto',
+        // eslint-disable-next-line @typescript-eslint/naming-convention
+        'inlayHints.enabled': true,
     },
     trackedSettings: [
         'args',

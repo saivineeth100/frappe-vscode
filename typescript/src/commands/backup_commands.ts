@@ -96,10 +96,10 @@ export function listSiteBackupArtifacts(benchRoot: string, siteName: string): Ba
             continue;
         }
 
-        const configFile = files.find(
-            (f) => f.startsWith(`${timestamp}-`) && f.endsWith('-site_config_backup.json'),
+        const configFile = files.find((f) => f.startsWith(`${timestamp}-`) && f.endsWith('-site_config_backup.json'));
+        const publicFile = files.find(
+            (f) => f.startsWith(`${timestamp}-`) && f.endsWith('-files.tar') && !f.endsWith('-private-files.tar'),
         );
-        const publicFile = files.find((f) => f.startsWith(`${timestamp}-`) && f.endsWith('-files.tar'));
         const privateFile = files.find((f) => f.startsWith(`${timestamp}-`) && f.endsWith('-private-files.tar'));
 
         result.push({
@@ -116,11 +116,74 @@ export function listSiteBackupArtifacts(benchRoot: string, siteName: string): Ba
     return result;
 }
 
-export function verifyBackupArtifact(
+export interface BackupDiskSpaceCheck {
+    readonly ok: boolean;
+    readonly availableBytes?: number;
+    readonly requiredBytes: number;
+    readonly reason?: string;
+}
+
+export function checkBackupDiskSpace(
+    benchRoot: string,
+    siteName: string,
+    requiredBytes = 64 * 1024 * 1024,
+): BackupDiskSpaceCheck {
+    const backupsDir = path.resolve(benchRoot, 'sites', siteName.trim(), 'private', 'backups');
+    const probeTarget = fs.existsSync(backupsDir)
+        ? backupsDir
+        : fs.existsSync(path.resolve(benchRoot, 'sites'))
+          ? path.resolve(benchRoot, 'sites')
+          : path.resolve(benchRoot);
+    if (typeof fs.statfsSync !== 'function') {
+        return { ok: true, requiredBytes };
+    }
+    try {
+        const stats = fs.statfsSync(probeTarget);
+        const availableBytes = Number(stats.bavail) * Number(stats.bsize);
+        if (Number.isFinite(availableBytes) && availableBytes < requiredBytes) {
+            return {
+                ok: false,
+                availableBytes,
+                requiredBytes,
+                reason: `Insufficient free disk space for backup (${Math.round(availableBytes / (1024 * 1024))} MiB available; at least ${Math.round(requiredBytes / (1024 * 1024))} MiB required).`,
+            };
+        }
+        return { ok: true, availableBytes, requiredBytes };
+    } catch {
+        return { ok: true, requiredBytes };
+    }
+}
+
+function sha256FileChunkedSync(filePath: string): string {
+    const hash = crypto.createHash('sha256');
+    const buf = Buffer.allocUnsafe(64 * 1024);
+    const fd = fs.openSync(filePath, 'r');
+    try {
+        let bytesRead = 0;
+        while ((bytesRead = fs.readSync(fd, buf, 0, buf.length, null)) > 0) {
+            hash.update(buf.subarray(0, bytesRead));
+        }
+    } finally {
+        fs.closeSync(fd);
+    }
+    return hash.digest('hex');
+}
+
+function sha256FileStreamAsync(filePath: string): Promise<string> {
+    return new Promise((resolve, reject) => {
+        const hash = crypto.createHash('sha256');
+        const stream = fs.createReadStream(filePath, { highWaterMark: 64 * 1024 });
+        stream.on('data', (chunk: string | Buffer) => hash.update(chunk));
+        stream.on('error', reject);
+        stream.on('end', () => resolve(hash.digest('hex')));
+    });
+}
+
+function resolveContainedBackupArtifact(
     benchRoot: string,
     siteName: string,
     artifactPath: string,
-): BackupVerificationResult {
+): { ok: true; canonicalPath: string; sizeBytes: number } | { ok: false; reason: string } {
     const backupsDir = path.resolve(benchRoot, 'sites', siteName.trim(), 'private', 'backups');
     let realBackupsDir: string;
     try {
@@ -148,11 +211,30 @@ export function verifyBackupArtifact(
         if (!stat.isFile() || stat.size === 0) {
             return { ok: false, reason: 'Backup artifact is empty or not a regular file.' };
         }
-        const hash = crypto.createHash('sha256').update(fs.readFileSync(realArtifact)).digest('hex');
+        return { ok: true, canonicalPath: realArtifact, sizeBytes: stat.size };
+    } catch (error) {
+        return {
+            ok: false,
+            reason: error instanceof Error ? error.message : 'Unable to verify backup artifact.',
+        };
+    }
+}
+
+export function verifyBackupArtifact(
+    benchRoot: string,
+    siteName: string,
+    artifactPath: string,
+): BackupVerificationResult {
+    const contained = resolveContainedBackupArtifact(benchRoot, siteName, artifactPath);
+    if (!contained.ok) {
+        return contained;
+    }
+    try {
+        const hash = sha256FileChunkedSync(contained.canonicalPath);
         return {
             ok: true,
-            canonicalPath: realArtifact,
-            sizeBytes: stat.size,
+            canonicalPath: contained.canonicalPath,
+            sizeBytes: contained.sizeBytes,
             sha256: hash,
         };
     } catch (error) {
@@ -163,11 +245,35 @@ export function verifyBackupArtifact(
     }
 }
 
-export function validateClonePlan(plan: {
-    sourceSite: string;
-    targetSite: string;
-    dbBackupPath: string;
-}): { ok: boolean; reason?: string } {
+export async function verifyBackupArtifactAsync(
+    benchRoot: string,
+    siteName: string,
+    artifactPath: string,
+): Promise<BackupVerificationResult> {
+    const contained = resolveContainedBackupArtifact(benchRoot, siteName, artifactPath);
+    if (!contained.ok) {
+        return contained;
+    }
+    try {
+        const hash = await sha256FileStreamAsync(contained.canonicalPath);
+        return {
+            ok: true,
+            canonicalPath: contained.canonicalPath,
+            sizeBytes: contained.sizeBytes,
+            sha256: hash,
+        };
+    } catch (error) {
+        return {
+            ok: false,
+            reason: error instanceof Error ? error.message : 'Unable to verify backup artifact.',
+        };
+    }
+}
+
+export function validateClonePlan(plan: { sourceSite: string; targetSite: string; dbBackupPath: string }): {
+    ok: boolean;
+    reason?: string;
+} {
     const src = plan.sourceSite.trim();
     const dst = plan.targetSite.trim();
     if (!src || !dst) {

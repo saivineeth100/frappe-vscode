@@ -25,8 +25,11 @@ export function insertPatchIntoPatchesTxt(
     const trimmed = existingText.trim();
     if (!trimmed) {
         return {
-            updated: `[pre_model_sync]\n\n[post_model_sync]\n${phase === 'post_model_sync' ? dottedPatch + '\n' : ''}`
-                .replace('[pre_model_sync]\n\n', phase === 'pre_model_sync' ? `[pre_model_sync]\n${dottedPatch}\n\n` : '[pre_model_sync]\n\n'),
+            updated:
+                `[pre_model_sync]\n\n[post_model_sync]\n${phase === 'post_model_sync' ? dottedPatch + '\n' : ''}`.replace(
+                    '[pre_model_sync]\n\n',
+                    phase === 'pre_model_sync' ? `[pre_model_sync]\n${dottedPatch}\n\n` : '[pre_model_sync]\n\n',
+                ),
             alreadyPresent: false,
         };
     }
@@ -97,18 +100,11 @@ export function buildEnqueueStub(methodPath: string): string {
     ].join('\n');
 }
 
-export function buildFixturesSnippet(
-    doctypes: readonly string[],
-    moduleFilter?: string,
-): string {
+export function buildFixturesSnippet(doctypes: readonly string[], moduleFilter?: string): string {
     const entries: string[] = [];
     if (moduleFilter) {
-        entries.push(
-            `\t{"dt": "Custom Field", "filters": [["module", "in", [${JSON.stringify(moduleFilter)}]]]}`,
-        );
-        entries.push(
-            `\t{"dt": "Property Setter", "filters": [["module", "in", [${JSON.stringify(moduleFilter)}]]]}`,
-        );
+        entries.push(`\t{"dt": "Custom Field", "filters": [["module", "in", [${JSON.stringify(moduleFilter)}]]]}`);
+        entries.push(`\t{"dt": "Property Setter", "filters": [["module", "in", [${JSON.stringify(moduleFilter)}]]]}`);
     }
     for (const dt of doctypes) {
         if (dt === 'Custom Field' || dt === 'Property Setter') {
@@ -172,9 +168,27 @@ export interface RenameImpactDto {
     coverage_complete: boolean;
 }
 
+export function formatFileMarkdownLink(filePath: string, line?: number): string {
+    const posix = filePath.replace(/\\/g, '/');
+    const basename = posix.split('/').pop() || posix;
+    const prefix = posix.startsWith('/') ? 'file://' : 'file:///';
+    const encodedPath = encodeURI(posix).replace(/#/g, '%23');
+    const suffix = typeof line === 'number' && line > 0 ? `#L${line}` : '';
+    const label = typeof line === 'number' && line > 0 ? `${basename}:${line}` : basename;
+    return `[${label}](${prefix}${encodedPath}${suffix})`;
+}
+
 export function formatStaticSqlPreviewMarkdown(dto: SqlPreviewDto): string {
     if (dto.status !== 'ok' || !dto.sql) {
-        return `# Static SQL Preview (${dto.dialect})\n\n> **Unsupported:** ${dto.reason ?? 'Dynamic or non-literal query expression.'}\n`;
+        return [
+            `# Static SQL Preview (${dto.dialect})`,
+            '',
+            `- **Dialect:** \`${dto.dialect}\``,
+            `- **Coverage:** Unsupported (static AST only — no live database query executed)`,
+            '',
+            `> **Unsupported:** ${dto.reason ?? 'Dynamic or non-literal query expression.'}`,
+            '',
+        ].join('\n');
     }
     const paramLines =
         dto.params.length > 0
@@ -190,7 +204,8 @@ export function formatStaticSqlPreviewMarkdown(dto: SqlPreviewDto): string {
     return [
         `# Static SQL Preview (${dto.dialect}${dto.source_kind ? ` · ${dto.source_kind}` : ''})`,
         '',
-        '> Read-only static AST compilation — no live site or database query executed.',
+        `- **Dialect:** \`${dto.dialect}\``,
+        `- **Coverage:** Read-only static AST compilation — no live site or database query executed.`,
         '',
         '```sql',
         dto.sql,
@@ -204,23 +219,25 @@ export function formatStaticSqlPreviewMarkdown(dto: SqlPreviewDto): string {
 
 export function formatRenameImpactMarkdown(dto: RenameImpactDto): string {
     const targetLabel =
-        dto.target_kind === 'field' && dto.fieldname
-            ? `${dto.owner_doctype}.${dto.fieldname}`
-            : dto.owner_doctype;
+        dto.target_kind === 'field' && dto.fieldname ? `${dto.owner_doctype}.${dto.fieldname}` : dto.owner_doctype;
     if (!dto.valid_proposed_name) {
         return `# Rename Impact Preview (Read-Only)\n\n> **Invalid proposed name:** ${dto.validation_error ?? 'Invalid identifier.'}\n`;
     }
     const proven =
         dto.proven_usages.length > 0
-            ? dto.proven_usages.map((u) => `- \`${u.file_path}:${u.line}\``).join('\n')
+            ? dto.proven_usages
+                  .map((u) => `- ${formatFileMarkdownLink(u.file_path, u.line)} (\`${u.provenance}\`)`)
+                  .join('\n')
             : '- *(none found)*';
     const uncertain =
         dto.uncertain_candidates.length > 0
-            ? dto.uncertain_candidates.map((u) => `- \`${u.file_path}:${u.line}\``).join('\n')
+            ? dto.uncertain_candidates
+                  .map((u) => `- ${formatFileMarkdownLink(u.file_path, u.line)} (\`${u.provenance}\`)`)
+                  .join('\n')
             : '- *(none)*';
     const generated =
         dto.generated_artifacts.length > 0
-            ? dto.generated_artifacts.map((g) => `- \`${g}\``).join('\n')
+            ? dto.generated_artifacts.map((g) => `- ${formatFileMarkdownLink(g)}`).join('\n')
             : '- *(none)*';
     const notes = dto.migration_notes.map((n) => `- ${n}`).join('\n');
     return [
@@ -244,4 +261,3 @@ export function formatRenameImpactMarkdown(dto: RenameImpactDto): string {
         '',
     ].join('\n');
 }
-

@@ -1,80 +1,97 @@
-import * as fs from 'fs-extra';
-import * as path from 'path';
 import * as vscode from 'vscode';
-import { FrappeApp } from '../models/FrappeApp';
-import { TreeViewHelper } from '../tree_view_helper';
-import {
-    PatchSyncPhase,
-    buildEnqueueStub,
-    buildFixturesSnippet,
-    buildPatchStub,
-    buildWhitelistedApiStub,
-    insertPatchIntoPatchesTxt,
-    sanitizePatchName,
-} from './scaffold_core';
+import { loadAllPaginatedItems } from '../explorer/frappeExplorerCore';
+import { FrappeLanguageClient, TreeViewHelper } from '../tree_view_helper';
+import { buildEnqueueStub, buildFixturesSnippet, sanitizePatchName, ScaffoldPlanDto } from './scaffold_core';
 
-async function pickApp(apps: FrappeApp[], placeHolder: string): Promise<FrappeApp | undefined> {
+interface AppSummaryItem {
+    name: string;
+    version?: string;
+}
+
+async function fetchAppSummaries(treeViewHelper: TreeViewHelper): Promise<AppSummaryItem[]> {
+    const raw = await loadAllPaginatedItems((req) => treeViewHelper.getPaginatedData(req), {
+        dataType: 'app-summary',
+    });
+    return raw
+        .filter((r) => typeof r.name === 'string' && r.name.length > 0)
+        .map((r) => ({
+            name: String(r.name),
+            version: typeof r.version === 'string' ? r.version : undefined,
+        }));
+}
+
+async function pickApp(apps: AppSummaryItem[], placeHolder: string): Promise<AppSummaryItem | undefined> {
+    if (apps.length === 1) {
+        return apps[0];
+    }
     const sorted = [...apps].sort((a, b) => {
-        const aCore = ['frappe', 'erpnext', 'hrms'].includes(a.Name) ? 1 : 0;
-        const bCore = ['frappe', 'erpnext', 'hrms'].includes(b.Name) ? 1 : 0;
-        return aCore - bCore || a.Name.localeCompare(b.Name);
+        const coreA = ['frappe', 'erpnext', 'hrms'].includes(a.name) ? 1 : 0;
+        const coreB = ['frappe', 'erpnext', 'hrms'].includes(b.name) ? 1 : 0;
+        if (coreA !== coreB) {
+            return coreA - coreB;
+        }
+        return a.name.localeCompare(b.name);
     });
     const picked = await vscode.window.showQuickPick(
-        sorted.map((app) => ({
-            label: app.Name,
-            description: app.Version ? `v${app.Version}` : '',
-            detail: app.Path,
-            app,
+        sorted.map((a) => ({
+            label: a.name,
+            description: a.version ? `v${a.version}` : '',
+            app: a,
         })),
         { placeHolder },
     );
     return picked?.app;
 }
 
-export async function newPatchCommand(treeViewHelper: TreeViewHelper): Promise<void> {
-    const apps = await treeViewHelper.getDataFromServer();
-    if (!apps || apps.length === 0) {
-        vscode.window.showWarningMessage('Frappe apps are not indexed yet.');
+/**
+ * F005 New Patch Scaffold: routes through read-only `frappe/scaffolds/prepare`
+ * and applies previewed atomic `WorkspaceEdit` with `needsConfirmation: true`.
+ */
+export async function newPatchCommand(
+    treeViewHelper: TreeViewHelper,
+    getClient: () => FrappeLanguageClient | undefined,
+    applyPlan: (plan: ScaffoldPlanDto) => Promise<void>,
+): Promise<void> {
+    const client = getClient();
+    if (!client) {
+        void vscode.window.showWarningMessage('Frappe language server is not ready yet.');
         return;
     }
-
+    const apps = await fetchAppSummaries(treeViewHelper);
+    if (apps.length === 0) {
+        void vscode.window.showWarningMessage('Frappe apps are not indexed yet.');
+        return;
+    }
     const app = await pickApp(apps, 'Select target Frappe app for the new patch');
     if (!app) {
         return;
     }
 
-    const versionDirRaw = await vscode.window.showInputBox({
-        prompt: 'Patch version folder (e.g. v1_0, v15_0)',
+    const versionDir = await vscode.window.showInputBox({
+        prompt: 'Patch version folder (under patches/)',
         value: 'v1_0',
-        validateInput: (val) => (/^[a-zA-Z0-9_]+$/.test(val.trim()) ? null : 'Use letters, numbers, and underscores'),
+        validateInput: (val) => (sanitizePatchName(val) ? null : 'Use snake_case Python identifier (e.g. v1_0)'),
     });
-    if (!versionDirRaw) {
+    if (!versionDir) {
         return;
     }
-    const versionDir = versionDirRaw.trim();
 
-    const patchNameRaw = await vscode.window.showInputBox({
-        prompt: 'Patch filename (snake_case, without .py)',
-        placeHolder: 'e.g. backfill_customer_tier',
-        validateInput: (val) => (sanitizePatchName(val) ? null : 'Enter a valid patch identifier'),
+    const patchName = await vscode.window.showInputBox({
+        prompt: 'Patch module name (without .py)',
+        placeHolder: 'e.g. migrate_custom_statuses',
+        validateInput: (val) => (sanitizePatchName(val) ? null : 'Use snake_case Python identifier'),
     });
-    if (!patchNameRaw) {
+    if (!patchName) {
         return;
     }
-    const patchName = sanitizePatchName(patchNameRaw);
 
     const phasePick = await vscode.window.showQuickPick(
         [
             {
-                label: '[post_model_sync] (Recommended)',
-                description: 'Runs after DocType schema migration (default for data backfills)',
-                phase: 'post_model_sync' as PatchSyncPhase,
+                label: 'post_model_sync (Recommended — runs after DocType schema sync)',
+                phase: 'post_model_sync' as const,
             },
-            {
-                label: '[pre_model_sync]',
-                description: 'Runs before DocType schema migration (for reading/renaming old columns)',
-                phase: 'pre_model_sync' as PatchSyncPhase,
-            },
+            { label: 'pre_model_sync (runs before DocType schema sync)', phase: 'pre_model_sync' as const },
         ],
         { placeHolder: 'Select patches.txt execution phase' },
     );
@@ -82,47 +99,31 @@ export async function newPatchCommand(treeViewHelper: TreeViewHelper): Promise<v
         return;
     }
 
-    const appPkgDir = path.join(app.Path, app.Name);
-    const patchesRoot = path.join(appPkgDir, 'patches');
-    const versionFolder = path.join(patchesRoot, versionDir);
-    const patchFile = path.join(versionFolder, `${patchName}.py`);
-    const patchesTxt = path.join(appPkgDir, 'patches.txt');
-    const dottedPatch = `${app.Name}.patches.${versionDir}.${patchName}`;
-
-    if (await fs.pathExists(patchFile)) {
-        vscode.window.showWarningMessage(`Patch file already exists: ${patchFile}`);
-        const existingDoc = await vscode.workspace.openTextDocument(patchFile);
-        await vscode.window.showTextDocument(existingDoc);
-        return;
-    }
-
-    await fs.ensureDir(versionFolder);
-    for (const initFile of [path.join(patchesRoot, '__init__.py'), path.join(versionFolder, '__init__.py')]) {
-        if (!(await fs.pathExists(initFile))) {
-            await fs.writeFile(initFile, '', 'utf8');
-        }
-    }
-    await fs.writeFile(patchFile, buildPatchStub(dottedPatch, ''), 'utf8');
-
-    const existingPatchesTxt = (await fs.pathExists(patchesTxt)) ? await fs.readFile(patchesTxt, 'utf8') : '';
-    const { updated, alreadyPresent } = insertPatchIntoPatchesTxt(
-        existingPatchesTxt,
-        dottedPatch,
-        phasePick.phase,
-    );
-    if (!alreadyPresent) {
-        await fs.writeFile(patchesTxt, updated, 'utf8');
-    }
-
-    const doc = await vscode.workspace.openTextDocument(patchFile);
-    await vscode.window.showTextDocument(doc);
-    vscode.window.showInformationMessage(`Created patch ${dottedPatch} and updated patches.txt.`);
+    const plan = (await client.sendRequest('frappe/scaffolds/prepare', {
+        kind: 'new_patch',
+        params: {
+            app: app.name,
+            version: versionDir.trim(),
+            name: patchName.trim(),
+            phase: phasePick.phase,
+        },
+    })) as ScaffoldPlanDto;
+    await applyPlan(plan);
 }
 
-export async function newWhitelistedApiCommand(treeViewHelper: TreeViewHelper): Promise<void> {
+/**
+ * F071 Whitelisted API Pair Scaffold: routes through `frappe/scaffolds/prepare`
+ * to preview atomic `WorkspaceEdit` (`needsConfirmation: true`) + copies matching
+ * JSDoc-typed `frappe.xcall` JS pair to clipboard.
+ */
+export async function newWhitelistedApiCommand(
+    treeViewHelper: TreeViewHelper,
+    getClient: () => FrappeLanguageClient | undefined,
+    applyPlan: (plan: ScaffoldPlanDto) => Promise<void>,
+): Promise<void> {
     const kindPick = await vscode.window.showQuickPick(
         [
-            { label: '@frappe.whitelist() Endpoint', scaffoldType: 'api' as const },
+            { label: '@frappe.whitelist() Endpoint + Typed JS frappe.xcall Pair', scaffoldType: 'api' as const },
             { label: 'frappe.enqueue() Background Job Call', scaffoldType: 'enqueue' as const },
         ],
         { placeHolder: 'Select snippet to scaffold' },
@@ -131,28 +132,7 @@ export async function newWhitelistedApiCommand(treeViewHelper: TreeViewHelper): 
         return;
     }
 
-    let snippet: string;
-    if (kindPick.scaffoldType === 'api') {
-        const fnName = await vscode.window.showInputBox({
-            prompt: 'Whitelisted function name (snake_case)',
-            value: 'get_summary',
-            validateInput: (val) => (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(val.trim()) ? null : 'Valid Python identifier required'),
-        });
-        if (!fnName) {
-            return;
-        }
-        const accessPick = await vscode.window.showQuickPick(
-            [
-                { label: 'Authenticated users only (Recommended)', allowGuest: false },
-                { label: 'Guest accessible (allow_guest=True)', allowGuest: true },
-            ],
-            { placeHolder: 'Select endpoint access policy' },
-        );
-        if (!accessPick) {
-            return;
-        }
-        snippet = buildWhitelistedApiStub(fnName.trim(), accessPick.allowGuest);
-    } else {
+    if (kindPick.scaffoldType === 'enqueue') {
         const methodPath = await vscode.window.showInputBox({
             prompt: 'Target dotted Python worker path',
             placeHolder: 'my_app.tasks.process_records',
@@ -160,55 +140,103 @@ export async function newWhitelistedApiCommand(treeViewHelper: TreeViewHelper): 
         if (!methodPath) {
             return;
         }
-        snippet = buildEnqueueStub(methodPath.trim());
-    }
-
-    const editor = vscode.window.activeTextEditor;
-    if (editor && editor.document.languageId === 'python') {
-        await editor.insertSnippet(new vscode.SnippetString(snippet));
-        return;
-    }
-
-    const apps = await treeViewHelper.getDataFromServer();
-    if (!apps || apps.length === 0) {
+        const snippet = buildEnqueueStub(methodPath.trim());
+        const editor = vscode.window.activeTextEditor;
+        if (editor && editor.document.languageId === 'python') {
+            await editor.insertSnippet(new vscode.SnippetString(snippet));
+            return;
+        }
         await vscode.env.clipboard.writeText(snippet);
-        vscode.window.showInformationMessage('Copied snippet to clipboard.');
+        void vscode.window.showInformationMessage('Copied frappe.enqueue() snippet to clipboard.');
         return;
     }
-    const app = await pickApp(apps, 'Select app to create/append api.py');
+
+    const client = getClient();
+    if (!client) {
+        void vscode.window.showWarningMessage('Frappe language server is not ready yet.');
+        return;
+    }
+    const apps = await fetchAppSummaries(treeViewHelper);
+    if (apps.length === 0) {
+        void vscode.window.showWarningMessage('Frappe apps are not indexed yet.');
+        return;
+    }
+    const app = await pickApp(apps, 'Select target app for whitelisted API');
     if (!app) {
         return;
     }
-    const apiFile = path.join(app.Path, app.Name, 'api.py');
-    const existing = (await fs.pathExists(apiFile)) ? await fs.readFile(apiFile, 'utf8') : 'import frappe\n\n';
-    const sep = existing.endsWith('\n\n') ? '' : existing.endsWith('\n') ? '\n' : '\n\n';
-    await fs.writeFile(apiFile, `${existing}${sep}${snippet}`, 'utf8');
-    const doc = await vscode.workspace.openTextDocument(apiFile);
-    await vscode.window.showTextDocument(doc);
+
+    const fnName = await vscode.window.showInputBox({
+        prompt: 'Whitelisted function name (snake_case)',
+        value: 'get_summary',
+        validateInput: (val) =>
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(val.trim()) ? null : 'Valid Python identifier required',
+    });
+    if (!fnName) {
+        return;
+    }
+    const accessPick = await vscode.window.showQuickPick(
+        [
+            { label: 'Authenticated users only (Recommended)', allowGuest: false },
+            { label: 'Guest accessible (allow_guest=True)', allowGuest: true },
+        ],
+        { placeHolder: 'Select endpoint access policy' },
+    );
+    if (!accessPick) {
+        return;
+    }
+
+    const plan = (await client.sendRequest('frappe/scaffolds/prepare', {
+        kind: 'whitelisted_api',
+        params: {
+            app: app.name,
+            module: 'api',
+            // eslint-disable-next-line @typescript-eslint/naming-convention
+            function_name: fnName.trim(),
+            // eslint-disable-next-line @typescript-eslint/naming-convention
+            allow_guest: accessPick.allowGuest,
+        },
+    })) as ScaffoldPlanDto;
+    await applyPlan(plan);
 }
 
-export async function generateFixturesSnippetCommand(treeViewHelper: TreeViewHelper): Promise<void> {
-    const apps = await treeViewHelper.getDataFromServer();
-    if (!apps || apps.length === 0) {
-        vscode.window.showWarningMessage('Frappe apps are not indexed yet.');
+export async function generateFixturesSnippetCommand(
+    treeViewHelper: TreeViewHelper,
+    getClient?: () => FrappeLanguageClient | undefined,
+    applyPlan?: (plan: ScaffoldPlanDto) => Promise<void>,
+): Promise<void> {
+    const doctypes = await loadAllPaginatedItems((req) => treeViewHelper.getPaginatedData(req), {
+        dataType: 'children',
+    });
+    if (doctypes.length === 0) {
+        void vscode.window.showWarningMessage('Frappe apps are not indexed yet.');
         return;
     }
 
     const items: Array<vscode.QuickPickItem & { doctype: string }> = [
-        { label: 'Custom Field', description: 'Export Custom Fields filtered by module', doctype: 'Custom Field', picked: true },
-        { label: 'Property Setter', description: 'Export Property Setters filtered by module', doctype: 'Property Setter', picked: true },
+        {
+            label: 'Custom Field',
+            description: 'Export Custom Fields filtered by module',
+            doctype: 'Custom Field',
+            picked: true,
+        },
+        {
+            label: 'Property Setter',
+            description: 'Export Property Setters filtered by module',
+            doctype: 'Property Setter',
+            picked: true,
+        },
     ];
-    for (const app of apps) {
-        for (const modName in app.Modules) {
-            const mod = app.Modules[modName];
-            for (const dtName in mod.DocTypes) {
-                items.push({
-                    label: dtName,
-                    description: `${app.Name} · ${mod.Name}`,
-                    doctype: dtName,
-                });
-            }
+    for (const dt of doctypes) {
+        const dtName = typeof dt.name === 'string' ? dt.name : '';
+        if (!dtName || dtName === 'Custom Field' || dtName === 'Property Setter') {
+            continue;
         }
+        items.push({
+            label: dtName,
+            description: `${String(dt.app ?? '')} · ${String(dt.module ?? '')}`,
+            doctype: dtName,
+        });
     }
 
     const selected = await vscode.window.showQuickPick(items, {
@@ -224,17 +252,25 @@ export async function generateFixturesSnippetCommand(treeViewHelper: TreeViewHel
         placeHolder: 'e.g. Customizations',
     });
 
+    const client = getClient?.();
+    if (client && applyPlan) {
+        const plan = (await client.sendRequest('frappe/scaffolds/prepare', {
+            kind: 'fixtures_snippet',
+            params: {
+                doctypes: selected.map((s) => s.doctype),
+                module: moduleFilter?.trim() || undefined,
+            },
+        })) as ScaffoldPlanDto;
+        await applyPlan(plan);
+        return;
+    }
+
     const snippet = buildFixturesSnippet(
         selected.map((s) => s.doctype),
         moduleFilter?.trim() || undefined,
     );
-
-    const editor = vscode.window.activeTextEditor;
-    if (editor && path.basename(editor.document.fileName).toLowerCase() === 'hooks.py') {
-        await editor.insertSnippet(new vscode.SnippetString(snippet));
-        return;
-    }
-
     await vscode.env.clipboard.writeText(snippet);
-    vscode.window.showInformationMessage('Copied filtered hooks.py fixtures snippet to clipboard.');
+    const doc = await vscode.workspace.openTextDocument({ content: snippet, language: 'python' });
+    await vscode.window.showTextDocument(doc, { preview: true });
+    void vscode.window.showInformationMessage('Generated hooks.py fixtures snippet (also copied to clipboard).');
 }

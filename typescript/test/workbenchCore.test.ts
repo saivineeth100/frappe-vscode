@@ -1,0 +1,215 @@
+import assert from 'node:assert/strict';
+import * as http from 'node:http';
+import test from 'node:test';
+import {
+    executeNotebookCellWithConfirmation,
+    type NotebookCellExecutionRequest,
+} from '../src/notebook/frappeNotebookCore.ts';
+import {
+    executeConfirmedEndpointHttp,
+    MAX_LIVE_RESPONSE_BYTES,
+    MAX_PEEK_ROWS,
+    renderSiteWorkbenchHtml,
+    SingleUseTicketStore,
+    WORKBENCH_ALLOWED_MESSAGES,
+} from '../src/views/site_workbench_core.ts';
+import { validateClosedMessage } from '../src/views/webview_session.ts';
+
+test('F066 notebook execution requires Tier-2 confirmation, honours cancellation, and redacts/bounds output', async () => {
+    let confirmCalls = 0;
+    let runnerCalls = 0;
+
+    const req: NotebookCellExecutionRequest = {
+        hostId: 'local',
+        benchRoot: '/tmp/bench',
+        site: 'dev.local',
+        cellId: 'cell-1',
+        source: 'print("api_secret=super_secret_value")',
+    };
+
+    // Cancelled by user -> never executes
+    const cancelled = await executeNotebookCellWithConfirmation(req, {
+        isWorkspaceTrusted: () => true,
+        confirmTier2: async (ctx) => {
+            confirmCalls += 1;
+            assert.equal(ctx.site, 'dev.local');
+            assert.equal(ctx.benchRoot, '/tmp/bench');
+            assert.ok(!ctx.redactedSourcePreview.includes('super_secret_value'));
+            return false;
+        },
+        runCell: async () => {
+            runnerCalls += 1;
+            return { exitCode: 0, output: 'should not run' };
+        },
+    });
+    assert.equal(cancelled.status, 'cancelled');
+    assert.equal(confirmCalls, 1);
+    assert.equal(runnerCalls, 0);
+
+    // Untrusted workspace -> rejected before confirmation
+    const untrusted = await executeNotebookCellWithConfirmation(req, {
+        isWorkspaceTrusted: () => false,
+        confirmTier2: async () => true,
+        runCell: async () => ({ exitCode: 0, output: 'nope' }),
+    });
+    assert.equal(untrusted.status, 'rejected');
+
+    // Confirmed -> executes once, redacts secrets, caps output at 1 MiB
+    const huge = 'api_secret=topsecret ' + 'A'.repeat(MAX_LIVE_RESPONSE_BYTES + 2048);
+    const executed = await executeNotebookCellWithConfirmation(req, {
+        isWorkspaceTrusted: () => true,
+        confirmTier2: async () => true,
+        runCell: async () => {
+            runnerCalls += 1;
+            return { exitCode: 0, output: huge };
+        },
+    });
+    assert.equal(executed.status, 'succeeded');
+    assert.equal(runnerCalls, 1);
+    assert.ok(!executed.output.includes('topsecret'));
+    assert.ok(Buffer.byteLength(executed.output, 'utf8') <= MAX_LIVE_RESPONSE_BYTES);
+    assert.ok(executed.omittedBytes > 0);
+});
+
+test('F080 SingleUseTicketStore prevents replay and payload tampering', () => {
+    const store = new SingleUseTicketStore();
+    store.issue('ticket-1', {
+        url: 'http://127.0.0.1:8000/api/method/my_app.api.ping',
+        method: 'POST',
+        site: 'dev.local',
+        dottedEndpoint: 'my_app.api.ping',
+    });
+
+    // Tampered URL fails without consuming
+    const bad = store.consume('ticket-1', {
+        url: 'http://127.0.0.1:8000/api/method/my_app.api.other',
+        method: 'POST',
+        site: 'dev.local',
+        dottedEndpoint: 'my_app.api.ping',
+    });
+    assert.equal(bad.ok, false);
+
+    // Exact match succeeds once
+    const ok = store.consume('ticket-1', {
+        url: 'http://127.0.0.1:8000/api/method/my_app.api.ping',
+        method: 'POST',
+        site: 'dev.local',
+        dottedEndpoint: 'my_app.api.ping',
+    });
+    assert.equal(ok.ok, true);
+
+    // Replay is rejected
+    const replay = store.consume('ticket-1', {
+        url: 'http://127.0.0.1:8000/api/method/my_app.api.ping',
+        method: 'POST',
+        site: 'dev.local',
+        dottedEndpoint: 'my_app.api.ping',
+    });
+    assert.equal(replay.ok, false);
+});
+
+test('F080 executeConfirmedEndpointHttp blocks redirects, arbitrary URLs, redacts secrets, caps at 1 MiB, and classifies exc', async () => {
+    const server = http.createServer((req, res) => {
+        if (req.url === '/api/method/my_app.api.ok') {
+            res.writeHead(200, {
+                'content-type': 'application/json',
+                'set-cookie': 'sid=secret_session_cookie',
+            });
+            res.end(JSON.stringify({ message: { ok: true, api_secret: 'leak123' } }));
+            return;
+        }
+        if (req.url === '/api/method/my_app.api.exc') {
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ exc_type: 'PermissionError', exc: 'traceback' }));
+            return;
+        }
+        if (req.url === '/api/method/my_app.api.redirect') {
+            res.writeHead(302, { location: 'https://evil.example/steal' });
+            res.end();
+            return;
+        }
+        if (req.url === '/api/method/my_app.api.huge') {
+            res.writeHead(200, { 'content-type': 'text/plain' });
+            res.end('X'.repeat(MAX_LIVE_RESPONSE_BYTES + 4096));
+            return;
+        }
+        res.writeHead(404);
+        res.end('not found');
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const addr = server.address();
+    assert.ok(addr && typeof addr === 'object');
+    const base = `http://127.0.0.1:${addr.port}`;
+
+    try {
+        // Rejects raw arbitrary non-/api/method URL
+        const badUrl = await executeConfirmedEndpointHttp({
+            url: `${base}/arbitrary/path`,
+            method: 'GET',
+        });
+        assert.equal(badUrl.ok, false);
+
+        // Clean 200 redacts headers and body
+        const okRes = await executeConfirmedEndpointHttp({
+            url: `${base}/api/method/my_app.api.ok`,
+            method: 'POST',
+            headers: { Authorization: 'token abc:def' },
+            body: '{}',
+        });
+        assert.equal(okRes.ok, true);
+        assert.equal(okRes.httpStatus, 200);
+        assert.equal(okRes.businessOk, true);
+        assert.equal(okRes.redactedResponseHeaders['set-cookie'], '<redacted>');
+        assert.ok(!okRes.bodyPreview.includes('leak123'));
+
+        // HTTP 200 with Frappe exc_type -> businessOk === false
+        const excRes = await executeConfirmedEndpointHttp({
+            url: `${base}/api/method/my_app.api.exc`,
+            method: 'POST',
+        });
+        assert.equal(excRes.httpStatus, 200);
+        assert.equal(excRes.businessOk, false);
+
+        // 302 redirect is NOT followed automatically
+        const redirRes = await executeConfirmedEndpointHttp({
+            url: `${base}/api/method/my_app.api.redirect`,
+            method: 'GET',
+        });
+        assert.equal(redirRes.httpStatus, 302);
+        assert.equal(redirRes.redirectBlocked, true);
+        assert.equal(redirRes.businessOk, false);
+
+        // > 1 MiB response is truncated cleanly
+        const hugeRes = await executeConfirmedEndpointHttp({
+            url: `${base}/api/method/my_app.api.huge`,
+            method: 'GET',
+        });
+        assert.equal(hugeRes.truncated, true);
+        assert.ok(Buffer.byteLength(hugeRes.bodyPreview, 'utf8') <= MAX_LIVE_RESPONSE_BYTES);
+    } finally {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+});
+
+test('Site Workbench HTML uses strict nonce CSP, escapes markup, enforces closed messages, and caps peek rows at 100', () => {
+    assert.equal(MAX_PEEK_ROWS, 100);
+    const html = renderSiteWorkbenchHtml(
+        {
+            activeMode: 'peek',
+            site: 'dev.local',
+            doctype: '<script>alert(1)</script>',
+            endpoint: 'my_app.api.ping',
+            origin: 'http://dev.local:8000',
+        },
+        'vscode-resource:',
+    );
+    assert.ok(html.includes('Content-Security-Policy'));
+    assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+    assert.ok(!html.includes('<script>alert(1)</script>'));
+    assert.ok(html.includes('getState'));
+    assert.ok(html.includes('setState'));
+
+    assert.equal(validateClosedMessage({ type: 'runPeek' }, WORKBENCH_ALLOWED_MESSAGES).ok, true);
+    assert.equal(validateClosedMessage({ type: 'evilCmd' }, WORKBENCH_ALLOWED_MESSAGES).ok, false);
+});

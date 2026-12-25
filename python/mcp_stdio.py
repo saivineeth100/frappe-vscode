@@ -6,7 +6,10 @@ import argparse
 import json
 import os
 import pathlib
+import queue
 import sys
+import threading
+from typing import Any
 
 
 def _bootstrap_paths() -> None:
@@ -36,6 +39,37 @@ from frappe_engine.security import (  # pylint: disable=wrong-import-position,im
 from mcp_protocol import McpProtocolRouter  # pylint: disable=wrong-import-position,import-error
 
 MAX_STDIO_LINE_BYTES = 2 * 1024 * 1024
+_READ_CHUNK_BYTES = 64 * 1024
+
+
+def read_bounded_line(stream: Any, max_bytes: int = MAX_STDIO_LINE_BYTES) -> tuple[str | None, bool]:
+    """Read one line from a text or binary stream without buffering unbounded bytes in RAM.
+
+    Returns ``(line_or_None_on_EOF, exceeded_limit)``.
+    """
+    buf_stream = getattr(stream, "buffer", None)
+    target = buf_stream if buf_stream is not None else stream
+    raw = target.readline(max_bytes + 1)
+    if not raw:
+        return None, False
+    if isinstance(raw, (bytes, bytearray)):
+        if len(raw) > max_bytes:
+            if not raw.endswith(b"\n"):
+                while True:
+                    tail = target.readline(_READ_CHUNK_BYTES)
+                    if not tail or tail.endswith(b"\n"):
+                        break
+            return "", True
+        return raw.decode("utf-8", errors="replace"), False
+
+    if len(raw.encode("utf-8")) > max_bytes:
+        if not raw.endswith("\n"):
+            while True:
+                tail = target.readline(_READ_CHUNK_BYTES)
+                if not tail or tail.endswith("\n"):
+                    break
+        return "", True
+    return raw, False
 
 
 def _load_diagnostics_settings(path_str: str | None) -> tuple[HostDiagnosticConfig, PolicyStatus]:
@@ -88,40 +122,67 @@ def main(argv: list[str] | None = None) -> int:
         standalone_mode=True,
     )
 
-    try:
-        for raw_line in sys.stdin:
-            if len(raw_line.encode("utf-8")) > MAX_STDIO_LINE_BYTES:
-                err = {
-                    "jsonrpc": "2.0",
-                    "id": None,
-                    "error": {"code": -32600, "message": "Request line exceeds 2 MiB limit"},
-                }
-                sys.stdout.write(json.dumps(err) + "\n")
-                sys.stdout.flush()
-                continue
-            line = raw_line.strip()
-            if not line:
-                continue
-            try:
-                msg = json.loads(line)
-            except ValueError:
-                err = {
-                    "jsonrpc": "2.0",
-                    "id": None,
-                    "error": {"code": -32700, "message": "Parse error"},
-                }
-                sys.stdout.write(json.dumps(err) + "\n")
-                sys.stdout.flush()
-                continue
+    write_lock = threading.Lock()
+    work_queue: queue.Queue[dict[str, Any] | None] = queue.Queue(maxsize=64)
 
-            if not isinstance(msg, dict):
-                continue
+    def _emit(payload: dict[str, Any]) -> None:
+        with write_lock:
+            sys.stdout.write(json.dumps(payload, separators=(",", ":"), ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+
+    def _reader_loop() -> None:
+        try:
+            while True:
+                raw_line, exceeded = read_bounded_line(sys.stdin, MAX_STDIO_LINE_BYTES)
+                if raw_line is None:
+                    break
+                if exceeded:
+                    _emit(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": None,
+                            "error": {"code": -32600, "message": "Request line exceeds 2 MiB limit"},
+                        }
+                    )
+                    continue
+                line = raw_line.strip()
+                if not line:
+                    continue
+                try:
+                    msg = json.loads(line)
+                except ValueError:
+                    _emit(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": None,
+                            "error": {"code": -32700, "message": "Parse error"},
+                        }
+                    )
+                    continue
+                if not isinstance(msg, dict):
+                    continue
+                # Fast-path cancellation lane so notifications/cancelled interrupts in-flight work.
+                if msg.get("method") == "notifications/cancelled":
+                    router.handle_request(msg, request_scope="stdio", require_session_for_validation=False)
+                    continue
+                work_queue.put(msg)
+        finally:
+            work_queue.put(None)
+
+    reader_thread = threading.Thread(target=_reader_loop, daemon=True)
+    reader_thread.start()
+
+    try:
+        while True:
+            msg = work_queue.get()
+            if msg is None:
+                break
             resp = router.handle_request(msg, request_scope="stdio", require_session_for_validation=False)
             if resp is not None:
-                sys.stdout.write(json.dumps(resp, separators=(",", ":"), ensure_ascii=False) + "\n")
-                sys.stdout.flush()
+                _emit(resp)
     finally:
         router.cancel_scope("stdio")
+        reader_thread.join(timeout=1.0)
         engine.close()
 
     return 0

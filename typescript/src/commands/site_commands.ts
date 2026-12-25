@@ -1,6 +1,6 @@
-import * as cp from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { runTier0Probe } from './effects';
 
 /**
  * Pure core logic for Site Lifecycle (F001), Site Modes (F002), Server Control (F003),
@@ -204,13 +204,7 @@ export function buildModeToggleArgv(
     return ['--site', siteName.trim(), 'set-config', modeKey, enabled ? '1' : '0'];
 }
 
-export type HealthCheckStatus =
-    | 'healthy'
-    | 'unhealthy'
-    | 'absent'
-    | 'unknown'
-    | 'denied'
-    | 'timeout';
+export type HealthCheckStatus = 'healthy' | 'unhealthy' | 'absent' | 'unknown' | 'denied' | 'timeout';
 
 export interface HealthCheckItem {
     readonly id: 'python' | 'bench' | 'node' | 'yarn' | 'database' | 'redis' | 'workers' | 'scheduler';
@@ -241,25 +235,17 @@ export interface HealthProbeRunner {
 
 export function createNodeHealthProbeRunner(timeoutMs = 3000): HealthProbeRunner {
     return {
-        runProbe(command, args, cwd) {
-            return new Promise((resolve) => {
-                cp.execFile(command, [...args], { cwd, timeout: timeoutMs, encoding: 'utf8' }, (err, stdout, stderr) => {
-                    if (!err) {
-                        resolve({ ok: true, output: (stdout || stderr || '').trim() });
-                        return;
-                    }
-                    const code = (err as NodeJS.ErrnoException).code;
-                    if (code === 'ENOENT') {
-                        resolve({ ok: false, notFound: true, error: `${command} not found` });
-                        return;
-                    }
-                    if ((err as { killed?: boolean }).killed) {
-                        resolve({ ok: false, timedOut: true, error: `${command} timed out` });
-                        return;
-                    }
-                    resolve({ ok: false, error: (stderr || err.message || 'Probe failed').trim() });
-                });
-            });
+        async runProbe(command, args, cwd) {
+            const res = await runTier0Probe(command, args, { cwd, timeoutMs });
+            if (res.ok) {
+                return { ok: true, output: res.stdout || res.stderr };
+            }
+            return {
+                ok: false,
+                notFound: res.notFound,
+                timedOut: res.timedOut,
+                error: res.error,
+            };
         },
     };
 }
@@ -299,18 +285,47 @@ function classifyProbeResult(
  */
 export async function probeEnvironmentHealth(options: {
     benchRoot?: string;
+    activeSite?: string;
+    dbType?: string;
     isTrusted: boolean;
     pythonExecutable?: string;
     benchExecutable?: string;
     runner?: HealthProbeRunner;
+    signal?: AbortSignal;
 }): Promise<EnvironmentHealthReport> {
     const observedAt = new Date().toISOString();
+    const detectedDbType = (() => {
+        if (options.dbType) {
+            return options.dbType.trim().toLowerCase();
+        }
+        if (options.benchRoot) {
+            const site = options.activeSite?.trim();
+            if (site) {
+                const modes = inspectSiteEffectiveModes(options.benchRoot, site);
+                if (modes.dbType) {
+                    return modes.dbType.trim().toLowerCase();
+                }
+            }
+            const commonCfg = readJsonRecordSafe(path.resolve(options.benchRoot, 'sites', 'common_site_config.json'));
+            if (typeof commonCfg?.db_type === 'string') {
+                return commonCfg.db_type.trim().toLowerCase();
+            }
+        }
+        return 'mariadb';
+    })();
+    const dbLabel =
+        detectedDbType === 'postgres'
+            ? 'Database (PostgreSQL)'
+            : detectedDbType === 'sqlite'
+              ? 'Database (SQLite)'
+              : 'Database (MariaDB / Postgres)';
+
     const allIds: Array<{ id: HealthCheckItem['id']; label: string }> = [
         { id: 'python', label: 'Python Interpreter' },
         { id: 'bench', label: 'Bench CLI' },
         { id: 'node', label: 'Node.js' },
         { id: 'yarn', label: 'Yarn' },
-        { id: 'database', label: 'Database (MariaDB / Postgres)' },
+        { id: 'database', label: dbLabel },
         { id: 'redis', label: 'Redis' },
         { id: 'workers', label: 'Background Workers' },
         { id: 'scheduler', label: 'Scheduler' },
@@ -330,16 +345,37 @@ export async function probeEnvironmentHealth(options: {
         };
     }
 
+    if (options.signal?.aborted) {
+        return {
+            benchRoot: options.benchRoot,
+            trusted: true,
+            observedAt,
+            checks: allIds.map((item) => ({
+                id: item.id,
+                label: item.label,
+                status: 'unknown',
+                detail: 'Probe cancelled.',
+            })),
+        };
+    }
+
     const runner = options.runner ?? createNodeHealthProbeRunner();
     const pyCmd = options.pythonExecutable || 'python3';
     const benchCmd = options.benchExecutable || 'bench';
+
+    const dbProbePromise: Promise<HealthProbeOutput> =
+        detectedDbType === 'postgres'
+            ? runner.runProbe('pg_isready', [], options.benchRoot)
+            : detectedDbType === 'sqlite'
+              ? Promise.resolve({ ok: true, output: 'SQLite file-backed database configured' })
+              : runner.runProbe('mysqladmin', ['ping'], options.benchRoot);
 
     const [pyRes, benchRes, nodeRes, yarnRes, dbRes, redisRes] = await Promise.all([
         runner.runProbe(pyCmd, ['--version'], options.benchRoot),
         runner.runProbe(benchCmd, ['--version'], options.benchRoot),
         runner.runProbe('node', ['--version'], options.benchRoot),
         runner.runProbe('yarn', ['--version'], options.benchRoot),
-        runner.runProbe('mysqladmin', ['ping'], options.benchRoot),
+        dbProbePromise,
         runner.runProbe('redis-cli', ['ping'], options.benchRoot),
     ]);
 
@@ -360,9 +396,11 @@ export async function probeEnvironmentHealth(options: {
         classifyProbeResult('yarn', 'Yarn', yarnRes, 'Install Yarn for Frappe frontend asset builds.'),
         classifyProbeResult(
             'database',
-            'Database (MariaDB / Postgres)',
+            dbLabel,
             dbRes,
-            'Ensure your configured MariaDB or PostgreSQL service is running.',
+            detectedDbType === 'postgres'
+                ? 'Ensure PostgreSQL is running and pg_isready is installed.'
+                : 'Ensure your configured MariaDB or PostgreSQL service is running.',
         ),
         classifyProbeResult('redis', 'Redis', redisRes, 'Ensure Redis cache/queue services are running.'),
         {
