@@ -786,35 +786,55 @@ class CacheStore:
                 for p in stale:
                     self.sqlite_store.delete_file(p)
 
+            if not upserts:
+                return
+
+            prev_diags: dict[str, tuple[str, int, int | None]] = {}
+            if keep_unchanged_diagnostics:
+                upsert_paths = [entry[0] for entry in upserts]
+                payload_by_path = {entry[0]: entry[5] for entry in upserts}
+                with self.sqlite_store.read_transaction() as conn:
+                    for i in range(0, len(upsert_paths), 500):
+                        chunk = upsert_paths[i : i + 500]
+                        placeholders = ",".join("?" for _ in chunk)
+                        for prev in conn.execute(
+                            f"SELECT file_path, payload_json, diagnostics_json, diagnostics_size, diagnostics_write_seq FROM files WHERE file_path IN ({placeholders})",
+                            chunk,
+                        ).fetchall():
+                            fp = str(prev["file_path"])
+                            if prev["payload_json"] == payload_by_path.get(fp) and prev["diagnostics_json"] is not None:
+                                prev_diags[fp] = (
+                                    str(prev["diagnostics_json"]),
+                                    int(prev["diagnostics_size"] or 0),
+                                    prev["diagnostics_write_seq"],
+                                )
+
+            contribs: list[FileContribution] = []
+            payload_updates: list[tuple[str, str]] = []
+            diag_restores: list[tuple[str, str, int, int | None, str]] = []
             for file_path, app_name, file_kind, mtime_ns, file_size, payload_json in upserts:
-                prev_diag: tuple[str, int, int | None] | None = None
-                if keep_unchanged_diagnostics:
-                    with self.sqlite_store.read_transaction() as conn:
-                        prev = conn.execute(
-                            "SELECT payload_json, diagnostics_json, diagnostics_size, diagnostics_write_seq FROM files WHERE file_path = ?",
-                            (file_path,),
-                        ).fetchone()
-                        if prev and prev["payload_json"] == payload_json and prev["diagnostics_json"] is not None:
-                            prev_diag = (
-                                str(prev["diagnostics_json"]),
-                                int(prev["diagnostics_size"] or 0),
-                                prev["diagnostics_write_seq"],
-                            )
                 contrib, raw_payload = _payload_to_contribution(
                     file_path, app_name, file_kind, mtime_ns, file_size, payload_json
                 )
-                self.sqlite_store.upsert_file_contribution(contrib)
-                with self.sqlite_store.write_transaction() as conn:
-                    if prev_diag is not None:
-                        conn.execute(
-                            "UPDATE files SET payload_json = ?, diagnostics_json = ?, diagnostics_size = ?, diagnostics_write_seq = ? WHERE file_path = ?",
-                            (raw_payload, prev_diag[0], prev_diag[1], prev_diag[2], file_path),
-                        )
-                    else:
-                        conn.execute(
-                            "UPDATE files SET payload_json = ? WHERE file_path = ?",
-                            (raw_payload, file_path),
-                        )
+                contribs.append(contrib)
+                prev_diag = prev_diags.get(file_path)
+                if prev_diag is not None:
+                    diag_restores.append((raw_payload, prev_diag[0], prev_diag[1], prev_diag[2], file_path))
+                else:
+                    payload_updates.append((raw_payload, file_path))
+
+            self.sqlite_store.upsert_file_contributions_batch(contribs)
+            with self.sqlite_store.write_transaction() as conn:
+                if payload_updates:
+                    conn.executemany(
+                        "UPDATE files SET payload_json = ? WHERE file_path = ?",
+                        payload_updates,
+                    )
+                if diag_restores:
+                    conn.executemany(
+                        "UPDATE files SET payload_json = ?, diagnostics_json = ?, diagnostics_size = ?, diagnostics_write_seq = ? WHERE file_path = ?",
+                        diag_restores,
+                    )
 
     def clear_all(self) -> None:
         with self._lock:
