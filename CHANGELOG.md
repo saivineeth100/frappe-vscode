@@ -4,6 +4,8 @@ All notable changes to **Frappe Framework Support for VS Code** are documented i
 
 ## [Unreleased]
 
+## [0.1.0]
+
 ### Added
 - Full 86-rule canonical `FR-*` static diagnostic catalog across 14 categories (97 branches, 9 upstream Semgrep selectors), 55 native VS Code quick actions (`frappe.fix.*`), prospective candidate overlay proof, and 3-action Manual Fix All (`Fix All Safe Local Diagnostics`).
 - Lean SQLite v7 + FTS5 semantic index (`SqliteStore`, `SemanticQueryService`, `DiagnosticCacheStore` with LRU pruning, `SqliteDependencyStore` with partition-aware invalidation) and cache management commands (`Reindex Bench Cache`, `Clear Diagnostic Cache`, `Show Index Statistics`).

@@ -2,7 +2,7 @@
     "name": "frappe-vscode",
     "displayName": "Frappe Framework Support for VS Code",
     "description": "Deterministic language intelligence, embedded MCP server, and Agent Skills for AI-assisted Frappe & ERPNext development",
-    "version": "0.0.2",
+    "version": "0.1.0",
     "preview": true,
     "serverInfo": {
         "name": "Frappe Framework Support for VS Code",
