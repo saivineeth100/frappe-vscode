@@ -91,6 +91,8 @@ export class TreeViewHelper {
     statusBarItem?: vscode.StatusBarItem;
     private readonly _onDidChangeAppsState = new vscode.EventEmitter<void>();
     readonly onDidChangeAppsState: vscode.Event<void> = this._onDidChangeAppsState.event;
+    private readonly _onDidChangeExplorerStatus = new vscode.EventEmitter<void>();
+    readonly onDidChangeExplorerStatus: vscode.Event<void> = this._onDidChangeExplorerStatus.event;
     private readonly _onDidChangeAiState = new vscode.EventEmitter<void>();
     readonly onDidChangeAiState: vscode.Event<void> = this._onDidChangeAiState.event;
     benchInfo?: IBenchInfoPayload;
@@ -101,6 +103,18 @@ export class TreeViewHelper {
     private _lastAppCount = 0;
     private _lastDocTypeCount = 0;
     private _sourceIndexPending = false;
+
+    public get isSourceIndexing(): boolean {
+        return this._sourceIndexPending;
+    }
+
+    public get lastAppCount(): number {
+        return this._lastAppCount;
+    }
+
+    public get lastDocTypeCount(): number {
+        return this._lastDocTypeCount;
+    }
 
     constructor(client?: FrappeLanguageClient) {
         if (client) {
@@ -132,6 +146,7 @@ export class TreeViewHelper {
         if (!aiOnly) {
             this._onDidChangeAppsState.fire();
         }
+        this._onDidChangeExplorerStatus.fire();
         this._onDidChangeAiState.fire();
     }
 
@@ -292,7 +307,16 @@ export class TreeViewHelper {
         filter?: string;
         category?: string;
         cursor?: string;
-    }): Promise<{ items: T[]; nextCursor?: string | null; generation?: number; coverage?: string } | undefined> {
+    }): Promise<
+        | {
+              items: T[];
+              nextCursor?: string | null;
+              generation?: number;
+              coverage?: string;
+              totals?: { apps?: number; doctypes?: number; reports?: number; hooks?: number };
+          }
+        | undefined
+    > {
         if (!this.client || !this.client.isRunning() || !this.serverInitialized) {
             return undefined;
         }
@@ -323,6 +347,7 @@ export class TreeViewHelper {
     dispose(): void {
         this._endProgress();
         this._onDidChangeAppsState.dispose();
+        this._onDidChangeExplorerStatus.dispose();
         this._onDidChangeAiState.dispose();
     }
 

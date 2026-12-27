@@ -111,6 +111,135 @@ class TestStep5ExplorerSearch(unittest.TestCase):
         self.assertEqual(res_field.get("searchEngine"), "fts5")
         self.assertTrue(any(i["kind"] == "field" and i["name"] == "alpha_code" for i in res_field["items"]))
 
+    def test_app_summary_exposes_app_kind_counts_and_category_filtering(self) -> None:
+        summary = execute_get_data(self.engine, self.store, {"dataType": "app-summary"})
+        self.assertEqual(len(summary["items"]), 1)
+        app_item = summary["items"][0]
+        self.assertEqual(app_item["name"], "demo_app")
+        self.assertIn(app_item["appKind"], ("installed", "custom"))
+        self.assertEqual(app_item["moduleCount"], 1)
+        self.assertEqual(app_item["doctypeCount"], 1)
+        self.assertEqual(app_item["reportCount"], 1)
+        self.assertGreaterEqual(app_item["hookCount"], 1)
+
+        hook_only = execute_get_data(
+            self.engine,
+            self.store,
+            {"dataType": "app-summary", "category": "hook"},
+        )
+        self.assertEqual([i["name"] for i in hook_only["items"]], ["demo_app"])
+
+    def test_category_children_and_expandable_hook_entries_point_to_exact_line(self) -> None:
+        app_all = execute_get_data(
+            self.engine,
+            self.store,
+            {"dataType": "children", "parent": "app:demo_app", "category": "all"},
+        )
+        hooks_groups = [i for i in app_all["items"] if i["kind"] == "hooks_group"]
+        self.assertEqual(len(hooks_groups), 1)
+        self.assertGreaterEqual(hooks_groups[0]["hookCount"], 1)
+
+        # In hook category, app expands directly into hook items without hooks_group wrapper
+        app_hooks_direct = execute_get_data(
+            self.engine,
+            self.store,
+            {"dataType": "children", "parent": "app:demo_app", "category": "hook"},
+        )
+        self.assertTrue(all(i["kind"] == "hook" for i in app_hooks_direct["items"]))
+        doc_events_item = next(i for i in app_hooks_direct["items"] if i["name"] == "doc_events")
+        self.assertTrue(doc_events_item["hasChildren"])
+        self.assertEqual(doc_events_item["entryCount"], 1)
+        self.assertTrue(str(doc_events_item["filePath"]).endswith("hooks.py"))
+        self.assertEqual(doc_events_item["line"], 1)
+
+        # Expanding hooks:<app> matches direct hook items
+        hooks_group_children = execute_get_data(
+            self.engine,
+            self.store,
+            {"dataType": "children", "parent": "hooks:demo_app"},
+        )
+        self.assertIn("doc_events", {i["name"] for i in hooks_group_children["items"]})
+
+        # Expanding hook:<app>/<hook_name> returns exact file:line hook_entry rows
+        hook_details = execute_get_data(
+            self.engine,
+            self.store,
+            {"dataType": "children", "parent": "hook:demo_app/doc_events"},
+        )
+        self.assertEqual(len(hook_details["items"]), 1)
+        entry = hook_details["items"][0]
+        self.assertEqual(entry["kind"], "hook_entry")
+        self.assertIn("Alpha Item", entry["name"])
+        self.assertIn("validate", entry["name"])
+        self.assertEqual(entry["target"], "demo_app.api.validate_alpha")
+        self.assertTrue(str(entry["filePath"]).endswith("hooks.py"))
+        self.assertEqual(entry["line"], 1)
+
+        # Module children respect doctype and report category filters
+        mod_dt = execute_get_data(
+            self.engine,
+            self.store,
+            {"dataType": "children", "parent": "module:demo_app/Core", "category": "doctype"},
+        )
+        self.assertEqual({i["kind"] for i in mod_dt["items"]}, {"doctype"})
+
+        mod_rep = execute_get_data(
+            self.engine,
+            self.store,
+            {"dataType": "children", "parent": "module:demo_app/Core", "category": "report"},
+        )
+        self.assertEqual({i["kind"] for i in mod_rep["items"]}, {"report"})
+
+    def test_doctype_children_include_custom_field_provenance_and_traced_hooks(self) -> None:
+        # Add a second custom app with a fixture Custom Field and a frappe.get_hooks() call site
+        with open(os.path.join(self.bench, "sites", "apps.txt"), "w", encoding="utf-8") as fh:
+            fh.write("demo_app\ncustom_ext\n")
+
+        ext_pkg = os.path.join(self.bench, "apps", "custom_ext", "custom_ext")
+        os.makedirs(os.path.join(ext_pkg, "fixtures"), exist_ok=True)
+        with open(os.path.join(ext_pkg, "hooks.py"), "w", encoding="utf-8") as fh:
+            fh.write('fixtures = ["Custom Field"]\ncustom_signal = ["custom_ext.logic.on_signal"]\n')
+        with open(os.path.join(ext_pkg, "logic.py"), "w", encoding="utf-8") as fh:
+            fh.write('import frappe\n\ndef emit():\n    return frappe.get_hooks("custom_signal")\n')
+        with open(os.path.join(ext_pkg, "fixtures", "custom_field.json"), "w", encoding="utf-8") as fh:
+            fh.write(
+                '[{"doctype":"Custom Field","dt":"Alpha Item","fieldname":"custom_ext_tag","fieldtype":"Data","label":"Ext Tag","reqd":1}]'
+            )
+
+        engine2 = FrappeEngine(storage_dir=os.path.join(self.bench, ".cache2"))
+        engine2.initialize([self.bench])
+        store2 = PaginatedDataCursorStore()
+
+        dt_children = execute_get_data(
+            engine2,
+            store2,
+            {"dataType": "children", "parent": "doctype:Alpha Item"},
+        )
+        fields_by_name = {i["name"]: i for i in dt_children["items"] if i["kind"] == "field"}
+        self.assertIn("alpha_code", fields_by_name)
+        self.assertFalse(fields_by_name["alpha_code"]["isCustom"])
+        self.assertIn("custom_ext_tag", fields_by_name)
+        self.assertTrue(fields_by_name["custom_ext_tag"]["isCustom"])
+        self.assertEqual(fields_by_name["custom_ext_tag"]["sourceApp"], "custom_ext")
+        self.assertTrue(fields_by_name["custom_ext_tag"]["reqd"])
+
+        # Traced get_hooks("custom_signal") appears under custom_ext hooks and expands to logic.py:4 + hooks.py:2
+        ext_hooks = execute_get_data(
+            engine2,
+            store2,
+            {"dataType": "children", "parent": "hooks:custom_ext"},
+        )
+        self.assertIn("custom_signal", {i["name"] for i in ext_hooks["items"]})
+        signal_details = execute_get_data(
+            engine2,
+            store2,
+            {"dataType": "children", "parent": "hook:custom_ext/custom_signal"},
+        )
+        detail_files = {(os.path.basename(i["filePath"]), i["line"]) for i in signal_details["items"]}
+        self.assertIn(("logic.py", 4), detail_files)
+        self.assertIn(("hooks.py", 2), detail_files)
+
 
 if __name__ == "__main__":
     unittest.main()
+

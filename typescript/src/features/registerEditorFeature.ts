@@ -174,6 +174,9 @@ export function registerEditorFeature(deps: EditorFeatureDeps): vscode.Disposabl
         registerCommand(`${serverId}.openDocTypeController`, async (target?: DirectoryTarget) => {
             await openFrappeDirFile(getTargetDirectory(target), ['.py', '.js', '.json'], roots());
         }),
+        registerCommand(`${serverId}.openDocTypeClientScript`, async (target?: DirectoryTarget) => {
+            await openFrappeDirFile(getTargetDirectory(target), ['.js', '.py'], roots());
+        }),
         registerCommand(`${serverId}.openDocTypeSchema`, async (target?: DirectoryTarget) => {
             await openFrappeDirFile(getTargetDirectory(target), ['.json'], roots());
         }),
