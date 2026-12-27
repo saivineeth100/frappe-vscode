@@ -14,6 +14,7 @@ def register_cache_handlers(
     *,
     diagnostics_controller: Any,
     get_engine: Callable[[], Any],
+    on_cache_cleared: Callable[[], None] | None = None,
 ) -> None:
     """Register F086 cache & index management LSP custom requests on *lsp_server*."""
 
@@ -24,9 +25,14 @@ def register_cache_handlers(
         store = getattr(diagnostics_controller, "_sqlite_store", None) or getattr(
             engine, "sqlite_store", None
         )
-        if store is not None:
-            return await asyncio.to_thread(clear_diagnostic_cache, store)
-        return {"ok": True, "clearedSlots": 0}
+        result = (
+            await asyncio.to_thread(clear_diagnostic_cache, store)
+            if store is not None
+            else {"ok": True, "clearedSlots": 0}
+        )
+        if on_cache_cleared is not None:
+            on_cache_cleared()
+        return result
 
     @lsp_server.feature("frappe/indexStatistics")
     async def index_statistics_handler(_params: Any = None) -> dict[str, Any]:

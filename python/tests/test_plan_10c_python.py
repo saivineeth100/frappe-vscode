@@ -577,12 +577,14 @@ class TestPlan10c4PythonFixes(unittest.TestCase):
                 site_name=req.site_name,
                 rel_path=req.rel_path,
             )
+            from frappe_engine.diagnostics.service import compute_registry_digest
+
             bad_json = json.dumps(
                 {
                     "format": 1,
                     "text_digest": sample_digest,
                     "policy_digest": eff_pol.policy_digest,
-                    "registry_digest": f"frappe-v{DEFAULT_REGISTRY.resolved_major}",
+                    "registry_digest": compute_registry_digest(DEFAULT_REGISTRY, ctrl._service.rule_registry),
                     "findings": [
                         {
                             "rule_id": "FR-SEC-001",

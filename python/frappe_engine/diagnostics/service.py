@@ -9,6 +9,9 @@ to SQLite or mutates workspace state.
 
 from __future__ import annotations
 
+import hashlib
+import json
+
 from ..dependency_tracking import collect_observations
 from ..registry import DEFAULT_REGISTRY
 from .context import (
@@ -33,6 +36,37 @@ from .registry import RuleRegistry
 from .runner import run_rules
 
 PARSER_DIGEST = "parso-0.8.7+tree-sitter-js-0.25.0+json-v1+patches-v1"
+
+
+def compute_registry_digest(api_registry: object, rule_registry: RuleRegistry) -> str:
+    """Compute a cache-safe digest covering API version, semantic registry, and rule metadata.
+
+    Ensures durable SQLite diagnostic cache slots auto-invalidate whenever
+    rules, default policies, branch applicability, or versioned registry tables change.
+    """
+    resolved_major = getattr(api_registry, "resolved_major", "unknown")
+    api_sem = getattr(api_registry, "semantic_digest", "")
+    rules_meta = [
+        {
+            "id": r.id,
+            "enabled": r.default_policy.enabled,
+            "severity": r.default_policy.severity.value,
+            "branches": [
+                {
+                    "key": b.key,
+                    "domain": b.domain.value,
+                    "path": b.applicability.path.value,
+                    "role": b.applicability.role.value,
+                    "version": b.applicability.version.value,
+                }
+                for b in r.branches
+            ],
+        }
+        for r in sorted(rule_registry.all_rules(), key=lambda spec: spec.id)
+    ]
+    payload = json.dumps({"api": api_sem, "rules": rules_meta}, sort_keys=True, separators=(",", ":"))
+    digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+    return f"frappe-v{resolved_major}:{digest}"
 
 
 class ValidationService:
@@ -81,7 +115,7 @@ class ValidationService:
             bench_identity=request.bench_identity,
             scope_kind=request.scope_kind,
             site_name=request.site_name,
-            registry_digest=f"frappe-v{api_registry.resolved_major}",
+            registry_digest=compute_registry_digest(api_registry, self._registry),
             parser_digest=PARSER_DIGEST,
             policy_digest=effective_policy.policy_digest,
             authorization_digest=request.authorization_digest,

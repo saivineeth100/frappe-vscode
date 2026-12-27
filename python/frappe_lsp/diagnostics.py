@@ -635,6 +635,7 @@ class LspDiagnosticsController:
             SubjectKind,
         )
         from frappe_engine.diagnostics.policy import resolve_source_policy  # pylint: disable=import-outside-toplevel
+        from frappe_engine.diagnostics.service import compute_registry_digest  # pylint: disable=import-outside-toplevel
         from frappe_engine.spans import SourceSpan  # pylint: disable=import-outside-toplevel
 
         eff_pol = resolve_source_policy(
@@ -646,7 +647,7 @@ class LspDiagnosticsController:
             rel_path=req.rel_path,
         )
         api_reg = req.registry or DEFAULT_REGISTRY
-        reg_digest = f"frappe-v{api_reg.resolved_major}"
+        reg_digest = compute_registry_digest(api_reg, self._service.rule_registry)
         if data.get("policy_digest") != eff_pol.policy_digest:
             return None
         if data.get("registry_digest") != reg_digest:

@@ -56,7 +56,8 @@ class TemplateCallee(StrEnum):
 _FS_CALLEES = frozenset(FilesystemCallee)
 _DYNAMIC_EXEC_CALLEES = frozenset(DynamicExecCallee)
 _TEMPLATE_CALLEES = frozenset(TemplateCallee)
-_MUTATING_FRAGMENTS = (".save(", ".insert(", ".delete(", ".submit(", ".cancel(", "frappe.db.set_value(", "frappe.db.delete(", "frappe.db.sql(")
+_MUTATING_CALLEES = frozenset({"frappe.db.set_value", "frappe.db.delete", "frappe.db.sql"})
+_MUTATING_METHOD_NAMES = frozenset({"save", "insert", "delete", "submit", "cancel"})
 
 
 def _whitelisted_func_map(tree) -> dict[str, tuple[bool, tuple[str, ...] | None]]:
@@ -408,9 +409,9 @@ def _detect_mutating_get_endpoint(ctx: ValidationContext, branch: RuleBranch) ->
             continue
         if methods is not None and "GET" not in methods:
             continue
-        body_code = fn_node.get_code()
-        for frag in _MUTATING_FRAGMENTS:
-            if frag in body_code:
+        for call in iter_parso_calls(fn_node, smap):
+            method_name = call.callee.rsplit(".", 1)[-1] if "." in call.callee else ""
+            if call.callee in _MUTATING_CALLEES or method_name in _MUTATING_METHOD_NAMES:
                 span = parso_node_span(smap, fn_node.name)
                 if span is not None:
                     evidence.append(
@@ -420,7 +421,7 @@ def _detect_mutating_get_endpoint(ctx: ValidationContext, branch: RuleBranch) ->
                             SubjectKind.FUNCTION,
                             span,
                             f"sec015:{idx}:{fn_node.name.value}:{span.start}",
-                            sorted_fields(function=fn_node.name.value, target=frag.strip(".("), reason="mutation_in_get_endpoint"),
+                            sorted_fields(function=fn_node.name.value, target=call.callee, reason="mutation_in_get_endpoint"),
                         )
                     )
                 break
@@ -441,7 +442,7 @@ FR_SEC_011 = RuleSpec("FR-SEC-011", "Exception formatting / leakage review", Sub
 FR_SEC_012 = RuleSpec("FR-SEC-012", "Dynamic code execution review", SubjectKind.CALL, (RuleBranch("python-dynamic-exec", SourceDomain.PYTHON, ("PYTHON",), upstream_selectors=("frappe-codeinjection-eval",), evidence_schema=GENERIC_CALL_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.INFO), _detect_dynamic_exec, lambda e: "Review dynamic code execution (`eval`/`exec`/`safe_eval`) for untrusted input.")
 FR_SEC_013 = RuleSpec("FR-SEC-013", "Unsafe template rendering review", SubjectKind.CALL, (RuleBranch("python-unsafe-template", SourceDomain.PYTHON, ("PYTHON",), upstream_selectors=("frappe-ssti",), evidence_schema=GENERIC_CALL_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.INFO), _detect_unsafe_template, lambda e: "Review template rendering / raw HTML marking for XSS safety.")
 FR_SEC_014 = RuleSpec("FR-SEC-014", "Missing parameter type annotations on whitelisted endpoint", SubjectKind.PARAMETER, (RuleBranch("python-wl-annotations", SourceDomain.PYTHON, ("PYTHON",), upstream_selectors=("missing-argument-type-hint",), evidence_schema=GENERIC_REASON_SCHEMA),), RuleDefaultPolicy(False, DiagnosticSeverity.INFO), _detect_missing_wl_annotations, lambda e: "Annotate `@frappe.whitelist()` parameters so Frappe enforces runtime argument type validation.")
-FR_SEC_015 = RuleSpec("FR-SEC-015", "State-mutating side effects inside GET-allowed whitelisted endpoint", SubjectKind.FUNCTION, (RuleBranch("python-get-mutation", SourceDomain.PYTHON, ("PYTHON",), upstream_selectors=("whitelisted-side-effect-on-get",), evidence_schema=GENERIC_REASON_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.ERROR), _detect_mutating_get_endpoint, lambda e: "Restrict mutating `@frappe.whitelist()` endpoints with `methods=['POST']` to prevent CSRF/GET mutations.")
+FR_SEC_015 = RuleSpec("FR-SEC-015", "State-mutating side effects inside GET-allowed whitelisted endpoint", SubjectKind.FUNCTION, (RuleBranch("python-get-mutation", SourceDomain.PYTHON, ("PYTHON",), upstream_selectors=("whitelisted-side-effect-on-get",), applicability=BranchApplicability(path=PathProfile.NOT_TEST), evidence_schema=GENERIC_REASON_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.WARNING), _detect_mutating_get_endpoint, lambda e: "Restrict mutating `@frappe.whitelist()` endpoints with `methods=['POST']` to prevent CSRF/GET mutations.")
 
 RULES: tuple[RuleSpec, ...] = (
     FR_SEC_001, FR_SEC_002, FR_SEC_003, FR_SEC_004, FR_SEC_005,

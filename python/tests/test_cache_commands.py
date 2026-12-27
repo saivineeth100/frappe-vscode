@@ -76,6 +76,38 @@ class TestCacheManagementCommands(unittest.TestCase):
             finally:
                 store.close()
 
+    def test_clear_diagnostic_cache_handler_invokes_on_cache_cleared_callback(self) -> None:
+        import asyncio
+        from frappe_lsp.cache_handlers import register_cache_handlers
+
+        handlers = {}
+
+        class _FakeServer:
+            def feature(self, name: str):
+                def _dec(fn):
+                    handlers[name] = fn
+                    return fn
+                return _dec
+
+        refreshed: list[bool] = []
+        with tempfile.TemporaryDirectory() as tmp:
+            store = SqliteStore(pathlib.Path(tmp) / "index.sqlite")
+            try:
+                class _FakeCtrl:
+                    _sqlite_store = store
+
+                register_cache_handlers(
+                    _FakeServer(),
+                    diagnostics_controller=_FakeCtrl(),
+                    get_engine=lambda: None,
+                    on_cache_cleared=lambda: refreshed.append(True),
+                )
+                res = asyncio.run(handlers["frappe/clearDiagnosticCache"]())
+                self.assertTrue(res["ok"])
+                self.assertEqual(refreshed, [True])
+            finally:
+                store.close()
+
     def test_collect_index_statistics_before_init_returns_unavailable_without_crash(self) -> None:
         stats = collect_index_statistics(None)
         self.assertEqual(stats["coverage"], "unavailable")

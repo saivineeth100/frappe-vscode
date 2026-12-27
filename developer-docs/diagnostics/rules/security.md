@@ -581,13 +581,13 @@ Retained reference links (the current scoped contract above governs; mutable bra
 <a id="fr-sec-015"></a>
 ## Side effects in safe HTTP endpoint (FR-SEC-015)
 
-**Default:** Error · enabled · configurable.
+**Default:** Warning · enabled · configurable.
 
 Restrict side-effecting endpoints to intended unsafe HTTP methods.
 
 | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|
-| `safe-http-side-effect` | PYTHON | all | any | any | `whitelisted-side-effect-on-get` |
+| `safe-http-side-effect` | PYTHON | not-test | any | any | `whitelisted-side-effect-on-get` |
 
 **Upstream basis:** [`whitelisted-side-effect-on-get` — supplied upstream YAML](https://github.com/frappe/semgrep-rules/blob/81a6e3d47a328249e8ddf04c586e493dd5553002/rules/security/whitelisted.yml).
 

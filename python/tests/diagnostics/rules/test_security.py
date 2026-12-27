@@ -97,6 +97,54 @@ class TestSecurityRules(unittest.TestCase):
         )
         self.assertTrue(any(f.rule_id == "FR-SEC-008" for f in res_j.findings))
 
+    def test_sec_015_ast_calls_not_test_and_warning_severity(self) -> None:
+        from frappe_engine.diagnostics.models import DiagnosticSeverity
+
+        svc = ValidationService()
+        # Docstring/comment mentioning .save() must NOT trigger FR-SEC-015.
+        docstring_only = (
+            "@frappe.whitelist()\n"
+            "def read_only():\n"
+            '    """Calls doc.save() only in docstring; frappe.db.set_value() in comment."""\n'
+            "    # doc.delete()\n"
+            "    return frappe.get_all('ToDo')\n"
+        )
+        res_doc = svc.validate(
+            ValidationRequest(
+                source=_src(docstring_only, SourceLanguage.PYTHON, "/b/apps/my_app/my_app/api.py"),
+                app_name="my_app",
+                rel_path="my_app/api.py",
+            )
+        )
+        self.assertFalse(any(f.rule_id == "FR-SEC-015" for f in res_doc.findings))
+
+        # Test files are excluded for FR-SEC-015.
+        mutating_code = (
+            "@frappe.whitelist()\n"
+            "def update_item(name):\n"
+            "    frappe.db.set_value('ToDo', name, 'status', 'Closed')\n"
+        )
+        res_test = svc.validate(
+            ValidationRequest(
+                source=_src(mutating_code, SourceLanguage.PYTHON, "/b/apps/my_app/my_app/test_api.py"),
+                app_name="my_app",
+                rel_path="my_app/test_api.py",
+            )
+        )
+        self.assertFalse(any(f.rule_id == "FR-SEC-015" for f in res_test.findings))
+
+        # Production mutating GET-allowed endpoint emits WARNING.
+        res_prod = svc.validate(
+            ValidationRequest(
+                source=_src(mutating_code, SourceLanguage.PYTHON, "/b/apps/my_app/my_app/api.py"),
+                app_name="my_app",
+                rel_path="my_app/api.py",
+            )
+        )
+        sec015 = [f for f in res_prod.findings if f.rule_id == "FR-SEC-015"]
+        self.assertEqual(len(sec015), 1)
+        self.assertEqual(sec015[0].severity, DiagnosticSeverity.WARNING)
+
 
     def test_category_fixture_file(self) -> None:
         from tests.diagnostics.rules._fixture_loader import load_category_fixture, run_fixture_case

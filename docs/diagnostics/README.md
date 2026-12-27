@@ -107,7 +107,7 @@ Some optional coding conventions are off by default. A finding does not prove an
 | [FR-SEC-012](rules/security.md#fr-sec-012) | Dynamic execution review | Information | On |
 | [FR-SEC-013](rules/security.md#fr-sec-013) | Template rendering review | Information | On |
 | [FR-SEC-014](rules/security.md#fr-sec-014) | Endpoint annotation review | Information | Opt-in |
-| [FR-SEC-015](rules/security.md#fr-sec-015) | Side effects in safe HTTP endpoint | Error | On |
+| [FR-SEC-015](rules/security.md#fr-sec-015) | Side effects in safe HTTP endpoint | Warning | On |
 | [FR-SYS-001](rules/system.md#fr-sys-001) | Invalid source syntax | Error | On |
 | [FR-SYS-002](rules/system.md#fr-sys-002) | Framework core file advisory | Information | Opt-in |
 | [FR-TR-001](rules/translations.md#fr-tr-001) | Empty translation key | Information | On |

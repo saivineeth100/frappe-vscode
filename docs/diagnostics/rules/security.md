@@ -259,7 +259,7 @@ Further reading: [ERPNext security guidelines](https://github.com/frappe/erpnext
 <a id="fr-sec-015"></a>
 ## Side effects in safe HTTP endpoint (FR-SEC-015)
 
-**Severity:** Error · **Default:** On
+**Severity:** Warning · **Default:** On
 
 ### Why this appears
 

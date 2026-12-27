@@ -1883,6 +1883,7 @@ _register_cache_handlers(
     LSP_SERVER,
     diagnostics_controller=DIAGNOSTICS_CONTROLLER,
     get_engine=lambda: FRAPPE_PARSER.engine,
+    on_cache_cleared=_refresh_editor_results,
 )
 _register_inspector_handlers(
     LSP_SERVER,
