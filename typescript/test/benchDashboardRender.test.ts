@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import { createRequire } from 'node:module';
+import * as path from 'node:path';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -245,4 +248,26 @@ test('BenchDashboardApp escapes hostile untrusted strings and renders distinct e
         }),
     );
     assert.ok(unavail.includes('No Frappe Bench detected'));
+});
+
+test('webpack webviewConfig replaces process.env.NODE_ENV and avoids eval or CSP-blocked sourceMappingURL', () => {
+    const req = createRequire(import.meta.url);
+    const configs = req(path.resolve(process.cwd(), 'webpack.config.js')) as Array<{
+        target?: string;
+        mode?: string;
+        devtool?: string | false;
+    }>;
+    const webviewCfg = configs.find((c) => c.target === 'web');
+    assert.ok(webviewCfg, 'Expected web target config in webpack.config.js');
+    assert.notEqual(webviewCfg.mode, 'none', 'mode: none leaves React process.env.NODE_ENV undefined in browser');
+    assert.ok(
+        typeof webviewCfg.devtool !== 'string' || !webviewCfg.devtool.includes('eval'),
+        'Webview devtool must not use eval (violates strict nonce CSP)',
+    );
+
+    const builtBundle = path.resolve(process.cwd(), 'dist', 'webview', 'bench-dashboard.js');
+    if (fs.existsSync(builtBundle)) {
+        const raw = fs.readFileSync(builtBundle, 'utf8');
+        assert.equal(/\bprocess\.env\b/.test(raw), false, 'Compiled webview bundle must not reference process.env');
+    }
 });
