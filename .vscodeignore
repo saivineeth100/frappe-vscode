@@ -44,3 +44,4 @@ noxfile.py
 runtime.txt
 .agents/**
 .frappe-bench/**
+_config.yml

@@ -1,0 +1,34 @@
+title: Frappe Framework Support for VS Code
+description: Workspace-aware completion, navigation, diagnostics, and development tools for Frappe and ERPNext in VS Code.
+theme: jekyll-theme-cayman
+plugins:
+  - jekyll-relative-links
+  - jekyll-optional-front-matter
+  - jekyll-readme-index
+  - jekyll-default-layout
+  - jekyll-titles-from-headings
+relative_links:
+  enabled: true
+  collections: true
+defaults:
+  - scope:
+      path: ""
+    values:
+      render_with_liquid: false
+exclude:
+  - AGENTS.md
+  - LICENSE
+  - build/
+  - bundled/
+  - dist/
+  - node_modules/
+  - noxfile.py
+  - package.json
+  - package-lock.json
+  - python/
+  - runtime.txt
+  - skills/
+  - snippets/
+  - tsconfig.json
+  - typescript/
+  - webpack.config.js
