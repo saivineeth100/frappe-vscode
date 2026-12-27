@@ -5,11 +5,16 @@ export default tseslint.config(
         ignores: ['out/**', 'dist/**', 'bundled/**', 'python/**', '**/*.d.ts'],
     },
     {
-        files: ['typescript/src/**/*.ts', 'src/**/*.ts'],
+        files: ['typescript/src/**/*.ts', 'typescript/webview/**/*.ts', 'typescript/webview/**/*.tsx', 'src/**/*.ts'],
         languageOptions: {
             parser: tseslint.parser,
             ecmaVersion: 2022,
             sourceType: 'module',
+            parserOptions: {
+                ecmaFeatures: {
+                    jsx: true,
+                },
+            },
         },
         plugins: {
             '@typescript-eslint': tseslint.plugin,

@@ -2,10 +2,46 @@
 
 'use strict';
 
+const fs = require('fs');
 const path = require('path');
 
 //@ts-check
 /** @typedef {import('webpack').Configuration} WebpackConfig **/
+
+/**
+ * Emits the static webview stylesheet into `dist/webview/` and registers it as
+ * a webpack file dependency so `webpack --watch` picks up CSS edits without
+ * requiring runtime style injection (preserves strict CSP `style-src`).
+ */
+class CopyWebviewCssPlugin {
+    /**
+     * @param {string} sourcePath
+     * @param {string} outputName
+     */
+    constructor(sourcePath, outputName) {
+        this.sourcePath = sourcePath;
+        this.outputName = outputName;
+    }
+
+    /** @param {import('webpack').Compiler} compiler */
+    apply(compiler) {
+        compiler.hooks.thisCompilation.tap('CopyWebviewCssPlugin', (compilation) => {
+            compilation.fileDependencies.add(this.sourcePath);
+            compilation.hooks.processAssets.tap(
+                {
+                    name: 'CopyWebviewCssPlugin',
+                    stage: compiler.webpack.Compilation.PROCESS_ASSETS_STAGE_ADDITIONS,
+                },
+                () => {
+                    if (fs.existsSync(this.sourcePath)) {
+                        const raw = fs.readFileSync(this.sourcePath, 'utf8');
+                        compilation.emitAsset(this.outputName, new compiler.webpack.sources.RawSource(raw));
+                    }
+                },
+            );
+        });
+    }
+}
 
 /** @type WebpackConfig */
 const extensionConfig = {
@@ -46,4 +82,50 @@ const extensionConfig = {
         level: 'log', // enables logging required for problem matchers
     },
 };
-module.exports = [extensionConfig];
+
+/** @type WebpackConfig */
+const webviewConfig = {
+    target: 'web',
+    mode: 'none',
+    entry: './typescript/webview/bench-dashboard/index.tsx',
+    output: {
+        path: path.resolve(__dirname, 'dist', 'webview'),
+        filename: 'bench-dashboard.js',
+        devtoolModuleFilenameTemplate: '../../[resource-path]',
+    },
+    resolve: {
+        extensions: ['.tsx', '.ts', '.js'],
+    },
+    module: {
+        rules: [
+            {
+                test: /\.tsx?$/,
+                exclude: /node_modules/,
+                use: [
+                    {
+                        loader: 'ts-loader',
+                        options: {
+                            configFile: path.resolve(__dirname, 'typescript', 'tsconfig.webview.json'),
+                        },
+                    },
+                ],
+            },
+        ],
+    },
+    plugins: [
+        new CopyWebviewCssPlugin(
+            path.resolve(__dirname, 'typescript', 'webview', 'bench-dashboard', 'styles.css'),
+            'bench-dashboard.css',
+        ),
+    ],
+    // Never use eval-based sourcemaps; webview enforces strict nonce CSP without unsafe-eval.
+    devtool: 'source-map',
+    performance: {
+        hints: false,
+    },
+    infrastructureLogging: {
+        level: 'log',
+    },
+};
+
+module.exports = [extensionConfig, webviewConfig];

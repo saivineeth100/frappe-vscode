@@ -112,6 +112,8 @@ def verify_vsix(vsix_path: pathlib.Path, *, require_verified: bool = False) -> l
         for required in (
             "extension/package.json",
             "extension/dist/extension.js",
+            "extension/dist/webview/bench-dashboard.js",
+            "extension/dist/webview/bench-dashboard.css",
             "extension/python/lsp_server.py",
             "extension/python/validate_ci.py",
             "extension/bundled/native/manifest.json",
