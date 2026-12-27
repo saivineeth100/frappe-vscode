@@ -281,6 +281,11 @@ def _detect_broad_all_role_permission(ctx: ValidationContext, branch: RuleBranch
         role = elem.get("role")
         if not isinstance(role, JsonString) or role.value != "All":
             continue
+        if_owner = elem.get("if_owner")
+        if (isinstance(if_owner, JsonNumber) and if_owner.value == 1) or (
+            isinstance(if_owner, JsonBool) and if_owner.value
+        ):
+            continue
         for perm_key in ("write", "create", "delete", "submit"):
             pval = elem.get(perm_key)
             if (isinstance(pval, JsonNumber) and pval.value == 1) or (isinstance(pval, JsonBool) and pval.value):

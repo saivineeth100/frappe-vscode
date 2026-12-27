@@ -554,7 +554,7 @@ PY_CLIENT_PERMS_METHOD_SPECS: tuple[MethodSpec, ...] = (
         name='frappe.share.get_shared',
         args=(
             ArgSpec(ArgRole.DOCTYPE, pos=0, kwargs=('doctype',), semantic_kind='DocType'),
-            ArgSpec(ArgRole.FILTERS, kwargs=('filters',), semantic_kind='FilterSpec(ref=doctype)'),
+            # `filters` targets `DocShare` (e.g. `share_name`), not the passed `doctype`.
         ),
         kwargs=('doctype', 'user', 'rights', 'filters', 'limit'),
         completion_group=CompletionGroup.ORM,

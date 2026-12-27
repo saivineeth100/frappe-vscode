@@ -345,6 +345,18 @@ class TestDocTypeRules(unittest.TestCase):
             '"typo_child"',
         )
 
+    def test_share_get_shared_filters_do_not_validate_against_target_doctype(self) -> None:
+        code = 'frappe.share.get_shared("Customer", filters=[["share_name", "=", "C-1"]], rights=["read"], user="a@b.com")\n'
+        res = self.svc.validate(
+            ValidationRequest(
+                source=_src(code, SourceLanguage.PYTHON, "/b/apps/my_app/my_app/file.py"),
+                app_name="my_app",
+                rel_path="my_app/file.py",
+                lookup=self.qsvc,
+            )
+        )
+        self.assertFalse(any(f.rule_id == "FR-DT-002" for f in res.findings))
+
     def test_category_fixture_file(self) -> None:
         from tests.diagnostics.rules._fixture_loader import load_category_fixture, run_fixture_case
 

@@ -97,6 +97,13 @@ class TestSecurityRules(unittest.TestCase):
         )
         self.assertTrue(any(f.rule_id == "FR-SEC-008" for f in res_j.findings))
 
+        # FR-SEC-008: Owner-scoped 'All' role permission (if_owner=1) is NOT broad.
+        owner_json = '{"doctype": "DocType", "name": "Communication", "permissions": [{"role": "All", "delete": 1, "if_owner": 1}]}'
+        res_owner = svc.validate(
+            ValidationRequest(source=_src(owner_json, SourceLanguage.JSON, "/b/apps/my_app/my_app/doctype/communication/communication.json"))
+        )
+        self.assertFalse(any(f.rule_id == "FR-SEC-008" for f in res_owner.findings))
+
     def test_sec_015_ast_calls_not_test_and_warning_severity(self) -> None:
         from frappe_engine.diagnostics.models import DiagnosticSeverity
 

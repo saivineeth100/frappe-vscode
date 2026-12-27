@@ -189,9 +189,7 @@ suite('Frappe VS Code — Real Extension Host E2E Integration Suite', () => {
         const patchDiags = await waitFor(
             'frappe-vscode diagnostics on patches.txt',
             () => {
-                const diags = vscode.languages
-                    .getDiagnostics(patchesDoc.uri)
-                    .filter((d) => d.source === 'frappe');
+                const diags = vscode.languages.getDiagnostics(patchesDoc.uri).filter((d) => d.source === 'frappe');
                 return diags.length > 0 ? diags : undefined;
             },
             20_000,
