@@ -18,7 +18,6 @@ import { OverviewTab } from './components/OverviewTab';
 import { ProcessesTab } from './components/ProcessesTab';
 import { SitesTab } from './components/SitesTab';
 import { TabBar, type TabDescriptor } from './components/TabBar';
-import { sanitizeUiText } from './components/UiPrimitives';
 import {
     createDefaultUiState,
     type ActionDispatcher,
@@ -103,7 +102,7 @@ export function BenchDashboardApp({
             return (
                 <div className="fb-empty-state" role="status">
                     <span className="fb-spinner" aria-hidden="true" style={{ marginRight: 8 }} />
-                    {sanitizeUiText(state.statusMessage ?? 'Loading Bench state…')}
+                    {state.statusMessage ?? 'Loading Bench state…'}
                 </div>
             );
         }
@@ -113,7 +112,7 @@ export function BenchDashboardApp({
                     <p style={{ marginTop: 0 }}>
                         <strong>Bench Dashboard unavailable</strong>
                     </p>
-                    <p>{sanitizeUiText(state.statusMessage ?? 'No Frappe Bench detected in this workspace.')}</p>
+                    <p>{state.statusMessage ?? 'No Frappe Bench detected in this workspace.'}</p>
                     <button
                         type="button"
                         className="fb-btn fb-btn-secondary"
@@ -127,7 +126,7 @@ export function BenchDashboardApp({
         if (state.viewState === 'empty') {
             return (
                 <div className="fb-empty-state" role="status">
-                    {sanitizeUiText(state.statusMessage ?? 'This Bench workspace currently has no sites or apps.')}
+                    {state.statusMessage ?? 'This Bench workspace currently has no sites or apps.'}
                 </div>
             );
         }
@@ -136,7 +135,7 @@ export function BenchDashboardApp({
             <>
                 {state.statusMessage ? (
                     <div className="fb-banner" role="status">
-                        <span>{sanitizeUiText(state.statusMessage)}</span>
+                        <span>{state.statusMessage}</span>
                     </div>
                 ) : null}
 

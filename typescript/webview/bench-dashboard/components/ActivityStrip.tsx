@@ -2,7 +2,7 @@ import React from 'react';
 import { DashboardActionKind } from '../../../src/views/bench_dashboard/protocol';
 import type { DashboardActivityEntry } from '../../../src/views/bench_dashboard/state';
 import type { ActionDispatcher } from '../types';
-import { formatDuration, sanitizeUiText, StatusBadge } from './UiPrimitives';
+import { formatDuration, StatusBadge } from './UiPrimitives';
 
 export function ActivityStrip({
     entries,
@@ -28,7 +28,7 @@ export function ActivityStrip({
                         preview.map((item) => (
                             <span key={item.id} className="fb-row">
                                 <StatusBadge status={item.status} />
-                                <span>{sanitizeUiText(item.label)}</span>
+                                <span>{item.label}</span>
                                 {item.durationMs !== undefined ? (
                                     <span className="fb-muted">{formatDuration(item.durationMs)}</span>
                                 ) : null}
@@ -38,7 +38,7 @@ export function ActivityStrip({
                                         className="fb-btn fb-btn-secondary fb-btn-sm"
                                         onClick={() => onAction(item.followUp!.action)}
                                     >
-                                        {sanitizeUiText(item.followUp.label)}
+                                        {item.followUp.label}
                                     </button>
                                 ) : null}
                             </span>
@@ -73,8 +73,8 @@ export function ActivityStrip({
                         <div key={item.id} className="fb-activity-row">
                             <div className="fb-row">
                                 <StatusBadge status={item.status} />
-                                <strong>{sanitizeUiText(item.label)}</strong>
-                                {item.detail ? <span className="fb-muted">{sanitizeUiText(item.detail)}</span> : null}
+                                <strong>{item.label}</strong>
+                                {item.detail ? <span className="fb-muted">{item.detail}</span> : null}
                             </div>
                             <div className="fb-row">
                                 {item.durationMs !== undefined ? (

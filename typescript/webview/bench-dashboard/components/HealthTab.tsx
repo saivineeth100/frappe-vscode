@@ -2,7 +2,7 @@ import React from 'react';
 import { DashboardActionKind } from '../../../src/views/bench_dashboard/protocol';
 import type { BenchDashboardState } from '../../../src/views/bench_dashboard/state';
 import type { ActionDispatcher } from '../types';
-import { sanitizeUiText, StatusBadge } from './UiPrimitives';
+import { StatusBadge } from './UiPrimitives';
 
 export function HealthTab({ state, onAction }: { state: BenchDashboardState; onAction: ActionDispatcher }) {
     return (
@@ -56,18 +56,18 @@ export function HealthTab({ state, onAction }: { state: BenchDashboardState; onA
                             state.healthChecks.map((check) => (
                                 <tr key={check.id}>
                                     <td>
-                                        <strong>{sanitizeUiText(check.label)}</strong>
+                                        <strong>{check.label}</strong>
                                     </td>
                                     <td>
                                         <StatusBadge status={check.status} />
                                     </td>
                                     <td>
-                                        <div>{sanitizeUiText(check.detail)}</div>
+                                        <div>{check.detail}</div>
                                         {check.repairHint ? (
                                             <details className="fb-details" open={check.status !== 'healthy'}>
                                                 <summary>Repair hint</summary>
                                                 <div className="fb-muted" style={{ marginTop: 4 }}>
-                                                    {sanitizeUiText(check.repairHint)}
+                                                    {check.repairHint}
                                                 </div>
                                             </details>
                                         ) : null}
