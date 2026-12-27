@@ -456,10 +456,10 @@ def get_summary(name: str) -> dict:
 ```
 
 ```javascript
-/** @type {{name: string}} */
+/** @type { {name: string} } */
 const args = { name: frm.doc.name };
 frappe.call({ method: "alpha.api.get_summary", args, callback(r) {
-    /** @type {{ok: boolean, name: string} | null | undefined} */
+    /** @type { {ok: boolean, name: string} | null | undefined } */
     const result = r?.message;
     if (!result || typeof result.ok !== "boolean" || typeof result.name !== "string") {
         // Handle missing or invalid response.
@@ -470,9 +470,9 @@ frappe.call({ method: "alpha.api.get_summary", args, callback(r) {
 ```
 
 ```javascript
-/** @type {{name: string}} */
+/** @type { {name: string} } */
 const args = { name: frm.doc.name };
-/** @type {{ok: boolean, name: string} | null | undefined} */
+/** @type { {ok: boolean, name: string} | null | undefined } */
 const result = await frappe.xcall("alpha.api.get_summary", args);
 if (result && typeof result.ok === "boolean" && typeof result.name === "string") {
     // Use the reviewed response contract.

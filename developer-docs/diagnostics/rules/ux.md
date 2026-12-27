@@ -193,7 +193,9 @@ The absence of a warning is not evidence that every message is translated. For e
 
 ### Microtemplate exceptions
 
+<!-- {% raw %} -->
 The original upstream JavaScript rule exempts `msgprint` and `throw` when the decoded literal contains an ordered `{{`, underscore and `}}` on the same line. This is a structural exception, not a test of valid template syntax or successful server rendering. `show_alert` does not have the exception. An alert with the same template-like text may therefore be reported, but it must not be automatically wrapped.
+<!-- {% endraw %} -->
 
 Review where rendering occurs and whether the final text is already translated. No template is executed by analysis.
 

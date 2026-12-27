@@ -10,11 +10,6 @@ plugins:
 relative_links:
   enabled: true
   collections: true
-defaults:
-  - scope:
-      path: ""
-    values:
-      render_with_liquid: false
 exclude:
   - AGENTS.md
   - LICENSE

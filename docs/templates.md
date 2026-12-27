@@ -33,10 +33,12 @@ Suppose your template is linked to an `Alpha Order` DocType: `title`, nullable `
 
 Use field-name completion on `doc.` or in the proven `doc.get_formatted("field")` argument. Only the field literal is replaced; the quote form remains unchanged. For example:
 
+<!-- {% raw %} -->
 ```jinja
 {{ doc.title }}
 {{ doc.get_formatted("title") }}
 ```
+<!-- {% endraw %} -->
 
 A nullable field retains schema identity without guaranteeing a present or non-null runtime value. A Link identifier does not imply a dereferenced document. Proven assignment aliases may retain document binding, but shadowing or unknown reassignment removes inference. Unknown or ambiguous DocType binding withholds field candidates; partial schema may show only known candidates with incompleteness.
 
@@ -44,6 +46,7 @@ A nullable field retains schema identity without guaranteeing a present or non-n
 
 The fixture establishes `Alpha Order.items` as Table of `Alpha Line`, and `Alpha Line.taxes` as Table of `Alpha Tax`. In this illustrative template, each loop body has a distinct row owner:
 
+<!-- {% raw %} -->
 ```jinja
 {% for row in doc.items %}
     {{ row.title }} {{ row.qty }}
@@ -53,6 +56,7 @@ The fixture establishes `Alpha Order.items` as Table of `Alpha Line`, and `Alpha
     {{ row.get_formatted("qty") }}
 {% endfor %}
 ```
+<!-- {% endraw %} -->
 
 The nested iterable resolves in its outer scope before the new row variable is introduced. An inner loop with the same variable name shadows it only in the inner body; the outer binding is restored afterward according to qualified grammar.
 
