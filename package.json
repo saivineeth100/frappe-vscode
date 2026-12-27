@@ -428,6 +428,12 @@
                 "icon": "$(go-to-file)"
             },
             {
+                "title": "Open Client Script (.js)",
+                "category": "Frappe",
+                "command": "frappe-vscode.openDocTypeClientScript",
+                "icon": "$(code)"
+            },
+            {
                 "title": "Open JSON Schema",
                 "category": "Frappe",
                 "command": "frappe-vscode.openDocTypeSchema",
@@ -599,7 +605,8 @@
             {
                 "title": "Open DocType Inspector",
                 "category": "Frappe",
-                "command": "frappe-vscode.openDocTypeInspector"
+                "command": "frappe-vscode.openDocTypeInspector",
+                "icon": "$(inspect)"
             },
             {
                 "title": "Open in Desk",
@@ -640,13 +647,26 @@
             {
                 "title": "Inspect Report Source",
                 "category": "Frappe",
-                "command": "frappe-vscode.openReportDetail"
+                "command": "frappe-vscode.openReportDetail",
+                "icon": "$(file-code)"
             },
             {
                 "title": "Search Explorer",
                 "category": "Frappe",
                 "command": "frappe-vscode.searchExplorer",
                 "icon": "$(filter)"
+            },
+            {
+                "title": "Switch Explorer Category",
+                "category": "Frappe",
+                "command": "frappe-vscode.setExplorerCategory",
+                "icon": "$(layers)"
+            },
+            {
+                "title": "Clear Explorer Filter",
+                "category": "Frappe",
+                "command": "frappe-vscode.clearExplorerFilter",
+                "icon": "$(clear-all)"
             },
             {
                 "title": "Debug Frappe (debugpy)",
@@ -664,6 +684,10 @@
             "commandPalette": [
                 {
                     "command": "frappe-vscode.openDocTypeController",
+                    "when": "false"
+                },
+                {
+                    "command": "frappe-vscode.openDocTypeClientScript",
                     "when": "false"
                 },
                 {
@@ -688,6 +712,14 @@
                 },
                 {
                     "command": "frappe-vscode.searchExplorer",
+                    "when": "false"
+                },
+                {
+                    "command": "frappe-vscode.setExplorerCategory",
+                    "when": "false"
+                },
+                {
+                    "command": "frappe-vscode.clearExplorerFilter",
                     "when": "false"
                 },
                 {
@@ -785,19 +817,29 @@
             ],
             "view/title": [
                 {
-                    "command": "frappe-vscode.searchExplorer",
+                    "command": "frappe-vscode.setExplorerCategory",
                     "when": "view == frappe_explorer",
                     "group": "navigation@1"
                 },
                 {
-                    "command": "frappe-vscode.findDocType",
+                    "command": "frappe-vscode.searchExplorer",
                     "when": "view == frappe_explorer",
                     "group": "navigation@2"
                 },
                 {
+                    "command": "frappe-vscode.clearExplorerFilter",
+                    "when": "view == frappe_explorer && frappe-vscode.explorerFiltered",
+                    "group": "navigation@3"
+                },
+                {
+                    "command": "frappe-vscode.findDocType",
+                    "when": "view == frappe_explorer",
+                    "group": "navigation@4"
+                },
+                {
                     "command": "frappe-vscode.refreshApps",
                     "when": "view == frappe_explorer",
-                    "group": "navigation@3"
+                    "group": "navigation@5"
                 }
             ],
             "view/item/context": [
@@ -807,34 +849,79 @@
                     "group": "inline@1"
                 },
                 {
+                    "command": "frappe-vscode.showDocTypeGraph",
+                    "when": "view == frappe_explorer && viewItem == doctype",
+                    "group": "inline@2"
+                },
+                {
+                    "command": "frappe-vscode.openDocTypeClientScript",
+                    "when": "view == frappe_explorer && viewItem == doctype",
+                    "group": "inline@3"
+                },
+                {
+                    "command": "frappe-vscode.openDocTypeSchema",
+                    "when": "view == frappe_explorer && viewItem == doctype",
+                    "group": "inline@4"
+                },
+                {
+                    "command": "frappe-vscode.copyName",
+                    "when": "view == frappe_explorer && viewItem == doctype",
+                    "group": "inline@5"
+                },
+                {
+                    "command": "frappe-vscode.openReportDetail",
+                    "when": "view == frappe_explorer && viewItem == report",
+                    "group": "inline@1"
+                },
+                {
+                    "command": "frappe-vscode.openDocTypeSchema",
+                    "when": "view == frappe_explorer && viewItem == report",
+                    "group": "inline@2"
+                },
+                {
+                    "command": "frappe-vscode.copyName",
+                    "when": "view == frappe_explorer && viewItem == report",
+                    "group": "inline@3"
+                },
+                {
+                    "command": "frappe-vscode.copyName",
+                    "when": "view == frappe_explorer && (viewItem == app || viewItem == module || viewItem == field || viewItem == hook)",
+                    "group": "inline@1"
+                },
+                {
                     "command": "frappe-vscode.openDocTypeController",
                     "when": "view == frappe_explorer && viewItem == doctype",
                     "group": "navigation@1"
                 },
                 {
-                    "command": "frappe-vscode.openDocTypeSchema",
+                    "command": "frappe-vscode.openDocTypeClientScript",
                     "when": "view == frappe_explorer && viewItem == doctype",
                     "group": "navigation@2"
                 },
                 {
-                    "command": "frappe-vscode.showDocTypeGraph",
+                    "command": "frappe-vscode.openDocTypeSchema",
                     "when": "view == frappe_explorer && viewItem == doctype",
                     "group": "navigation@3"
                 },
                 {
-                    "command": "frappe-vscode.openInDesk",
+                    "command": "frappe-vscode.showDocTypeGraph",
                     "when": "view == frappe_explorer && viewItem == doctype",
                     "group": "navigation@4"
                 },
                 {
-                    "command": "frappe-vscode.peekRecords",
+                    "command": "frappe-vscode.openInDesk",
                     "when": "view == frappe_explorer && viewItem == doctype",
                     "group": "navigation@5"
                 },
                 {
-                    "command": "frappe-vscode.compareSiteMetadata",
+                    "command": "frappe-vscode.peekRecords",
                     "when": "view == frappe_explorer && viewItem == doctype",
                     "group": "navigation@6"
+                },
+                {
+                    "command": "frappe-vscode.compareSiteMetadata",
+                    "when": "view == frappe_explorer && viewItem == doctype",
+                    "group": "navigation@7"
                 },
                 {
                     "command": "frappe-vscode.openReportDetail",
@@ -843,7 +930,7 @@
                 },
                 {
                     "command": "frappe-vscode.copyName",
-                    "when": "view == frappe_explorer && (viewItem == doctype || viewItem == report || viewItem == app || viewItem == module || viewItem == field)",
+                    "when": "view == frappe_explorer && (viewItem == doctype || viewItem == report || viewItem == app || viewItem == module || viewItem == field || viewItem == hook)",
                     "group": "1_copy@1"
                 }
             ],

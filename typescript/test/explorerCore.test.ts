@@ -3,7 +3,9 @@ import test from 'node:test';
 import {
     buildDeskUrl,
     buildExplorerChildren,
+    computeExplorerViewChrome,
     filterExplorerApps,
+    mapPaginatedItemsToTreeNodes,
     type ExplorerAppNode,
 } from '../src/explorer/frappeExplorerCore.ts';
 
@@ -126,4 +128,244 @@ test('F016 Desk Quick-Open builds verified routes and refuses standalone pages f
     });
     assert.equal(childList.ok, false);
     assert.match(childList.reason ?? '', /child table/i);
+});
+
+test('F015 computeExplorerViewChrome surfaces loading, indexing, error, empty, search, and category summaries', () => {
+    assert.deepEqual(
+        computeExplorerViewChrome({
+            serverInitialized: false,
+            sourceIndexPending: false,
+            loadingMessage: 'Loading Frappe apps...',
+            browseCategory: 'all',
+            searchQuery: '',
+            searchCategory: 'all',
+            appCount: 0,
+            visibleAppCount: 0,
+            totalDocTypes: 0,
+            totalReports: 0,
+            totalHooks: 0,
+        }),
+        { description: 'Indexing...', message: 'Loading Frappe apps...' },
+    );
+
+    assert.deepEqual(
+        computeExplorerViewChrome({
+            serverInitialized: false,
+            sourceIndexPending: false,
+            errorMessage: 'Failed to load Frappe apps. Check Output for details.',
+            browseCategory: 'all',
+            searchQuery: '',
+            searchCategory: 'all',
+            appCount: 0,
+            visibleAppCount: 0,
+            totalDocTypes: 0,
+            totalReports: 0,
+            totalHooks: 0,
+        }),
+        { description: 'Error', message: 'Failed to load Frappe apps. Check Output for details.' },
+    );
+
+    const sourceIndexing = computeExplorerViewChrome({
+        serverInitialized: true,
+        sourceIndexPending: true,
+        loadingMessage: 'Indexing Python and JavaScript files...',
+        browseCategory: 'all',
+        searchQuery: '',
+        searchCategory: 'all',
+        appCount: 2,
+        visibleAppCount: 2,
+        totalDocTypes: 40,
+        totalReports: 5,
+        totalHooks: 4,
+    });
+    assert.match(sourceIndexing.description ?? '', /Indexing source/i);
+    assert.equal(sourceIndexing.message, 'Indexing Python and JavaScript files...');
+
+    const emptyBench = computeExplorerViewChrome({
+        serverInitialized: true,
+        sourceIndexPending: false,
+        browseCategory: 'all',
+        searchQuery: '',
+        searchCategory: 'all',
+        appCount: 0,
+        visibleAppCount: 0,
+        totalDocTypes: 0,
+        totalReports: 0,
+        totalHooks: 0,
+    });
+    assert.equal(emptyBench.description, '0 apps');
+    assert.equal(emptyBench.message, 'No Frappe apps found in bench.');
+
+    const noMatches = computeExplorerViewChrome({
+        serverInitialized: true,
+        sourceIndexPending: false,
+        browseCategory: 'all',
+        searchQuery: 'missing_xyz',
+        searchCategory: 'all',
+        searchResultCount: 0,
+        appCount: 2,
+        visibleAppCount: 2,
+        totalDocTypes: 40,
+        totalReports: 5,
+        totalHooks: 4,
+    });
+    assert.match(noMatches.description ?? '', /0 matches/i);
+    assert.equal(noMatches.message, 'No matches for "missing_xyz"');
+
+    const activeSearch = computeExplorerViewChrome({
+        serverInitialized: true,
+        sourceIndexPending: false,
+        browseCategory: 'all',
+        searchQuery: 'Sales',
+        searchCategory: 'doctype',
+        searchResultCount: 12,
+        searchHasMore: true,
+        appCount: 2,
+        visibleAppCount: 2,
+        totalDocTypes: 40,
+        totalReports: 5,
+        totalHooks: 4,
+    });
+    assert.match(activeSearch.description ?? '', /12\+ matches/);
+    assert.match(activeSearch.message ?? '', /"Sales"/);
+    assert.match(activeSearch.message ?? '', /DocTypes/);
+
+    const readyAll = computeExplorerViewChrome({
+        serverInitialized: true,
+        sourceIndexPending: false,
+        browseCategory: 'all',
+        searchQuery: '',
+        searchCategory: 'all',
+        appCount: 3,
+        visibleAppCount: 3,
+        totalDocTypes: 142,
+        totalReports: 18,
+        totalHooks: 9,
+    });
+    assert.equal(readyAll.description, '3 apps · 142 DT');
+    assert.equal(readyAll.message, undefined);
+
+    const readyHooks = computeExplorerViewChrome({
+        serverInitialized: true,
+        sourceIndexPending: false,
+        browseCategory: 'hook',
+        searchQuery: '',
+        searchCategory: 'all',
+        appCount: 3,
+        visibleAppCount: 2,
+        totalDocTypes: 142,
+        totalReports: 18,
+        totalHooks: 9,
+    });
+    assert.equal(readyHooks.description, 'Hooks · 2 apps · 9 hooks');
+    assert.match(readyHooks.message ?? '', /Hooks/);
+
+    const emptyReports = computeExplorerViewChrome({
+        serverInitialized: true,
+        sourceIndexPending: false,
+        browseCategory: 'report',
+        searchQuery: '',
+        searchCategory: 'all',
+        appCount: 2,
+        visibleAppCount: 0,
+        totalDocTypes: 10,
+        totalReports: 0,
+        totalHooks: 1,
+    });
+    assert.match(emptyReports.message ?? '', /No reports found/i);
+});
+
+test('F015 mapPaginatedItemsToTreeNodes formats app badges, custom field provenance, and expandable hooks', () => {
+    const nodes = mapPaginatedItemsToTreeNodes(
+        [
+            {
+                kind: 'app',
+                name: 'erpnext',
+                version: '15.2.0',
+                path: '/bench/apps/erpnext',
+                appKind: 'installed',
+                moduleCount: 4,
+                doctypeCount: 25,
+                reportCount: 6,
+                hookCount: 3,
+            },
+            {
+                kind: 'hooks_group',
+                name: 'Hooks',
+                app: 'erpnext',
+                hookCount: 3,
+            },
+            {
+                kind: 'hook',
+                name: 'doc_events',
+                app: 'erpnext',
+                appKind: 'installed',
+                filePath: '/bench/apps/erpnext/erpnext/hooks.py',
+                line: 12,
+                entryCount: 4,
+                customUsageCount: 1,
+                hasChildren: true,
+            },
+            {
+                kind: 'hook_entry',
+                name: 'Sales Invoice · validate',
+                hookName: 'doc_events',
+                app: 'custom_app',
+                appKind: 'custom',
+                target: 'custom_app.handlers.validate_si',
+                filePath: '/bench/apps/custom_app/custom_app/hooks.py',
+                line: 42,
+                detailKind: 'registration',
+            },
+            {
+                kind: 'field',
+                name: 'custom_ref',
+                fieldtype: 'Link',
+                options: 'Customer',
+                label: 'Custom Ref',
+                doctype: 'Sales Invoice',
+                app: 'erpnext',
+                module: 'Accounts',
+                reqd: true,
+                isCustom: true,
+                source: 'custom_field:custom_app',
+                sourceApp: 'custom_app',
+            },
+        ],
+        { browseCategory: 'all' },
+    );
+
+    const [appNode, hooksGroupNode, hookNode, hookEntryNode, fieldNode] = nodes;
+    assert.equal(appNode.kind, 'app');
+    assert.match(appNode.description ?? '', /v15\.2\.0/);
+    assert.match(appNode.description ?? '', /Installed/);
+    assert.match(appNode.description ?? '', /4 mod/);
+    assert.match(appNode.description ?? '', /25 DT/);
+    assert.match(appNode.description ?? '', /3 hk/);
+    assert.match(appNode.tooltip ?? '', /Installed/);
+
+    assert.equal(hooksGroupNode.kind, 'hooks_group');
+    assert.equal(hooksGroupNode.id, 'hooks:erpnext');
+    assert.equal(hooksGroupNode.hasChildren, true);
+    assert.match(hooksGroupNode.description ?? '', /3 hooks/);
+
+    assert.equal(hookNode.kind, 'hook');
+    assert.equal(hookNode.hasChildren, true);
+    assert.equal(hookNode.hookName, 'doc_events');
+    assert.equal(hookNode.line, 12);
+    assert.match(hookNode.description ?? '', /Custom 1/);
+
+    assert.equal(hookEntryNode.kind, 'hook_entry');
+    assert.equal(hookEntryNode.hasChildren, false);
+    assert.equal(hookEntryNode.filePath, '/bench/apps/custom_app/custom_app/hooks.py');
+    assert.equal(hookEntryNode.line, 42);
+    assert.match(hookEntryNode.description ?? '', /custom_app\.handlers\.validate_si/);
+
+    assert.equal(fieldNode.kind, 'field');
+    assert.equal(fieldNode.fieldtype, 'Link');
+    assert.equal(fieldNode.isCustom, true);
+    assert.equal(fieldNode.sourceApp, 'custom_app');
+    assert.match(fieldNode.description ?? '', /Link → Customer/);
+    assert.match(fieldNode.description ?? '', /\*/);
+    assert.match(fieldNode.description ?? '', /Custom · custom_app/);
 });

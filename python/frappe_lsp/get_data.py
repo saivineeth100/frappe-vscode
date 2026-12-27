@@ -160,6 +160,272 @@ def _collect_reports_for_app(snap: Any, app_name: str, module_name: str | None =
     return reports
 
 
+def _get_effective_fields(engine: Any, snap: Any, dt_obj: Any) -> dict[str, Any]:
+    """Return effective DocType fields (base + fixture Custom Fields/Property Setters) without a new index."""
+    editor_schemas = getattr(snap, "editor_schemas", None)
+    base_map = getattr(editor_schemas, "base", None) if editor_schemas is not None else None
+    if isinstance(base_map, dict):
+        eff = base_map.get(dt_obj.name)
+        if eff is not None and isinstance(getattr(eff, "fields", None), dict):
+            return eff.fields
+    if getattr(snap, "customization_files", None):
+        try:
+            from frappe_engine.schema_merger import SchemaMerger
+
+            eff = SchemaMerger(engine).get_effective_doctype(dt_obj.name, include_child_tables=False)
+            if eff is not None and isinstance(getattr(eff, "fields", None), dict):
+                return eff.fields
+        except Exception:
+            pass
+    return getattr(dt_obj, "fields", {}) or {}
+
+
+def _effective_field_count(snap: Any, dt_obj: Any) -> int:
+    editor_schemas = getattr(snap, "editor_schemas", None)
+    base_map = getattr(editor_schemas, "base", None) if editor_schemas is not None else None
+    if isinstance(base_map, dict) and dt_obj.name in base_map:
+        return len(getattr(base_map[dt_obj.name], "fields", {}) or {})
+    return len(getattr(dt_obj, "fields", {}) or {})
+
+
+def _collect_hooks_for_app(snap: Any, app_name: str) -> dict[str, dict[str, Any]]:
+    """Collect expandable hooks and exact file:line entries for *app_name* from WorkspaceState."""
+    app_kinds = getattr(snap, "app_kinds", None) or {}
+    default_kind = "installed" if app_kinds.get(app_name) == "installed" else "custom"
+    hooks: dict[str, dict[str, Any]] = {}
+    seen_entries: dict[str, set[tuple[str, str, int, str, str]]] = {}
+
+    def _ensure_hook(hook_name: str) -> dict[str, Any]:
+        bucket = hooks.get(hook_name)
+        if bucket is None:
+            bucket = {
+                "name": hook_name,
+                "app": app_name,
+                "appKind": default_kind,
+                "inferredType": None,
+                "installedUsageCount": 0,
+                "customUsageCount": 0,
+                "entries": [],
+            }
+            hooks[hook_name] = bucket
+            seen_entries[hook_name] = set()
+        return bucket
+
+    def _add_entry(
+        hook_name: str,
+        *,
+        name: str,
+        target: str,
+        file_path: str,
+        line: int,
+        detail_kind: str,
+        entry_app: str | None = None,
+        entry_app_kind: str | None = None,
+    ) -> None:
+        if not name:
+            return
+        line_no = int(line) if line and int(line) > 0 else 1
+        dedup = (detail_kind, file_path, line_no, name, target)
+        bucket = _ensure_hook(hook_name)
+        if dedup in seen_entries[hook_name]:
+            return
+        seen_entries[hook_name].add(dedup)
+        resolved_app = entry_app or app_name
+        resolved_kind = (
+            entry_app_kind
+            if entry_app_kind in ("installed", "custom")
+            else ("installed" if app_kinds.get(resolved_app) == "installed" else "custom")
+        )
+        bucket["entries"].append(
+            {
+                "kind": "hook_entry",
+                "name": name,
+                "hookName": hook_name,
+                "app": resolved_app,
+                "appKind": resolved_kind,
+                "target": target,
+                "filePath": file_path,
+                "line": line_no,
+                "detailKind": detail_kind,
+            }
+        )
+
+    merged = getattr(snap, "merged_hooks", None)
+    if merged is not None:
+        for dt_name, events in (getattr(merged, "doc_events", None) or {}).items():
+            if not isinstance(events, dict):
+                continue
+            for ev_name, entries in events.items():
+                for entry in entries or ():
+                    if getattr(entry, "app_name", None) != app_name:
+                        continue
+                    _add_entry(
+                        "doc_events",
+                        name=f"{dt_name} · {ev_name}",
+                        target=str(getattr(entry, "target", "") or ""),
+                        file_path=str(getattr(entry, "file_path", "") or ""),
+                        line=int(getattr(entry, "line", 1) or 1),
+                        detail_kind="registration",
+                    )
+
+        for chain_hook in ("override_doctype_class", "override_whitelisted_methods"):
+            mapping = getattr(merged, chain_hook, None) or {}
+            for key, chain in mapping.items():
+                for entry in getattr(chain, "entries", ()) or ():
+                    if getattr(entry, "app_name", None) != app_name:
+                        continue
+                    _add_entry(
+                        chain_hook,
+                        name=str(key),
+                        target=str(getattr(entry, "target", "") or ""),
+                        file_path=str(getattr(entry, "file_path", "") or ""),
+                        line=int(getattr(entry, "line", 1) or 1),
+                        detail_kind="registration",
+                    )
+
+        for list_hook in (
+            "extend_doctype_class",
+            "workflow",
+            "doctype_js",
+            "doctype_list_js",
+            "doctype_tree_js",
+            "doctype_calendar_js",
+            "scheduler_events",
+            "permission_query_conditions",
+            "has_permission",
+        ):
+            mapping = getattr(merged, list_hook, None) or {}
+            for key, entries in mapping.items():
+                for entry in entries or ():
+                    if getattr(entry, "app_name", None) != app_name:
+                        continue
+                    _add_entry(
+                        list_hook,
+                        name=str(key),
+                        target=str(getattr(entry, "target", "") or ""),
+                        file_path=str(getattr(entry, "file_path", "") or ""),
+                        line=int(getattr(entry, "line", 1) or 1),
+                        detail_kind="registration",
+                    )
+
+        for opaque in getattr(merged, "opaque_hooks", ()) or ():
+            if getattr(opaque, "app_name", None) != app_name:
+                continue
+            hname = str(getattr(opaque, "hook_name", "") or "").strip()
+            if not hname:
+                continue
+            _add_entry(
+                hname,
+                name=f"{hname} (dynamic)",
+                target=str(getattr(opaque, "raw_expr", "") or ""),
+                file_path=str(getattr(opaque, "file_path", "") or ""),
+                line=int(getattr(opaque, "line", 1) or 1),
+                detail_kind="opaque",
+            )
+
+    traced_hooks = getattr(snap, "traced_hooks", None)
+    if isinstance(traced_hooks, dict):
+        for hname, info in traced_hooks.items():
+            call_sites = [s for s in getattr(info, "call_sites", ()) if getattr(s, "app_name", None) == app_name]
+            app_usages = [u for u in getattr(info, "usages", ()) if getattr(u, "app_name", None) == app_name]
+            if call_sites:
+                bucket = _ensure_hook(hname)
+                if not bucket["inferredType"] and getattr(info, "inferred_type", None):
+                    bucket["inferredType"] = info.inferred_type
+                installed_usages = tuple(getattr(info, "installed_usages", ()) or ())
+                custom_usages = tuple(getattr(info, "custom_usages", ()) or ())
+                bucket["installedUsageCount"] = len(installed_usages)
+                bucket["customUsageCount"] = len(custom_usages)
+                for site in call_sites:
+                    dts = tuple(getattr(site, "doctypes", ()) or ())
+                    access_kind = str(getattr(site, "access_kind", "direct") or "direct")
+                    target = f"{access_kind} · {', '.join(dts[:2])}" if dts else access_kind
+                    _add_entry(
+                        hname,
+                        name=str(getattr(site, "symbol", None) or getattr(site, "module", None) or hname),
+                        target=target,
+                        file_path=str(getattr(site, "file_path", "") or ""),
+                        line=int(getattr(site, "line", 1) or 1),
+                        detail_kind="call_site",
+                        entry_app=getattr(site, "app_name", app_name),
+                        entry_app_kind=getattr(site, "app_kind", default_kind),
+                    )
+                for usage in installed_usages:
+                    u_dts = tuple(getattr(usage, "doctypes", ()) or ())
+                    u_targets = tuple(getattr(usage, "targets", ()) or ())
+                    u_line = int(getattr(usage, "line", 1) or 1)
+                    u_app = str(getattr(usage, "app_name", "") or app_name)
+                    _add_entry(
+                        hname,
+                        name=f"{u_app}/hooks.py:{u_line}",
+                        target=", ".join(u_dts[:2] or u_targets[:2]) or "hooks.py",
+                        file_path=str(getattr(usage, "file_path", "") or ""),
+                        line=u_line,
+                        detail_kind="installed_usage",
+                        entry_app=u_app,
+                        entry_app_kind="installed",
+                    )
+                for usage in custom_usages:
+                    u_dts = tuple(getattr(usage, "doctypes", ()) or ())
+                    u_targets = tuple(getattr(usage, "targets", ()) or ())
+                    u_line = int(getattr(usage, "line", 1) or 1)
+                    u_app = str(getattr(usage, "app_name", "") or app_name)
+                    _add_entry(
+                        hname,
+                        name=f"{u_app}/hooks.py:{u_line}",
+                        target=", ".join(u_dts[:2] or u_targets[:2]) or "hooks.py",
+                        file_path=str(getattr(usage, "file_path", "") or ""),
+                        line=u_line,
+                        detail_kind="custom_usage",
+                        entry_app=u_app,
+                        entry_app_kind="custom",
+                    )
+            elif app_usages and hname not in hooks:
+                for usage in app_usages:
+                    u_dts = tuple(getattr(usage, "doctypes", ()) or ())
+                    u_targets = tuple(getattr(usage, "targets", ()) or ())
+                    u_line = int(getattr(usage, "line", 1) or 1)
+                    _add_entry(
+                        hname,
+                        name=f"{app_name}/hooks.py:{u_line}",
+                        target=", ".join(u_dts[:2] or u_targets[:2]) or "hooks.py",
+                        file_path=str(getattr(usage, "file_path", "") or ""),
+                        line=u_line,
+                        detail_kind="registration",
+                        entry_app=app_name,
+                        entry_app_kind=getattr(usage, "app_kind", default_kind),
+                    )
+
+    return hooks
+
+
+def _format_hook_summary_items(snap: Any, app_name: str, filt_lower: str = "") -> list[dict[str, Any]]:
+    hooks = _collect_hooks_for_app(snap, app_name)
+    items: list[dict[str, Any]] = []
+    for hname in sorted(hooks.keys(), key=lambda s: s.lower()):
+        if filt_lower and filt_lower not in hname.lower():
+            continue
+        bucket = hooks[hname]
+        entries = bucket["entries"]
+        primary = entries[0] if entries else None
+        items.append(
+            {
+                "kind": "hook",
+                "name": hname,
+                "app": app_name,
+                "appKind": bucket["appKind"],
+                "filePath": primary["filePath"] if primary else "",
+                "line": primary["line"] if primary else 1,
+                "entryCount": len(entries),
+                "installedUsageCount": bucket["installedUsageCount"],
+                "customUsageCount": bucket["customUsageCount"],
+                "inferredType": bucket["inferredType"],
+                "hasChildren": len(entries) > 0,
+            }
+        )
+    return items
+
+
 def execute_get_data(
     engine: Any,
     cursor_store: PaginatedDataCursorStore,
@@ -181,54 +447,133 @@ def execute_get_data(
     filt = str(_get("filter") or "").strip()
     filt_lower = filt.lower()
     category = str(_get("category") or "").strip().lower()
+    browse_category = category if category in ("all", "doctype", "report", "hook") else "all"
 
     if data_type == "app-summary":
+        app_kinds = getattr(snap, "app_kinds", None) or {}
+        dt_by_app: dict[str, int] = {}
+        mods_by_app: dict[str, set[str]] = {}
+        for dt in snap.doctypes.values():
+            dt_by_app[dt.app_name] = dt_by_app.get(dt.app_name, 0) + 1
+            mods_by_app.setdefault(dt.app_name, set()).add(dt.module or "Core")
+
+        rep_by_app: dict[str, int] = {}
+        for rep in (getattr(snap, "reports", None) or {}).values():
+            app_n = getattr(rep, "app_name", None)
+            if not app_n:
+                continue
+            rep_by_app[app_n] = rep_by_app.get(app_n, 0) + 1
+            mods_by_app.setdefault(app_n, set()).add(getattr(rep, "module", "") or "Core")
+
+        all_app_items: list[dict[str, Any]] = []
+        total_doctypes = 0
+        total_reports = 0
+        total_hooks = 0
+        for name in snap.discovery.app_order:
+            app_obj = (getattr(snap, "apps", None) or {}).get(name)
+            mod_names = set(mods_by_app.get(name, set()))
+            if app_obj is not None and isinstance(getattr(app_obj, "modules", None), dict):
+                for m_name, m_obj in app_obj.modules.items():
+                    if getattr(m_obj, "doctypes", None) or getattr(m_obj, "reports", None):
+                        mod_names.add(m_name)
+            dt_count = dt_by_app.get(name, 0)
+            rep_count = rep_by_app.get(name, 0)
+            hook_count = len(_collect_hooks_for_app(snap, name))
+            total_doctypes += dt_count
+            total_reports += rep_count
+            total_hooks += hook_count
+            all_app_items.append(
+                {
+                    "kind": "app",
+                    "name": name,
+                    "version": snap.discovery.app_versions.get(name),
+                    "path": snap.discovery.app_paths.get(name),
+                    "appKind": "installed" if app_kinds.get(name) == "installed" else "custom",
+                    "moduleCount": len(mod_names),
+                    "doctypeCount": dt_count,
+                    "reportCount": rep_count,
+                    "hookCount": hook_count,
+                }
+            )
+
         items = [
-            {
-                "kind": "app",
-                "name": name,
-                "version": snap.discovery.app_versions.get(name),
-                "path": snap.discovery.app_paths.get(name),
-            }
-            for name in snap.discovery.app_order
-            if not filt_lower or filt_lower in name.lower()
+            item
+            for item in all_app_items
+            if (not filt_lower or filt_lower in item["name"].lower())
+            and (
+                browse_category == "all"
+                or (browse_category == "doctype" and item["doctypeCount"] > 0)
+                or (browse_category == "report" and item["reportCount"] > 0)
+                or (browse_category == "hook" and item["hookCount"] > 0)
+            )
         ]
-        return cursor_store.paginate(
+        page = cursor_store.paginate(
             generation=generation,
             data_type="app-summary",
             items=items,
             cursor=cursor if isinstance(cursor, str) else None,
             coverage=coverage,
         )
+        page["totals"] = {
+            "apps": len(all_app_items),
+            "doctypes": total_doctypes,
+            "reports": total_reports,
+            "hooks": total_hooks,
+        }
+        return page
 
     if data_type == "children":
         parent_str = str(parent or "").strip()
-        if parent_str.startswith("module:"):
+        if parent_str.startswith("hooks:"):
+            app_part = parent_str[len("hooks:") :]
+            items = _format_hook_summary_items(snap, app_part, filt_lower)
+        elif parent_str.startswith("hook:"):
+            rest = parent_str[len("hook:") :]
+            app_part, _, hook_name = rest.partition("/")
+            bucket = _collect_hooks_for_app(snap, app_part).get(hook_name)
+            raw_entries = bucket["entries"] if bucket else []
+            items = [
+                entry
+                for entry in raw_entries
+                if not filt_lower
+                or filt_lower in entry["name"].lower()
+                or filt_lower in entry.get("target", "").lower()
+            ]
+        elif parent_str.startswith("module:"):
             # parent = "module:<app>/<module>"
             rest = parent_str[len("module:") :]
             app_part, _, mod_part = rest.partition("/")
-            dt_items = [
-                {
-                    "kind": "doctype",
-                    "name": dt.name,
-                    "module": dt.module or "Core",
-                    "app": dt.app_name,
-                    "isChildTable": bool(dt.istable),
-                    "isSingle": bool(dt.issingle),
-                    "dirPath": dt.dir_path,
-                    "jsonPath": dt.json_path,
-                    "fieldCount": len(dt.fields),
-                }
-                for dt in sorted(snap.doctypes.values(), key=lambda d: d.name.lower())
-                if dt.app_name == app_part
-                and (dt.module or "Core") == mod_part
-                and (not filt_lower or filt_lower in dt.name.lower())
-            ]
-            rep_items = [
-                r
-                for r in _collect_reports_for_app(snap, app_part, mod_part)
-                if not filt_lower or filt_lower in r["name"].lower()
-            ]
+            dt_items = (
+                [
+                    {
+                        "kind": "doctype",
+                        "name": dt.name,
+                        "module": dt.module or "Core",
+                        "app": dt.app_name,
+                        "isChildTable": bool(dt.istable),
+                        "isSingle": bool(dt.issingle),
+                        "description": dt.description or "",
+                        "dirPath": dt.dir_path,
+                        "jsonPath": dt.json_path,
+                        "fieldCount": _effective_field_count(snap, dt),
+                    }
+                    for dt in sorted(snap.doctypes.values(), key=lambda d: d.name.lower())
+                    if dt.app_name == app_part
+                    and (dt.module or "Core") == mod_part
+                    and (not filt_lower or filt_lower in dt.name.lower())
+                ]
+                if browse_category != "report"
+                else []
+            )
+            rep_items = (
+                [
+                    r
+                    for r in _collect_reports_for_app(snap, app_part, mod_part)
+                    if not filt_lower or filt_lower in r["name"].lower()
+                ]
+                if browse_category != "doctype"
+                else []
+            )
             items = [*dt_items, *rep_items]
         elif parent_str.startswith("doctype:"):
             dt_name = parent_str[len("doctype:") :]
@@ -257,6 +602,7 @@ def execute_get_data(
                                     "dirPath": dt_obj.dir_path,
                                 }
                             )
+                eff_fields = _get_effective_fields(engine, snap, dt_obj)
                 items.extend(
                     {
                         "kind": "field",
@@ -264,44 +610,50 @@ def execute_get_data(
                         "fieldtype": fld.fieldtype,
                         "options": fld.options or "",
                         "label": fld.label or "",
+                        "reqd": bool(getattr(fld, "reqd", False)),
+                        "isCustom": bool(getattr(fld, "is_custom", False)),
+                        "source": str(getattr(fld, "source", "base") or "base"),
+                        "sourceApp": str(getattr(fld, "source_app", None) or ""),
                         "doctype": dt_obj.name,
                         "app": dt_obj.app_name,
                         "module": dt_obj.module or "Core",
                         "dirPath": dt_obj.dir_path,
                     }
-                    for fld in dt_obj.fields.values()
+                    for fld in eff_fields.values()
                     if not filt_lower or filt_lower in fld.fieldname.lower()
                 )
         elif parent_str.startswith("app:"):
             app_part = parent_str[len("app:") :]
-            app_files: list[dict[str, Any]] = []
-            app_root = snap.discovery.app_paths.get(app_part)
-            if app_root:
-                pkg_dir = os.path.join(app_root, app_part)
-                for fname, label in (("hooks.py", "App Hooks"), ("patches.txt", "Migration Patches")):
-                    cand = os.path.join(pkg_dir, fname)
-                    if os.path.isfile(cand) and (not filt_lower or filt_lower in fname.lower()):
-                        app_files.append(
-                            {
-                                "kind": "file",
-                                "name": fname,
-                                "label": label,
-                                "app": app_part,
-                                "filePath": cand,
-                                "dirPath": pkg_dir,
-                            }
-                        )
-            mod_counts: dict[str, list[int]] = {}
-            for dt in snap.doctypes.values():
-                if dt.app_name == app_part:
-                    m = dt.module or "Core"
-                    mod_counts.setdefault(m, [0, 0])[0] += 1
-            for rep in _collect_reports_for_app(snap, app_part):
-                m = rep["module"] or "Core"
-                mod_counts.setdefault(m, [0, 0])[1] += 1
-            items = [
-                *app_files,
-                *[
+            if browse_category == "hook":
+                items = _format_hook_summary_items(snap, app_part, filt_lower)
+            else:
+                app_files: list[dict[str, Any]] = []
+                if browse_category == "all":
+                    app_root = snap.discovery.app_paths.get(app_part)
+                    if app_root:
+                        pkg_dir = os.path.join(app_root, app_part)
+                        for fname, label in (("hooks.py", "App Hooks"), ("patches.txt", "Migration Patches")):
+                            cand = os.path.join(pkg_dir, fname)
+                            if os.path.isfile(cand) and (not filt_lower or filt_lower in fname.lower()):
+                                app_files.append(
+                                    {
+                                        "kind": "file",
+                                        "name": fname,
+                                        "label": label,
+                                        "app": app_part,
+                                        "filePath": cand,
+                                        "dirPath": pkg_dir,
+                                    }
+                                )
+                mod_counts: dict[str, list[int]] = {}
+                for dt in snap.doctypes.values():
+                    if dt.app_name == app_part:
+                        m = dt.module or "Core"
+                        mod_counts.setdefault(m, [0, 0])[0] += 1
+                for rep in _collect_reports_for_app(snap, app_part):
+                    m = rep["module"] or "Core"
+                    mod_counts.setdefault(m, [0, 0])[1] += 1
+                module_items = [
                     {
                         "kind": "module",
                         "name": mod_name,
@@ -310,9 +662,26 @@ def execute_get_data(
                         "reportCount": counts[1],
                     }
                     for mod_name, counts in sorted(mod_counts.items(), key=lambda kv: kv[0].lower())
-                    if not filt_lower or filt_lower in mod_name.lower()
-                ],
-            ]
+                    if (not filt_lower or filt_lower in mod_name.lower())
+                    and (
+                        browse_category == "all"
+                        or (browse_category == "doctype" and counts[0] > 0)
+                        or (browse_category == "report" and counts[1] > 0)
+                    )
+                ]
+                hooks_group_items: list[dict[str, Any]] = []
+                if browse_category == "all":
+                    hook_count = len(_collect_hooks_for_app(snap, app_part))
+                    if hook_count > 0 and (not filt_lower or filt_lower in "hooks"):
+                        hooks_group_items.append(
+                            {
+                                "kind": "hooks_group",
+                                "name": "Hooks",
+                                "app": app_part,
+                                "hookCount": hook_count,
+                            }
+                        )
+                items = [*app_files, *module_items, *hooks_group_items]
         else:
             parent_app = parent_str
             items = [
@@ -323,9 +692,10 @@ def execute_get_data(
                     "app": dt.app_name,
                     "isChildTable": bool(dt.istable),
                     "isSingle": bool(dt.issingle),
+                    "description": dt.description or "",
                     "dirPath": dt.dir_path,
                     "jsonPath": dt.json_path,
-                    "fieldCount": len(dt.fields),
+                    "fieldCount": _effective_field_count(snap, dt),
                 }
                 for dt in sorted(snap.doctypes.values(), key=lambda d: d.name.lower())
                 if (not parent_app or dt.app_name == parent_app)
@@ -414,8 +784,22 @@ def execute_get_data(
                         "filePath": file_path or (dt_meta.json_path if dt_meta else ""),
                         "line": line_no,
                     }
+                    if kind == "doctype" and dt_meta is not None:
+                        entry["isSingle"] = bool(dt_meta.issingle)
+                        entry["isChildTable"] = bool(dt_meta.istable)
+                        entry["fieldCount"] = _effective_field_count(snap, dt_meta)
                     if kind == "field" and owner_dt:
                         entry["doctype"] = owner_dt
+                        owner_meta = snap.doctypes.get(owner_dt)
+                        if owner_meta is not None:
+                            eff_fld = _get_effective_fields(engine, snap, owner_meta).get(name)
+                            if eff_fld is not None:
+                                entry["fieldtype"] = eff_fld.fieldtype
+                                entry["options"] = eff_fld.options or ""
+                                entry["reqd"] = bool(getattr(eff_fld, "reqd", False))
+                                entry["isCustom"] = bool(getattr(eff_fld, "is_custom", False))
+                                entry["source"] = str(getattr(eff_fld, "source", "base") or "base")
+                                entry["sourceApp"] = str(getattr(eff_fld, "source_app", None) or "")
                     items.append(entry)
             except Exception:
                 items = []
@@ -435,7 +819,7 @@ def execute_get_data(
                         "filePath": dt.json_path,
                         "isSingle": bool(dt.issingle),
                         "isChildTable": bool(dt.istable),
-                        "fieldCount": len(dt.fields),
+                        "fieldCount": _effective_field_count(snap, dt),
                     }
                     for dt in sorted(snap.doctypes.values(), key=lambda d: d.name.lower())
                     if not filt_lower or filt_lower in dt.name.lower() or filt_lower in (dt.module or "").lower()
@@ -455,6 +839,37 @@ def execute_get_data(
                                 "filePath": rep.json_path,
                             }
                         )
+            if not filter_kind or filter_kind == "hook":
+                for app_name in snap.discovery.app_order:
+                    hooks_map = _collect_hooks_for_app(snap, app_name)
+                    for hname in sorted(hooks_map.keys(), key=lambda s: s.lower()):
+                        bucket = hooks_map[hname]
+                        entries = bucket["entries"]
+                        matched = (
+                            not filt_lower
+                            or filt_lower in hname.lower()
+                            or any(
+                                filt_lower in e["name"].lower() or filt_lower in e.get("target", "").lower()
+                                for e in entries
+                            )
+                        )
+                        if matched:
+                            primary = entries[0] if entries else None
+                            items.append(
+                                {
+                                    "kind": "hook",
+                                    "name": hname,
+                                    "app": app_name,
+                                    "appKind": bucket["appKind"],
+                                    "filePath": primary["filePath"] if primary else "",
+                                    "line": primary["line"] if primary else 1,
+                                    "entryCount": len(entries),
+                                    "installedUsageCount": bucket["installedUsageCount"],
+                                    "customUsageCount": bucket["customUsageCount"],
+                                    "inferredType": bucket["inferredType"],
+                                    "hasChildren": len(entries) > 0,
+                                }
+                            )
 
         page = cursor_store.paginate(
             generation=generation,
@@ -467,5 +882,6 @@ def execute_get_data(
         return page
 
     return []
+
 
 

@@ -14,6 +14,7 @@ import { FrappeExplorerProvider } from '../explorer/frappeExplorer';
 import {
     buildDeskUrl,
     DeskRouteKind,
+    ExplorerBrowseCategory,
     ExplorerSearchCategory,
     ExplorerTreeNode,
     loadAllPaginatedItems,
@@ -100,6 +101,7 @@ export function registerInspectorFeature(deps: InspectorFeatureDeps): vscode.Dis
         treeDataProvider: explorerProvider,
         showCollapseAll: true,
     });
+    explorerProvider.attachTreeView(explorerView);
     const openInspectors = new Map<string, { panel: vscode.WebviewPanel; session: WebviewSession }>();
     const authRoots = () => getAuthorizedRoots(getActiveBenchRoot?.());
 
@@ -117,6 +119,48 @@ export function registerInspectorFeature(deps: InspectorFeatureDeps): vscode.Dis
         },
         registerCommand(`${serverId}.explorerLoadMore`, () => {
             explorerProvider.loadMoreSearchResults();
+        }),
+        registerCommand(`${serverId}.setExplorerCategory`, async (categoryArg?: ExplorerBrowseCategory) => {
+            if (categoryArg && ['all', 'doctype', 'report', 'hook'].includes(categoryArg)) {
+                explorerProvider.setBrowseCategory(categoryArg);
+                return;
+            }
+            const current = explorerProvider.browseCategory;
+            const pick = await vscode.window.showQuickPick<vscode.QuickPickItem & { value: ExplorerBrowseCategory }>(
+                [
+                    {
+                        label: '$(list-tree) All',
+                        description: current === 'all' ? 'Current' : 'Apps, modules, DocTypes, reports & hooks',
+                        value: 'all',
+                    },
+                    {
+                        label: '$(symbol-struct) DocTypes',
+                        description: current === 'doctype' ? 'Current' : 'Filter tree to DocTypes only',
+                        value: 'doctype',
+                    },
+                    {
+                        label: '$(graph-line) Reports',
+                        description: current === 'report' ? 'Current' : 'Filter tree to Reports only',
+                        value: 'report',
+                    },
+                    {
+                        label: '$(plug) Hooks',
+                        description: current === 'hook' ? 'Current' : 'Browse hooks.py registrations & traced hooks',
+                        value: 'hook',
+                    },
+                ],
+                {
+                    title: 'Frappe Explorer: Switch Category',
+                    placeHolder: 'Select what to display in Frappe Explorer',
+                },
+            );
+            if (!pick) {
+                return;
+            }
+            explorerProvider.setBrowseCategory(pick.value);
+        }),
+        registerCommand(`${serverId}.clearExplorerFilter`, () => {
+            explorerProvider.clearFilters();
         }),
         registerCommand(`${serverId}.debugFrappe`, async () => {
             if (!vscode.workspace.isTrusted) {

@@ -60,6 +60,8 @@ Commands marked **Tier 1** run directly against the visible active site; **Tier 
 | `frappe-vscode.showDocTypeGraph` | Frappe: Show DocType Relationship Graph | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
 | `frappe-vscode.openReportDetail` | Frappe: Inspect Report Source | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
 | `frappe-vscode.searchExplorer` | Frappe: Search Explorer | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
+| `frappe-vscode.setExplorerCategory` | Frappe: Switch Explorer Category | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
+| `frappe-vscode.clearExplorerFilter` | Frappe: Clear Explorer Filter | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
 | `frappe-vscode.showBenchDashboard` | Frappe: Bench: Dashboard | [Bench and sites](bench-and-sites.md) |
 | `frappe-vscode.previewRenameImpact` | Frappe: Preview Rename Impact | [Editor intelligence](editor-intelligence.md) |
 | `frappe-vscode.previewStaticSql` | Frappe: Preview Static SQL | [Editor intelligence](editor-intelligence.md) |
@@ -68,7 +70,7 @@ Commands marked **Tier 1** run directly against the visible active site; **Tier 
 | `frappe-vscode.restart` | Frappe: Restart Language Server | [Troubleshooting](troubleshooting.md) |
 | `frappe-vscode.showLogs` | Frappe: Show Logs | [Troubleshooting](troubleshooting.md) |
 
-*(Explorer context-menu item actions: `frappe-vscode.openDocTypeController` — Frappe: Open Python Controller; `frappe-vscode.openDocTypeSchema` — Frappe: Open JSON Schema; `frappe-vscode.copyName` — Frappe: Copy Name.)*
+*(Explorer inline/context-menu item actions: `frappe-vscode.openDocTypeController` — Frappe: Open Python Controller; `frappe-vscode.openDocTypeClientScript` — Frappe: Open Client Script (.js); `frappe-vscode.openDocTypeSchema` — Frappe: Open JSON Schema; `frappe-vscode.copyName` — Frappe: Copy Name.)*
 
 ### Bench, Sites, Testing, Debugging & Cache
 | Command ID | Title | Safety | Guide |
