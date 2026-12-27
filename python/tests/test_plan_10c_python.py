@@ -968,6 +968,8 @@ class TestPlan10c6PackagingAndTests(unittest.TestCase):
                 with zipfile.ZipFile(vsix_file, "w") as zf:
                     zf.writestr("extension/package.json", "{}")
                     zf.writestr("extension/dist/extension.js", "")
+                    zf.writestr("extension/dist/webview/bench-dashboard.js", "")
+                    zf.writestr("extension/dist/webview/bench-dashboard.css", "")
                     zf.writestr("extension/python/lsp_server.py", "")
                     zf.writestr("extension/python/validate_ci.py", "")
                     zf.writestr("extension/snippets/frappe.json", "{}")

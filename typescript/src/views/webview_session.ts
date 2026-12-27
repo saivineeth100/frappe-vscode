@@ -132,16 +132,26 @@ export function escapeHtml(raw: string): string {
         .replace(/'/g, '&#39;');
 }
 
-export interface SafeWebviewPanelOptions {
+export interface SafeWebviewPanelOptions<TUri = unknown> {
     enableScripts: true;
     retainContextWhenHidden: false;
+    localResourceRoots?: readonly TUri[];
 }
 
 /**
  * Mandatory panel/view options enforcing `retainContextWhenHidden: false` (SLA-4).
  * Lightweight state persistence is handled inside the webview via `vscode.getState()/setState()`.
  */
-export function createWebviewPanelOptions(): SafeWebviewPanelOptions {
+export function createWebviewPanelOptions<TUri = unknown>(
+    localResourceRoots?: readonly TUri[],
+): SafeWebviewPanelOptions<TUri> {
+    if (localResourceRoots && localResourceRoots.length > 0) {
+        return {
+            enableScripts: true,
+            retainContextWhenHidden: false,
+            localResourceRoots,
+        };
+    }
     return {
         enableScripts: true,
         retainContextWhenHidden: false,

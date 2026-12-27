@@ -224,6 +224,14 @@ export function buildModeToggleArgv(
     return ['--site', siteName.trim(), 'set-config', modeKey, enabled ? '1' : '0'];
 }
 
+export function buildSchedulerArgv(siteName: string, paused: boolean): string[] {
+    return ['--site', siteName.trim(), paused ? 'disable-scheduler' : 'enable-scheduler'];
+}
+
+export function buildUseSiteArgv(siteName: string): string[] {
+    return ['use', siteName.trim()];
+}
+
 export type HealthCheckStatus = 'healthy' | 'unhealthy' | 'absent' | 'unknown' | 'denied' | 'timeout';
 
 export interface HealthCheckItem {

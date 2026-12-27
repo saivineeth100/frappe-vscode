@@ -26,13 +26,18 @@ Use the Bench dashboard to see your development environment, choose a site, mana
 
 ## Use the Bench dashboard
 
-The dashboard brings the existing site, application, mode, process and environment controls together. Open it using the Bench Dashboard command when available (`frappe-vscode.showBenchDashboard`).
+The Bench dashboard (`frappe-vscode.showBenchDashboard`) is an in-editor management console that keeps everyday site, app, process, maintenance, and health workflows inside one panel (while Command Palette menus such as `Manage Site`, `Manage Apps`, `Bench Maintenance`, and `Server Control` remain available as keyboard fast paths sharing the same underlying workflow owner).
 
-- **Health:** inspect the Python interpreter, Bench, asset tools, database, Redis, workers and scheduler. Unknown, stale or unavailable checks are not reported as healthy. Repair suggestions do not install or repair software automatically.
-- **Processes:** review the development server status, then start, stop or restart it when appropriate.
-- **Sites and apps:** inspect observed state and choose the relevant operation. Use the explicit Desk action to open a verified native destination.
+- **Header:** displays the active Bench path (click to copy), an in-place **Active site** selector, a non-blocking **Refresh** control (keeps your current tab, scroll position, and unsaved form drafts intact), and the last-updated timestamp.
+- **Overview:** status cards for the Dev Server, Asset Watcher, Active Site modes (Developer Mode, Maintenance Mode, Scheduler Paused), Environment Health summary, and active-site quick actions.
+- **Sites:** master/detail view of every discovered site with an inline **New Site** form (live name validation, DB backend, optional `--install-app` checkboxes, and command preview). The detail pane targets the selected site explicitly (named on each button) with mode switches, site quick actions, a capped 10-artifact **Backups** table (Backup with optional files, inline SHA-256 Verify, Restore, Clone to another site, Reveal), read-only `/etc/hosts` preview, and a typed-confirmation **Danger zone** for Drop Site.
+- **Apps:** filterable app inventory showing version, Git branch/dirty status, active-site install status, per-app **Editor features** toggles, per-row Install/Uninstall/Build/Reveal actions, and inline **Get App** and single-screen 6-field **New App** forms.
+- **Processes:** manages extension-owned dev server and asset watcher process groups (`Output`, `Restart`, `Stop`) while displaying any externally started server on the configured webserver port as read-only.
+- **Maintenance:** Tier-1 and Tier-2 recipe cards (Clear Cache, Clear Website Cache, Build/Watch Assets, Migrate) plus inline **Reload Doc** and **Export Fixtures** (with `hooks.py` preview) forms.
+- **Health:** read-only probes for Python, Bench, Node/Yarn, database, Redis, workers, and scheduler with expandable repair hints, **Re-run probes**, and read-only **Copy extraPaths**.
+- **Recent activity:** collapsible bottom strip tracking the 20 most recent operations with status, duration, **Show output**, and contextual follow-ups (for example, installing a newly created app on the active site).
 
-Loading, partial, empty and unavailable are distinct states. Source browsing uses the shared index, including in large workspaces. A disconnected view is not an empty Bench. The dashboard is keyboard-accessible and uses the same operation owners as the rest of the extension, not another process tracker.
+Loading, partial, empty, and unavailable are distinct states. Buttons that run Tier-2 mutating operations carry a `confirms` marker and still require explicit confirmation before executing. Tab selection, selected site, and form drafts persist across hide/show via VS Code webview state (`retainContextWhenHidden: false`).
 
 Scheduler actions require separate site/job authorization; health checks do not modify queues.
 

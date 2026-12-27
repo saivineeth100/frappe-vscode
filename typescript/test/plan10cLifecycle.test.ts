@@ -11,7 +11,10 @@ import { RedactedOutputRing } from '../src/commands/effects';
 import { inspectSiteEffectiveModes } from '../src/commands/site_commands';
 import { loadAllPaginatedItems } from '../src/explorer/frappeExplorerCore';
 import { executeNotebookCellWithConfirmation } from '../src/notebook/frappeNotebookCore';
-import { renderBenchDashboardHtml } from '../src/views/bench_dashboard_html';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { DashboardTab } from '../src/views/bench_dashboard/protocol';
+import { BenchDashboardApp } from '../webview/bench-dashboard/App.tsx';
 import { BoundedLogRing, mapTracebackPathToLocal, redactLogLine } from '../src/views/log_streamer_core';
 import { executeConfirmedEndpointHttp, renderSiteWorkbenchHtml } from '../src/views/site_workbench_core';
 
@@ -218,18 +221,21 @@ test('10c.5: debugpy web config and bench dashboard honor common_site_config web
             `Expected port 8005 in debugpy args: ${JSON.stringify(built.config?.args)}`,
         );
 
-        const html = renderBenchDashboardHtml(
-            {
-                viewState: 'ready',
-                generation: 1,
-                availableSites: ['demo.local'],
-                processes: [],
-                apps: [],
-                healthChecks: [],
-                externalServerDetected: true,
-                webserverPort: 8005,
-            },
-            { csp: '', nonce: 'n1' },
+        const html = renderToStaticMarkup(
+            React.createElement(BenchDashboardApp, {
+                state: {
+                    viewState: 'ready',
+                    generation: 1,
+                    availableSites: ['demo.local'],
+                    processes: [],
+                    apps: [],
+                    healthChecks: [],
+                    externalServerDetected: true,
+                    webserverPort: 8005,
+                },
+                initialTab: DashboardTab.Processes,
+                onAction: () => {},
+            }),
         );
         assert.ok(html.includes('port 8005'), 'Dashboard HTML should show configured webserver_port');
     } finally {

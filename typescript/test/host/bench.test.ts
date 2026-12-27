@@ -10,7 +10,10 @@ import {
     validateClonePlan,
     verifyBackupArtifact,
 } from '../../src/commands/backup_commands.ts';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { renderBenchDashboardHtml, type BenchDashboardState } from '../../src/views/bench_dashboard_html.ts';
+import { BenchDashboardApp } from '../../webview/bench-dashboard/App.tsx';
 
 test('backup_commands builds safe argv, lists/verifies artifacts with SHA-256, and rejects traversal/self-clone (F075)', () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'frappe-backup-'));
@@ -85,16 +88,26 @@ test('renderBenchDashboardHtml renders strict CSP, escaped untrusted text, acces
         healthChecks: [{ id: 'python', label: 'Python Interpreter', status: 'healthy', detail: 'Python 3.12.4' }],
     };
 
-    const html = renderBenchDashboardHtml(state, {
-        csp: "default-src 'none'; script-src 'nonce-abc123'",
-        nonce: 'abc123',
-    });
+    const html = renderBenchDashboardHtml(
+        state,
+        {
+            csp: "default-src 'none'; script-src 'nonce-abc123'",
+            nonce: 'abc123',
+        },
+        {
+            scriptUri: 'vscode-webview://1/bench-dashboard.js',
+            styleUri: 'vscode-webview://1/bench-dashboard.css',
+        },
+    );
     assert.ok(html.includes('Content-Security-Policy'));
     assert.ok(html.includes('nonce="abc123"'));
     assert.ok(!html.includes('<script>evil()</script>'));
     assert.ok(html.includes('&lt;script&gt;evil()&lt;/script&gt;'));
-    assert.ok(html.includes('role="tablist"'));
-    assert.ok(html.includes('acquireVsCodeApi'));
+
+    const appMarkup = renderToStaticMarkup(React.createElement(BenchDashboardApp, { state, onAction: () => {} }));
+    assert.ok(appMarkup.includes('role="tablist"'));
+    assert.ok(!appMarkup.includes('<script>evil()</script>'));
+    assert.ok(appMarkup.includes('&lt;script&gt;evil()&lt;/script&gt;'));
 });
 
 test('package.json contributes cohesive Plan 07 Bench/Site/App/Dashboard commands and settings', () => {

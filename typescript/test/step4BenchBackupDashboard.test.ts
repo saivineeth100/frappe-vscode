@@ -12,8 +12,12 @@ import {
 } from '../src/commands/backup_commands.ts';
 import { discoverBenchLocation } from '../src/commands/bench_commands.ts';
 import { EffectGateway, type EffectExecutor, type ProcessGroupHandle } from '../src/commands/effects.ts';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { probeEnvironmentHealth } from '../src/commands/site_commands.ts';
-import { renderBenchDashboardHtml } from '../src/views/bench_dashboard_html.ts';
+import { DashboardTab } from '../src/views/bench_dashboard/protocol.ts';
+import type { BenchDashboardState } from '../src/views/bench_dashboard/state.ts';
+import { BenchDashboardApp } from '../webview/bench-dashboard/App.tsx';
 
 test('Step 4: backup listing separates public vs private tarballs, streams SHA-256, and checks disk space', async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'frappe-step4-bk-'));
@@ -153,33 +157,41 @@ test('Step 4: Postgres probe runs pg_isready, untrusted discovery skips bench fi
     }
 });
 
-test('Step 4: Bench Dashboard HTML renders modes, external process badge, git status, full actions, and WAI-ARIA keyboard tabs', () => {
-    const html = renderBenchDashboardHtml(
-        {
-            viewState: 'ready',
-            generation: 7,
-            benchRoot: '/benches/dev',
-            activeSite: 'dev.local',
-            cliDefaultSite: 'dev.local',
-            availableSites: ['dev.local'],
-            developerMode: true,
-            maintenanceMode: false,
-            externalServerDetected: true,
-            processes: [],
-            apps: [{ name: 'my_app', version: '1.0.0', installedOnSite: true, gitBranch: 'main', gitDirty: true }],
-            healthChecks: [],
-        },
-        { csp: "default-src 'none';", nonce: 'n123' },
+test('Step 4: Bench Dashboard React UI renders modes, external process badge, git status, full actions, and WAI-ARIA keyboard tabs', () => {
+    const state: BenchDashboardState = {
+        viewState: 'ready',
+        generation: 7,
+        benchRoot: '/benches/dev',
+        activeSite: 'dev.local',
+        cliDefaultSite: 'dev.local',
+        availableSites: ['dev.local'],
+        developerMode: true,
+        maintenanceMode: false,
+        externalServerDetected: true,
+        processes: [],
+        apps: [{ name: 'my_app', version: '1.0.0', installedOnSite: true, gitBranch: 'main', gitDirty: true }],
+        healthChecks: [],
+    };
+    const overviewHtml = renderToStaticMarkup(
+        React.createElement(BenchDashboardApp, { state, initialTab: DashboardTab.Overview, onAction: () => {} }),
     );
-    assert.match(html, /Developer Mode/);
-    assert.match(html, /Maintenance Mode/);
-    assert.match(html, /Review change…/);
-    assert.match(html, /Backup…/);
-    assert.match(html, /Restore\/Clone…/);
-    assert.match(html, /Open Desk…/);
-    assert.match(html, /Console…/);
-    assert.match(html, /External \(unowned\)/);
-    assert.match(html, /main \(dirty\)/);
-    assert.match(html, /ArrowRight/);
-    assert.match(html, /ArrowLeft/);
+    const sitesHtml = renderToStaticMarkup(
+        React.createElement(BenchDashboardApp, { state, initialTab: DashboardTab.Sites, onAction: () => {} }),
+    );
+    const appsHtml = renderToStaticMarkup(
+        React.createElement(BenchDashboardApp, { state, initialTab: DashboardTab.Apps, onAction: () => {} }),
+    );
+    const procHtml = renderToStaticMarkup(
+        React.createElement(BenchDashboardApp, { state, initialTab: DashboardTab.Processes, onAction: () => {} }),
+    );
+
+    assert.match(overviewHtml, /Developer Mode/);
+    assert.match(overviewHtml, /Maintenance Mode/);
+    assert.match(overviewHtml, /Open Desk/);
+    assert.match(overviewHtml, /Python Console/);
+    assert.match(overviewHtml, /role="tablist"/);
+    assert.match(sitesHtml, /Backup dev\.local/);
+    assert.match(sitesHtml, /Danger zone/);
+    assert.match(appsHtml, /main \(dirty\)/);
+    assert.match(procHtml, /External \(unowned\)/);
 });

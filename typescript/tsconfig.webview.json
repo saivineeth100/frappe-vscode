@@ -1,0 +1,23 @@
+{
+    "compilerOptions": {
+        "module": "ESNext",
+        "moduleResolution": "Bundler",
+        "target": "ES2022",
+        "lib": ["ES2022", "DOM", "DOM.Iterable"],
+        "jsx": "react-jsx",
+        "sourceMap": true,
+        "rootDir": ".",
+        "strict": true,
+        "skipLibCheck": true,
+        "noImplicitReturns": true,
+        "noFallthroughCasesInSwitch": true,
+        "noUnusedParameters": true
+    },
+    "include": [
+        "webview/**/*.ts",
+        "webview/**/*.tsx",
+        "src/views/bench_dashboard/protocol.ts",
+        "src/views/bench_dashboard/state.ts",
+        "src/views/bench_dashboard/activity.ts"
+    ]
+}

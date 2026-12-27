@@ -4,6 +4,9 @@ All notable changes to **Frappe Framework Support for VS Code** are documented i
 
 ## [Unreleased]
 
+### Changed
+- Redesigned the **Frappe Bench Dashboard** (`frappe-vscode.showBenchDashboard`) as a 6-tab React management console (`Overview`, `Sites`, `Apps`, `Processes`, `Maintenance`, `Health`) with inline forms (New Site, Backups verify/restore/clone, New App, Get App, Reload Doc, Export Fixtures), explicit per-site actions, live validation, non-blocking refreshes with draft persistence, Tier-2 confirmation markers, and a collapsible Recent Activity strip, backed by a shared `BenchWorkflows` service also used by Command Palette QuickPick commands.
+
 ## [0.1.0]
 
 ### Added

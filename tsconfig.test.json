@@ -3,11 +3,18 @@
     "compilerOptions": {
         "module": "ESNext",
         "moduleResolution": "Bundler",
-        "lib": ["ES2024"],
+        "lib": ["ES2024", "DOM", "DOM.Iterable"],
+        "jsx": "react-jsx",
         "rootDir": "typescript",
         "noEmit": true,
         "allowImportingTsExtensions": true
     },
-    "include": ["typescript/src/**/*.ts", "typescript/test/**/*.ts"],
+    "include": [
+        "typescript/src/**/*.ts",
+        "typescript/webview/**/*.ts",
+        "typescript/webview/**/*.tsx",
+        "typescript/test/**/*.ts",
+        "typescript/test/**/*.tsx"
+    ],
     "exclude": ["typescript/test/e2e/**/*.ts"]
 }
