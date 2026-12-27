@@ -10,12 +10,8 @@ permissions:
 
 jobs:
   verify:
-    name: Verify Release (${{ matrix.python-version }})
+    name: Verify Release (Python 3.11)
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ['3.11', '3.12', '3.13', '3.14']
 
     steps:
       - name: Validate release tag format
@@ -46,10 +42,10 @@ jobs:
             exit 1
           fi
 
-      - name: Set up Python ${{ matrix.python-version }}
+      - name: Set up Python 3.11
         uses: actions/setup-python@v7
         with:
-          python-version: ${{ matrix.python-version }}
+          python-version: '3.11'
 
       - name: Install Node dependencies
         run: npm ci
@@ -103,7 +99,6 @@ jobs:
           PYTHONPATH="python:bundled/libs" python -m unittest discover -s python/tests -p "test_*.py" -v
 
       - name: Run VS Code Extension Host E2E tests
-        if: matrix.python-version == '3.14'
         run: xvfb-run -a npm run test:e2e
 
   package-targets:

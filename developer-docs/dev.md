@@ -62,7 +62,7 @@ The diagram above describes the existing extension. The diagnostics retains the 
 | `tsconfig.json` / `webpack.config.js` | Root TypeScript config (extends `typescript/tsconfig.json`) and webpack 5 bundle configuration |
 | `noxfile.py` | Python task runner (`setup`, `tests`, `lint`, `build_package`, `update_packages`) |
 | `.devcontainer/` | Docker Compose + Dev Container provisioning Frappe v16 (or v15), MariaDB 11.8, and Redis |
-| `.github/workflows/ci.yml` | GitHub Actions CI (lint, typecheck, webpack bundle, Python 3.11 & 3.14 bundle checks, VSIX artifact) |
+| `.github/workflows/ci.yml` | GitHub Actions CI (lint, typecheck, webpack bundle, Python 3.11 unit/E2E checks, VSIX artifact) |
 | `.vscodeignore` | Files excluded when packaging the `.vsix` |
 
 ---
@@ -360,7 +360,7 @@ You can also run `nox --session update_packages` (which respects the `pinned` se
 GitHub Actions (`.github/workflows/ci.yml`) runs on every push and pull request to `main` / `master`:
 
 1. Sets up Node (from `.nvmrc`) and runs `npm ci`, `npm run lint`, `npm run typecheck`, `npm test`, `npm run package`.
-2. Matrix-tests Python `3.11` and `3.14`: installs `python/requirements.txt` into `bundled/libs/`, compiles `python/`, runs Python unit tests, and smoke-tests importing `pygls`, `lsprotocol`, `cattrs`, `attrs`, `packaging`, and `parso`.
+2. Runs on Python `3.11` (matching Frappe v15): installs `python/requirements.txt` into `bundled/libs/`, stages native `tree-sitter` wheels into `bundled/native/`, compiles `python/`, runs Python unit tests and VS Code Extension Host E2E tests, and smoke-tests importing `pygls`, `lsprotocol`, `cattrs`, `attrs`, `packaging`, and `parso`.
 3. Builds `frappe-vscode.vsix` and uploads it as a CI build artifact without publishing.
 
 ---
