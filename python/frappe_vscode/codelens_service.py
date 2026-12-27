@@ -8,14 +8,313 @@ import os
 from typing import Any
 
 from lsprotocol import types as lsp
+from pygls import uris
 
 from frappe_engine.bench_graph import FrappeEngine
 from frappe_engine.hooks_evaluator import evaluate_bench_hooks, get_doctype_hooks
+from frappe_engine.models import DocTypeUsageRole
 from frappe_engine.schema_merger import SchemaMerger
 
 MAX_GRAPH_NODES = 200
 MAX_GRAPH_EDGES = 1000
 _REL_FIELDTYPES = frozenset({"Link", "Table", "Table MultiSelect", "Dynamic Link"})
+_NON_HOOK_ROLE_ORDER: tuple[DocTypeUsageRole, ...] = (
+    DocTypeUsageRole.PY_CALL,
+    DocTypeUsageRole.JS_CALL,
+    DocTypeUsageRole.SCHEMA_REF,
+    DocTypeUsageRole.CUSTOM_REF,
+    DocTypeUsageRole.REPORT_REF,
+)
+
+
+def _format_role_lens_title(
+    role: DocTypeUsageRole | str, count: int, truncated: bool = False
+) -> str:
+    n = f"{count}+" if truncated else str(count)
+    match role:
+        case DocTypeUsageRole.PY_CALL:
+            return f"{n} py usage" if count == 1 else f"{n} py usages"
+        case DocTypeUsageRole.JS_CALL:
+            return f"{n} js usage" if count == 1 else f"{n} js usages"
+        case DocTypeUsageRole.SCHEMA_REF:
+            return f"{n} schema ref" if count == 1 else f"{n} schema refs"
+        case DocTypeUsageRole.CUSTOM_REF:
+            return f"{n} custom"
+        case DocTypeUsageRole.REPORT_REF:
+            return f"{n} report" if count == 1 else f"{n} reports"
+        case _:
+            return f"{n} {role}"
+
+
+def _resolve_role_locations_for_doctype(
+    engine: FrappeEngine,
+    canon_dt: str,
+    *,
+    max_per_role: int = 200,
+) -> tuple[dict[str, list[dict[str, Any]]], dict[str, int], dict[str, bool]]:
+    """Collect exact non-hook usage locations per role (strictly excluding hooks)."""
+    snap = engine.get_snapshot()
+    locations: dict[str, list[dict[str, Any]]] = {r: [] for r in _NON_HOOK_ROLE_ORDER}
+    counts: dict[str, int] = {r: 0 for r in _NON_HOOK_ROLE_ORDER}
+    truncated: dict[str, bool] = {r: False for r in _NON_HOOK_ROLE_ORDER}
+    seen: dict[str, set[tuple[str, int]]] = {r: set() for r in _NON_HOOK_ROLE_ORDER}
+
+    def _add(role: str, fpath: str, line_1based: int) -> None:
+        if not fpath or role not in locations:
+            return
+        line_num = max(1, int(line_1based))
+        key = (fpath, line_num)
+        if key in seen[role]:
+            return
+        seen[role].add(key)
+        counts[role] += 1
+        if len(locations[role]) < max_per_role:
+            locations[role].append({"file": fpath, "line": line_num})
+        else:
+            truncated[role] = True
+
+    # 1. Python call sites & JS references from indexed file_payloads
+    for fpath, (_app_name, fkind) in sorted(snap.file_index.items()):
+        payload = snap.file_payloads.get(fpath) or {}
+        if fkind == "python":
+            for call in payload.get("calls") or ():
+                if not isinstance(call, dict):
+                    continue
+                ln = int(call.get("l") or 1)
+                if call.get("dt") == canon_dt:
+                    _add(DocTypeUsageRole.PY_CALL, fpath, ln)
+                for ff_pair in call.get("ff") or ():
+                    if isinstance(ff_pair, (list, tuple)) and ff_pair and ff_pair[0] == canon_dt:
+                        _add(DocTypeUsageRole.PY_CALL, fpath, ln)
+        elif fkind == "js":
+            for jref in payload.get("js_refs") or ():
+                if isinstance(jref, dict) and jref.get("dt") == canon_dt:
+                    _add(DocTypeUsageRole.JS_CALL, fpath, int(jref.get("l") or 1))
+
+    # 2. Schema Link / Table / Table MultiSelect fields pointing to canon_dt
+    for other_name in sorted(snap.doctypes.keys()):
+        other_dt = snap.doctypes[other_name]
+        for fobj in other_dt.fields.values():
+            if fobj.fieldtype in ("Link", "Table", "Table MultiSelect") and (fobj.options or "").strip() == canon_dt:
+                _add(DocTypeUsageRole.SCHEMA_REF, other_dt.json_path, getattr(fobj, "line", 1) or 1)
+
+    # 3. Customizations (Custom Field / Property Setter)
+    for fpath, (_app_name, fkind) in sorted(snap.customization_files.items()):
+        if fkind not in ("fixture_json", "custom_json"):
+            continue
+        raw = (snap.file_payloads.get(fpath) or {}).get("records")
+        recs = raw if isinstance(raw, list) else ([raw] if isinstance(raw, dict) else [])
+        for rec in recs:
+            if not isinstance(rec, dict):
+                continue
+            rdt = rec.get("doctype")
+            if rdt == "Custom Field" and rec.get("dt") == canon_dt:
+                _add(DocTypeUsageRole.CUSTOM_REF, fpath, 1)
+            elif rdt == "Property Setter" and rec.get("doc_type") == canon_dt:
+                _add(DocTypeUsageRole.CUSTOM_REF, fpath, 1)
+
+    # 4. Reports referencing canon_dt
+    for rep in sorted(snap.reports.values(), key=lambda r: (r.json_path, r.name)):
+        if rep.ref_doctype == canon_dt:
+            _add(DocTypeUsageRole.REPORT_REF, rep.json_path, 1)
+
+    # Overlay counts from SQLite references_and_relations when available (respects live buffers)
+    qsvc = getattr(engine, "query_service", None)
+    if qsvc is not None and hasattr(qsvc, "count_references_by_role"):
+        db_counts = qsvc.count_references_by_role("doctype", canon_dt)
+        for role in _NON_HOOK_ROLE_ORDER:
+            if role in db_counts and counts[role] == 0:
+                counts[role] = db_counts[role]
+
+    return locations, counts, truncated
+
+
+def collect_doctype_non_hook_usages(
+    engine: FrappeEngine,
+    doctype: str,
+    *,
+    max_per_role: int = 200,
+) -> dict[str, Any]:
+    """Return non-hook DocType usage counts and locations grouped by role."""
+    base_dt = engine.get_doctype(doctype)
+    canon_dt = base_dt.name if base_dt is not None else doctype
+    locations, counts, truncated = _resolve_role_locations_for_doctype(
+        engine, canon_dt, max_per_role=max_per_role
+    )
+    return {
+        "doctype": canon_dt,
+        "total_count": sum(counts.values()),
+        "counts": counts,
+        "truncated": any(truncated.values()),
+        "truncated_by_role": truncated,
+        "locations": locations,
+    }
+
+
+def _to_peek_locations(raw_entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for entry in raw_entries:
+        fpath = entry.get("file")
+        if not fpath:
+            continue
+        target_uri = uris.from_fs_path(fpath)
+        if target_uri:
+            out.append({"uri": target_uri, "line": max(0, int(entry.get("line", 1)) - 1)})
+    return out
+
+
+def build_doctype_lenses(
+    engine: FrappeEngine,
+    *,
+    uri: str,
+    dt_name: str,
+    target_line: int,
+    hooks: Any | None = None,
+) -> list[lsp.CodeLens]:
+    """Emit Frappe Hooks lens (if any) and separate inline non-hook usage lenses for *dt_name*."""
+    lenses: list[lsp.CodeLens] = []
+    lens_range = lsp.Range(
+        start=lsp.Position(line=max(0, target_line), character=0),
+        end=lsp.Position(line=max(0, target_line), character=0),
+    )
+
+    hooks_obj = hooks if hooks is not None else evaluate_bench_hooks(engine)
+    dt_hooks = get_doctype_hooks(hooks_obj, dt_name)
+    if dt_hooks["total_count"] > 0:
+        parts: list[str] = []
+        if dt_hooks["doc_events"]:
+            parts.append(f"{len(dt_hooks['doc_events'])} doc_events")
+        if dt_hooks["override_doctype_class"]:
+            parts.append(f"{len(dt_hooks['override_doctype_class'])} override")
+        js_count = (
+            len(dt_hooks["doctype_js"])
+            + len(dt_hooks["doctype_list_js"])
+            + len(dt_hooks["doctype_tree_js"])
+            + len(dt_hooks["doctype_calendar_js"])
+        )
+        if js_count:
+            parts.append(f"{js_count} doctype_js")
+        perm_count = len(dt_hooks["permission_query_conditions"]) + len(dt_hooks["has_permission"])
+        if perm_count:
+            parts.append(f"{perm_count} perm_hooks")
+
+        hook_locations: list[dict[str, Any]] = []
+        for bucket_key in (
+            "doc_events",
+            "override_doctype_class",
+            "doctype_js",
+            "doctype_list_js",
+            "doctype_tree_js",
+            "doctype_calendar_js",
+            "permission_query_conditions",
+            "has_permission",
+        ):
+            hook_locations.extend(_to_peek_locations(dt_hooks[bucket_key]))
+
+        lenses.append(
+            lsp.CodeLens(
+                range=lens_range,
+                command=lsp.Command(
+                    title=f"Frappe Hooks ({dt_name}): " + " · ".join(parts),
+                    command="frappe-vscode.peekHookLocations",
+                    arguments=[uri, max(0, target_line), hook_locations],
+                ),
+            )
+        )
+
+    usages = collect_doctype_non_hook_usages(engine, dt_name)
+    if usages["total_count"] == 0:
+        lenses.append(
+            lsp.CodeLens(
+                range=lens_range,
+                command=lsp.Command(
+                    title=f"Usages ({usages['doctype']}): 0",
+                    command="",
+                ),
+            )
+        )
+        return lenses
+
+    for role in _NON_HOOK_ROLE_ORDER:
+        cnt = usages["counts"].get(role, 0)
+        if cnt <= 0:
+            continue
+        peek_locs = _to_peek_locations(usages["locations"].get(role, []))
+        lenses.append(
+            lsp.CodeLens(
+                range=lens_range,
+                command=lsp.Command(
+                    title=_format_role_lens_title(
+                        role, cnt, truncated=bool(usages["truncated_by_role"].get(role))
+                    ),
+                    command="frappe-vscode.peekHookLocations",
+                    arguments=[uri, max(0, target_line), peek_locs],
+                ),
+            )
+        )
+    return lenses
+
+
+def compute_doctype_json_lenses(
+    engine: FrappeEngine,
+    *,
+    uri: str,
+    file_path: str,
+    source: str,
+) -> list[lsp.CodeLens]:
+    """Emit DocType Hooks + separate non-hook usage lenses on a DocType JSON schema file."""
+    del file_path
+    from frappe_engine.diagnostics.facts.json import JsonObject, JsonString, parse_json_document
+    from frappe_engine.spans import SourceMap
+
+    smap = SourceMap(source)
+    doc = parse_json_document(source, source_map=smap)
+    if doc.errors or not isinstance(doc.root, JsonObject):
+        return []
+    dt_kind = doc.root.get("doctype")
+    dt_name_node = doc.root.get("name")
+    if not (
+        isinstance(dt_kind, JsonString)
+        and dt_kind.value == "DocType"
+        and isinstance(dt_name_node, JsonString)
+        and dt_name_node.value.strip()
+    ):
+        return []
+    name_line, _ = smap.to_position(dt_name_node.span.start)
+    return build_doctype_lenses(
+        engine, uri=uri, dt_name=dt_name_node.value.strip(), target_line=name_line
+    )
+
+
+def compute_js_form_lenses(
+    engine: FrappeEngine,
+    *,
+    uri: str,
+    file_path: str,
+    source: str,
+) -> list[lsp.CodeLens]:
+    """Emit DocType Hooks + separate non-hook usage lenses on each `frappe.ui.form.on` registration."""
+    from frappe_engine.js_analyzer import JSScanStatus, scan_js
+
+    scan = scan_js(source, file_path=file_path, registry=engine.get_registry())
+    if scan.status is JSScanStatus.UNAVAILABLE or not scan.analysis.form_handlers:
+        return []
+    hooks = evaluate_bench_hooks(engine)
+    lenses: list[lsp.CodeLens] = []
+    seen: set[tuple[str, int]] = set()
+    for fh in scan.analysis.form_handlers:
+        if not fh.doctype:
+            continue
+        line_idx = max(0, fh.line - 1)
+        if (fh.doctype, line_idx) in seen:
+            continue
+        seen.add((fh.doctype, line_idx))
+        lenses.extend(
+            build_doctype_lenses(
+                engine, uri=uri, dt_name=fh.doctype, target_line=line_idx, hooks=hooks
+            )
+        )
+    return lenses
 
 
 @dataclass(frozen=True, slots=True)

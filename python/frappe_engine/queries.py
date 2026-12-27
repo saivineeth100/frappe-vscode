@@ -925,6 +925,34 @@ class SemanticQueryService:
         next_cursor = f"{page[-1].file_path}:{page[-1].ordinal}" if (has_more and page) else None
         return PagedResult(items=page, next_cursor=next_cursor)
 
+    def count_references_by_role(
+        self,
+        target_kind: str,
+        target_key: str,
+    ) -> dict[str, int]:
+        """Return reference counts grouped by role via idx_refs_target, respecting overlays."""
+        masked = self._overlays.masked_paths()
+        counts: dict[str, int] = {}
+        with self._store.read_transaction() as conn:
+            rows = conn.execute(
+                """
+                SELECT file_path, role
+                FROM references_and_relations
+                WHERE target_kind = ? AND target_key = ?
+                """,
+                (target_kind, target_key),
+            ).fetchall()
+            for r in rows:
+                if r["file_path"] in masked:
+                    continue
+                role = str(r["role"])
+                counts[role] = counts.get(role, 0) + 1
+        for contrib in self._overlays.snapshot().values():
+            for ref in contrib.references:
+                if ref.target_kind == target_kind and ref.target_key == target_key:
+                    counts[ref.role] = counts.get(ref.role, 0) + 1
+        return counts
+
     # -----------------------------------------------------------------------
     # 9. get_relationships
     # -----------------------------------------------------------------------

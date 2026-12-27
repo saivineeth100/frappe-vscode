@@ -15,7 +15,6 @@ from frappe_vscode.utils import get_doc_type_suggestions
 
 class QueryBuilderDocTypeSuggestionHandler(FunctionSuggestionsHandler):
     def handle(self, function_details: FunctionDetails, position: lsptypes.Position):
-        _ = position
         ctx: CursorCallContext | None = getattr(function_details, "cursor_context", None)
         if ctx is None:
             return None
@@ -28,10 +27,17 @@ class QueryBuilderDocTypeSuggestionHandler(FunctionSuggestionsHandler):
         )
         if role == ArgRole.SINGLE_DOCTYPE:
             return get_doc_type_suggestions(
-                self.frappe_parser, ctx.prefix, ctx.within_string, single_only=True
+                self.frappe_parser,
+                ctx.prefix,
+                ctx.within_string,
+                single_only=True,
+                position=position,
             )
         if role == ArgRole.DOCTYPE or (spec is None and ctx.arg_index == 1):
             return get_doc_type_suggestions(
-                self.frappe_parser, ctx.prefix, ctx.within_string
+                self.frappe_parser,
+                ctx.prefix,
+                ctx.within_string,
+                position=position,
             )
         return None

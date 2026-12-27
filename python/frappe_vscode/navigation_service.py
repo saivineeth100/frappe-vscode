@@ -411,16 +411,13 @@ class NavigationService:
         if dt is not None and dt.json_path:
             _append(proven, _location(dt.json_path, 1, 0))
 
-        # 2. SQLite references_and_relations via SemanticQueryService if available
-        qsvc = getattr(self._engine, "query_service", None)
-        if qsvc is not None:
-            ref_page = qsvc.get_references("doctype", doctype, limit=200)
-            for row in ref_page.items:
-                loc = _location(row.file_path, max(1, int(row.line)), max(0, int(row.col)))
-                if getattr(row, "confidence", "proven") == "uncertain":
-                    _append(uncertain, loc)
-                else:
-                    _append(proven, loc)
+        # 2. Non-hook usages (py, js, schema, custom, reports) via shared codelens_service
+        from frappe_vscode.codelens_service import collect_doctype_non_hook_usages
+
+        usage_summary = collect_doctype_non_hook_usages(self._engine, doctype)
+        for role_locs in usage_summary["locations"].values():
+            for entry in role_locs:
+                _append(proven, _location(entry["file"], max(1, int(entry.get("line", 1)))))
 
         # 3. Hooks referencing this DocType
         hooks = evaluate_bench_hooks(self._engine)
@@ -431,13 +428,6 @@ class NavigationService:
         if doctype in hooks.override_doctype_class:
             for entry in hooks.override_doctype_class[doctype].entries:
                 _append(proven, _location(entry.file_path, entry.line))
-
-        # 4. Indexed Python call sites mentioning this DocType
-        snap = self._engine.get_snapshot()
-        for fpath, mod in snap.python_modules.items():
-            for call in getattr(mod, "frappe_calls", ()):
-                if call.doctype_arg == doctype:
-                    _append(proven, _location(fpath, call.line, call.col))
 
         return ReferenceReport(
             target_kind="doctype",

@@ -34,3 +34,6 @@ All coding agents working in this repository MUST follow these rules alongside t
 8. **Documentation Parity Gate:**
    - Any change to a feature, command, setting, diagnostic rule, quick action, or MCP tool MUST update its single owning `docs/` (user) and `developer-docs/` (contributor) file in the same change.
    - Preserve existing comments/docstrings unrelated to your changes and explain non-obvious invariants, concurrency/transaction guards, and security choices beside the code.
+9. **Control Flow & Shared Constants:**
+   - **Never nest more than 3 `if` levels** — flatten with early returns, guard clauses, or cohesive helper functions.
+   - **Use enums (`StrEnum` in Python, string enums/unions in TypeScript)** instead of repeating the same string literals across multiple places, and prefer `match`/`case` (or `switch` / mapping dispatch) over long `if`/`elif` chains on enums.

@@ -65,12 +65,15 @@ class JSCursorKind(StrEnum):
     HANDLER_KEY = "handler_key"
     FRM_FIELD = "frm_field"
     FRM_TABLE_FIELD = "frm_table_field"
+    CHILD_FIELD = "child_field"
     DOCFIELD_PROPERTY = "docfield_property"
     FRM_DOC_ATTR = "frm_doc_attr"
     CALL_METHOD = "call_method"
     DB_DOCTYPE = "db_doctype"
     DB_SINGLE_DOCTYPE = "db_single_doctype"
     DB_FIELD = "db_field"
+    FILTER_DOCTYPE = "filter_doctype"
+    FILTER_OPERATOR = "filter_operator"
 
 
 class TSIdentNodeType(StrEnum):
@@ -141,6 +144,8 @@ class JSCursorContext:
     prefix: str
     within_string: bool
     is_child_row: bool = False
+    table_field: str | None = None
+    filter_first: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -892,6 +897,92 @@ def analyze_js(
 _JS_FRM_DOC_ATTR_RE = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]*)\.(?:doc|fields_dict)\.([\w$]*)$")
 
 
+@dataclass
+class _JSFrame:
+    kind: str  # "(" | "[" | "{"
+    index: int = 0
+    after_colon: bool = False
+    current_key: str | None = None
+    first_string: str | None = None
+    dict_prop_values: dict[str, str] | None = None
+
+    def __post_init__(self) -> None:
+        if self.kind == "{" and self.dict_prop_values is None:
+            self.dict_prop_values = {}
+
+
+def _js_call_frames(
+    scan: JSScan, opening: int, cursor: tuple[int, int]
+) -> tuple[list[_JSFrame], int]:
+    """Walk scan tokens from *opening* (`(`) up to *cursor* building nested delimiter frames."""
+    stack: list[_JSFrame] = [_JSFrame("(")]
+    i = opening + 1
+    while i < len(scan.tokens):
+        tok = scan.tokens[i]
+        if (tok.line, tok.col) >= cursor:
+            break
+        frame = stack[-1]
+        if tok.kind == "punct":
+            if tok.value in ("(", "[", "{"):
+                stack.append(_JSFrame(tok.value))
+            elif tok.value in (")", "]", "}"):
+                if len(stack) > 1:
+                    stack.pop()
+            elif tok.value == ":" and frame.kind == "{":
+                frame.after_colon = True
+            elif tok.value == ",":
+                frame.index += 1
+                frame.after_colon = False
+                if frame.kind == "{":
+                    frame.current_key = None
+        elif tok.kind in ("ident", "string"):
+            if frame.kind == "{":
+                if not frame.after_colon:
+                    frame.current_key = tok.value
+                elif tok.kind == "string" and frame.current_key and frame.dict_prop_values is not None:
+                    frame.dict_prop_values.setdefault(frame.current_key, tok.value)
+            elif frame.kind == "[" and frame.index == 0 and tok.kind == "string" and frame.first_string is None:
+                frame.first_string = tok.value
+        i += 1
+    return stack[1:], stack[0].index
+
+
+def _active_js_string_prefix(cur_before: str) -> str | None:
+    """Return prefix inside an unclosed JS string literal ending at cursor, or None."""
+    quote: str | None = None
+    start = 0
+    i = 0
+    while i < len(cur_before):
+        ch = cur_before[i]
+        if quote is not None:
+            if ch == "\\" and i + 1 < len(cur_before):
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+        elif ch in ("'", '"'):
+            quote = ch
+            start = i + 1
+        i += 1
+    if quote is None:
+        return None
+    return cur_before[start:]
+
+
+def _extract_js_string_or_key_prefix(
+    cur_before: str, inner_frames: list[_JSFrame]
+) -> tuple[str, bool] | None:
+    """Return `(prefix, within_string)` for a quoted literal or unquoted object key."""
+    str_prefix = _active_js_string_prefix(cur_before)
+    if str_prefix is not None:
+        return str_prefix, True
+    if inner_frames and inner_frames[-1].kind == "{" and not inner_frames[-1].after_colon:
+        km = re.search(r"(?:^|[{,]\s*)([A-Za-z_$][\w$]*|)$", cur_before)
+        if km:
+            return km.group(1), False
+    return None
+
+
 def extract_js_cursor_context(
     code: str,
     line_1based: int,
@@ -917,36 +1008,109 @@ def extract_js_cursor_context(
             continue
         if end < len(scan.tokens) and (scan.tokens[end].line, scan.tokens[end].col) < cursor:
             continue
-        m = re.search(r"""["']([^"']*)$""", cur_before)
-        if not m:
-            break
-        arg_no = sum((scan.tokens[k].line, scan.tokens[k].col) <= cursor for k in scan.items(opening))
         spec = reg.js_methods.get(name)
         if spec is None:
             break
-        arg_pos = max(0, arg_no - 1)
-        matching_args = [a for a in spec.args if a.pos == arg_pos]
-        if spec.is_form_registration and arg_pos == 0:
-            return JSCursorContext("form_doctype", None, m[1], True)
-        for js_arg in matching_args:
-            if js_arg.role == ArgRole.SINGLE_DOCTYPE:
-                return JSCursorContext("db_single_doctype", None, m[1], True)
-            if js_arg.role == ArgRole.DOCTYPE:
-                return JSCursorContext("db_doctype", None, m[1], True)
-            if js_arg.role == ArgRole.CALLABLE and (
-                re.search(r"""(?:method\s*:|\()\s*["'][^"']*$""", cur_before)
+        frames, arg_pos = _js_call_frames(scan, opening, cursor)
+        tok_prefix = _extract_js_string_or_key_prefix(cur_before, frames)
+        if tok_prefix is None:
+            break
+        prefix, within_string = tok_prefix
+
+        if spec.is_form_registration and arg_pos == 0 and not frames and within_string:
+            return JSCursorContext(JSCursorKind.FORM_DOCTYPE, None, prefix, True)
+
+        # Dict-doc calls (e.g. frappe.db.insert({ doctype: "Customer", field: val }))
+        if spec.doctype_from_dict_prop and arg_pos == 0 and frames and frames[0].kind == "{":
+            obj_frame = frames[0]
+            resolved_dt = dt or (obj_frame.dict_prop_values or {}).get(spec.doctype_from_dict_prop)
+            if obj_frame.after_colon and obj_frame.current_key == spec.doctype_from_dict_prop and within_string:
+                return JSCursorContext(JSCursorKind.DB_DOCTYPE, None, prefix, True)
+            if not obj_frame.after_colon and resolved_dt:
+                return JSCursorContext(JSCursorKind.DB_FIELD, resolved_dt, prefix, within_string)
+            break
+
+        # Match direct positional arg OR object_prop inside options object
+        matched: tuple[Any, list[_JSFrame]] | None = None
+        for js_arg in spec.args:
+            if js_arg.pos != arg_pos:
+                continue
+            if js_arg.object_prop:
+                if (
+                    frames
+                    and frames[0].kind == "{"
+                    and frames[0].after_colon
+                    and frames[0].current_key == js_arg.object_prop
+                ):
+                    matched = (js_arg, frames[1:])
+                    break
+            elif not frames or js_arg.role in (
+                ArgRole.FIELDS,
+                ArgRole.FILTERS,
+                ArgRole.FIELD_VALUE_MAP,
+                ArgRole.CHILD_ROW_DICT,
             ):
-                return JSCursorContext("call_method", dt, m[1], True)
-            if js_arg.role == ArgRole.HOOK_NAME and dt:
-                return JSCursorContext("handler_key", dt, m[1], True)
-            if js_arg.role == ArgRole.DOCFIELD_PROPERTY and dt:
-                return JSCursorContext("docfield_property", dt, m[1], True)
-            if js_arg.role == ArgRole.TABLE_FIELD and dt:
-                return JSCursorContext("frm_table_field", dt, m[1], True)
-            if js_arg.role in (ArgRole.FIELD, ArgRole.FIELDS, ArgRole.FIELD_VALUE_MAP) and dt:
-                if spec.doctype_from_enclosing_form:
-                    return JSCursorContext("frm_field", dt, m[1], True)
-                return JSCursorContext("db_field", dt, m[1], True)
+                matched = (js_arg, frames)
+                break
+
+        if matched is None:
+            break
+        js_arg, inner_frames = matched
+        role = js_arg.role
+        field_kind = JSCursorKind.FRM_FIELD if spec.doctype_from_enclosing_form else JSCursorKind.DB_FIELD
+
+        if role == ArgRole.SINGLE_DOCTYPE and within_string:
+            return JSCursorContext(JSCursorKind.DB_SINGLE_DOCTYPE, None, prefix, True)
+        if role == ArgRole.DOCTYPE and within_string:
+            return JSCursorContext(JSCursorKind.DB_DOCTYPE, None, prefix, True)
+        if role == ArgRole.CALLABLE and within_string:
+            return JSCursorContext(JSCursorKind.CALL_METHOD, dt, prefix, True)
+        if role == ArgRole.HOOK_NAME and dt and within_string:
+            return JSCursorContext(JSCursorKind.HANDLER_KEY, dt, prefix, True)
+        if role == ArgRole.DOCFIELD_PROPERTY and dt and within_string:
+            return JSCursorContext(JSCursorKind.DOCFIELD_PROPERTY, dt, prefix, True)
+        if role == ArgRole.TABLE_FIELD and dt and within_string:
+            return JSCursorContext(JSCursorKind.FRM_TABLE_FIELD, dt, prefix, True)
+        if role == ArgRole.CHILD_ROW_DICT and dt and inner_frames and inner_frames[-1].kind == "{" and not inner_frames[-1].after_colon:
+            call_args = list(scan.items(opening))
+            table_name: str | None = None
+            if js_arg.table_arg_pos is not None and js_arg.table_arg_pos < len(call_args):
+                t_tok = scan.tokens[call_args[js_arg.table_arg_pos]]
+                if t_tok.kind == "string":
+                    table_name = t_tok.value
+            if table_name:
+                return JSCursorContext(
+                    JSCursorKind.CHILD_FIELD,
+                    dt,
+                    prefix,
+                    within_string,
+                    is_child_row=True,
+                    table_field=table_name,
+                )
+        if role == ArgRole.FILTERS and dt:
+            if inner_frames and inner_frames[-1].kind == "{" and not inner_frames[-1].after_colon:
+                return JSCursorContext(field_kind, dt, prefix, within_string)
+            if inner_frames and inner_frames[-1].kind == "[" and within_string:
+                tup_frame = inner_frames[-1]
+                if tup_frame.index == 0:
+                    return JSCursorContext(JSCursorKind.FILTER_DOCTYPE, dt, prefix, True)
+                if tup_frame.index == 1 and tup_frame.first_string:
+                    return JSCursorContext(
+                        field_kind,
+                        dt,
+                        prefix,
+                        True,
+                        filter_first=tup_frame.first_string,
+                    )
+                if tup_frame.index == 2:
+                    return JSCursorContext(JSCursorKind.FILTER_OPERATOR, dt, prefix, True)
+        if role == ArgRole.FIELD_VALUE_MAP and dt:
+            if not inner_frames and within_string:
+                return JSCursorContext(field_kind, dt, prefix, True)
+            if inner_frames and inner_frames[-1].kind == "{" and not inner_frames[-1].after_colon:
+                return JSCursorContext(field_kind, dt, prefix, within_string)
+        if role in (ArgRole.FIELD, ArgRole.FIELDS) and dt and within_string:
+            return JSCursorContext(field_kind, dt, prefix, True)
         break
 
     m = _JS_FRM_DOC_ATTR_RE.search(cur_before)

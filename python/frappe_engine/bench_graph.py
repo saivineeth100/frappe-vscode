@@ -38,6 +38,7 @@ from .storage.sqlite_store import (
     HookRow,
     ParseStatus,
     PatchRow,
+    ReferenceRow,
     ReportRow,
     SqliteStore,
     SymbolRow,
@@ -48,6 +49,7 @@ from .models import (
     BenchDiscovery,
     DocTypeField,
     DocTypeSchema,
+    DocTypeUsageRole,
     HookRegistrationUsage,
     LiveBuffer,
     ModuleInfo,
@@ -568,7 +570,9 @@ def _payload_to_contribution(
     symbols: list[SymbolRow] = []
     hooks: list[HookRow] = []
     patches: list[PatchRow] = []
+    references: list[ReferenceRow] = []
     reports: list[ReportRow] = []
+    ref_ord = 0
 
     if file_kind == "doctype_json" and payload.get("name"):
         dt_name = str(payload["name"])
@@ -594,32 +598,66 @@ def _payload_to_contribution(
             fname = str(fld.get("fieldname") or "")
             if not fname:
                 continue
+            ftype = str(fld.get("fieldtype") or "Data")
+            fopts = str(fld["options"]).strip() if fld.get("options") is not None else None
             fields_rows.append(
                 FieldRow(
                     file_path=file_path,
                     doctype_name=dt_name,
                     field_ordinal=idx,
                     fieldname=fname,
-                    fieldtype=str(fld.get("fieldtype") or "Data"),
+                    fieldtype=ftype,
                     label=str(fld.get("label") or ""),
-                    options=str(fld["options"]) if fld.get("options") is not None else None,
+                    options=fopts,
                     reqd=bool(fld.get("reqd")),
                     fetch_from=str(fld["fetch_from"]) if fld.get("fetch_from") is not None else None,
                 )
             )
+            if ftype in ("Link", "Table", "Table MultiSelect") and fopts:
+                references.append(
+                    ReferenceRow(
+                        file_path=file_path,
+                        ordinal=ref_ord,
+                        source_entity=f"{dt_name}.{fname}",
+                        target_kind="doctype",
+                        target_key=fopts,
+                        role=DocTypeUsageRole.SCHEMA_REF,
+                        certainty="exact",
+                        span_start=0,
+                        span_end=0,
+                    )
+                )
+                ref_ord += 1
     elif file_kind == "report_json" and payload.get("name"):
+        rep_name = str(payload["name"])
+        ref_dt = str(payload["ref_doctype"]).strip() if payload.get("ref_doctype") else None
         reports.append(
             ReportRow(
                 file_path=file_path,
-                report_name=str(payload["name"]),
+                report_name=rep_name,
                 app_id=app_name,
                 module=str(payload.get("module") or ""),
                 report_type=str(payload.get("report_type") or ""),
-                ref_doctype=str(payload["ref_doctype"]) if payload.get("ref_doctype") else None,
+                ref_doctype=ref_dt,
                 is_standard=bool(payload.get("is_standard")),
                 payload_json=payload_json,
             )
         )
+        if ref_dt:
+            references.append(
+                ReferenceRow(
+                    file_path=file_path,
+                    ordinal=ref_ord,
+                    source_entity=rep_name,
+                    target_kind="doctype",
+                    target_key=ref_dt,
+                    role=DocTypeUsageRole.REPORT_REF,
+                    certainty="exact",
+                    span_start=0,
+                    span_end=0,
+                )
+            )
+            ref_ord += 1
     elif file_kind == "python":
         mod_name = str(payload.get("mod") or payload.get("module") or "")
         ordinal = 0
@@ -674,10 +712,97 @@ def _payload_to_contribution(
                 )
             )
             ordinal += 1
+        seen_py_refs: set[tuple[str, int]] = set()
+        for call in payload.get("calls") or ():
+            if not isinstance(call, dict):
+                continue
+            ln = int(call.get("l") or 1)
+            dt_val = call.get("dt")
+            if isinstance(dt_val, str) and dt_val and (dt_val, ln) not in seen_py_refs:
+                seen_py_refs.add((dt_val, ln))
+                references.append(
+                    ReferenceRow(
+                        file_path=file_path,
+                        ordinal=ref_ord,
+                        source_entity=str(call.get("c") or mod_name),
+                        target_kind="doctype",
+                        target_key=dt_val,
+                        role=DocTypeUsageRole.PY_CALL,
+                        certainty="exact",
+                        span_start=0,
+                        span_end=0,
+                    )
+                )
+                ref_ord += 1
+            for ff_pair in call.get("ff") or ():
+                if (
+                    isinstance(ff_pair, (list, tuple))
+                    and ff_pair
+                    and isinstance(ff_pair[0], str)
+                    and ff_pair[0]
+                    and (ff_pair[0], ln) not in seen_py_refs
+                ):
+                    seen_py_refs.add((ff_pair[0], ln))
+                    references.append(
+                        ReferenceRow(
+                            file_path=file_path,
+                            ordinal=ref_ord,
+                            source_entity=str(call.get("c") or mod_name),
+                            target_kind="doctype",
+                            target_key=ff_pair[0],
+                            role=DocTypeUsageRole.PY_CALL,
+                            certainty="exact",
+                            span_start=0,
+                            span_end=0,
+                        )
+                    )
+                    ref_ord += 1
+    elif file_kind == "js":
+        seen_js_refs: set[tuple[str, int]] = set()
+        for jref in payload.get("js_refs") or ():
+            if not isinstance(jref, dict):
+                continue
+            dt_val = jref.get("dt")
+            ln = int(jref.get("l") or 1)
+            if isinstance(dt_val, str) and dt_val and (dt_val, ln) not in seen_js_refs:
+                seen_js_refs.add((dt_val, ln))
+                references.append(
+                    ReferenceRow(
+                        file_path=file_path,
+                        ordinal=ref_ord,
+                        source_entity=str(payload.get("rel_path") or os.path.basename(file_path)),
+                        target_kind="doctype",
+                        target_key=dt_val,
+                        role=DocTypeUsageRole.JS_CALL,
+                        certainty="exact",
+                        span_start=0,
+                        span_end=0,
+                    )
+                )
+                ref_ord += 1
     elif file_kind == "hooks":
         hooks.extend(_extract_hook_rows(file_path, payload))
     elif file_kind in ("fixture_json", "custom_json"):
-        customizations.extend(_extract_customization_rows(file_path, file_kind, payload))
+        extracted_customs = _extract_customization_rows(file_path, file_kind, payload)
+        customizations.extend(extracted_customs)
+        seen_cust: set[tuple[str, str]] = set()
+        for crow in extracted_customs:
+            if crow.target_doctype and (crow.target_doctype, crow.record_role) not in seen_cust:
+                seen_cust.add((crow.target_doctype, crow.record_role))
+                references.append(
+                    ReferenceRow(
+                        file_path=file_path,
+                        ordinal=ref_ord,
+                        source_entity=crow.fieldname or crow.record_role,
+                        target_kind="doctype",
+                        target_key=crow.target_doctype,
+                        role=DocTypeUsageRole.CUSTOM_REF,
+                        certainty="exact",
+                        span_start=0,
+                        span_end=0,
+                    )
+                )
+                ref_ord += 1
     elif file_kind == "patches_txt":
         patches.extend(_extract_patch_rows(file_path, app_name, payload))
 
@@ -690,6 +815,7 @@ def _payload_to_contribution(
             symbols=tuple(symbols),
             hooks=tuple(hooks),
             patches=tuple(patches),
+            references=tuple(references),
             reports=tuple(reports),
         ),
         payload_json,
@@ -1901,7 +2027,30 @@ class FrappeEngine:
         if fkind == "js":
             paths_map = app_paths if app_paths is not None else self._snapshot.discovery.app_paths
             rel_path = self._infer_app_relative_path(fpath, app_name, paths_map)
-            return {"module": module_name, "rel_path": rel_path}
+            js_refs: list[dict[str, Any]] = []
+            digest: str | None = None
+            try:
+                text = safe_read_text(fpath, allowed_roots)
+                digest = self._digest(text)
+                if previous_payload and previous_payload.get("digest") == digest and "js_refs" in previous_payload:
+                    return previous_payload
+                from .js_analyzer import JSScanStatus, scan_js
+
+                scan = scan_js(text, file_path=fpath, registry=self.get_registry())
+                if scan.status is not JSScanStatus.UNAVAILABLE:
+                    seen_dt_lines: set[tuple[str, int]] = set()
+                    for ref in scan.references:
+                        if ref.role == "doctype" and ref.token.value:
+                            key = (ref.token.value, int(ref.token.line))
+                            if key not in seen_dt_lines:
+                                seen_dt_lines.add(key)
+                                js_refs.append({"dt": ref.token.value, "l": int(ref.token.line), "c": int(ref.token.col)})
+            except (OSError, SensitivePathError, FileTooLargeError):
+                pass
+            result_js: dict[str, Any] = {"module": module_name, "rel_path": rel_path, "js_refs": js_refs}
+            if digest is not None:
+                result_js["digest"] = digest
+            return result_js
         if fkind == "hooks":
             disc = self._snapshot.discovery
             ver = py_version if py_version is not None else disc.python_version

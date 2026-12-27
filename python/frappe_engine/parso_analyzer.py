@@ -47,6 +47,8 @@ class CursorCallContext:
     positional_count: int = 0
     in_filter_value: bool = False
     container_length: int | None = None
+    dict_doc_slot: str | None = None  # "doctype_value" | "field_key" | "child_field_key"
+    is_dict_doc: bool = False
 
 
 @dataclass(frozen=True)
@@ -1403,6 +1405,8 @@ class _DelimFrame:
     after_colon: bool = False
     first: str | None = None
     keys: tuple[str, ...] = ()
+    current_key: str | None = None
+    doctype_value: str | None = None
 
 
 def _cursor_state(text):
@@ -1422,7 +1426,13 @@ def _cursor_state(text):
                 i += len(quote)
                 if frame.index == 0 and frame.first is None:
                     frame.first = buf
-                if frame.kind != "{" or not frame.after_colon:
+                if frame.kind == "{":
+                    if not frame.after_colon:
+                        frame.keys += (buf,)
+                        frame.current_key = buf
+                    elif frame.current_key == "doctype" and frame.doctype_value is None:
+                        frame.doctype_value = buf
+                else:
                     frame.keys += (buf,)
                 quote = None
                 buf = ""
@@ -1452,6 +1462,8 @@ def _cursor_state(text):
         elif ch == ",":
             frame.index += 1
             frame.after_colon = False
+            if frame.kind == "{":
+                frame.current_key = None
             if len(stack) == 1:
                 if kw is None:
                     positional += 1
@@ -1529,12 +1541,38 @@ def extract_call_at_position(
     role = spec.role_at_cursor(index, kw)
     fields = kind == "list" and role in (ArgRole.FIELD, ArgRole.FIELDS)
     table = child = None
+    is_dict_doc = False
+    dict_doc_slot: str | None = None
     if best.receiver:
         dt = best.receiver[0]
         table = table_argument(spec, best.pos, best.kwargs, bindings)
         child = child_doctype(schema_merger, dt, table)
     else:
         dt = _safe_string_literal(doctype_node(spec, best.pos, best.kwargs, bindings))
+        if getattr(spec, "allows_dict_doc", False) and index == 1 and kw is None and frames and frames[0].kind == "{":
+            is_dict_doc = True
+            if not dt and frames[0].doctype_value:
+                dt = frames[0].doctype_value
+            if len(frames) == 1:
+                if frames[0].after_colon and frames[0].current_key == "doctype":
+                    dict_doc_slot = "doctype_value"
+                elif not frames[0].after_colon:
+                    dict_doc_slot = "field_key"
+            elif (
+                len(frames) == 2
+                and frames[0].after_colon
+                and frames[1].kind == "{"
+                and not frames[1].after_colon
+            ) or (
+                len(frames) == 3
+                and frames[0].after_colon
+                and frames[1].kind == "["
+                and frames[2].kind == "{"
+                and not frames[2].after_colon
+            ):
+                table = frames[0].current_key
+                child = child_doctype(schema_merger, dt, table)
+                dict_doc_slot = "child_field_key"
     container_length = None
     if frames and frame.kind in "[(" and role == ArgRole.FILTERS and cursor <= parsed.tree.end_pos:
         leaf = parsed.tree.get_leaf_for_position(cursor)
@@ -1555,8 +1593,17 @@ def extract_call_at_position(
         list_item_index=frame.index if frames and frame.kind in "[(" else None,
         list_first_string=frame.first, passed_kwargs=tuple(sorted(passed.union(best.kwargs))),
         positional_count=positional, container_length=container_length,
-        in_filter_value=(len(frames) > 2 or (kind == "dict_key" and any(f.after_colon for f in frames[:-1]))
-                         or (len(frames) == 2 and frames[0].index >= 2 and frames[0].first is not None)),
+        in_filter_value=(
+            False
+            if is_dict_doc
+            else (
+                len(frames) > 2
+                or (kind == "dict_key" and any(f.after_colon for f in frames[:-1]))
+                or (len(frames) == 2 and frames[0].index >= 2 and frames[0].first is not None)
+            )
+        ),
+        dict_doc_slot=dict_doc_slot,
+        is_dict_doc=is_dict_doc,
     )
 
 

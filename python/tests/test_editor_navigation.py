@@ -200,7 +200,8 @@ class TestEditorNavigation(unittest.TestCase):
         self.assertTrue(report.coverage_complete)
         self.assertGreaterEqual(len(report.proven), 1)
         uris = [loc.uri for loc in report.proven]
-        self.assertTrue(any(u.endswith("api.py") or u.endswith("hooks.py") for u in uris))
+        self.assertTrue(any(u.endswith("api.py") for u in uris), f"Expected api.py call site in {uris}")
+        self.assertTrue(any(u.endswith("hooks.py") for u in uris), f"Expected hooks.py in {uris}")
 
         field_report = self.nav.find_field_references("Sales Invoice", "customer")
         self.assertEqual(field_report.owner_doctype, "Sales Invoice")

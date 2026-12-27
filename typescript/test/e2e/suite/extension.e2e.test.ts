@@ -151,8 +151,100 @@ suite('Frappe VS Code — Real Extension Host E2E Integration Suite', () => {
             'vscode.executeCompletionItemProvider',
             pyDoc.uri,
             pos,
+            '"',
         );
         assert.ok(completions && Array.isArray(completions.items), 'Expected CompletionList from live LSP server');
+        const dtLabels = completions.items.map((i) => (typeof i.label === 'string' ? i.label : i.label.label));
+        assert.ok(
+            dtLabels.includes('Demo Item'),
+            `Expected 'Demo Item' completion inside quotes, got: ${JSON.stringify(dtLabels)}`,
+        );
+
+        // Verify quoted-string ("..." and '...') completions for DocTypes, fields, dict-docs, 4-tuple filters & JS
+        const snippetPy = path.join(benchDir, 'apps', 'demo_app', 'demo_app', 'completion_e2e.py');
+        const snippetSrc = [
+            'import frappe',
+            'frappe.get_all("")',
+            "frappe.get_all('')",
+            'frappe.get_all("Demo Item", fields=[""])',
+            'frappe.get_doc({"doctype": "Demo Item", ""})',
+            'frappe.get_all("Demo Item", filters=[[""]])',
+            '',
+        ].join('\n');
+        fs.writeFileSync(snippetPy, snippetSrc, 'utf-8');
+        const snipDoc = await vscode.workspace.openTextDocument(vscode.Uri.file(snippetPy));
+        await vscode.window.showTextDocument(snipDoc);
+
+        const checkQuoted = async (
+            doc: vscode.TextDocument,
+            line: number,
+            needle: string,
+            trigger: string,
+            expected: string[],
+        ) => {
+            const lineText = doc.lineAt(line).text;
+            const col = lineText.indexOf(needle) + 1;
+            assert.ok(col > 0, `Could not find ${needle} on line ${line}: ${lineText}`);
+            const p = new vscode.Position(line, col);
+            const list = await waitFor(
+                `completions for ${needle} on line ${line}`,
+                async () => {
+                    const res = await vscode.commands.executeCommand<vscode.CompletionList>(
+                        'vscode.executeCompletionItemProvider',
+                        doc.uri,
+                        p,
+                        trigger,
+                    );
+                    return res && res.items.length > 0 ? res : undefined;
+                },
+                15_000,
+                300,
+            );
+            const labels = list.items.map((i) => (typeof i.label === 'string' ? i.label : i.label.label));
+            for (const exp of expected) {
+                assert.ok(
+                    labels.includes(exp),
+                    `Expected '${exp}' inside ${needle} on line ${line}, got: ${JSON.stringify(labels)}`,
+                );
+                const item = list.items.find((i) => (typeof i.label === 'string' ? i.label : i.label.label) === exp)!;
+                const ins = typeof item.insertText === 'string' ? item.insertText : item.insertText?.value ?? exp;
+                assert.ok(
+                    !ins.startsWith('"') && !ins.startsWith("'"),
+                    `Expected quote-safe insertText for '${exp}', got: ${JSON.stringify(ins)}`,
+                );
+            }
+        };
+
+        await checkQuoted(snipDoc, 1, '""', '"', ['Demo Item', 'User']);
+        await checkQuoted(snipDoc, 2, "''", "'", ['Demo Item', 'User']);
+        await checkQuoted(snipDoc, 3, '""', '"', ['item_code', 'amount']);
+        await checkQuoted(snipDoc, 4, '""}', '"', ['item_code', 'amount']);
+        await checkQuoted(snipDoc, 5, '""', '"', ['item_code', 'User']);
+
+        // Verify CodeLenses on demo_item.py, demo_item.json, and demo_item.js
+        const checkCodeLenses = async (doc: vscode.TextDocument, expectedSubstrings: string[]) => {
+            const lenses = await waitFor(
+                `CodeLenses on ${path.basename(doc.fileName)}`,
+                async () => {
+                    const res = await vscode.commands.executeCommand<vscode.CodeLens[]>(
+                        'vscode.executeCodeLensProvider',
+                        doc.uri,
+                    );
+                    return Array.isArray(res) && res.length > 0 ? res : undefined;
+                },
+                15_000,
+                300,
+            );
+            const titles = lenses.map((l) => l.command?.title ?? '');
+            for (const sub of expectedSubstrings) {
+                assert.ok(
+                    titles.some((t) => t.includes(sub)),
+                    `Expected CodeLens containing '${sub}' on ${path.basename(doc.fileName)}, got: ${JSON.stringify(titles)}`,
+                );
+            }
+        };
+
+        await checkCodeLenses(pyDoc, ['Frappe Hooks (Demo Item):', 'py usage']);
 
         // Verify Frappe Document Outline (F082) on DocType JSON schema
         const jsonPath = path.join(
@@ -179,6 +271,38 @@ suite('Frappe VS Code — Real Extension Host E2E Integration Suite', () => {
             300,
         );
         assert.ok(jsonSymbols.length > 0, 'Expected Frappe DocumentSymbol outline entries on demo_item.json');
+        await checkCodeLenses(jsonDoc, ['Frappe Hooks (Demo Item):', 'py usage']);
+
+        // Verify quoted-string JS completions & CodeLenses on demo_item.js
+        const jsPath = path.join(
+            benchDir,
+            'apps',
+            'demo_app',
+            'demo_app',
+            'demo_app',
+            'doctype',
+            'demo_item',
+            'demo_item.js',
+        );
+        const jsDoc = await vscode.workspace.openTextDocument(vscode.Uri.file(jsPath));
+        await vscode.window.showTextDocument(jsDoc);
+        const jsSnippetPath = path.join(benchDir, 'apps', 'demo_app', 'demo_app', 'completion_e2e.js');
+        fs.writeFileSync(
+            jsSnippetPath,
+            [
+                'frappe.ui.form.on("")',
+                'frappe.db.get_list("Demo Item", { fields: [""] })',
+                'frappe.ui.form.on("Demo Item", { refresh(frm) { frm.set_value("", 1); } });',
+                '',
+            ].join('\n'),
+            'utf-8',
+        );
+        const jsSnipDoc = await vscode.workspace.openTextDocument(vscode.Uri.file(jsSnippetPath));
+        await vscode.window.showTextDocument(jsSnipDoc);
+        await checkQuoted(jsSnipDoc, 0, '""', '"', ['Demo Item', 'User']);
+        await checkQuoted(jsSnipDoc, 1, '""', '"', ['item_code', 'amount']);
+        await checkQuoted(jsSnipDoc, 2, '""', '"', ['item_code', 'amount']);
+        await checkCodeLenses(jsDoc, ['Frappe Hooks (Demo Item):', 'py usage']);
 
         // Verify patches.txt diagnostics from live LSP server:
         // FR-PT-001 = Invalid registered patch, FR-PT-002 = Duplicate patch registration in patches.txt

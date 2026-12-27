@@ -205,6 +205,9 @@ class TestSemanticQueryPorts(unittest.TestCase):
         self.assertEqual(len(refs.items), 1)
         self.assertEqual(refs.items[0].source_entity, "ToDo")
 
+        counts = self.queries.count_references_by_role("doctype", "User")
+        self.assertEqual(sum(counts.values()), 1)
+
         rels = self.queries.get_relationships("ToDo")
         self.assertEqual(len(rels.value or ()), 1)
 

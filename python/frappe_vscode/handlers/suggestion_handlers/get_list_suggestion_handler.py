@@ -82,20 +82,95 @@ class GetListSuggestionHandler(FunctionSuggestionsHandler):
                 return lsptypes.CompletionList(True, kw_items)
             return lsptypes.CompletionList(result.is_incomplete, [*result.items, *kw_items])
 
+        def _make_edit(new_text: str, prefix_len: int) -> lsptypes.TextEdit | None:
+            if not ctx.within_string or position is None:
+                return None
+            return lsptypes.TextEdit(
+                range=lsptypes.Range(
+                    start=lsptypes.Position(
+                        line=position.line,
+                        character=max(0, position.character - prefix_len),
+                    ),
+                    end=position,
+                ),
+                new_text=new_text,
+            )
+
         def choices(values, prefix=None, *, sort="0"):
-            q = (ctx.prefix if prefix is None else prefix).lower()
-            return lsptypes.CompletionList(False, [
-                lsptypes.CompletionItem(value, sort_text=sort,
-                    insert_text=value if ctx.within_string else f'"{value}"')
-                for value in values if value.lower().startswith(q)
-            ])
+            raw_prefix = ctx.prefix if prefix is None else prefix
+            q = raw_prefix.lower()
+            items_out = []
+            for value in values:
+                if not value.lower().startswith(q):
+                    continue
+                insert_text = value if ctx.within_string else f'"{value}"'
+                items_out.append(
+                    lsptypes.CompletionItem(
+                        value,
+                        sort_text=sort,
+                        insert_text=insert_text,
+                        text_edit=_make_edit(insert_text, len(raw_prefix)),
+                    )
+                )
+            return lsptypes.CompletionList(False, items_out)
+
+        if ctx.is_dict_doc and ctx.dict_doc_slot:
+            if ctx.dict_doc_slot == "doctype_value":
+                return get_doc_type_suggestions(
+                    frappe_parser, ctx.prefix, ctx.within_string, position=position
+                )
+            if ctx.dict_doc_slot == "child_field_key":
+                return _with_kwargs(
+                    self._suggest_fields(
+                        ctx.child_doctype_arg,
+                        ctx.prefix,
+                        ctx.within_string,
+                        ctx.existing_fields,
+                        include_runtime=True,
+                        position=position,
+                    )
+                )
+            if ctx.dict_doc_slot == "field_key":
+                res_dict = self._suggest_fields(
+                    ctx.doctype_arg,
+                    ctx.prefix,
+                    ctx.within_string,
+                    ctx.existing_fields,
+                    include_runtime=True,
+                    position=position,
+                )
+                if "doctype" not in ctx.existing_fields and (
+                    not ctx.prefix or "doctype".startswith(ctx.prefix.lower())
+                ):
+                    dt_ins = "doctype" if ctx.within_string else '"doctype"'
+                    dt_key_item = lsptypes.CompletionItem(
+                        "doctype",
+                        kind=lsptypes.CompletionItemKind.Field,
+                        detail="DocType name key",
+                        insert_text=dt_ins,
+                        text_edit=_make_edit(dt_ins, len(ctx.prefix)),
+                        sort_text="0",
+                    )
+                    if res_dict is None:
+                        return lsptypes.CompletionList(False, [dt_key_item])
+                    res_dict.items.insert(0, dt_key_item)
+                return _with_kwargs(res_dict)
+
+        include_rt = bool(ctx.is_dict_doc or ctx.is_doc_method)
 
         if role == ArgRole.FILTERS:
             target = ctx.child_doctype_arg if ctx.is_doc_method else ctx.doctype_arg
             if not target or ctx.in_filter_value:
                 return _with_kwargs(None)
             if ctx.container_kind == "dict_key":
-                return self._suggest_fields(target, ctx.prefix, ctx.within_string, ctx.existing_fields)
+                return self._suggest_fields(
+                    target,
+                    ctx.prefix,
+                    ctx.within_string,
+                    ctx.existing_fields,
+                    include_runtime=include_rt,
+                    position=position,
+                )
             if ctx.container_kind == "dict_value":
                 return choices(FILTER_OPERATORS) if ctx.list_item_index == 0 else None
             if ctx.container_kind in ("list", "nested_list") and not ctx.is_doc_method:
@@ -104,15 +179,36 @@ class GetListSuggestionHandler(FunctionSuggestionsHandler):
                     return None
                 index = ctx.list_item_index
                 if index == 0:
-                    result = self._suggest_fields(target, ctx.prefix, ctx.within_string, ())
-                    if result:
-                        names = sorted({c.name for c in eff.child_tables.values()})
-                        result.items.extend(choices(names, sort="1").items)
-                    return result
+                    result = self._suggest_fields(
+                        target, ctx.prefix, ctx.within_string, (), position=position
+                    )
+                    items = list(result.items) if result else []
+                    seen_labels = {it.label for it in items}
+                    child_names = sorted({c.name for c in eff.child_tables.values()})
+                    for ch_item in choices(child_names, sort="1").items:
+                        if ch_item.label not in seen_labels:
+                            seen_labels.add(ch_item.label)
+                            items.append(ch_item)
+                    dt_res = get_doc_type_suggestions(
+                        frappe_parser, ctx.prefix, ctx.within_string, position=position
+                    )
+                    for dt_item in dt_res.items:
+                        if dt_item.label not in seen_labels:
+                            seen_labels.add(dt_item.label)
+                            dt_item.sort_text = "2"
+                            items.append(dt_item)
+                    return lsptypes.CompletionList(
+                        is_incomplete=bool(
+                            (result and result.is_incomplete) or dt_res.is_incomplete
+                        ),
+                        items=items,
+                    )
                 first = ctx.list_first_string
                 explicit = first and first not in eff.fields and frappe_parser.engine.get_doctype(first)
                 if explicit and index == 1:
-                    return self._suggest_fields(first, ctx.prefix, ctx.within_string, ())
+                    return self._suggest_fields(
+                        first, ctx.prefix, ctx.within_string, (), position=position
+                    )
                 if not explicit and index == 1 and ctx.container_length == 2:
                     return None
                 if index == (2 if explicit else 1):
@@ -124,14 +220,27 @@ class GetListSuggestionHandler(FunctionSuggestionsHandler):
             direction = re.fullmatch(r"[\w.]+\s+(\w*)", clause)
             if direction:
                 return choices(("asc", "desc"), direction[1]) if "order_by" in arg.kwargs else None
-            return _with_kwargs(self._suggest_fields(ctx.doctype_arg, clause, ctx.within_string, ()))
+            return _with_kwargs(
+                self._suggest_fields(
+                    ctx.doctype_arg, clause, ctx.within_string, (), position=position
+                )
+            )
         if role in (ArgRole.CHILD_ROW_DICT, ArgRole.FIELD_VALUE_MAP):
             if ctx.container_kind == "dict_value" or ctx.in_filter_value:
                 return None
             if role == ArgRole.CHILD_ROW_DICT and ctx.container_kind != "dict_key":
                 return _with_kwargs(None)
             target = ctx.child_doctype_arg if role == ArgRole.CHILD_ROW_DICT else ctx.doctype_arg
-            return _with_kwargs(self._suggest_fields(target, ctx.prefix, ctx.within_string, ctx.existing_fields))
+            return _with_kwargs(
+                self._suggest_fields(
+                    target,
+                    ctx.prefix,
+                    ctx.within_string,
+                    ctx.existing_fields,
+                    include_runtime=include_rt,
+                    position=position,
+                )
+            )
         if role == ArgRole.DOC_METHOD and ctx.doctype_arg:
             eff = self._merger.get_effective_doctype(ctx.doctype_arg)
             names = set(reg.lifecycle_method_names)
@@ -140,11 +249,15 @@ class GetListSuggestionHandler(FunctionSuggestionsHandler):
             return _with_kwargs(choices(sorted(names)))
         if role == ArgRole.SINGLE_DOCTYPE:
             return get_doc_type_suggestions(
-                frappe_parser, ctx.prefix, ctx.within_string, single_only=True
+                frappe_parser,
+                ctx.prefix,
+                ctx.within_string,
+                single_only=True,
+                position=position,
             )
         if role == ArgRole.DOCTYPE:
             return get_doc_type_suggestions(
-                frappe_parser, ctx.prefix, ctx.within_string
+                frappe_parser, ctx.prefix, ctx.within_string, position=position
             )
         if role in (ArgRole.FIELD, ArgRole.FIELDS):
             return _with_kwargs(
@@ -153,6 +266,8 @@ class GetListSuggestionHandler(FunctionSuggestionsHandler):
                     ctx.prefix,
                     ctx.within_string,
                     ctx.existing_fields,
+                    include_runtime=include_rt,
+                    position=position,
                 )
             )
         if role == ArgRole.TABLE_FIELD:
@@ -163,6 +278,7 @@ class GetListSuggestionHandler(FunctionSuggestionsHandler):
                     ctx.within_string,
                     ctx.existing_fields,
                     table_only=True,
+                    position=position,
                 )
             )
         if role == ArgRole.PERMISSION_TYPE:
@@ -205,6 +321,8 @@ class GetListSuggestionHandler(FunctionSuggestionsHandler):
         existing_fields: tuple[str, ...],
         *,
         table_only: bool = False,
+        include_runtime: bool = False,
+        position: lsptypes.Position | None = None,
     ) -> lsptypes.CompletionList | None:
         if not doc_type_name:
             return None
@@ -214,12 +332,29 @@ class GetListSuggestionHandler(FunctionSuggestionsHandler):
         if eff is None:
             return None
 
+        field_cap = 30
+        replace_range: lsptypes.Range | None = None
+        if within_string and position is not None:
+            prefix_len = len(search_query or "")
+            replace_range = lsptypes.Range(
+                start=lsptypes.Position(
+                    line=position.line,
+                    character=max(0, position.character - prefix_len),
+                ),
+                end=position,
+            )
+
         schema_fields = {
             fname: fobj
             for fname, fobj in eff.fields.items()
             if fobj.fieldtype not in _LAYOUT_FIELD_TYPES
             and (not table_only or fobj.fieldtype in ("Table", "Table MultiSelect"))
         }
+        runtime_fields = (
+            getattr(eff, "runtime_fields", {}) or {}
+            if include_runtime and not table_only
+            else {}
+        )
         existing_set = set(existing_fields)
         completion_items: list[lsptypes.CompletionItem] = []
 
@@ -233,14 +368,20 @@ class GetListSuggestionHandler(FunctionSuggestionsHandler):
                     for fname, fobj in child_eff.fields.items()
                     if fobj.fieldtype not in _LAYOUT_FIELD_TYPES
                 }
-                child_names = list(child_schema_fields.keys()) + get_default_doc_fields(
-                    istable=True
+                child_runtime_fields = (
+                    getattr(child_eff, "runtime_fields", {}) or {} if include_runtime else {}
+                )
+                child_names = (
+                    list(child_schema_fields.keys())
+                    + [n for n in child_runtime_fields if n not in child_schema_fields]
+                    + get_default_doc_fields(istable=True)
                 )
                 for cname in child_names:
                     dotted_val = f"{table_field.strip()}.{cname}"
                     if dotted_val in existing_set:
                         continue
                     cf = child_schema_fields.get(cname)
+                    crf = child_runtime_fields.get(cname)
                     clabel = cf.label if cf and cf.label else ""
                     if child_q and not (
                         cname.lower().startswith(child_q)
@@ -248,28 +389,39 @@ class GetListSuggestionHandler(FunctionSuggestionsHandler):
                         or child_q in clabel.lower()
                     ):
                         continue
-                    detail = (
-                        f"{child_eff.name}.{cname}"
-                        if cf is None
-                        else f"{cf.fieldtype}"
-                        + (f" · {cf.label}" if cf.label else "")
-                        + (f" [Custom · {cf.source_app}]" if cf.is_custom and cf.source_app else "")
-                    )
+                    if cf is not None:
+                        detail = (
+                            f"{cf.fieldtype}"
+                            + (f" · {cf.label}" if cf.label else "")
+                            + (f" [Custom · {cf.source_app}]" if cf.is_custom and cf.source_app else "")
+                        )
+                    elif crf is not None:
+                        detail = f"Runtime field ({crf.source}) · {child_eff.name}"
+                    else:
+                        detail = f"{child_eff.name}.{cname}"
+                    insert_text = dotted_val if within_string else f'"{dotted_val}"'
                     completion_items.append(
                         lsptypes.CompletionItem(
                             dotted_val,
                             kind=lsptypes.CompletionItemKind.Field,
                             detail=detail,
-                            insert_text=dotted_val if within_string else f'"{dotted_val}"',
+                            insert_text=insert_text,
+                            text_edit=(
+                                lsptypes.TextEdit(range=replace_range, new_text=insert_text)
+                                if replace_range is not None
+                                else None
+                            ),
                             sort_text="0",
                         )
                     )
-                    if len(completion_items) >= 20:
+                    if len(completion_items) >= field_cap:
                         return lsptypes.CompletionList(True, completion_items)
                 return lsptypes.CompletionList(False, completion_items)
 
-        all_field_names = list(schema_fields.keys()) + (
-            [] if table_only else get_default_doc_fields(istable=eff.istable)
+        all_field_names = (
+            list(schema_fields.keys())
+            + [n for n in runtime_fields if n not in schema_fields]
+            + ([] if table_only else get_default_doc_fields(istable=eff.istable))
         )
         q = (search_query or "").lower()
 
@@ -277,6 +429,7 @@ class GetListSuggestionHandler(FunctionSuggestionsHandler):
             if field_name in existing_set:
                 continue
             field = schema_fields.get(field_name)
+            rfield = runtime_fields.get(field_name)
             label = field.label if field and field.label else ""
             if q and not (
                 field_name.lower().startswith(q)
@@ -285,13 +438,31 @@ class GetListSuggestionHandler(FunctionSuggestionsHandler):
             ):
                 continue
 
-            if field is None:
+            insert_text = field_name if within_string else f'"{field_name}"'
+            text_edit = (
+                lsptypes.TextEdit(range=replace_range, new_text=insert_text)
+                if replace_range is not None
+                else None
+            )
+            if field is None and rfield is not None:
                 completion_items.append(
                     lsptypes.CompletionItem(
                         field_name,
                         kind=lsptypes.CompletionItemKind.Field,
-                        insert_text=field_name if within_string else f'"{field_name}"',
+                        detail=f"Runtime field ({rfield.source}) · {eff.name}",
+                        insert_text=insert_text,
+                        text_edit=text_edit,
                         sort_text="0",
+                    )
+                )
+            elif field is None:
+                completion_items.append(
+                    lsptypes.CompletionItem(
+                        field_name,
+                        kind=lsptypes.CompletionItemKind.Field,
+                        insert_text=insert_text,
+                        text_edit=text_edit,
+                        sort_text="1",
                     )
                 )
             else:
@@ -305,11 +476,12 @@ class GetListSuggestionHandler(FunctionSuggestionsHandler):
                         field.fieldname,
                         kind=lsptypes.CompletionItemKind.Field,
                         detail=detail,
-                        insert_text=field.fieldname if within_string else f'"{field.fieldname}"',
+                        insert_text=insert_text,
+                        text_edit=text_edit,
                         sort_text="0",
                     )
                 )
-            if len(completion_items) >= 20:
+            if len(completion_items) >= field_cap:
                 return lsptypes.CompletionList(True, completion_items)
 
         return lsptypes.CompletionList(False, completion_items)

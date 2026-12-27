@@ -55,7 +55,7 @@ class TestCodeLensAndInspector(unittest.TestCase):
             json.dumps({"doctype": "DocType", "name": "Customer", "module": "Selling", "fields": []}),
         )
         si_dir = os.path.join(self.pkg, "selling", "doctype", "sales_invoice")
-        _write(
+        self.si_json = _write(
             os.path.join(si_dir, "sales_invoice.json"),
             json.dumps(
                 {
@@ -69,13 +69,64 @@ class TestCodeLensAndInspector(unittest.TestCase):
                 indent=2,
             ),
         )
-        _write(os.path.join(si_dir, "sales_invoice.py"), "class SalesInvoice:\n    pass\n")
+        self.si_py = _write(
+            os.path.join(si_dir, "sales_invoice.py"),
+            (
+                "import frappe\n"
+                "class SalesInvoice:\n"
+                "    def validate(self):\n"
+                '        frappe.db.exists("Sales Invoice", "SI-1")\n'
+            ),
+        )
+        self.si_js = _write(
+            os.path.join(si_dir, "sales_invoice.js"),
+            (
+                'frappe.ui.form.on("Sales Invoice", {\n'
+                "    refresh(frm) {}\n"
+                "});\n"
+            ),
+        )
         _write(os.path.join(si_dir, "test_sales_invoice.py"), "class TestSalesInvoice:\n    pass\n")
+        _write(
+            os.path.join(self.pkg, "selling", "doctype", "unused_doc", "unused_doc.json"),
+            json.dumps({"doctype": "DocType", "name": "Unused Doc", "module": "Selling", "fields": []}),
+        )
+        self.unused_py = _write(
+            os.path.join(self.pkg, "selling", "doctype", "unused_doc", "unused_doc.py"),
+            "class UnusedDoc:\n    pass\n",
+        )
+        _write(
+            os.path.join(self.pkg, "selling", "report", "si_report", "si_report.json"),
+            json.dumps(
+                {
+                    "doctype": "Report",
+                    "name": "SI Report",
+                    "report_name": "SI Report",
+                    "ref_doctype": "Sales Invoice",
+                    "module": "Selling",
+                    "report_type": "Script Report",
+                }
+            ),
+        )
+        _write(
+            os.path.join(self.pkg, "fixtures", "custom_field.json"),
+            json.dumps(
+                [
+                    {
+                        "doctype": "Custom Field",
+                        "dt": "Sales Invoice",
+                        "fieldname": "custom_note",
+                        "fieldtype": "Data",
+                    }
+                ]
+            ),
+        )
 
         self.engine = FrappeEngine(storage_dir=os.path.join(self.bench, ".cache"))
         self.engine.initialize([self.bench])
 
     def tearDown(self) -> None:
+        self.engine.close()
         self._tmp.cleanup()
 
     def test_f008_codelens_emits_bench_execute_for_public_callables_only(self) -> None:
@@ -97,8 +148,8 @@ class TestCodeLensAndInspector(unittest.TestCase):
         self.assertIsNotNone(payload)
         self.assertTrue(payload["read_only_static"])
         tabs = payload["tabs"]
-        self.assertEqual(len(tabs["fields"]), 1)
-        self.assertEqual(len(tabs["files"]), 2)  # .json + .py
+        self.assertEqual(len(tabs["fields"]), 2)  # customer + custom_note (from custom_field.json)
+        self.assertEqual(len(tabs["files"]), 3)  # .json + .py + .js
         self.assertEqual(len(tabs["tests"]), 1)  # test_sales_invoice.py
 
         graph = build_bounded_relationship_graph(self.engine, "Sales Invoice", max_nodes=200, max_edges=1000)
@@ -119,6 +170,71 @@ class TestCodeLensAndInspector(unittest.TestCase):
         names = {item["name"] for item in res["items"]}
         self.assertIn("Sales Invoice", names)
         self.assertEqual(res.get("searchEngine"), "fts5")
+
+    def test_doctype_non_hook_usages_and_separate_codelenses(self) -> None:
+        from frappe_engine.models import DocTypeUsageRole
+        from frappe_vscode.codelens_service import (
+            build_doctype_lenses,
+            collect_doctype_non_hook_usages,
+            compute_doctype_json_lenses,
+            compute_js_form_lenses,
+        )
+        from lsp_common.native_bundle import load_js_parser
+
+        # 1. Sales Invoice non-hook usages exclude hooks and count py (incl. self-ref), custom, report
+        usages = collect_doctype_non_hook_usages(self.engine, "Sales Invoice")
+        self.assertEqual(usages["doctype"], "Sales Invoice")
+        self.assertGreaterEqual(usages["counts"][DocTypeUsageRole.PY_CALL], 1)
+        self.assertEqual(usages["counts"][DocTypeUsageRole.CUSTOM_REF], 1)
+        self.assertEqual(usages["counts"][DocTypeUsageRole.REPORT_REF], 1)
+        # Hook entries in hooks.py must NOT be counted as non-hook usages
+        for locs in usages["locations"].values():
+            for loc in locs:
+                self.assertFalse(loc["file"].endswith("hooks.py"))
+
+        # Customer has schema Link from Sales Invoice
+        cust_usages = collect_doctype_non_hook_usages(self.engine, "Customer")
+        self.assertEqual(cust_usages["counts"][DocTypeUsageRole.SCHEMA_REF], 1)
+
+        # 2. Inline lenses on .py controller include BOTH Frappe Hooks and separate non-hook categories
+        py_lenses = build_doctype_lenses(
+            self.engine, uri=f"file://{self.si_py}", dt_name="Sales Invoice", target_line=1
+        )
+        titles = [l.command.title for l in py_lenses if l.command]
+        self.assertTrue(any(t.startswith("Frappe Hooks (Sales Invoice):") for t in titles), titles)
+        self.assertTrue(any("py usage" in t for t in titles), titles)
+        self.assertTrue(any("custom" in t for t in titles), titles)
+        self.assertTrue(any("report" in t for t in titles), titles)
+
+        # 3. Unused DocType (0 hooks, 0 usages) explicitly shows "Usages (Unused Doc): 0"
+        unused_lenses = build_doctype_lenses(
+            self.engine, uri=f"file://{self.unused_py}", dt_name="Unused Doc", target_line=0
+        )
+        self.assertEqual(len(unused_lenses), 1)
+        self.assertEqual(unused_lenses[0].command.title, "Usages (Unused Doc): 0")
+
+        # 4. DocType JSON schema lenses placed on the `"name": "Sales Invoice"` line
+        with open(self.si_json, encoding="utf-8") as fh:
+            si_json_src = fh.read()
+        json_lenses = compute_doctype_json_lenses(
+            self.engine, uri=f"file://{self.si_json}", file_path=self.si_json, source=si_json_src
+        )
+        self.assertTrue(any(l.command.title.startswith("Frappe Hooks (Sales Invoice):") for l in json_lenses))
+        self.assertTrue(any("py usage" in l.command.title for l in json_lenses))
+        expected_name_line = next(
+            idx for idx, ln in enumerate(si_json_src.splitlines()) if '"name"' in ln
+        )
+        self.assertEqual(json_lenses[0].range.start.line, expected_name_line)
+
+        # 5. JS form script lenses placed on `frappe.ui.form.on("Sales Invoice", ...)`
+        if load_js_parser().available:
+            with open(self.si_js, encoding="utf-8") as fh:
+                si_js_src = fh.read()
+            js_lenses = compute_js_form_lenses(
+                self.engine, uri=f"file://{self.si_js}", file_path=self.si_js, source=si_js_src
+            )
+            self.assertTrue(any("js usage" in l.command.title for l in js_lenses), [l.command.title for l in js_lenses])
+            self.assertTrue(any(l.command.title.startswith("Frappe Hooks (Sales Invoice):") for l in js_lenses))
 
 
 if __name__ == "__main__":

@@ -132,6 +132,7 @@ class TestEditorCompletions(unittest.TestCase):
         self.service = EditorIntelligenceService(self.engine)
 
     def tearDown(self) -> None:
+        self.engine.close()
         self._tmp.cleanup()
 
     # --- F018: DocType Autocomplete ---
@@ -350,6 +351,203 @@ class TestEditorCompletions(unittest.TestCase):
             self.assertNotIn("get_lazy_doc", labels_v15)
         finally:
             self.engine.set_registry_override(None)
+
+    # --- FR-DT-001 / FR-DT-002 Parity: Python dict-doc, child rows, runtime fields, 4-tuple filters ---
+
+    def test_python_dict_doc_child_row_unclosed_and_runtime_field_completions(self) -> None:
+        from frappe_engine import CompletionGroup
+        from frappe_engine.schema_merger import SchemaMerger
+        from frappe_vscode.doc_type_helpers import FunctionCallRouter, getFunctionDetails
+        from frappe_vscode.frappe_parser import FrappeParser
+        from frappe_vscode.handlers.suggestion_handlers.get_list_suggestion_handler import (
+            GetListSuggestionHandler,
+        )
+        from frappe_vscode.handlers.suggestion_handlers.query_builder.doc_type_handler import (
+            QueryBuilderDocTypeSuggestionHandler,
+        )
+
+        # Add a DocType with a controller runtime field (`content`)
+        pkg = os.path.join(self.bench, "apps", "demo_app", "demo_app")
+        _write(
+            os.path.join(pkg, "core", "doctype", "file", "file.json"),
+            _make_doctype_json(
+                "File",
+                module="Core",
+                fields=[{"fieldname": "file_name", "fieldtype": "Data", "label": "File Name"}],
+            ),
+        )
+        _write(
+            os.path.join(pkg, "core", "doctype", "file", "file.py"),
+            "class File:\n    def __init__(self):\n        self.content = self.get('content')\n",
+        )
+        self.engine.reconcile_paths([], [])
+        self.engine.close()
+        self.engine = FrappeEngine(storage_dir=os.path.join(self.bench, ".cache"))
+        self.engine.initialize([self.bench])
+        self.service = EditorIntelligenceService(self.engine)
+
+        parser = FrappeParser()
+        parser.engine = self.engine
+        router = FunctionCallRouter(
+            engine=self.engine,
+            group_handlers={
+                CompletionGroup.ORM: GetListSuggestionHandler(parser),
+                CompletionGroup.DOCTYPE: QueryBuilderDocTypeSuggestionHandler(parser),
+            },
+        )
+        merger = SchemaMerger(self.engine)
+        reg = self.engine.get_registry()
+
+        class _Doc:
+            def __init__(self, src: str) -> None:
+                self.source = src
+
+        def _complete_router(src: str, line: int, col: int):
+            details = getFunctionDetails(
+                lsp.Position(line, col), _Doc(src), registry=reg, schema_merger=merger
+            )
+            return router.handle(details, lsp.Position(line, col))
+
+        # 1. frappe.get_doc({"doctype": "Customer", "cus": 1}) -> field, NOT DocType
+        res_dict = _complete_router('frappe.get_doc({"doctype": "Customer", "cus": 1})', 0, 42)
+        self.assertIsNotNone(res_dict)
+        labels_dict = {i.label for i in res_dict.items}
+        self.assertIn("customer_name", labels_dict)
+        self.assertNotIn("Customer", labels_dict)
+
+        # 2. frappe.get_cached_doc & frappe.db.exists dict-docs
+        res_cached = _complete_router('frappe.get_cached_doc({"doctype": "Customer", "cus": 1})', 0, 49)
+        self.assertIsNotNone(res_cached)
+        self.assertIn("customer_name", {i.label for i in res_cached.items})
+        res_exists = _complete_router('frappe.db.exists({"doctype": "Customer", "cus": 1})', 0, 44)
+        self.assertIsNotNone(res_exists)
+        self.assertIn("customer_name", {i.label for i in res_exists.items})
+
+        # 3. Nested child-table row dict inside frappe.get_doc
+        src_child = 'frappe.get_doc({"doctype": "Sales Invoice", "items": [{"it": 1}]})'
+        res_child = _complete_router(src_child, 0, src_child.index('"it"') + 3)
+        self.assertIsNotNone(res_child)
+        child_labels = {i.label for i in res_child.items}
+        self.assertIn("item_code", child_labels)
+        self.assertNotIn("customer", child_labels)
+        self.assertNotIn("Sales Invoice Item", child_labels)
+
+        # 4. Unclosed / empty dict key still resolves doctype from earlier key
+        src_unclosed = 'frappe.get_doc({\n    "doctype": "Customer",\n    "cus"\n})'
+        res_unclosed = _complete_router(src_unclosed, 2, 8)
+        self.assertIsNotNone(res_unclosed)
+        self.assertIn("customer_name", {i.label for i in res_unclosed.items})
+
+        src_empty = 'frappe.get_doc({\n    "doctype": "Customer",\n    ""\n})'
+        res_empty = _complete_router(src_empty, 2, 5)
+        self.assertIsNotNone(res_empty)
+        self.assertIn("customer_name", {i.label for i in res_empty.items})
+
+        # 5. Runtime fields appear in dict-doc and doc.*, NOT in DB queries
+        res_rt_dict = _complete_router('frappe.get_doc({"doctype": "File", "con": data})', 0, 38)
+        self.assertIsNotNone(res_rt_dict)
+        self.assertIn("content", {i.label for i in res_rt_dict.items})
+
+        res_rt_doc = _complete_router('doc = frappe.get_doc("File", "F1")\ndoc.get("con")', 1, 12)
+        self.assertIsNotNone(res_rt_doc)
+        self.assertIn("content", {i.label for i in res_rt_doc.items})
+
+        res_rt_db = _complete_router('frappe.db.get_value("File", "F1", "con")', 0, 38)
+        self.assertNotIn("content", {i.label for i in (res_rt_db.items if res_rt_db else ())})
+
+        # 6. 4-tuple filter index 0 suggests matching DocTypes (not just child tables)
+        src_flt4 = 'frappe.get_all("Customer", filters=[["Sal", "grand_total", ">", 0]])'
+        res_flt4 = _complete_router(src_flt4, 0, src_flt4.index('"Sal"') + 4)
+        self.assertIsNotNone(res_flt4)
+        flt4_labels = {i.label for i in res_flt4.items}
+        self.assertIn("Sales Invoice", flt4_labels)
+
+        # 7. Field cap parity (30) and quote-safe text_edit inside inverted commas
+        res_cap = _complete_router('frappe.get_all("Customer", fields=[""])', 0, 36)
+        self.assertIsNotNone(res_cap)
+        self.assertEqual(len(res_cap.items), 30)
+        self.assertTrue(res_cap.is_incomplete)
+        first_item = res_cap.items[0]
+        self.assertIsNotNone(first_item.text_edit)
+        self.assertEqual(first_item.text_edit.range.start.character, 36)
+        self.assertEqual(first_item.text_edit.range.end.character, 36)
+        self.assertFalse(first_item.text_edit.new_text.startswith(('"', "'")))
+
+    # --- FR-DT-001 / FR-DT-002 Parity: JavaScript call contexts ---
+
+    def test_js_object_prop_filters_dict_doc_child_row_and_unquoted_keys(self) -> None:
+        from frappe_engine.js_analyzer import extract_js_cursor_context
+        from lsp_common.native_bundle import load_js_parser
+
+        if not load_js_parser().available:
+            self.skipTest("native tree-sitter JS parser unavailable in this Python env")
+
+        reg = self.engine.get_registry()
+
+        # frappe.db.get_list options object fields & filters
+        s1 = 'frappe.db.get_list("Customer", { fields: ["cus"] })'
+        c1 = extract_js_cursor_context(s1, 1, s1.index('"cus"') + 4, registry=reg)
+        self.assertIsNotNone(c1)
+        self.assertEqual(c1.kind, "db_field")
+        self.assertEqual(c1.doctype, "Customer")
+        self.assertEqual(c1.prefix, "cus")
+
+        s2 = 'frappe.db.get_list("Customer", { filters: { "cus": 1 } })'
+        c2 = extract_js_cursor_context(s2, 1, s2.index('"cus"') + 4, registry=reg)
+        self.assertIsNotNone(c2)
+        self.assertEqual(c2.kind, "db_field")
+        self.assertEqual(c2.doctype, "Customer")
+
+        # Unquoted filter key in frappe.db.count
+        s3 = 'frappe.db.count("Customer", { filters: { cu: 1 } })'
+        c3 = extract_js_cursor_context(s3, 1, s3.index("cu:") + 2, registry=reg)
+        self.assertIsNotNone(c3)
+        self.assertEqual(c3.kind, "db_field")
+        self.assertEqual(c3.doctype, "Customer")
+        self.assertEqual(c3.prefix, "cu")
+
+        # frappe.db.insert({ doctype: "Cus" }) and field key
+        s4 = 'frappe.db.insert({ doctype: "Cus" })'
+        c4 = extract_js_cursor_context(s4, 1, s4.index('"Cus"') + 4, registry=reg)
+        self.assertIsNotNone(c4)
+        self.assertEqual(c4.kind, "db_doctype")
+        self.assertEqual(c4.prefix, "Cus")
+
+        s5 = 'frappe.db.insert({ doctype: "Customer", cu: 1 })'
+        c5 = extract_js_cursor_context(s5, 1, s5.index("cu:") + 2, registry=reg)
+        self.assertIsNotNone(c5)
+        self.assertEqual(c5.kind, "db_field")
+        self.assertEqual(c5.doctype, "Customer")
+
+        # 4-tuple filter in JS: index 0 -> filter_doctype, index 1 -> db_field on explicit DT
+        s6 = 'frappe.db.get_list("Customer", { filters: [["Sal", "status", "=", 1]] })'
+        c6 = extract_js_cursor_context(s6, 1, s6.index('"Sal"') + 4, registry=reg)
+        self.assertIsNotNone(c6)
+        self.assertEqual(c6.kind, "filter_doctype")
+        self.assertEqual(c6.prefix, "Sal")
+
+        s7 = 'frappe.db.get_list("Customer", { filters: [["Sales Invoice", "gra", "=", 1]] })'
+        c7 = extract_js_cursor_context(s7, 1, s7.index('"gra"') + 4, registry=reg)
+        self.assertIsNotNone(c7)
+        self.assertEqual(c7.kind, "db_field")
+        self.assertEqual(c7.filter_first, "Sales Invoice")
+        self.assertEqual(c7.prefix, "gra")
+
+        # frm.add_child("items", { it: 1 }) -> child_field with table_field="items"
+        s8 = 'frappe.ui.form.on("Sales Invoice", { refresh(frm) { frm.add_child("items", { it: 1 }); } })'
+        c8 = extract_js_cursor_context(s8, 1, s8.index("it:") + 2, registry=reg)
+        self.assertIsNotNone(c8)
+        self.assertEqual(c8.kind, "child_field")
+        self.assertEqual(c8.doctype, "Sales Invoice")
+        self.assertEqual(c8.table_field, "items")
+
+        # frm.set_value({ cu: 1 }) unquoted object key
+        s9 = 'frappe.ui.form.on("Sales Invoice", { refresh(frm) { frm.set_value({ cu: 1 }); } })'
+        c9 = extract_js_cursor_context(s9, 1, s9.index("cu:") + 2, registry=reg)
+        self.assertIsNotNone(c9)
+        self.assertEqual(c9.kind, "frm_field")
+        self.assertEqual(c9.doctype, "Sales Invoice")
+        self.assertEqual(c9.prefix, "cu")
 
 
 if __name__ == "__main__":

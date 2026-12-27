@@ -527,7 +527,11 @@ def _prepare_document(doc: _DocSnapshot, saving: bool, metadata=None):
                 if resolved.get("found"):
                     external[target] = resolved
         tokens = _compute_frappe_semantic_tokens(path, doc.source, doc.language_id)
-        lenses = _compute_code_lens(doc.uri, path, doc.source) if path.lower().endswith(".py") else ()
+        lenses = (
+            _compute_code_lens(doc.uri, path, doc.source)
+            if path.lower().endswith((".py", ".js", ".jsx", ".json"))
+            else ()
+        )
         if bindings and bindings[0]:
             inputs.add(("hooks", ""))
     return replace(doc, prepared_source=prepared, bindings=bindings, external_symbols=external,
@@ -650,30 +654,68 @@ def _queue_document(uri: str, *, saving: bool = False, closing: bool = False) ->
 
 
 def _field_completion_items(
-    eff: Any, prefix: str, *, within_string: bool
+    eff: Any,
+    prefix: str,
+    *,
+    within_string: bool,
+    include_runtime: bool = False,
+    position: lsp.Position | None = None,
 ) -> lsp.CompletionList:
     q = (prefix or "").lower()
     items: list[lsp.CompletionItem] = []
+    replace_range: lsp.Range | None = None
+    if within_string and position is not None:
+        replace_range = lsp.Range(
+            start=lsp.Position(
+                line=position.line,
+                character=max(0, position.character - len(prefix or "")),
+            ),
+            end=position,
+        )
     schema_fields = {
         fname: fobj
         for fname, fobj in eff.fields.items()
         if fobj.fieldtype not in _LAYOUT_FIELD_TYPES
     }
-    all_names = list(schema_fields.keys()) + get_default_doc_fields(istable=eff.istable)
+    runtime_fields = getattr(eff, "runtime_fields", {}) or {} if include_runtime else {}
+    all_names = (
+        list(schema_fields.keys())
+        + [n for n in runtime_fields if n not in schema_fields]
+        + get_default_doc_fields(istable=eff.istable)
+    )
     for fname in all_names:
         fobj = schema_fields.get(fname)
+        rfobj = runtime_fields.get(fname)
         label = fobj.label if fobj and fobj.label else ""
         if q and not (
             fname.lower().startswith(q) or q in fname.lower() or q in label.lower()
         ):
             continue
-        if fobj is None:
+        insert_text = fname if within_string else fname
+        text_edit = (
+            lsp.TextEdit(range=replace_range, new_text=insert_text)
+            if replace_range is not None
+            else None
+        )
+        if fobj is None and rfobj is not None:
+            items.append(
+                lsp.CompletionItem(
+                    label=fname,
+                    kind=lsp.CompletionItemKind.Field,
+                    detail=f"Runtime field ({rfobj.source}) · {eff.name}",
+                    insert_text=insert_text,
+                    text_edit=text_edit,
+                    sort_text="0",
+                )
+            )
+        elif fobj is None:
             items.append(
                 lsp.CompletionItem(
                     label=fname,
                     kind=lsp.CompletionItemKind.Field,
                     detail=f"Standard field · {eff.name}",
-                    insert_text=fname if within_string else fname,
+                    insert_text=insert_text,
+                    text_edit=text_edit,
                     sort_text="1",
                 )
             )
@@ -686,8 +728,9 @@ def _field_completion_items(
                     label=fobj.fieldname,
                     kind=lsp.CompletionItemKind.Field,
                     detail=detail,
-                    insert_text=fobj.fieldname,
-                    sort_text="0" if fobj.is_custom else "0",
+                    insert_text=insert_text,
+                    text_edit=text_edit,
+                    sort_text="0",
                 )
             )
         if len(items) >= 30:
@@ -1174,10 +1217,84 @@ def _compute_completion(params: lsp.CompletionParams, text_doc: _DocSnapshot) ->
             ]
             return lsp.CompletionList(is_incomplete=False, items=items)
 
+        if js_ctx.kind == "filter_operator":
+            from frappe_engine.registry import FILTER_OPERATORS
+
+            q = js_ctx.prefix.lower()
+            replace_range = (
+                lsp.Range(
+                    start=lsp.Position(
+                        line=params.position.line,
+                        character=max(0, params.position.character - len(js_ctx.prefix)),
+                    ),
+                    end=params.position,
+                )
+                if js_ctx.within_string
+                else None
+            )
+            return lsp.CompletionList(
+                is_incomplete=False,
+                items=[
+                    lsp.CompletionItem(
+                        label=op,
+                        kind=lsp.CompletionItemKind.Operator,
+                        detail="Frappe filter operator",
+                        insert_text=op,
+                        text_edit=(
+                            lsp.TextEdit(range=replace_range, new_text=op)
+                            if replace_range is not None
+                            else None
+                        ),
+                    )
+                    for op in FILTER_OPERATORS
+                    if not q or op.lower().startswith(q)
+                ],
+            )
+        if js_ctx.kind == "filter_doctype":
+            merger = _editor_merger()
+            items: list[lsp.CompletionItem] = []
+            seen_labels: set[str] = set()
+            is_inc = False
+            if js_ctx.doctype:
+                eff = merger.get_effective_doctype(js_ctx.doctype)
+                if eff is not None:
+                    f_res = _field_completion_items(
+                        eff, js_ctx.prefix, within_string=js_ctx.within_string, position=params.position
+                    )
+                    is_inc = is_inc or f_res.is_incomplete
+                    for fi in f_res.items:
+                        seen_labels.add(fi.label)
+                        items.append(fi)
+            dt_res = get_doc_type_suggestions(
+                FRAPPE_PARSER, js_ctx.prefix, js_ctx.within_string, position=params.position
+            )
+            is_inc = is_inc or dt_res.is_incomplete
+            for di in dt_res.items:
+                if di.label not in seen_labels:
+                    di.sort_text = "2"
+                    items.append(di)
+            return lsp.CompletionList(is_incomplete=is_inc, items=items)
+
         if js_ctx.doctype:
             merger = _editor_merger()
-            eff = merger.get_effective_doctype(js_ctx.doctype)
+            target_dt = (
+                js_ctx.filter_first
+                if getattr(js_ctx, "filter_first", None)
+                and FRAPPE_PARSER.engine.get_doctype(js_ctx.filter_first) is not None
+                else js_ctx.doctype
+            )
+            eff = merger.get_effective_doctype(target_dt)
             if eff is not None:
+                if js_ctx.kind == "child_field" and getattr(js_ctx, "table_field", None):
+                    child_eff = eff.child_tables.get(js_ctx.table_field)
+                    if child_eff is not None:
+                        return _field_completion_items(
+                            child_eff,
+                            js_ctx.prefix,
+                            within_string=js_ctx.within_string,
+                            position=params.position,
+                        )
+                    return None
                 if js_ctx.kind == "frm_table_field":
                     q = js_ctx.prefix.lower()
                     items = [
@@ -1195,7 +1312,10 @@ def _compute_completion(params: lsp.CompletionParams, text_doc: _DocSnapshot) ->
                     return lsp.CompletionList(is_incomplete=False, items=items)
                 if js_ctx.kind in ("frm_field", "frm_doc_attr", "db_field"):
                     return _field_completion_items(
-                        eff, js_ctx.prefix, within_string=js_ctx.within_string
+                        eff,
+                        js_ctx.prefix,
+                        within_string=js_ctx.within_string,
+                        position=params.position,
                     )
                 if js_ctx.kind == "handler_key":
                     q = js_ctx.prefix.lower()
@@ -1679,7 +1799,22 @@ def _compute_definition(
 
 
 def _compute_code_lens(uri: str, fs_path: str, source: str) -> list[lsp.CodeLens]:
-    from frappe_vscode.codelens_service import compute_bench_execute_lenses
+    from frappe_vscode.codelens_service import (
+        build_doctype_lenses,
+        compute_bench_execute_lenses,
+        compute_doctype_json_lenses,
+        compute_js_form_lenses,
+    )
+
+    low_path = fs_path.lower()
+    if low_path.endswith(".json"):
+        return compute_doctype_json_lenses(
+            FRAPPE_PARSER.engine, uri=uri, file_path=fs_path, source=source
+        )
+    if low_path.endswith((".js", ".jsx")):
+        return compute_js_form_lenses(
+            FRAPPE_PARSER.engine, uri=uri, file_path=fs_path, source=source
+        )
 
     lenses: list[lsp.CodeLens] = []
     lenses.extend(
@@ -1703,58 +1838,13 @@ def _compute_code_lens(uri: str, fs_path: str, source: str) -> list[lsp.CodeLens
     for class_name, dt_name in controllers.items():
         if class_name not in class_lines:
             continue
-        class_line = class_lines[class_name]
-        dt_hooks = get_doctype_hooks(hooks, dt_name)
-        if dt_hooks["total_count"] == 0:
-            continue
-        parts: list[str] = []
-        if dt_hooks["doc_events"]:
-            parts.append(f"{len(dt_hooks['doc_events'])} doc_events")
-        if dt_hooks["override_doctype_class"]:
-            parts.append(f"{len(dt_hooks['override_doctype_class'])} override")
-        js_count = (
-            len(dt_hooks["doctype_js"])
-            + len(dt_hooks["doctype_list_js"])
-            + len(dt_hooks["doctype_tree_js"])
-            + len(dt_hooks["doctype_calendar_js"])
-        )
-        if js_count:
-            parts.append(f"{js_count} doctype_js")
-        perm_count = len(dt_hooks["permission_query_conditions"]) + len(dt_hooks["has_permission"])
-        if perm_count:
-            parts.append(f"{perm_count} perm_hooks")
-
-        locations: list[dict[str, Any]] = []
-        for bucket_key in (
-            "doc_events",
-            "override_doctype_class",
-            "doctype_js",
-            "doctype_list_js",
-            "doctype_tree_js",
-            "doctype_calendar_js",
-            "permission_query_conditions",
-            "has_permission",
-        ):
-            for entry in dt_hooks[bucket_key]:
-                target_uri = uris.from_fs_path(entry["file"])
-                if target_uri:
-                    locations.append(
-                        {"uri": target_uri, "line": max(0, int(entry.get("line", 1)) - 1)}
-                    )
-
-        title = f"Frappe Hooks ({dt_name}): " + " · ".join(parts)
-        lens_range = lsp.Range(
-            start=lsp.Position(line=class_line, character=0),
-            end=lsp.Position(line=class_line, character=0),
-        )
-        lenses.append(
-            lsp.CodeLens(
-                range=lens_range,
-                command=lsp.Command(
-                    title=title,
-                    command="frappe-vscode.peekHookLocations",
-                    arguments=[uri, class_line, locations],
-                ),
+        lenses.extend(
+            build_doctype_lenses(
+                FRAPPE_PARSER.engine,
+                uri=uri,
+                dt_name=dt_name,
+                target_line=class_lines[class_name],
+                hooks=hooks,
             )
         )
     return lenses

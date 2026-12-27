@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field, fields
-from enum import Enum
+from enum import Enum, StrEnum
 from functools import cached_property
 import hashlib
 import json
@@ -18,6 +18,16 @@ if TYPE_CHECKING:
 def scrub(txt: str) -> str:
     """Return a Frappe-compatible snake_case identifier without importing frappe."""
     return str(txt).replace(" ", "_").replace("-", "_").lower()
+
+
+class DocTypeUsageRole(StrEnum):
+    """Normalized non-hook DocType reference role stored in `references_and_relations`."""
+
+    PY_CALL = "py_call"
+    JS_CALL = "js_call"
+    SCHEMA_REF = "schema_ref"
+    CUSTOM_REF = "custom_ref"
+    REPORT_REF = "report_ref"
 
 
 @dataclass(frozen=True)

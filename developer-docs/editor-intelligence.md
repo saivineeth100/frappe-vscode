@@ -65,7 +65,9 @@ sequenceDiagram
 
 The editor provider uses the captured registry, shared source authorization, parser facts and semantic lookup service. Report and translation suggestions use the same route.
 
-Do not add a second resolver. Match exact qualified argument/receiver role before search, not arbitrary quoted literals. Reuse indexed candidate search, canonical spelling and existing ordinary 10 / Single 20 completion caps and incompleteness behavior; retain qualified scope and app provenance; no guessed winner for ambiguous identity. Insert only exact literal content or grammar-appropriate quoted form; no duplicate quotes.
+Do not add a second resolver. Match exact qualified argument/receiver role before search, not arbitrary quoted literals. Reuse indexed candidate search, canonical spelling and existing ordinary 10 / Single 20 completion caps and incompleteness behavior; retain qualified scope and app provenance; no guessed winner for ambiguous identity. Insert only exact literal content or grammar-appropriate quoted form with quote-safe `TextEdit` ranges; no duplicate quotes.
+
+Support `FR-DT-001` / `FR-DT-002` parity across Python dict-doc calls (`allows_dict_doc`, including nested child-table rows and unclosed keys), 4-tuple filter DocType slots, and JavaScript `object_prop` / `doctype_from_dict_prop` / `FILTERS` / `CHILD_ROW_DICT` / unquoted object key contexts (via Tree-sitter JS without regex fallbacks).
 
 Reject stale/cancelled generation; do not infer completeness from partial indexing. Independently established roles only.
 
@@ -155,7 +157,7 @@ Use existing semantic fact and index ownership; resolve exact DocType/field iden
 
 Bidirectional Find All References/Peek uses same proven relation set, explicit incomplete coverage and separate uncertain candidates. Endpoint/hook/patch relation uses respective owning resolver. Report JS filter↔backend use delegated to Report source explorer and coding assistance; template facts to the Jinja context and document-field services, including nested child-table loops. Generated type links via TypeScript Interface Generator. Native editor UTF-16 map, Unicode and overlay currentness.
 
-No live fetch, source write or arbitrary string matching. Merged Effective Schema View read-only inspector consumes same projection; CodeLens under CodeLens `bench execute`/Effective Execution Chain (CodeLens & Side Panel) receives neutral facts lazily.
+No live fetch, source write or arbitrary string matching. Merged Effective Schema View read-only inspector consumes same projection; CodeLens under `codelens_service.py` consumes indexed SQLite `references_and_relations` (`py_call`, `js_call`, `schema_ref`, `custom_ref`, `report_ref` via `idx_refs_target`, overlay-masked, excluding hooks) and emits `Frappe Hooks (<DocType>)` plus separate inline clickable category lenses (or `Usages (<DocType>): 0`) on `.py` controllers, DocType `.json` schemas, and `.js`/`.jsx` `frappe.ui.form.on` registrations, reusing `frappe-vscode.peekHookLocations`.
 
 
 ### Read-only rename-impact preview

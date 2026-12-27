@@ -158,6 +158,7 @@ class EditorIntelligenceService:
         existing_fields: tuple[str, ...] | set[str] = (),
         table_only: bool = False,
         link_only: bool = False,
+        include_runtime: bool = False,
         replace_range: lsp.Range | None = None,
     ) -> lsp.CompletionList | None:
         eff: EffectiveDocType | None = self._get_merger().get_effective_doctype(
@@ -202,6 +203,32 @@ class EditorIntelligenceService:
                     ),
                 )
             )
+        if include_runtime and not table_only and not link_only:
+            for rf_name, rf in (getattr(eff, "runtime_fields", {}) or {}).items():
+                if rf_name in excluded or rf_name in eff.fields:
+                    continue
+                if q and q not in rf_name.lower():
+                    continue
+                insert_text = rf_name if within_string else f'"{rf_name}"'
+                text_edit = (
+                    lsp.TextEdit(range=replace_range, new_text=insert_text)
+                    if replace_range is not None
+                    else None
+                )
+                sort_prefix = "0" if rf_name.lower().startswith(q) else "1"
+                candidates.append(
+                    (
+                        f"{sort_prefix}:{rf_name}",
+                        lsp.CompletionItem(
+                            label=rf_name,
+                            kind=lsp.CompletionItemKind.Field,
+                            detail=f"Runtime field ({rf.source}) · {eff.name}",
+                            insert_text=insert_text,
+                            text_edit=text_edit,
+                            sort_text=sort_prefix,
+                        ),
+                    )
+                )
         candidates.sort(key=lambda pair: pair[0])
         is_incomplete = len(candidates) > FIELD_CAP
         return lsp.CompletionList(
@@ -614,6 +641,32 @@ class EditorIntelligenceService:
                     if ctx.within_string
                     else None
                 )
+                if ctx.is_dict_doc and ctx.dict_doc_slot:
+                    if ctx.dict_doc_slot == "doctype_value":
+                        return self.complete_doctypes(
+                            ctx.prefix,
+                            within_string=ctx.within_string,
+                            replace_range=replace_range,
+                        )
+                    if ctx.dict_doc_slot == "child_field_key" and ctx.child_doctype_arg:
+                        return self.complete_fields(
+                            ctx.child_doctype_arg,
+                            ctx.prefix,
+                            within_string=ctx.within_string,
+                            existing_fields=ctx.existing_fields,
+                            include_runtime=True,
+                            replace_range=replace_range,
+                        )
+                    if ctx.dict_doc_slot == "field_key" and ctx.doctype_arg:
+                        return self.complete_fields(
+                            ctx.doctype_arg,
+                            ctx.prefix,
+                            within_string=ctx.within_string,
+                            existing_fields=ctx.existing_fields,
+                            include_runtime=True,
+                            replace_range=replace_range,
+                        )
+                include_rt = bool(ctx.is_dict_doc or ctx.is_doc_method)
                 if role == ArgRole.SINGLE_DOCTYPE:
                     return self.complete_doctypes(
                         ctx.prefix,
@@ -634,6 +687,7 @@ class EditorIntelligenceService:
                         ctx.prefix,
                         within_string=ctx.within_string,
                         existing_fields=ctx.existing_fields,
+                        include_runtime=include_rt,
                         replace_range=replace_range,
                     )
                 if role == ArgRole.TABLE_FIELD and ctx.doctype_arg:
@@ -739,10 +793,56 @@ class EditorIntelligenceService:
                             if not q or str(prop).startswith(q)
                         ],
                     )
+                if js_ctx.kind == "filter_operator" and replace_range is not None:
+                    return self._complete_filter_operators(js_ctx.prefix, replace_range)
+                if js_ctx.kind == "filter_doctype":
+                    items: list[lsp.CompletionItem] = []
+                    seen_labels: set[str] = set()
+                    is_inc = False
+                    if js_ctx.doctype:
+                        f_res = self.complete_fields(
+                            js_ctx.doctype,
+                            js_ctx.prefix,
+                            within_string=js_ctx.within_string,
+                            replace_range=replace_range,
+                        )
+                        if f_res is not None:
+                            is_inc = is_inc or f_res.is_incomplete
+                            for fi in f_res.items:
+                                seen_labels.add(fi.label)
+                                items.append(fi)
+                    dt_res = self.complete_doctypes(
+                        js_ctx.prefix,
+                        within_string=js_ctx.within_string,
+                        replace_range=replace_range,
+                    )
+                    is_inc = is_inc or dt_res.is_incomplete
+                    for di in dt_res.items:
+                        if di.label not in seen_labels:
+                            di.sort_text = "2"
+                            items.append(di)
+                    return lsp.CompletionList(is_incomplete=is_inc, items=items)
                 if js_ctx.doctype:
+                    target_dt = (
+                        js_ctx.filter_first
+                        if getattr(js_ctx, "filter_first", None)
+                        and self._engine.get_doctype(js_ctx.filter_first) is not None
+                        else js_ctx.doctype
+                    )
+                    if js_ctx.kind == "child_field" and getattr(js_ctx, "table_field", None):
+                        eff = merger.get_effective_doctype(target_dt, include_behavior=False)
+                        child_eff = eff.child_tables.get(js_ctx.table_field) if eff else None
+                        if child_eff is not None:
+                            return self.complete_fields(
+                                child_eff.name,
+                                js_ctx.prefix,
+                                within_string=js_ctx.within_string,
+                                replace_range=replace_range,
+                            )
+                        return None
                     if js_ctx.kind == "frm_table_field":
                         return self.complete_fields(
-                            js_ctx.doctype,
+                            target_dt,
                             js_ctx.prefix,
                             within_string=js_ctx.within_string,
                             table_only=True,
@@ -750,7 +850,7 @@ class EditorIntelligenceService:
                         )
                     if js_ctx.kind in ("frm_field", "frm_doc_attr", "db_field"):
                         return self.complete_fields(
-                            js_ctx.doctype,
+                            target_dt,
                             js_ctx.prefix,
                             within_string=js_ctx.within_string,
                             replace_range=replace_range,

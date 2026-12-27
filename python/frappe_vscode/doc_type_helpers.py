@@ -60,8 +60,11 @@ class FunctionCallRouter:
         if function_details is None:
             return None
         ctx = getattr(function_details, "cursor_context", None)
-        handler = (self._group_handlers.get(CompletionGroup.ORM) if ctx and ctx.is_doc_method
-                   else self.get_handler(function_details.name))
+        handler = (
+            self._group_handlers.get(CompletionGroup.ORM)
+            if ctx and (ctx.is_doc_method or ctx.dict_doc_slot in ("field_key", "child_field_key"))
+            else self.get_handler(function_details.name)
+        )
         if handler is None:
             return None
         try:

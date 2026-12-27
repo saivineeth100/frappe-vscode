@@ -67,7 +67,7 @@ def register_language_handlers(
         if not uri.startswith("file://"):
             return []
         fs_path = uri_to_path(uri)
-        if not fs_path.lower().endswith(".py"):
+        if not fs_path.lower().endswith((".py", ".js", ".jsx", ".json")):
             return []
         doc = await ready_doc(uri, require_source=True)
         return list(doc.code_lenses or ()) if doc else []

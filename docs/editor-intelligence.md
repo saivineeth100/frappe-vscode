@@ -18,6 +18,12 @@ They are separate fields. `parent_only` is not a row field and `child_only` is n
 
 Each completion request returns up to 10 ordinary DocTypes, 20 Single DocTypes or 30 fields, depending on the request. Incomplete indexing and limited result sets retain the incomplete indication. In a verified argument slot, completion replaces only the intended literal or token; it does not double existing quotes.
 
+DocType and field suggestions also match `FR-DT-001`/`FR-DT-002` contexts across:
+
+- Python dict-doc calls (`frappe.get_doc({...})`, `frappe.get_cached_doc({...})`, `frappe.db.exists({...})`), including parent keys, nested child-table row keys, unclosed keys, and controller runtime fields (runtime fields are intentionally omitted from DB queries per `FR-DT-008`).
+- 4-tuple filter lists (`filters=[["DocType", "field", "=", value]]`), offering primary fields, child-table DocTypes, and other matching DocTypes.
+- JavaScript options objects and dicts (`frappe.db.get_list(dt, { fields, filters })`, `frappe.db.count`, `frappe.db.insert({ doctype, ... })`, `frm.add_child(table, { ... })`, and `frm.set_value({ ... })`), including unquoted object keys and quoted strings.
+
 Hover can show type, label, options, required and effective/base provenance. Inlay hints are configurable inferred information, not runtime values. Dynamic Link follows a proven same-scope selector only. Unknown selectors, forwarded controllers or parent/row bindings remain unknown. Child-table query and `add_fetch` suggestions depend on the exact versioned argument roles and Link ownership.
 
 A field name is not a permission grant.
@@ -102,7 +108,12 @@ Raw labels are not translated labels. No silent overwrite, runtime translation m
 
 ### CodeLens and execution chain
 
-Source facts can supply native lenses lazily. The lens may offer source navigation or a guarded operation only in a recognized role. Displaying a lens or opening its definition never executes anything; execution requires the qualified target and captured site to be explicitly authorized.
+Source facts can supply native lenses lazily. On DocType controller classes (`.py`), DocType schemas (`.json`), and `frappe.ui.form.on(...)` registrations (`.js`/`.jsx`), the extension renders:
+
+- `Frappe Hooks (<DocType>)`: hook registrations (`doc_events`, `override_doctype_class`, `doctype_js`, permission hooks) when present.
+- Separate inline clickable non-hook usage lenses for each non-zero category: `py usages` (including controller self-references), `js usages`, `schema refs` (`Link`/`Table`/`Table MultiSelect`), `custom` (`Custom Field`/`Property Setter`), and `reports` (`ref_doctype`). When a DocType has no non-hook usages, it explicitly shows `Usages (<DocType>): 0`.
+
+Displaying a lens or opening its peek view never executes anything; execution requires the qualified target and captured site to be explicitly authorized.
 
 See [Bench and sites](bench-and-sites.md) and [Explorer and Inspector](explorer-and-doctype-inspector.md) for the owning contracts.
 
