@@ -270,4 +270,16 @@ test('webpack webviewConfig replaces process.env.NODE_ENV and avoids eval or CSP
         const raw = fs.readFileSync(builtBundle, 'utf8');
         assert.equal(/\bprocess\.env\b/.test(raw), false, 'Compiled webview bundle must not reference process.env');
     }
+
+    const css = fs.readFileSync(
+        path.resolve(process.cwd(), 'typescript', 'webview', 'bench-dashboard', 'styles.css'),
+        'utf8',
+    );
+    assert.equal(
+        /\bbutton\.fb-btn\b/.test(css),
+        false,
+        'button.fb-btn must not override .fb-btn-secondary/.fb-btn-ghost',
+    );
+    assert.ok(css.includes('body.vscode-dark'), 'styles.css must define dark-theme tokens');
+    assert.ok(css.includes('body.vscode-light'), 'styles.css must define light-theme tokens');
 });
