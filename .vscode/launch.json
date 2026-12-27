@@ -66,6 +66,7 @@
             "request": "attach",
             "listen": { "host": "127.0.0.1", "port": 5678 },
             "justMyCode": false,
+            "subProcess": true,
             "pathMappings": [
                 {
                     "localRoot": "${workspaceFolder}",

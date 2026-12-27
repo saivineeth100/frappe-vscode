@@ -1035,6 +1035,28 @@ def merge_indexed_hooks(snapshot, reg: VersionedRegistry) -> MergedHooks:
                             )
                         )
 
+        # 6. extend_doctype_class (Frappe v16+) & workflow mappings (read from raw hook_values so v15/v16 both work)
+        raw_values = payload.get("hook_values") or {}
+        for hook_key, dest in (
+            ("extend_doctype_class", merged.extend_doctype_class),
+            ("workflow", merged.workflow),
+        ):
+            mapping = raw_values.get(hook_key)
+            if isinstance(mapping, dict):
+                for dt_name, targets in mapping.items():
+                    if not isinstance(dt_name, str):
+                        continue
+                    bucket = dest.setdefault(dt_name, [])
+                    for target in _normalize_targets(targets):
+                        bucket.append(
+                            HookEntry(
+                                app_name,
+                                target,
+                                hooks_path,
+                                _find_hook_line(code, target, context_key=dt_name),
+                            )
+                        )
+
     return merged
 
 
@@ -1094,6 +1116,8 @@ def get_doctype_hooks(
             for e in entries
         ]
 
+    extend_class = _entry_list(merged.extend_doctype_class.get(doctype, []))
+    workflow = _entry_list(merged.workflow.get(doctype, []))
     doctype_js = _entry_list(merged.doctype_js.get(doctype, []))
     doctype_list_js = _entry_list(merged.doctype_list_js.get(doctype, []))
     doctype_tree_js = _entry_list(merged.doctype_tree_js.get(doctype, []))
@@ -1104,6 +1128,8 @@ def get_doctype_hooks(
     total_count = (
         len(doc_events)
         + len(overrides)
+        + len(extend_class)
+        + len(workflow)
         + len(doctype_js)
         + len(doctype_list_js)
         + len(doctype_tree_js)
@@ -1116,6 +1142,8 @@ def get_doctype_hooks(
         "doctype": doctype,
         "doc_events": doc_events,
         "override_doctype_class": overrides,
+        "extend_doctype_class": extend_class,
+        "workflow": workflow,
         "doctype_js": doctype_js,
         "doctype_list_js": doctype_list_js,
         "doctype_tree_js": doctype_tree_js,

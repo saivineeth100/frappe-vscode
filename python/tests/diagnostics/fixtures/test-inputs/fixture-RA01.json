@@ -1,0 +1,165 @@
+{
+  "identity": "RA01-SYN",
+  "classification": "Proposed synthetic fixture data. Not executed. Schema facts model one qualified v15 captured view; do not install on a production site. Actual native provider qualification separately required.",
+  "context": {
+    "bench": "bench-A",
+    "site": "a.test",
+    "host": "fixture-host-A",
+    "apps": [
+      "frappe",
+      "alpha",
+      "beta"
+    ],
+    "registry": "frozen Frappe v15 receipt c4717bb3d3721be97df2fb5857a8c6758c0d4cf8e2b022087058241159951310; precise API support must be verified against selected installed version",
+    "revision": "r1",
+    "source_authority": "authorized synthetic roots only"
+  },
+  "schema": {
+    "Alpha Order": {
+      "app": "alpha",
+      "issingle": 0,
+      "istable": 0,
+      "fields": {
+        "status": {
+          "fieldtype": "Select",
+          "label": "Status",
+          "options": "Open\nClosed",
+          "reqd": 1
+        },
+        "customer": {
+          "fieldtype": "Link",
+          "label": "Customer",
+          "options": "Alpha Customer",
+          "reqd": 1
+        },
+        "items": {
+          "fieldtype": "Table",
+          "label": "Items",
+          "options": "Alpha Item",
+          "reqd": 1
+        },
+        "target_type": {
+          "fieldtype": "Link",
+          "options": "DocType"
+        },
+        "target": {
+          "fieldtype": "Dynamic Link",
+          "options": "target_type"
+        },
+        "customer_code": {
+          "fieldtype": "Data",
+          "fetch_from": "customer.code"
+        },
+        "parent_only": {
+          "fieldtype": "Data"
+        },
+        "layout": {
+          "fieldtype": "Section Break"
+        }
+      }
+    },
+    "Alpha Item": {
+      "app": "alpha",
+      "istable": 1,
+      "issingle": 0,
+      "fields": {
+        "status": {
+          "fieldtype": "Data",
+          "label": "Row status",
+          "reqd": 0
+        },
+        "item_code": {
+          "fieldtype": "Link",
+          "options": "Alpha Product"
+        },
+        "child_only": {
+          "fieldtype": "Data"
+        },
+        "target_type": {
+          "fieldtype": "Link",
+          "options": "DocType"
+        },
+        "target": {
+          "fieldtype": "Dynamic Link",
+          "options": "target_type"
+        }
+      }
+    },
+    "Alpha Settings": {
+      "app": "alpha",
+      "issingle": 1,
+      "istable": 0,
+      "fields": {
+        "enabled": {
+          "fieldtype": "Check"
+        }
+      }
+    },
+    "Alpha Customer": {
+      "app": "alpha",
+      "istable": 0,
+      "issingle": 0,
+      "fields": {
+        "code": {
+          "fieldtype": "Data"
+        },
+        "customer_name": {
+          "fieldtype": "Data"
+        },
+        "tax_id": {
+          "fieldtype": "Data"
+        }
+      }
+    },
+    "Alpha Product": {
+      "app": "alpha",
+      "istable": 0,
+      "issingle": 0,
+      "fields": {
+        "item_code": {
+          "fieldtype": "Data"
+        }
+      }
+    },
+    "Beta Order": {
+      "app": "beta",
+      "istable": 0,
+      "issingle": 0,
+      "fields": {
+        "status": {
+          "fieldtype": "Int"
+        },
+        "beta_only": {
+          "fieldtype": "Data"
+        }
+      }
+    },
+    "Alpha Café": {
+      "app": "alpha",
+      "istable": 0,
+      "issingle": 0,
+      "fields": {}
+    }
+  },
+  "mutations": {
+    "r2": "remove parent_only from effective Alpha Order; add custom field custom_status Data with source apps/alpha/alpha/custom/alpha_order.json; property setter changes status label to Effective Status; leave child status unchanged",
+    "r3": "rename Alpha Order to Alpha Renamed in the captured registry and retire old name; keep unrelated Beta Order unchanged",
+    "duplicate": "add an independent beta definition of Alpha Order without qualified winner; represent ambiguous scope",
+    "partial": "withhold Alpha Item metadata, keep parent table relation; no definitive absence claim",
+    "untrusted": "same named root outside allowed bench, including symlink target; no read or disclosure",
+    "single selector": "when independent binding proves target_type = Alpha Customer in the same row, target refers to Alpha Customer; otherwise unknown"
+  },
+  "marker_convention": "In source snippets ⟦...⟧ surrounds the exact replacement token, ⟦⟧ is zero width. Remove markers before supplying source. For LSP use cursor at token end and expected range calculated as zero-based line and UTF-16 count before each marker in unmarked text. Decode nested JSON with reversible mappings; raw spans in snippets are authoritative. No marker inside an escape is a valid decoded boundary. For no-edit cases range is absent. For incomplete syntax the parser may recover only proven context.",
+  "schema_provenance": "Synthetic indexed schema path apps/<app>/<app>/test_module/doctype/<snake_name>/<snake_name>.json; field provenance is exact fields entry; custom overlay source as specified. No invented real ERPNext locations.",
+  "global_oracles": [
+    "No execution of inspected Python, JS, eval, hooks or templates; no live site query, DB change, configuration mutation, source write or unauthorized file read. Native completion acceptance may modify only the active fixture buffer at the exact replacement range when explicitly accepted.",
+    "Record exact selected context, source revision, version registry, returned labels/kinds/ranges/provenance, incomplete or unknown classification, cancelled/stale result rejection. Never fabricate a missing or complete result from unknown scope.",
+    "Use native VS Code provider routes; no duplicate generic providers. No change to diagnostic predicates, rule counts, P19/P20 persistence, or diagnostic quick fixes.",
+    "All cases NOT RUN. Pin source receipts, parser/runtime and installed VSIX profile under P22/RF-P04 before execution."
+  ],
+  "json_wrapper_recipe": {
+    "doctype": "For a field-object snippet, place the indicated key/value on customer_code in the synthetic Alpha Order DocType record (doctype=DocType, name=Alpha Order, fields=[...]); serialize other fields as described in schema, preserve raw tested value text and marker. For link_filters place it on customer instead. For unrecognized object and label tests use exact supplied plain object or label.",
+    "custom_field": "Use {\"doctype\":\"Custom Field\",\"dt\":\"Alpha Order\",\"fieldname\":\"custom_status\",\"fieldtype\":\"Data\",\"depends_on\":\"eval:doc.⟦stat⟧\"} in verified custom export.",
+    "property_setter": "Use {\"doctype\":\"Property Setter\",\"doc_type\":\"Alpha Order\",\"field_name\":\"status\",\"property\":\"mandatory_depends_on\",\"value\":\"eval:doc.⟦stat⟧\"} in verified property setter export. Discriminator and owner must be proven by captured path/record envelope."
+  }
+}

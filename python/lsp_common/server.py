@@ -110,10 +110,33 @@ class ToolServer:
                     )
                 except (OSError, ValueError):
                     pass
+            from pygls.protocol import (
+                JsonRPCNotification,
+                JsonRPCRequestMessage,
+                _params_field_structure_hook,
+                default_converter,
+            )
+
+            def _converter_factory():
+                converter = default_converter()
+
+                def _preserve_custom_params(obj: dict[str, Any], cls: type) -> Any:
+                    if isinstance(obj, dict):
+                        if "params" not in obj:
+                            obj = {**obj, "params": None}
+                        if str(obj.get("method") or "").startswith("frappe/"):
+                            return cls(**obj)
+                    return _params_field_structure_hook(obj, cls)
+
+                converter.register_structure_hook(JsonRPCRequestMessage, _preserve_custom_params)
+                converter.register_structure_hook(JsonRPCNotification, _preserve_custom_params)
+                return converter
+
             server = LanguageServer(
                 name=f"{config.tool_module}-server",
                 version=f"v{_ext_version}",
                 max_workers=5,
+                converter_factory=_converter_factory,
             )
         self.server = server
         _configure_pygls_logging(self.server)

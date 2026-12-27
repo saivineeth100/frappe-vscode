@@ -1,0 +1,46 @@
+{
+  "category": "quality",
+  "rules": [
+    "FR-QL-001",
+    "FR-QL-002",
+    "FR-QL-003",
+    "FR-QL-004",
+    "FR-QL-005",
+    "FR-QL-006"
+  ],
+  "cases": [
+    {
+      "id": "ql_002_js_in_list",
+      "kind": "positive",
+      "language": "javascript",
+      "rel_path": "my_app/public/js/app.js",
+      "code": "if (in_list(['a', 'b'], x)) {}\n",
+      "expect_present": [
+        "FR-QL-002"
+      ]
+    },
+    {
+      "id": "ql_002_js_includes_clean",
+      "kind": "negative",
+      "language": "javascript",
+      "rel_path": "my_app/public/js/app.js",
+      "code": "if (['a', 'b'].includes(x)) {}\n",
+      "expect_absent": [
+        "FR-QL-002"
+      ]
+    },
+    {
+      "id": "ql_006_debug_argument_opt_in",
+      "kind": "positive",
+      "language": "python",
+      "rel_path": "my_app/api.py",
+      "enable_rules": [
+        "FR-QL-006"
+      ],
+      "code": "def run():\n    frappe.get_all('ToDo', debug=True)\n",
+      "expect_present": [
+        "FR-QL-006"
+      ]
+    }
+  ]
+}

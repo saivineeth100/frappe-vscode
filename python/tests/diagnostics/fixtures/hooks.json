@@ -1,0 +1,57 @@
+{
+  "category": "hooks",
+  "rules": [
+    "FR-HK-001",
+    "FR-HK-002",
+    "FR-HK-003",
+    "FR-HK-004",
+    "FR-HK-005",
+    "FR-HK-006",
+    "FR-HK-007",
+    "FR-HK-008",
+    "FR-HK-009",
+    "FR-HK-010",
+    "FR-HK-011",
+    "FR-HK-012",
+    "FR-HK-013",
+    "FR-HK-014",
+    "FR-HK-015",
+    "FR-HK-016"
+  ],
+  "cases": [
+    {
+      "id": "hk_011_invalid_scheduler_frequency",
+      "kind": "positive",
+      "language": "python",
+      "rel_path": "my_app/hooks.py",
+      "code": "app_name = \"my_app\"\nscheduler_events = {\"every_decade\": [\"my_app.tasks.run\"]}\n",
+      "expect_present": [
+        "FR-HK-011"
+      ]
+    },
+    {
+      "id": "hk_016_controller_lifecycle_typo",
+      "kind": "positive",
+      "language": "python",
+      "rel_path": "my_app/doctype/order/order.py",
+      "enable_rules": [
+        "FR-HK-016"
+      ],
+      "code": "class Order(Document):\n    def on_save(self):\n        pass\n",
+      "expect_present": [
+        "FR-HK-016"
+      ]
+    },
+    {
+      "id": "hk_clean_standard_hooks",
+      "kind": "negative",
+      "language": "python",
+      "rel_path": "my_app/hooks.py",
+      "code": "app_name = \"my_app\"\napp_title = \"My App\"\nscheduler_events = {\"daily\": [\"my_app.tasks.run\"]}\n",
+      "expect_absent": [
+        "FR-HK-014",
+        "FR-HK-015"
+      ]
+    }
+  ]
+}

@@ -8,12 +8,8 @@ on:
 
 jobs:
   build-and-package:
-    name: Build, Lint & Package (${{ matrix.python-version }})
+    name: Build, Lint & Package (Python 3.11)
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ['3.11', '3.14']
 
     steps:
       - name: Checkout repository
@@ -25,50 +21,33 @@ jobs:
           node-version-file: '.nvmrc'
           cache: 'npm'
 
-      - name: Set up Python ${{ matrix.python-version }}
+      - name: Set up Python 3.11
         uses: actions/setup-python@v7
         with:
-          python-version: ${{ matrix.python-version }}
+          python-version: '3.11'
 
       - name: Install Node dependencies
         run: npm ci
 
-      - name: Lint TypeScript
-        run: npm run lint
+      - name: Install Nox
+        run: python -m pip install --disable-pip-version-check --no-cache-dir -r python/requirements-dev.txt
 
-      - name: Typecheck TypeScript
-        run: npm run typecheck
+      - name: Setup bundled Python & native dependencies
+        run: python -m nox -s setup
 
-      - name: Test TypeScript helpers
-        run: npm test
+      - name: Lint, typecheck, format & parity checks
+        run: python -m nox -s lint
 
-      - name: Build production bundle
-        run: npm run package
+      - name: Run TypeScript & Python unit tests
+        run: python -m nox -s tests
 
-      - name: Install bundled Python dependencies
-        run: |
-          python -m pip install --disable-pip-version-check \
-            -t ./bundled/libs \
-            --no-cache-dir \
-            --implementation py \
-            --no-deps \
-            --upgrade \
-            -r ./python/requirements.txt
+      - name: Run VS Code Extension Host E2E tests
+        run: python -m nox -s e2e
 
-      - name: Verify Python sources, bundled imports, and unit tests
-        run: |
-          python -m compileall -q python
-          python -c "import sys, importlib.metadata; sys.path.insert(0, 'python'); sys.path.insert(0, 'bundled/libs'); import pygls, lsprotocol, cattrs, attrs, packaging, parso, lsp_common, frappe_engine; from lsp_common import ToolServer, ToolServerConfig; from pygls.lsp.server import LanguageServer; print('OK pygls', importlib.metadata.version('pygls'), 'parso', parso.__version__)"
-          python -m unittest discover -s python/tests -p "test_*.py" -v
-
-      - name: Package VSIX
-        if: matrix.python-version == '3.14'
-        run: |
-          npm run vsce-package
-          npx vsce ls | grep -E "^(dist/extension\.js|skills/|python/mcp_server\.py|bundled/libs/parso/)"
+      - name: Package & verify VSIX
+        run: python -m nox -s build_package
 
       - name: Upload VSIX artifact
-        if: matrix.python-version == '3.14'
         uses: actions/upload-artifact@v7
         with:
           name: frappe-vscode-vsix

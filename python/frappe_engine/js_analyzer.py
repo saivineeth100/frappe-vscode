@@ -1,14 +1,27 @@
-"""Pure-Python, error-tolerant JavaScript client script scanner for Frappe."""
+"""Tree-sitter AST-backed JavaScript client script analyzer for Frappe.
+
+Replaces legacy manual/regex tokenization with a single shared Tree-sitter
+JavaScript parse per captured source revision, mapping byte offsets losslessly
+through :class:`~frappe_engine.spans.SourceMap`. When native
+``tree-sitter`` wheels are unavailable for the active Python ABI, returns a
+typed ``unavailable`` scan without falling back to regex heuristics.
+"""
 
 from __future__ import annotations
 
-import re
+import ast
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
+from enum import StrEnum
 from functools import lru_cache
+import re
+from typing import Any
 
+from lsp_common.native_bundle import DEFAULT_PARSE_TIMEOUT_MS, load_js_parser
+
+from .spans import SourceMap, SourceMapError, SourceSpan
 from .models import (
     FrappeCallSite,
     JSFileAnalysis,
@@ -18,26 +31,141 @@ from .models import (
 from .registry import ArgRole, DEFAULT_REGISTRY, JSMethodSpec, VersionedRegistry, get_registry
 
 
+class JSScanStatus(StrEnum):
+    """Parse coverage status of a :class:`JSScan`."""
+
+    COMPLETE = "complete"
+    PARTIAL = "partial"
+    UNAVAILABLE = "unavailable"
+
+
+class JSTokenKind(StrEnum):
+    """Normalized leaf token kinds extracted from Tree-sitter JS CST."""
+
+    IDENT = "ident"
+    STRING = "string"
+    PUNCT = "punct"
+    NUMBER = "number"
+
+
+class JSReferenceRole(StrEnum):
+    """Semantic role of a Frappe reference inside a JS client script."""
+
+    DOCTYPE = "doctype"
+    FIELD = "field"
+    HANDLER = "handler"
+    METHOD = "method"
+    RPC = "rpc"
+
+
+class JSCursorKind(StrEnum):
+    """Completion cursor context kinds inside a Frappe JS client script."""
+
+    FORM_DOCTYPE = "form_doctype"
+    HANDLER_KEY = "handler_key"
+    FRM_FIELD = "frm_field"
+    FRM_TABLE_FIELD = "frm_table_field"
+    DOCFIELD_PROPERTY = "docfield_property"
+    FRM_DOC_ATTR = "frm_doc_attr"
+    CALL_METHOD = "call_method"
+    DB_DOCTYPE = "db_doctype"
+    DB_SINGLE_DOCTYPE = "db_single_doctype"
+    DB_FIELD = "db_field"
+
+
+class TSIdentNodeType(StrEnum):
+    """Tree-sitter JavaScript CST node types that represent identifier leaves."""
+
+    IDENTIFIER = "identifier"
+    PROPERTY_IDENTIFIER = "property_identifier"
+    SHORTHAND_PROPERTY_IDENTIFIER = "shorthand_property_identifier"
+    SHORTHAND_PROPERTY_IDENTIFIER_PATTERN = "shorthand_property_identifier_pattern"
+    PRIVATE_PROPERTY_IDENTIFIER = "private_property_identifier"
+    STATEMENT_IDENTIFIER = "statement_identifier"
+    THIS = "this"
+    SUPER = "super"
+
+
+class JSKeyword(StrEnum):
+    """JavaScript keywords tracked during scope and form-handler analysis."""
+
+    IMPORT = "import"
+    FROM = "from"
+    AS = "as"
+    CONST = "const"
+    LET = "let"
+    VAR = "var"
+    FUNCTION = "function"
+    ASYNC = "async"
+    CLASS = "class"
+    IF = "if"
+    FOR = "for"
+    WHILE = "while"
+    SWITCH = "switch"
+    RETURN = "return"
+    NEW = "new"
+    AWAIT = "await"
+    EXPORT = "export"
+    DEFAULT = "default"
+
+
+class JSPunct(StrEnum):
+    """JavaScript structural punctuation tracked for delimiter/call analysis."""
+
+    LPAREN = "("
+    RPAREN = ")"
+    LBRACKET = "["
+    RBRACKET = "]"
+    LBRACE = "{"
+    RBRACE = "}"
+    COMMA = ","
+    DOT = "."
+    COLON = ":"
+    SEMICOLON = ";"
+    EQUALS = "="
+    GT = ">"
+    STAR = "*"
+
+
+_IDENT_NODE_TYPES: frozenset[str] = frozenset(TSIdentNodeType)
+_KEYWORD_TOKENS: frozenset[str] = frozenset(JSKeyword)
+_PUNCT_TOKENS: frozenset[str] = frozenset(JSPunct)
+
+
 @dataclass(frozen=True)
 class JSCursorContext:
     """Cursor context inside a Frappe JS client script."""
 
-    kind: str  # "form_doctype" | "handler_key" | "frm_field" | "frm_table_field" | "docfield_property" | "frm_doc_attr" | "call_method" | "db_doctype" | "db_single_doctype" | "db_field"
+    kind: JSCursorKind | str
     doctype: str | None
     prefix: str
     within_string: bool
     is_child_row: bool = False
 
 
-_KEYWORDS_ALLOWING_REGEX = frozenset(
-    {"return", "typeof", "throw", "case", "delete", "void", "yield", "await", "in", "of", "else", "do"}
-)
-_CTRL_PAREN_KEYWORDS = frozenset({"if", "while", "for", "with"})
+@dataclass(frozen=True, slots=True)
+class JSCommentFact:
+    """Single JavaScript line or block comment with exact root code-point span."""
+
+    span: SourceSpan
+    text: str
+    is_block: bool
+
+
+@dataclass(frozen=True, slots=True)
+class JSTranslationFact:
+    """Single JavaScript ``__(...)`` translation call with exact root spans."""
+
+    span: SourceSpan
+    callee: str
+    arg_count: int
+    first_arg_span: SourceSpan | None = None
+    first_arg_value: str | None = None
 
 
 @dataclass(frozen=True)
 class _Tok:
-    kind: str  # "ident" | "string" | "punct" | "number"
+    kind: JSTokenKind
     value: str
     line: int
     col: int
@@ -45,226 +173,192 @@ class _Tok:
     end_col: int
 
 
-def _tokenize_js(code: str) -> tuple[list[_Tok], list[SyntaxErrorInfo], dict[int, int]]:
+def _decode_js_string_literal(raw: str) -> str:
+    """Decode a quoted JavaScript string literal without executing code."""
+    if len(raw) >= 2 and raw[0] in ("'", '"') and raw[-1] == raw[0]:
+        try:
+            val = ast.literal_eval(raw)
+            if isinstance(val, str):
+                return val
+        except (SyntaxError, ValueError):
+            pass
+        return raw[1:-1]
+    return raw
+
+
+def _node_span_and_coords(
+    smap: SourceMap, start_byte: int, end_byte: int
+) -> tuple[SourceSpan, int, int, int, int] | None:
+    """Map Tree-sitter UTF-8 byte offsets to exact code-point span and 1-based positions."""
+    try:
+        start_cp = smap.from_utf8_offset(start_byte)
+        end_cp = smap.from_utf8_offset(end_byte)
+        span = smap.span(start_cp, end_cp)
+        s_line0, s_col = smap.to_position(start_cp, "utf-32")
+        e_line0, e_col = smap.to_position(end_cp, "utf-32")
+        return span, s_line0 + 1, s_col, e_line0 + 1, e_col
+    except SourceMapError:
+        return None
+
+
+def _extract_tree_sitter_facts(
+    code: str,
+    smap: SourceMap,
+    tree: Any,
+) -> tuple[
+    list[_Tok],
+    list[SyntaxErrorInfo],
+    dict[int, int],
+    list[JSCommentFact],
+    list[JSTranslationFact],
+]:
+    """Walk the Tree-sitter CST once to build tokens, delimiter pairs, errors, comments, and __() calls."""
     tokens: list[_Tok] = []
     errors: list[SyntaxErrorInfo] = []
-
-    n = len(code)
-    i = 0
-    line = 1
-    col = 0
-    delim_stack: list[tuple[str, int, int, int]] = []
     pairs: dict[int, int] = {}
-    paren_is_ctrl: list[bool] = []
-    ctrl_close_indices: set[int] = set()
-    template_brace_depths: list[int] = []
+    comments: list[JSCommentFact] = []
+    translations: list[JSTranslationFact] = []
+
+    raw_bytes = code.encode("utf-8")
+    delim_stack: list[tuple[str, int]] = []
     matching = {"(": ")", "[": "]", "{": "}"}
     closing = {")": "(", "]": "[", "}": "{"}
 
-    def _advance(ch: str) -> None:
-        nonlocal i, line, col
-        i += 1
-        if ch == "\n":
-            line += 1
-            col = 0
-        else:
-            col += 1
+    def _emit_punct(val: str, s_line: int, s_col: int, e_line: int, e_col: int) -> None:
+        idx = len(tokens)
+        tokens.append(_Tok(JSTokenKind.PUNCT, val, s_line, s_col, e_line, e_col))
+        if val in matching:
+            delim_stack.append((val, idx))
+        elif val in closing:
+            expected = closing[val]
+            for pos in range(len(delim_stack) - 1, -1, -1):
+                if delim_stack[pos][0] == expected:
+                    open_idx = delim_stack[pos][1]
+                    pairs[open_idx] = idx
+                    pairs[idx] = open_idx
+                    del delim_stack[pos:]
+                    break
 
-    def _scan_template_body(s_line: int, s_col: int) -> None:
-        buf: list[str] = []
-        closed = False
-        while i < n:
-            cur = code[i]
-            if cur == "\\":
-                _advance(cur)
-                if i < n:
-                    buf.append(code[i])
-                    _advance(code[i])
-                continue
-            if cur == "`":
-                _advance(cur)
-                closed = True
-                break
-            if cur == "$" and i + 1 < n and code[i + 1] == "{":
-                tokens.append(_Tok("string", "".join(buf), s_line, s_col, line, col))
-                buf.clear()
-                _advance("$")
-                o_line, o_col = line, col
-                _advance("{")
-                delim_stack.append(("{", o_line, o_col, -1))
-                template_brace_depths.append(len(delim_stack))
+    def _record_translation(call_node: Any) -> None:
+        func_node = call_node.child_by_field_name("function")
+        if func_node is None or func_node.type != TSIdentNodeType.IDENTIFIER:
+            return
+        callee = raw_bytes[func_node.start_byte : func_node.end_byte].decode("utf-8", errors="strict")
+        if callee != "__":
+            return
+        mapped = _node_span_and_coords(smap, call_node.start_byte, call_node.end_byte)
+        if mapped is None:
+            return
+        call_span = mapped[0]
+        args_node = call_node.child_by_field_name("arguments")
+        arg_nodes = [
+            c
+            for c in (args_node.children if args_node is not None else ())
+            if c.is_named and c.type != "comment"
+        ]
+        first_span: SourceSpan | None = None
+        first_val: str | None = None
+        if arg_nodes:
+            first_arg = arg_nodes[0]
+            arg_mapped = _node_span_and_coords(smap, first_arg.start_byte, first_arg.end_byte)
+            if arg_mapped is not None:
+                first_span = arg_mapped[0]
+                if first_arg.type == "string":
+                    first_val = _decode_js_string_literal(smap.slice(first_span))
+        translations.append(
+            JSTranslationFact(
+                span=call_span,
+                callee=callee,
+                arg_count=len(arg_nodes),
+                first_arg_span=first_span,
+                first_arg_value=first_val,
+            )
+        )
+
+    def _visit(node: Any) -> None:
+        ntype = node.type
+
+        if ntype == "comment":
+            mapped = _node_span_and_coords(smap, node.start_byte, node.end_byte)
+            if mapped is not None:
+                c_span = mapped[0]
+                c_text = smap.slice(c_span)
+                comments.append(JSCommentFact(span=c_span, text=c_text, is_block=c_text.startswith("/*")))
+            return
+
+        if getattr(node, "is_missing", False):
+            mapped = _node_span_and_coords(smap, node.start_byte, node.end_byte)
+            if mapped is not None:
+                _, sl, sc, el, ec = mapped
+                errors.append(SyntaxErrorInfo(sl, sc, el, ec, f"Missing syntax token: {ntype}"))
+            return
+
+        if ntype == "ERROR":
+            mapped = _node_span_and_coords(smap, node.start_byte, node.end_byte)
+            if mapped is not None:
+                _, sl, sc, el, ec = mapped
+                errors.append(SyntaxErrorInfo(sl, sc, el, ec, "JavaScript syntax error"))
+
+        if ntype == "call_expression":
+            _record_translation(node)
+
+        if ntype == "string":
+            mapped = _node_span_and_coords(smap, node.start_byte, node.end_byte)
+            if mapped is not None:
+                span, sl, sc, el, ec = mapped
+                tokens.append(_Tok(JSTokenKind.STRING, _decode_js_string_literal(smap.slice(span)), sl, sc, el, ec))
+            return
+
+        if ntype == "template_string":
+            for child in node.children:
+                if child.type == "template_substitution":
+                    for sub in child.children:
+                        if sub.type not in ("${", "}"):
+                            _visit(sub)
+                elif child.type == "string_fragment":
+                    mapped = _node_span_and_coords(smap, child.start_byte, child.end_byte)
+                    if mapped is not None:
+                        span, sl, sc, el, ec = mapped
+                        tokens.append(_Tok(JSTokenKind.STRING, smap.slice(span), sl, sc, el, ec))
+            return
+
+        if not node.children:
+            mapped = _node_span_and_coords(smap, node.start_byte, node.end_byte)
+            if mapped is None:
                 return
-            buf.append(cur)
-            _advance(cur)
-        if not closed:
-            errors.append(SyntaxErrorInfo(s_line, s_col, line, col, "Unterminated string literal (`)"))
-        tokens.append(_Tok("string", "".join(buf), s_line, s_col, line, col))
+            span, sl, sc, el, ec = mapped
+            text = smap.slice(span)
+            if ntype in _IDENT_NODE_TYPES or text in _KEYWORD_TOKENS:
+                tokens.append(_Tok(JSTokenKind.IDENT, text, sl, sc, el, ec))
+            elif ntype == "number":
+                tokens.append(_Tok(JSTokenKind.NUMBER, text, sl, sc, el, ec))
+            elif text in ('"', "'"):
+                # Unterminated string literal during typing inside an ERROR node.
+                tokens.append(_Tok(JSTokenKind.STRING, "", sl, sc, el, ec))
+            elif text == "=>":
+                _emit_punct(JSPunct.EQUALS, sl, sc, sl, sc + 1)
+                _emit_punct(JSPunct.GT, sl, sc + 1, el, ec)
+            elif text in _PUNCT_TOKENS:
+                _emit_punct(text, sl, sc, el, ec)
+            return
 
-    while i < n:
-        ch = code[i]
-        if ch in " \t\r\n":
-            _advance(ch)
-            continue
+        for child in node.children:
+            _visit(child)
 
-        # Line comment
-        if ch == "/" and i + 1 < n and code[i + 1] == "/":
-            while i < n and code[i] != "\n":
-                _advance(code[i])
-            continue
-
-        # Block comment
-        if ch == "/" and i + 1 < n and code[i + 1] == "*":
-            s_line, s_col = line, col
-            _advance(ch)
-            _advance(code[i])
-            closed = False
-            while i < n:
-                if code[i] == "*" and i + 1 < n and code[i + 1] == "/":
-                    _advance("*")
-                    _advance("/")
-                    closed = True
-                    break
-                _advance(code[i])
-            if not closed:
-                errors.append(SyntaxErrorInfo(s_line, s_col, line, col, "Unterminated block comment"))
-            continue
-
-        # Quoted strings
-        if ch in ("'", '"'):
-            quote = ch
-            s_line, s_col = line, col
-            _advance(ch)
-            buf = []
-            closed = False
-            while i < n:
-                cur = code[i]
-                if cur == "\\":
-                    _advance(cur)
-                    if i < n:
-                        buf.append(code[i])
-                        _advance(code[i])
-                    continue
-                if cur == quote:
-                    _advance(cur)
-                    closed = True
-                    break
-                if cur == "\n":
-                    break
-                buf.append(cur)
-                _advance(cur)
-            if not closed:
-                errors.append(
-                    SyntaxErrorInfo(s_line, s_col, line, col, f"Unterminated string literal ({quote})")
-                )
-            tokens.append(_Tok("string", "".join(buf), s_line, s_col, line, col))
-            continue
-
-        # Template literals (with ${...} expression tokenization)
-        if ch == "`":
-            s_line, s_col = line, col
-            _advance(ch)
-            _scan_template_body(s_line, s_col)
-            continue
-
-        # Regex literal heuristic
-        if ch == "/":
-            prev = tokens[-1] if tokens else None
-            can_be_regex = (
-                prev is None
-                or (
-                    prev.kind == "punct"
-                    and prev.value
-                    in ("(", "[", "{", ",", ";", ":", "=", "!", "&", "|", "?", "+", "-", "*", "%")
-                )
-                or (prev.kind == "punct" and prev.value == ")" and (len(tokens) - 1) in ctrl_close_indices)
-                or (prev.kind == "ident" and prev.value in _KEYWORDS_ALLOWING_REGEX)
-            )
-            if can_be_regex:
-                _advance(ch)
-                in_class = False
-                while i < n:
-                    cur = code[i]
-                    if cur == "\\":
-                        _advance(cur)
-                        if i < n:
-                            _advance(code[i])
-                        continue
-                    if cur == "[":
-                        in_class = True
-                    elif cur == "]":
-                        in_class = False
-                    elif cur == "/" and not in_class:
-                        _advance(cur)
-                        while i < n and code[i].isalpha():
-                            _advance(code[i])
-                        break
-                    elif cur == "\n":
-                        break
-                    _advance(cur)
-                continue
-
-        # Identifiers / keywords
-        if ch.isalpha() or ch in ("_", "$"):
-            s_line, s_col = line, col
-            start = i
-            while i < n and (code[i].isalnum() or code[i] in ("_", "$")):
-                _advance(code[i])
-            tokens.append(_Tok("ident", code[start:i], s_line, s_col, line, col))
-            continue
-
-        # Numbers
-        if ch.isdigit():
-            s_line, s_col = line, col
-            start = i
-            while i < n and (code[i].isalnum() or code[i] in (".", "_")):
-                _advance(code[i])
-            tokens.append(_Tok("number", code[start:i], s_line, s_col, line, col))
-            continue
-
-        # Punctuation + delimiter balance tracking
-        s_line, s_col = line, col
-        if ch == "(":
-            prev_tok = tokens[-1] if tokens else None
-            paren_is_ctrl.append(
-                prev_tok is not None and prev_tok.kind == "ident" and prev_tok.value in _CTRL_PAREN_KEYWORDS
-            )
-        _advance(ch)
-        if ch in matching:
-            delim_stack.append((ch, s_line, s_col, len(tokens)))
-        elif ch in closing:
-            if delim_stack and delim_stack[-1][0] == closing[ch]:
-                if ch == "}":
-                    if template_brace_depths and len(delim_stack) == template_brace_depths[-1]:
-                        template_brace_depths.pop()
-                        delim_stack.pop()
-                        _scan_template_body(line, col)
-                        continue
-                if ch == ")":
-                    if paren_is_ctrl and paren_is_ctrl.pop():
-                        ctrl_close_indices.add(len(tokens))
-                start = delim_stack.pop()[3]
-                pairs[start] = len(tokens)
-                pairs[len(tokens)] = start
-            else:
-                errors.append(SyntaxErrorInfo(s_line, s_col, line, col, f"Unmatched '{ch}'"))
-        tokens.append(_Tok("punct", ch, s_line, s_col, line, col))
-
-    for opener, o_line, o_col, _ in delim_stack:
-        errors.append(SyntaxErrorInfo(o_line, o_col, line, col, f"Unclosed '{opener}'"))
-
-    return tokens, errors, pairs
+    _visit(tree.root_node)
+    return tokens, errors, pairs, comments, translations
 
 
 @dataclass(frozen=True)
 class JSReference:
     token: _Tok
-    role: str
+    role: JSReferenceRole | str
     doctype: str | None = None
     table: str | None = None
 
 
 class JSScan:
-    """One token stream and delimiter index for diagnostics, completion and colors."""
+    """Shared Tree-sitter AST scan for diagnostics, completion, hover, and semantic tokens."""
 
     def __init__(
         self,
@@ -273,13 +367,50 @@ class JSScan:
         registry: VersionedRegistry | None = None,
     ):
         self.registry = registry or DEFAULT_REGISTRY
-        self.tokens, errors, self.pairs = _tokenize_js(code)
-        self.analysis = JSFileAnalysis(file_path=file_path, syntax_errors=errors)
+        self.analysis = JSFileAnalysis(file_path=file_path, syntax_errors=[])
+        self.tokens: list[_Tok] = []
+        self.pairs: dict[int, int] = {}
         self.references: list[JSReference] = []
         self.form_receivers: dict[tuple[int, int], str] = {}
-        self.callees = {}
-        self.field_members = {}
+        self.callees: dict[int, tuple[str, str | None]] = {}
+        self.field_members: dict[int, str] = {}
         self.call_contexts: list[tuple[int, int, str, str | None]] = []
+        self.comments: tuple[JSCommentFact, ...] = ()
+        self.translations: tuple[JSTranslationFact, ...] = ()
+        self.source_map: SourceMap | None = None
+        self.tree: Any | None = None
+        self.status: JSScanStatus = JSScanStatus.COMPLETE
+        self.unavailable_reason: str | None = None
+
+        bundle = load_js_parser()
+        if not bundle.available:
+            self.status = JSScanStatus.UNAVAILABLE
+            self.unavailable_reason = bundle.reason or "native_tree_sitter_unavailable"
+            return
+
+        try:
+            smap = SourceMap(code)
+        except SourceMapError as exc:
+            self.status = JSScanStatus.UNAVAILABLE
+            self.unavailable_reason = f"invalid_source_text: {exc}"
+            return
+        self.source_map = smap
+
+        tree = bundle.parse_bytes(code.encode("utf-8"), timeout_ms=DEFAULT_PARSE_TIMEOUT_MS)
+        if tree is None:
+            self.status = JSScanStatus.UNAVAILABLE
+            self.unavailable_reason = "parse_timeout"
+            return
+        self.tree = tree
+
+        tokens, errors, pairs, comments, translations = _extract_tree_sitter_facts(code, smap, tree)
+        self.tokens = tokens
+        self.pairs = pairs
+        self.comments = tuple(comments)
+        self.translations = tuple(translations)
+        self.analysis = JSFileAnalysis(file_path=file_path, syntax_errors=errors)
+        if errors:
+            self.status = JSScanStatus.PARTIAL
         self._scan()
 
     def punct(self, i: int, value: str) -> bool:

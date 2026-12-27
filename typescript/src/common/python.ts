@@ -276,6 +276,11 @@ export class PythonEnvironmentsProvider implements Disposable {
             '.vscode-server-insiders/extensions',
             '.vscode/extensions',
             '.vscode-insiders/extensions',
+            '.vscode-oss/extensions',
+            '.cursor-server/extensions',
+            '.cursor/extensions',
+            '.antigravity-server/extensions',
+            '.antigravity/extensions',
         ]) {
             extRoots.add(path.join(homeDir, rel));
         }

@@ -1,25 +1,107 @@
 # Frappe Framework Support for VS Code
 
-**Deterministic Language Intelligence, Native MCP Server, and Version-Aware Agent Skills for AI-Assisted Frappe & ERPNext Development.**
+> This guide describes the intended feature set. Check the installed extension and release notes for available features, supported versions and platforms.
 
-[Install from Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=saivineeth.frappe-vscode)
+[![Visual Studio Marketplace Version](https://img.shields.io/visual-studio-marketplace/v/saivineeth.frappe-vscode?label=Visual%20Studio%20Marketplace)](https://marketplace.visualstudio.com/items?itemName=saivineeth.frappe-vscode) [![Marketplace Installs](https://img.shields.io/visual-studio-marketplace/i/saivineeth.frappe-vscode?label=installs)](https://marketplace.visualstudio.com/items?itemName=saivineeth.frappe-vscode) [![Marketplace Rating](https://img.shields.io/visual-studio-marketplace/r/saivineeth.frappe-vscode?label=rating)](https://marketplace.visualstudio.com/items?itemName=saivineeth.frappe-vscode&ssr=false#review-details)
 
-## What's Included
+**Build Frappe and ERPNext apps faster. Catch mistakes while you code. Give your AI coding assistant the context it needs.**
 
-- **Error-Tolerant Language Intelligence (LSP):** DocType and fieldname autocomplete (`frappe.get_doc`, `frappe.get_all`, `frappe.get_list`, `frappe.db.*`, `frappe.qb.DocType`, JS `frappe.ui.form.on`), hover documentation, go-to-definition, and live diagnostics powered by pure-Python `parso` without modifying your bench environment.
-- **Frappe Apps & AI Webviews:** Browse installed apps in `sites/apps.txt` order, modules, DocTypes, fields, and reports in the **Apps** sidebar view, and inspect bench mode, MCP endpoint port, hook counts, and opaque hook warnings in **AI & MCP**.
-- **Zero-Config Embedded MCP Server:** Automatically starts a localhost Streamable HTTP MCP server (`127.0.0.1`, Bearer-authenticated) for VS Code Agent Mode / Copilot with 6 deterministic tools (`get_effective_doctype`, `trace_doctype_hooks`, `resolve_frappe_symbol`, `search_whitelisted_apis`, `find_doctype_references`, `validate_frappe_file`), 2 resources (`frappe://bench/overview`, `frappe://hooks/merged`), and 3 prompts.
-- **External AI Client Support (`stdio`):** Export a ready-to-use `.mcp.json` via **Frappe: Copy / Generate MCP Config** for Cursor, Claude Code, Windsurf, or CLI agents.
-- **Version-Aware Agent Skills:** Ships native `chatInstructions` and 5 Frappe/ERPNext `SKILL.md` playbooks active inside Frappe workspaces, plus **Frappe: Sync AI Agent Skills to Workspace** for `.agents/skills/`, `.github/instructions/`, and `.cursor/rules/`.
+Bring DocType-aware IntelliSense, cross-app navigation, framework-specific diagnostics, quick fixes and AI assistance into VS Code. Work with the apps, fields, hooks and APIs in your own Frappe workspace instead of constantly switching between source files and the Desk.
 
-![Intellisense](docs/gif/frappe_intellisense.gif)
+**[Install from VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=saivineeth.frappe-vscode)** · [User guide](docs/index.md) · [Report an issue](https://github.com/saivineeth100/frappe-vscode/issues)
 
-![Tree View](docs/gif/frappe_tree_view.gif)
+## Why use Frappe Framework Support?
 
-## Migration Note (Existing Users)
+| When you need to… | The extension helps you… |
+| --- | --- |
+| Find a DocType or field | Complete names from your workspace and jump to definitions. |
+| Catch mistakes before running your app | Check references, hooks, API usage and common Frappe pitfalls in the editor. |
+| Understand an unfamiliar app | Explore modules, schemas, controllers, reports and DocType relationships. |
+| Work with an AI coding assistant | Give supported clients structured access to your Frappe project context. |
+| Run common Bench tasks | Access development commands without leaving VS Code. |
 
-All existing DocType navigation, schema browsing, and autocomplete features remain intact—now backed by a decoupled `frappe_engine` with SQLite WAL caching, live unsaved buffer awareness, and zero runtime `import frappe` side effects.
+## 86 Frappe-aware diagnostics and quick fixes
 
-## Support
+Catch framework-specific issues in Python, JavaScript, DocType JSON, hooks and patches. The diagnostic catalog covers **86 rules across 14 categories**, with configurable defaults and guided quick actions.
 
-Contributions, issues, and feature ideas are welcome on [GitHub Issues](https://github.com/saivineeth100/frappe-vscode/issues) and [Discussions](https://github.com/saivineeth100/frappe-vscode/discussions/categories/ideas). If you find this useful, please star the repo or [sponsor](https://github.com/sponsors/saivineeth100).
+- **Correctness:** find unknown DocTypes and fields, invalid relationships, unresolved hook targets and incompatible API calls.
+- **Reliability:** review transaction boundaries, background jobs, patch registrations and repeated queries.
+- **Security and maintainability:** review sensitive APIs, translation mistakes and optional team coding conventions.
+
+For example, if `grand_totl` is not a field on your Sales Invoice DocType, the editor can flag the reference and offer a compatible field correction when one is available.
+
+**What changes:** `grand_totl` → **`grand_total`** — use the existing field name.
+
+<details>
+<summary>View original and corrected examples</summary>
+
+```python
+# Before: misspelled field name
+frappe.db.get_value("Sales Invoice", name, "grand_totl")
+
+# After: use the actual field name
+frappe.db.get_value("Sales Invoice", name, "grand_total")
+```
+
+</details>
+
+**Corrected code**
+
+```python
+frappe.db.get_value("Sales Invoice", name, "grand_total")
+```
+
+Use the Problems panel to understand findings and the Quick Fix menu to review available actions. Not every warning is a defect, and not every diagnostic has a safe automatic fix. Optional style rules are off by default, so you can focus on issues relevant to your project.
+
+[Explore all diagnostics](docs/diagnostics/README.md) · [Configure checks](docs/diagnostics/configuration.md) · [Use quick fixes](docs/diagnostics/quick-actions.md)
+
+## IntelliSense that understands Frappe
+
+Get DocType and field suggestions in supported Python and JavaScript APIs, including `frappe.get_doc`, `frappe.get_list`, `frappe.db.get_value` and `frappe.ui.form.on`. View hover information and navigate to the source of supported references.
+
+Suggestions use the app metadata available in your workspace, helping you work with your own custom DocTypes and fields as well as standard Frappe and ERPNext definitions.
+
+## Explore apps, DocTypes and relationships
+
+Browse apps, modules, DocTypes, fields and reports in the Frappe sidebar. Open a controller or schema directly from the explorer, find a DocType by name, and inspect its relationship graph to understand connected records.
+
+## Make AI assistance Frappe-aware
+
+Use the embedded **Model Context Protocol (MCP)** server to give supported AI coding assistants relevant workspace information. Ask an assistant to inspect a DocType, trace its hooks, resolve a Python symbol, find a whitelisted API, locate references or validate a file.
+
+- Connect supported VS Code AI clients through the embedded MCP server.
+- Use **Frappe: Copy / Generate MCP Config** for supported external clients such as Claude Code and Cursor.
+- Sync the included Frappe and ERPNext agent skills into your workspace for more framework-aware coding assistance.
+
+The embedded MCP connection is local and authenticated. Review what your chosen AI client receives and its data-handling settings.
+
+[Set up AI and MCP](docs/ai.md)
+
+## Everyday Bench workflows
+
+Open common Bench commands for migration, building assets, clearing cache, opening the console and streaming logs. Scaffold patches, whitelisted APIs and background jobs, or generate fixture filter snippets. Check the selected site before running operations that change your environment.
+
+[Explore all features](docs/features.md)
+
+## Get started in three steps
+
+1. Install **Frappe Framework Support for VS Code** from the Extensions view, or run:
+
+   ```bash
+   code --install-extension saivineeth.frappe-vscode
+   ```
+
+2. Open your Frappe Bench or app workspace in VS Code, including the appropriate remote environment if applicable. Select the correct Python interpreter.
+3. Open a Python controller or JavaScript form script and start typing. Use the Frappe sidebar to explore your apps and the Problems panel to review findings.
+
+If the bench is not detected automatically, set `frappe-vscode.benchPath` in VS Code Settings.
+
+[Installation and setup guide](docs/getting-started.md) · [Troubleshooting](docs/troubleshooting.md)
+
+## Open source and community
+
+Frappe Framework Support for VS Code is open source under the [MIT License](https://github.com/saivineeth100/frappe-vscode/blob/main/LICENSE).
+
+If the extension helps your development workflow, consider [leaving a Marketplace review](https://marketplace.visualstudio.com/items?itemName=saivineeth.frappe-vscode&ssr=false#review-details) or [starring the project on GitHub](https://github.com/saivineeth100/frappe-vscode). Your feedback helps prioritize improvements.
+
+[Report an issue](https://github.com/saivineeth100/frappe-vscode/issues/new/choose) · [Suggest a feature](https://github.com/saivineeth100/frappe-vscode/issues/new?template=03-feature.yml) · [Contribute](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [Sponsor development](https://github.com/sponsors/saivineeth100)

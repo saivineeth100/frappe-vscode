@@ -1,0 +1,31 @@
+{
+  "category": "patches",
+  "rules": [
+    "FR-PT-001",
+    "FR-PT-002",
+    "FR-PT-003",
+    "FR-PT-004"
+  ],
+  "cases": [
+    {
+      "id": "pt_004_invalid_section_header",
+      "kind": "positive",
+      "language": "patches",
+      "rel_path": "my_app/patches.txt",
+      "code": "[invalid_section]\nmy_app.patches.v1.a\n",
+      "expect_present": [
+        "FR-PT-004"
+      ]
+    },
+    {
+      "id": "pt_clean_valid_sections",
+      "kind": "negative",
+      "language": "patches",
+      "rel_path": "my_app/patches.txt",
+      "code": "[pre_model_sync]\n\n[post_model_sync]\n",
+      "expect_absent": [
+        "FR-PT-004"
+      ]
+    }
+  ]
+}

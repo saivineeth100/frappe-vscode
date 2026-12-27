@@ -8,6 +8,7 @@ create a module in this package (see ``_template.py``) and register its
 from __future__ import annotations
 
 from ..types import VersionDelta
+from .v15 import DELTA as V15_DELTA
 
 # Baseline Frappe major version represented by the core registry spec modules.
 BASELINE_VERSION: int = 16
@@ -15,4 +16,4 @@ BASELINE_VERSION: int = 16
 # Registered directional version deltas (each maps (from_version, to_version)).
 # Forward hops: e.g. from_version=16, to_version=17
 # Backward hops: e.g. from_version=16, to_version=15
-VERSION_DELTAS: tuple[VersionDelta, ...] = ()
+VERSION_DELTAS: tuple[VersionDelta, ...] = (V15_DELTA,)

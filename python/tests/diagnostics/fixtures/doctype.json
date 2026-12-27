@@ -1,0 +1,35 @@
+{
+  "category": "doctype",
+  "rules": [
+    "FR-DT-001",
+    "FR-DT-002",
+    "FR-DT-003",
+    "FR-DT-004",
+    "FR-DT-005",
+    "FR-DT-006",
+    "FR-DT-007"
+  ],
+  "cases": [
+    {
+      "id": "dt_006_single_write_via_set_value",
+      "kind": "positive",
+      "language": "python",
+      "rel_path": "my_app/service.py",
+      "code": "frappe.db.set_value(\"System Settings\", \"System Settings\", \"language\", \"en\")\n",
+      "expect_absent_without_lookup": [
+        "FR-DT-001"
+      ]
+    },
+    {
+      "id": "dt_clean_without_lookup_no_false_positive",
+      "kind": "incomplete_coverage",
+      "language": "python",
+      "rel_path": "my_app/service.py",
+      "code": "doc = frappe.get_doc(\"Sales Invoice\", \"SINV-0001\")\n",
+      "expect_absent": [
+        "FR-DT-001",
+        "FR-DT-002"
+      ]
+    }
+  ]
+}

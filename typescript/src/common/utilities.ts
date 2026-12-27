@@ -70,10 +70,22 @@ export async function getProjectRoot(): Promise<WorkspaceFolder> {
     }
 }
 
-export function getDocumentSelector(): Array<{ scheme?: string; language: string }> {
+export type FrappeDocumentFilter =
+    { scheme?: string; language: string } | { scheme?: string; pattern: string; language?: string };
+
+export function getDocumentSelector(): FrappeDocumentFilter[] {
     // In virtual workspaces, omit scheme to match any scheme (e.g. vscode-vfs)
     return isVirtualWorkspace()
-        ? [{ language: 'python' }, { language: 'javascript' }, { language: 'javascriptreact' }, { language: 'json' }]
+        ? [
+              { language: 'python' },
+              { language: 'javascript' },
+              { language: 'javascriptreact' },
+              { language: 'json' },
+              { language: 'html' },
+              { language: 'jinja' },
+              { language: 'jinja-html' },
+              { pattern: '**/patches.txt' },
+          ]
         : [
               { scheme: 'file', language: 'python' },
               { scheme: 'untitled', language: 'python' },
@@ -85,5 +97,12 @@ export function getDocumentSelector(): Array<{ scheme?: string; language: string
               { scheme: 'untitled', language: 'javascriptreact' },
               { scheme: 'file', language: 'json' },
               { scheme: 'untitled', language: 'json' },
+              { scheme: 'file', language: 'html' },
+              { scheme: 'untitled', language: 'html' },
+              { scheme: 'file', language: 'jinja' },
+              { scheme: 'untitled', language: 'jinja' },
+              { scheme: 'file', language: 'jinja-html' },
+              { scheme: 'untitled', language: 'jinja-html' },
+              { scheme: 'file', pattern: '**/patches.txt' },
           ];
 }

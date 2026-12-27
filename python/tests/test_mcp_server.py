@@ -237,8 +237,8 @@ class TestMcpServerAndBenchBridge(unittest.TestCase):
                     headers=sess_headers,
                 )
                 val_payload = json.loads(json.loads(raw_val)["result"]["content"][0]["text"])
-                self.assertEqual(val_payload["buffer_source"], "live_editor")
-                self.assertIn("FRAPPE_UNKNOWN_FIELD", {d["rule_id"] for d in val_payload["diagnostics"]})
+                self.assertEqual(val_payload["source"]["origin"], "live_editor")
+                self.assertIn("FR-DT-002", {d["rule_id"] for d in val_payload["diagnostics"]})
 
                 # Read resources
                 _, _, raw_ov = _http_req(
@@ -400,9 +400,12 @@ class TestMcpServerAndBenchBridge(unittest.TestCase):
                         stdout="Ran 4 tests in 0.42s\n\nOK\n",
                         stderr="",
                     )
+                from frappe_engine.bench_bridge import _JSON_SENTINEL
+
                 return types.SimpleNamespace(
                     returncode=0,
-                    stdout=json.dumps(
+                    stdout=_JSON_SENTINEL
+                    + json.dumps(
                         {
                             "custom_fields": [{"fieldname": "custom_live", "fieldtype": "Data"}],
                             "property_setters": [],

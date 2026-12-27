@@ -1,6 +1,5 @@
 import * as vscode from 'vscode';
 import { ClientSetupContext, traceLog } from './common';
-import { FrappeApp } from './models/FrappeApp';
 
 export type FrappeLanguageClient = ClientSetupContext['client'];
 
@@ -99,8 +98,6 @@ export class TreeViewHelper {
     lastErrorMessage?: string;
     loadingMessage?: string;
     private _resolveProgress?: () => void;
-    private _cachedApps?: FrappeApp[];
-    private _pendingAppsPromise?: Promise<FrappeApp[]>;
     private _lastAppCount = 0;
     private _lastDocTypeCount = 0;
     private _sourceIndexPending = false;
@@ -119,15 +116,13 @@ export class TreeViewHelper {
     setLoading(message: string) {
         this.serverInitialized = false;
         this._sourceIndexPending = false;
-        this._cachedApps = undefined;
-        this._pendingAppsPromise = undefined;
         this.mcpReadyUrl = undefined;
         this.lastErrorMessage = undefined;
         this.loadingMessage = message;
         if (this.statusBarItem) {
             this.statusBarItem.text = '$(sync~spin) Frappe: Loading...';
             this.statusBarItem.tooltip = message;
-            this.statusBarItem.command = 'frappe_apps.focus';
+            this.statusBarItem.command = 'frappe_explorer.focus';
         }
         this._ensureProgress();
         this._fireTreeDataChanged();
@@ -158,15 +153,13 @@ export class TreeViewHelper {
     setError(message: string) {
         this.serverInitialized = false;
         this._sourceIndexPending = false;
-        this._cachedApps = undefined;
-        this._pendingAppsPromise = undefined;
         this.mcpReadyUrl = undefined;
         this.lastErrorMessage = message;
         this._endProgress();
         if (this.statusBarItem) {
             this.statusBarItem.text = '$(warning) Frappe: Setup needed';
             this.statusBarItem.tooltip = message;
-            this.statusBarItem.command = 'frappe_apps.focus';
+            this.statusBarItem.command = 'frappe_explorer.focus';
         }
         this._fireTreeDataChanged();
     }
@@ -177,14 +170,15 @@ export class TreeViewHelper {
         onParserInitialized?: () => void,
     ) {
         this.client = client;
+        this.serverInitialized = false;
         this._sourceIndexPending = false;
-        this._cachedApps = undefined;
-        this._pendingAppsPromise = undefined;
+        this._lastAppCount = 0;
+        this._lastDocTypeCount = 0;
+        this.benchInfo = undefined;
+        this.mcpReadyUrl = undefined;
+        this.lastErrorMessage = undefined;
+        this.loadingMessage = undefined;
         if (!client) {
-            this.serverInitialized = false;
-            this.benchInfo = undefined;
-            this.mcpReadyUrl = undefined;
-            this.lastErrorMessage = undefined;
             this._endProgress();
             this._fireTreeDataChanged();
             return;
@@ -236,15 +230,13 @@ export class TreeViewHelper {
         this.lastErrorMessage = undefined;
         this._lastAppCount = params.appCount ?? 0;
         this._lastDocTypeCount = params.docTypeCount ?? 0;
-        this.loadingMessage ??= 'Indexing Python and JavaScript files...';
+        this.loadingMessage = params.message ?? 'Indexing Python and JavaScript files...';
         this._updateReadyStatusBar();
         this._fireTreeDataChanged();
     }
 
     handleInitializer(params?: IParserStatusPayload) {
         traceLog(`Received frappe/parser_initialized notification: ${JSON.stringify(params ?? {})}`);
-        this._cachedApps = undefined;
-        this._pendingAppsPromise = undefined;
         this._sourceIndexPending = false;
         this._endProgress();
         if (params?.error) {
@@ -253,7 +245,7 @@ export class TreeViewHelper {
             if (this.statusBarItem) {
                 this.statusBarItem.text = '$(error) Frappe: Error';
                 this.statusBarItem.tooltip = 'Failed to load Frappe apps. Open Output panel for details.';
-                this.statusBarItem.command = 'frappe_apps.focus';
+                this.statusBarItem.command = 'frappe_explorer.focus';
             }
         } else {
             this.serverInitialized = true;
@@ -273,7 +265,7 @@ export class TreeViewHelper {
         if (this._sourceIndexPending) {
             this.statusBarItem.text = '$(sync~spin) Frappe: Indexing source...';
             this.statusBarItem.tooltip = this.loadingMessage;
-            this.statusBarItem.command = 'frappe_apps.focus';
+            this.statusBarItem.command = 'frappe_explorer.focus';
             return;
         }
         const frappeApp = this.benchInfo?.apps?.find((a) => a.name === 'frappe');
@@ -294,39 +286,22 @@ export class TreeViewHelper {
         return true;
     }
 
-    async getDataFromServer(): Promise<FrappeApp[]> {
-        if (!this.client || !this.serverInitialized) {
-            return [];
+    async getPaginatedData<T = Record<string, unknown>>(params: {
+        dataType: 'app-summary' | 'children' | 'search';
+        parent?: string;
+        filter?: string;
+        category?: string;
+        cursor?: string;
+    }): Promise<{ items: T[]; nextCursor?: string | null; generation?: number; coverage?: string } | undefined> {
+        if (!this.client || !this.client.isRunning() || !this.serverInitialized) {
+            return undefined;
         }
-        if (this._cachedApps) {
-            return this._cachedApps;
+        try {
+            return await this.client.sendRequest('frappe/get_data', params);
+        } catch (ex) {
+            traceLog(`Failed paginated frappe/get_data(${params.dataType}): ${ex}`);
+            return undefined;
         }
-        if (this._pendingAppsPromise) {
-            return this._pendingAppsPromise;
-        }
-        traceLog('Requesting Frappe apps from language server (frappe/get_data)...');
-        const activeClient = this.client;
-        let reqPromise: Promise<FrappeApp[]> | undefined;
-        reqPromise = (async () => {
-            try {
-                const data = await activeClient.sendRequest<FrappeApp[]>('frappe/get_data', { dataType: 'app' });
-                const apps = data ?? [];
-                if (this.client === activeClient && this._pendingAppsPromise === reqPromise) {
-                    this._cachedApps = apps;
-                }
-                traceLog(`Loaded ${apps.length} Frappe app(s) for view.`);
-                return apps;
-            } catch (ex) {
-                traceLog(`Failed to load Frappe apps: ${ex}`);
-                return [];
-            } finally {
-                if (this._pendingAppsPromise === reqPromise) {
-                    this._pendingAppsPromise = undefined;
-                }
-            }
-        })();
-        this._pendingAppsPromise = reqPromise;
-        return reqPromise;
     }
 
     async getMcpStatus(): Promise<IMcpStatusSummary | undefined> {
@@ -393,7 +368,7 @@ export class TreeViewHelper {
         }
         void vscode.window.withProgress(
             {
-                location: { viewId: 'frappe_apps' },
+                location: { viewId: 'frappe_explorer' },
             },
             () =>
                 new Promise<void>((resolve) => {

@@ -1,0 +1,974 @@
+{
+  "metadata": {
+    "app": "alpha",
+    "module": "alpha.api",
+    "endpoint": "alpha.api.get_summary",
+    "job": "alpha.jobs.refresh_summary",
+    "doctype": "Alpha Order",
+    "row_doctype": "Alpha Line",
+    "session": "synthetic-bench-1",
+    "source_revisions": [
+      "r1",
+      "r2"
+    ],
+    "qualification": "Synthetic qualified facts for oracle construction; actual framework/host version qualification mandatory."
+  },
+  "files": {
+    "api_absent": null,
+    "api_existing": "import frappe\n\n# retain\n",
+    "api_collision": "def get_summary(name, extra):\n    return None\n",
+    "jobs_absent": null,
+    "hooks_before": "scheduler_events = {\n    \"daily\": [\"alpha.jobs.audit\"],  # retain\n}\n",
+    "hooks_daily_after": "scheduler_events = {\n    \"daily\": [\"alpha.jobs.audit\", \"alpha.jobs.refresh_summary\"],  # retain\n}\n",
+    "hooks_opaque": "scheduler_events = load_hooks()\n",
+    "hooks_duplicate": "scheduler_events = {\"daily\": [\"alpha.jobs.refresh_summary\"]}\n",
+    "hooks_conflict": "scheduler_events = {\"hourly\": [\"alpha.jobs.refresh_summary\"]}\n"
+  },
+  "templates": {
+    "api_new": "import frappe\n\n@frappe.whitelist()\ndef get_summary(name: str) -> dict:\n\t\"\"\"Whitelisted API endpoint.\"\"\"\n\tfrappe.has_permission(\"ToDo\", ptype=\"read\", throw=True)\n\treturn {\"ok\": True, \"name\": name}\n",
+    "api_append": "import frappe\n\n# retain\n\n@frappe.whitelist()\ndef get_summary(name: str) -> dict:\n\t\"\"\"Whitelisted API endpoint.\"\"\"\n\tfrappe.has_permission(\"ToDo\", ptype=\"read\", throw=True)\n\treturn {\"ok\": True, \"name\": name}\n",
+    "call_js": "/** @type {{name: string}} */\nconst args = { name: frm.doc.name };\nfrappe.call({ method: \"alpha.api.get_summary\", args, callback(r) {\n    /** @type {{ok: boolean, name: string} | null | undefined} */\n    const result = r?.message;\n    if (!result || typeof result.ok !== \"boolean\" || typeof result.name !== \"string\") {\n        // Handle missing or invalid response.\n        return;\n    }\n    // Use the reviewed response contract.\n} });\n",
+    "xcall_js": "/** @type {{name: string}} */\nconst args = { name: frm.doc.name };\n/** @type {{ok: boolean, name: string} | null | undefined} */\nconst result = await frappe.xcall(\"alpha.api.get_summary\", args);\nif (result && typeof result.ok === \"boolean\" && typeof result.name === \"string\") {\n    // Use the reviewed response contract.\n} else {\n    // Handle missing or invalid response.\n}\n",
+    "job_new": "def refresh_summary():\n    \"\"\"Scheduled job handler.\"\"\"\n    pass\n",
+    "cron_after": "scheduler_events = {\n    \"daily\": [\"alpha.jobs.audit\"],  # retain\n    \"cron\": {\"0 3 * * *\": [\"alpha.jobs.refresh_summary\"]},\n}\n",
+    "long_after": "scheduler_events = {\n    \"daily\": [\"alpha.jobs.audit\"],  # retain\n    \"daily_long\": [\"alpha.jobs.refresh_summary\"],\n}\n"
+  },
+  "schema": {
+    "profile": "Synthetic qualified JSON payload profile; optional key presence independent of reqd, nullable facts explicitly supplied. Unknown version/serializer remains unknown.",
+    "root": {
+      "name": "Alpha Order",
+      "symbol": "AlphaOrder",
+      "fields": [
+        {
+          "key": "title",
+          "type": "Data",
+          "reqd": true,
+          "nullable": false
+        },
+        {
+          "key": "notes",
+          "type": "Small Text",
+          "nullable": true
+        },
+        {
+          "key": "status",
+          "type": "Select",
+          "choices": [
+            "",
+            "Open",
+            "雪 \"quoted\"",
+            "Closed"
+          ],
+          "nullable": true
+        },
+        {
+          "key": "party_type",
+          "type": "Link",
+          "target": "DocType",
+          "nullable": true
+        },
+        {
+          "key": "party",
+          "type": "Dynamic Link",
+          "selector": "party_type",
+          "nullable": true
+        },
+        {
+          "key": "items",
+          "type": "Table",
+          "target": "Alpha Line",
+          "nullable": true
+        },
+        {
+          "key": "雪-field",
+          "type": "Data",
+          "nullable": true
+        },
+        {
+          "key": "layout",
+          "type": "Section Break"
+        }
+      ]
+    },
+    "child": {
+      "name": "Alpha Line",
+      "symbol": "AlphaLine",
+      "fields": [
+        {
+          "key": "qty",
+          "type": "Float",
+          "nullable": false
+        },
+        {
+          "key": "active",
+          "type": "Check",
+          "nullable": false
+        },
+        {
+          "key": "item",
+          "type": "Link",
+          "target": "Item",
+          "nullable": true
+        }
+      ]
+    },
+    "expected_dts": "export interface AlphaLine {\n  \"qty\"?: number;\n  \"active\"?: 0 | 1;\n  \"item\"?: string | null;\n}\n\nexport interface AlphaOrder {\n  \"title\"?: string;\n  \"notes\"?: string | null;\n  \"status\"?: \"\" | \"Open\" | \"雪 \\\"quoted\\\"\" | \"Closed\" | null;\n  \"party_type\"?: string | null;\n  \"party\"?: string | null;\n  \"items\"?: AlphaLine[] | null;\n  \"雪-field\"?: string | null;\n}\n",
+    "native_before": "class AlphaOrder(Document):\n    # begin: auto-generated types\n    # This code is auto-generated. Do not modify anything in this block.\n    from typing import TYPE_CHECKING\n    if TYPE_CHECKING:\n        from frappe.types import DF\n        title: DF.Data\n        old_field: DF.Data | None\n    # end: auto-generated types\n    custom_value: str = \"retain\"\n    def validate(self):\n        pass\n",
+    "native_expected_facts": {
+      "qualification": "Synthetic independent version-native oracle, not TS mapping; actual native generator contract to qualify.",
+      "title": "DF.Data",
+      "notes": "DF.SmallText | None",
+      "old_field": "absent from complete schema"
+    },
+    "symbol_collision": [
+      "Alpha Line",
+      "Alpha-Line"
+    ]
+  },
+  "performance": {
+    "corpus": "Existing approved 100,000 eligible-file corpus; synthetic scoped app and schema overlay only",
+    "iterations": 100,
+    "cancel_iteration": 50,
+    "operation": "For each feature repeat pure plan/preview; no host writes; reset overlay; count lookup/parse/lease and peak/settled retention; F073 additionally 100 distinct child schemas and 5000 field records in fixture closure, same ordered output under shuffled index iteration.",
+    "oracle": "Apply existing RF-P04/P22 budgets where applicable (no new time threshold); no repeated whole-workspace scans, no hidden truncation, no leaked leases, correct cancellation/stale. Any feature-specific timing threshold not already approved requires separate qualification, not an assumed pass.",
+    "schema_scale_recipe": "Root Alpha Scale contains Table fields rows_000 through rows_099, each targeting distinct Alpha Scale Row 000 through 099. Each row has 49 nullable Data fields f_00 through f_48 and one non-null qualified Int field qty, in that source order (5000 child fields plus 100 root fields); deterministic distinct aliases AlphaScaleRow000 through AlphaScaleRow099; all synthetic profile-qualified. Use reversed then lexicographic lookup enumeration, retaining actual field order."
+  },
+  "global_oracles": [
+    "Fixtures are proposed static test data, not actual implementation, runtime qualification or executed tests.",
+    "Use temporary authorized workspace; compare exact file bytes, expected current buffer, clipboard value and per-target receipts; no changes outside the selected targets, no forced save, no endpoint/queue/scheduler/DB effects.",
+    "On denied/stale/cancel before dispatch: no edits, clipboard effect, command execution or fallback. After dispatch: reconcile observed per-target effects, do not claim atomicity or automatically retry/undo.",
+    "Actual version and capability qualification required, relevant original proof gates and documentation obligations remain binding. For variants run each independently with stable suffix /01, /02 etc. All NOT RUN."
+  ],
+  "scenarios": [
+    {
+      "id": "RA06-F071-01",
+      "feature": "F071",
+      "mode": "exact authenticated pair",
+      "parents": [
+        "RF-P02-F071-UNIT-01",
+        "RF-P02-F071-POS-02"
+      ],
+      "input": "metadata.endpoint; files.api_absent; explicitly select ToDo read stub and callback variant, qualified absent parent/target.",
+      "oracle": "Pure plan contains templates.api_new and templates.call_js, exact same method and name argument; no write or copy before approval.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01–03; SA04-01/02/04; S04/07/09/10; A03 F023; A04 F026; A02 F040; RF-P02 C042 (support only)"
+    },
+    {
+      "id": "RA06-F071-02",
+      "feature": "F071",
+      "mode": "async xcall shape",
+      "parents": [
+        "RF-P02-F071-UNIT-01",
+        "RF-P02-F071-POS-02",
+        "RF-P02-F071-INT-05"
+      ],
+      "input": "Same endpoint; choose supported async xcall context.",
+      "oracle": "Exact templates.xcall_js; direct resolved message not .message; typed args/result from reviewed stub only.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01–03; SA04-01/02/04; S04/07/09/10; A03 F023; A04 F026; A02 F040; RF-P02 C042 (support only)"
+    },
+    {
+      "id": "RA06-F071-03",
+      "feature": "F071",
+      "mode": "existing module insertion",
+      "parents": [
+        "RF-P02-F071-POS-02",
+        "RF-P02-F071-INT-05"
+      ],
+      "input": "files.api_existing; exact reviewed append point and qualified import.",
+      "oracle": "templates.api_append; retained comment/import and bytes unchanged; no duplicate import.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01–03; SA04-01/02/04; S04/07/09/10; A03 F023; A04 F026; A02 F040; RF-P02 C042 (support only)"
+    },
+    {
+      "id": "RA06-F071-04",
+      "feature": "F071",
+      "mode": "compatible endpoint reuse",
+      "parents": [
+        "RF-P02-F071-POS-02",
+        "RF-P02-F071-EDGE-04"
+      ],
+      "input": "Existing exact templates.api_new; choose reviewed copy-only compatible reuse.",
+      "oracle": "No duplicate definition, no file edit; explicit copy exact selected JS after fresh identity check.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01–03; SA04-01/02/04; S04/07/09/10; A03 F023; A04 F026; A02 F040; RF-P02 C042 (support only)"
+    },
+    {
+      "id": "RA06-F071-05",
+      "feature": "F071",
+      "mode": "incompatible existing endpoint",
+      "parents": [
+        "RF-P02-F071-NEG-03",
+        "RF-P02-F071-EDGE-04"
+      ],
+      "input": "files.api_collision or same name bound to class/import independently.",
+      "oracle": "Reject pair creation; no overwrite, no misleading reuse or clipboard copy.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01–03; SA04-01/02/04; S04/07/09/10; A03 F023; A04 F026; A02 F040; RF-P02 C042 (support only)"
+    },
+    {
+      "id": "RA06-F071-06",
+      "feature": "F071",
+      "mode": "invalid name/path",
+      "parents": [
+        "RF-P02-F071-NEG-03",
+        "RF-P02-F071-SEC-06"
+      ],
+      "input": "Names class, bad-name, ../alpha; ambiguous app module or nested scope selected independently.",
+      "oracle": "Reject identifier/keyword/path or role; no generated dotted path or write.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01–03; SA04-01/02/04; S04/07/09/10; A03 F023; A04 F026; A02 F040; RF-P02 C042 (support only)"
+    },
+    {
+      "id": "RA06-F071-07",
+      "feature": "F071",
+      "mode": "unknown role/version",
+      "parents": [
+        "RF-P02-F071-NEG-03",
+        "RF-P02-F071-EDGE-04"
+      ],
+      "input": "Unsupported xcall or unknown method/signature/forwarding, stale registry independently.",
+      "oracle": "Withhold qualified pair/variant; do not reconstruct F021 or guess signature.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01–03; SA04-01/02/04; S04/07/09/10; A03 F023; A04 F026; A02 F040; RF-P02 C042 (support only)"
+    },
+    {
+      "id": "RA06-F071-08",
+      "feature": "F071",
+      "mode": "guest exposure",
+      "parents": [
+        "RF-P02-F071-NEG-03",
+        "RF-P02-F071-SEC-06"
+      ],
+      "input": "Select allow_guest with sensitive output or missing validation/access proof; authenticated permission guard omitted separately.",
+      "oracle": "No certified safe pair or write; review draft only; no weakening auth or diagnostic suppression.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01–03; SA04-01/02/04; S04/07/09/10; A03 F023; A04 F026; A02 F040; RF-P02 C042 (support only)"
+    },
+    {
+      "id": "RA06-F071-09",
+      "feature": "F071",
+      "mode": "response uncertainty",
+      "parents": [
+        "RF-P02-F071-INT-05",
+        "RF-P02-F071-EDGE-04"
+      ],
+      "input": "Synthetic failed request, missing message, unexpected response shape and rejected promise separately; inspect generated usage without invoking actual endpoint.",
+      "oracle": "No automatic success or conversion to proof; correct shape and existing failure handling remain explicit; no network call by generator.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01–03; SA04-01/02/04; S04/07/09/10; A03 F023; A04 F026; A02 F040; RF-P02 C042 (support only)"
+    },
+    {
+      "id": "RA06-F071-10",
+      "feature": "F071",
+      "mode": "stale buffer before apply",
+      "parents": [
+        "RF-P02-F071-NEG-03",
+        "RF-P02-F071-EDGE-04",
+        "RF-P02-F071-SEC-06"
+      ],
+      "input": "Preview r1; edit selected Python buffer to r2 or change site/version before confirmation.",
+      "oracle": "Reject stale plan, no clipboard or write; no fallback to alternate file.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01–03; SA04-01/02/04; S04/07/09/10; A03 F023; A04 F026; A02 F040; RF-P02 C042 (support only)"
+    },
+    {
+      "id": "RA06-F071-11",
+      "feature": "F071",
+      "mode": "guarded exclusive creation",
+      "parents": [
+        "RF-P02-F071-INT-05",
+        "RF-P02-F071-SEC-06"
+      ],
+      "input": "Target becomes existing after preview, symlink/parent replaced or untrusted/out-of-root each independently.",
+      "oracle": "Reject at apply; existing bytes unchanged; no copy or check-then-write.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01–03; SA04-01/02/04; S04/07/09/10; A03 F023; A04 F026; A02 F040; RF-P02 C042 (support only)"
+    },
+    {
+      "id": "RA06-F071-12",
+      "feature": "F071",
+      "mode": "current editor version",
+      "parents": [
+        "RF-P02-F071-INT-05",
+        "RF-P02-F071-POS-02"
+      ],
+      "input": "Qualified current editor Python insertion; compare before and after, LF and CRLF separately.",
+      "oracle": "Only selected current buffer edit; exact equivalent template preserving line convention; no forced save.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01–03; SA04-01/02/04; S04/07/09/10; A03 F023; A04 F026; A02 F040; RF-P02 C042 (support only)"
+    },
+    {
+      "id": "RA06-F071-13",
+      "feature": "F071",
+      "mode": "unqualified host",
+      "parents": [
+        "RF-P02-F071-NEG-03",
+        "RF-P02-F071-SEC-06"
+      ],
+      "input": "Host cannot enforce exclusive create or current-version edit.",
+      "oracle": "Withhold executable pair; preview only, no raw write or generic diagnostic ActionPlan.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01–03; SA04-01/02/04; S04/07/09/10; A03 F023; A04 F026; A02 F040; RF-P02 C042 (support only)"
+    },
+    {
+      "id": "RA06-F071-14",
+      "feature": "F071",
+      "mode": "clipboard failure after source edit",
+      "parents": [
+        "RF-P02-F071-EDGE-04",
+        "RF-P02-F071-INT-05",
+        "RF-P02-F071-UI-07"
+      ],
+      "input": "Successful verified Python apply; clipboard write fails or outcome unknown separately.",
+      "oracle": "Explicit source applied / clipboard failed or unknown; no source rollback or duplicate method; retry copy only on explicit fresh choice.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01–03; SA04-01/02/04; S04/07/09/10; A03 F023; A04 F026; A02 F040; RF-P02 C042 (support only)"
+    },
+    {
+      "id": "RA06-F071-15",
+      "feature": "F071",
+      "mode": "partial or unknown source write",
+      "parents": [
+        "RF-P02-F071-NEG-03",
+        "RF-P02-F071-EDGE-04",
+        "RF-P02-F071-INT-05"
+      ],
+      "input": "Host dispatch then interruption; target contains partial or unreadable new text separately.",
+      "oracle": "Observed per-target partial/unknown, no clipboard claim or automatic retry/rollback; authorized refresh.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01–03; SA04-01/02/04; S04/07/09/10; A03 F023; A04 F026; A02 F040; RF-P02 C042 (support only)"
+    },
+    {
+      "id": "RA06-F071-16",
+      "feature": "F071",
+      "mode": "cancellation/focus",
+      "parents": [
+        "RF-P02-F071-UI-07",
+        "RF-P02-F071-NEG-03"
+      ],
+      "input": "Cancel app/name/access/preview independently; switch focus during pending selection.",
+      "oracle": "No effect on cancel; focus does not retarget; one explicit confirmed pair only.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01–03; SA04-01/02/04; S04/07/09/10; A03 F023; A04 F026; A02 F040; RF-P02 C042 (support only)"
+    },
+    {
+      "id": "RA06-F071-17",
+      "feature": "F071",
+      "mode": "literal escaping",
+      "parents": [
+        "RF-P02-F071-UNIT-01",
+        "RF-P02-F071-EDGE-04"
+      ],
+      "input": "Use synthetic argument literal containing quote, backslash, Unicode, dollar and closing brace; name remains legal.",
+      "oracle": "Preserve exact literal via distinct source/snippet escaping; no injected code, no extra placeholder.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01–03; SA04-01/02/04; S04/07/09/10; A03 F023; A04 F026; A02 F040; RF-P02 C042 (support only)"
+    },
+    {
+      "id": "RA06-F071-18",
+      "feature": "F071",
+      "mode": "repeated preview budget",
+      "parents": [
+        "RF-P02-F071-PERF-08"
+      ],
+      "input": "performance workload, 100 repetitions and cancel at 50 on a fresh run.",
+      "oracle": "Applicable approved resource bounds, no redundant full index scans or leases after actual release; no new measured claim.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01–03; SA04-01/02/04; S04/07/09/10; A03 F023; A04 F026; A02 F040; RF-P02 C042 (support only)"
+    },
+    {
+      "id": "RA06-F071-19",
+      "feature": "F071",
+      "mode": "installed pair delivery",
+      "parents": [
+        "RF-P02-F071-E2E-09",
+        "RF-P02-F071-INT-05",
+        "RF-P02-F071-UI-07"
+      ],
+      "input": "Qualified installed VSIX temporary alpha app, callback and xcall variants on separate fresh workspaces.",
+      "oracle": "Exact selected Python diff and clipboard text; syntax/role oracles and no unintended file/network/API effects; actual receipts required.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01–03; SA04-01/02/04; S04/07/09/10; A03 F023; A04 F026; A02 F040; RF-P02 C042 (support only)"
+    },
+    {
+      "id": "RA06-F072-01",
+      "feature": "F072",
+      "mode": "daily source pair",
+      "parents": [
+        "RF-P02-F072-UNIT-01",
+        "RF-P02-F072-POS-02"
+      ],
+      "input": "files.jobs_absent, files.hooks_before; choose daily/default under independently qualified queue profile.",
+      "oracle": "Exact templates.job_new and files.hooks_daily_after; same dotted method; no effect in preview.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01–03/05; SA05-01/02/07; T07; A05 F031; P08/VCP; RF-P02 C020/C022 support only"
+    },
+    {
+      "id": "RA06-F072-02",
+      "feature": "F072",
+      "mode": "long frequency",
+      "parents": [
+        "RF-P02-F072-UNIT-01",
+        "RF-P02-F072-POS-02",
+        "RF-P02-F072-INT-05"
+      ],
+      "input": "Choose daily_long/long with qualified mapping; existing daily entry retained.",
+      "oracle": "Exact templates.long_after and handler; no fabricated queue key or change to prior daily entry.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01–03/05; SA05-01/02/07; T07; A05 F031; P08/VCP; RF-P02 C020/C022 support only"
+    },
+    {
+      "id": "RA06-F072-03",
+      "feature": "F072",
+      "mode": "nested cron",
+      "parents": [
+        "RF-P02-F072-UNIT-01",
+        "RF-P02-F072-POS-02",
+        "RF-P02-F072-INT-05"
+      ],
+      "input": "Choose cron/default and 0 3 * * * with qualified parser/mapping.",
+      "oracle": "Exact templates.cron_after; nested cron key, explicit reviewed schedule, no activation.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01–03/05; SA05-01/02/07; T07; A05 F031; P08/VCP; RF-P02 C020/C022 support only"
+    },
+    {
+      "id": "RA06-F072-04",
+      "feature": "F072",
+      "mode": "invalid cron independently",
+      "parents": [
+        "RF-P02-F072-NEG-03",
+        "RF-P02-F072-EDGE-04"
+      ],
+      "input": "Use 61 3 * * *, malformed field count and unsupported parser separately.",
+      "oracle": "No certified valid cron or executable registration; no new diagnostic predicate.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01–03/05; SA05-01/02/07; T07; A05 F031; P08/VCP; RF-P02 C020/C022 support only"
+    },
+    {
+      "id": "RA06-F072-05",
+      "feature": "F072",
+      "mode": "unsupported queue/frequency",
+      "parents": [
+        "RF-P02-F072-NEG-03",
+        "RF-P02-F072-EDGE-04"
+      ],
+      "input": "Choose unknown queue, daily/long incompatible profile, cron/custom queue separately.",
+      "oracle": "Reject unsupported combinations or mark unknown; no queue fallback, wrapper or fabricated hook key.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01–03/05; SA05-01/02/07; T07; A05 F031; P08/VCP; RF-P02 C020/C022 support only"
+    },
+    {
+      "id": "RA06-F072-06",
+      "feature": "F072",
+      "mode": "queue mapping unknown",
+      "parents": [
+        "RF-P02-F072-NEG-03",
+        "RF-P02-F072-EDGE-04"
+      ],
+      "input": "Registry queue enum known but actual scheduler mapping unavailable.",
+      "oracle": "Withhold executable plan; no assertion of actual default/long routing from enum.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01–03/05; SA05-01/02/07; T07; A05 F031; P08/VCP; RF-P02 C020/C022 support only"
+    },
+    {
+      "id": "RA06-F072-07",
+      "feature": "F072",
+      "mode": "compatible existing handler",
+      "parents": [
+        "RF-P02-F072-POS-02",
+        "RF-P02-F072-EDGE-04"
+      ],
+      "input": "Existing exactly templates.job_new; hooks_before; explicitly select reuse.",
+      "oracle": "Only guarded registration edit planned; no duplicate handler or overwrite.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01–03/05; SA05-01/02/07; T07; A05 F031; P08/VCP; RF-P02 C020/C022 support only"
+    },
+    {
+      "id": "RA06-F072-08",
+      "feature": "F072",
+      "mode": "duplicate registration",
+      "parents": [
+        "RF-P02-F072-NEG-03",
+        "RF-P02-F072-EDGE-04"
+      ],
+      "input": "files.hooks_duplicate and compatible handler, request identical frequency.",
+      "oracle": "No-op/review; do not append duplicate or delete original registration.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01–03/05; SA05-01/02/07; T07; A05 F031; P08/VCP; RF-P02 C020/C022 support only"
+    },
+    {
+      "id": "RA06-F072-09",
+      "feature": "F072",
+      "mode": "conflicting registration",
+      "parents": [
+        "RF-P02-F072-NEG-03",
+        "RF-P02-F072-EDGE-04"
+      ],
+      "input": "files.hooks_conflict or same job in cron and interval.",
+      "oracle": "Review conflicting intent, withhold automatic merge; no claim of duplicate runtime scheduling.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01–03/05; SA05-01/02/07; T07; A05 F031; P08/VCP; RF-P02 C020/C022 support only"
+    },
+    {
+      "id": "RA06-F072-10",
+      "feature": "F072",
+      "mode": "opaque hook mapping",
+      "parents": [
+        "RF-P02-F072-NEG-03",
+        "RF-P02-F072-EDGE-04"
+      ],
+      "input": "files.hooks_opaque, duplicate assignment or incomplete cross-app evidence separately.",
+      "oracle": "No second assignment/guessed append, unknown contribution explicit.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01–03/05; SA05-01/02/07; T07; A05 F031; P08/VCP; RF-P02 C020/C022 support only"
+    },
+    {
+      "id": "RA06-F072-11",
+      "feature": "F072",
+      "mode": "handler collision or binding",
+      "parents": [
+        "RF-P02-F072-NEG-03",
+        "RF-P02-F072-SEC-06"
+      ],
+      "input": "Existing handler requires argument, noncallable binding, Python keyword or ambiguous module.",
+      "oracle": "Reject automatic generation/reuse; no overwrite or import/eval.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01–03/05; SA05-01/02/07; T07; A05 F031; P08/VCP; RF-P02 C020/C022 support only"
+    },
+    {
+      "id": "RA06-F072-12",
+      "feature": "F072",
+      "mode": "two-target guards",
+      "parents": [
+        "RF-P02-F072-INT-05",
+        "RF-P02-F072-SEC-06"
+      ],
+      "input": "Authorized paths and versions captured; parent replacement, stale hooks buffer or existing job target race independently.",
+      "oracle": "All targets preflight and guards at application; no execution if unavailable; unrelated files unchanged.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01–03/05; SA05-01/02/07; T07; A05 F031; P08/VCP; RF-P02 C020/C022 support only"
+    },
+    {
+      "id": "RA06-F072-13",
+      "feature": "F072",
+      "mode": "no multi-target qualification",
+      "parents": [
+        "RF-P02-F072-NEG-03",
+        "RF-P02-F072-SEC-06"
+      ],
+      "input": "Host lacks qualified combined effect or per-target reconciliation support.",
+      "oracle": "Preview only; do not dispatch first write or infer atomicity.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01–03/05; SA05-01/02/07; T07; A05 F031; P08/VCP; RF-P02 C020/C022 support only"
+    },
+    {
+      "id": "RA06-F072-14",
+      "feature": "F072",
+      "mode": "partial application",
+      "parents": [
+        "RF-P02-F072-EDGE-04",
+        "RF-P02-F072-INT-05"
+      ],
+      "input": "Host confirms handler created, hook edit refused; alternatively unknown registration outcome.",
+      "oracle": "Report per-target applied/not-applied/unknown, no success or rollback/delete, explicit manual reconciliation; no queue or migration.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01–03/05; SA05-01/02/07; T07; A05 F031; P08/VCP; RF-P02 C020/C022 support only"
+    },
+    {
+      "id": "RA06-F072-15",
+      "feature": "F072",
+      "mode": "cancel before and after dispatch",
+      "parents": [
+        "RF-P02-F072-UI-07",
+        "RF-P02-F072-EDGE-04"
+      ],
+      "input": "Cancel frequency/queue selection or preview; after dispatch separately.",
+      "oracle": "Before: no changes. After: reconcile observed source only; no implicit undo or retry.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01–03/05; SA05-01/02/07; T07; A05 F031; P08/VCP; RF-P02 C020/C022 support only"
+    },
+    {
+      "id": "RA06-F072-16",
+      "feature": "F072",
+      "mode": "scope and no job execution",
+      "parents": [
+        "RF-P02-F072-SEC-06",
+        "RF-P02-F072-INT-05"
+      ],
+      "input": "Site switches mid-preview, use synthetic scheduler/queue/DB spies.",
+      "oracle": "No redirect or import/invoke/enqueue/sync/migrate; only qualified selected source targets may change.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01–03/05; SA05-01/02/07; T07; A05 F031; P08/VCP; RF-P02 C020/C022 support only"
+    },
+    {
+      "id": "RA06-F072-17",
+      "feature": "F072",
+      "mode": "registration preview and exact diff",
+      "parents": [
+        "RF-P02-F072-UI-07",
+        "RF-P02-F072-POS-02"
+      ],
+      "input": "Inspect handler path, hook patch, exact queue/frequency and timezone caveat.",
+      "oracle": "Correct explicit selection and one confirmation; no hidden effects or duplicate registration.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01–03/05; SA05-01/02/07; T07; A05 F031; P08/VCP; RF-P02 C020/C022 support only"
+    },
+    {
+      "id": "RA06-F072-18",
+      "feature": "F072",
+      "mode": "bounded repeated planning",
+      "parents": [
+        "RF-P02-F072-PERF-08"
+      ],
+      "input": "performance workload repeated direct/nested literal planning with large app and cancellation.",
+      "oracle": "Reuse indexed facts, release lease, respect applicable B02/B03/B05/B26/B30; no scan per preview.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01–03/05; SA05-01/02/07; T07; A05 F031; P08/VCP; RF-P02 C020/C022 support only"
+    },
+    {
+      "id": "RA06-F072-19",
+      "feature": "F072",
+      "mode": "installed source generation",
+      "parents": [
+        "RF-P02-F072-E2E-09",
+        "RF-P02-F072-INT-05"
+      ],
+      "input": "Qualified installed VSIX temp app; fresh direct frequency, long and cron fixtures where supported.",
+      "oracle": "Exact handler and hook diff, comments/other keys retained, parsed source role and no runtime job/DB/Bench effects; qualification receipts.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01–03/05; SA05-01/02/07; T07; A05 F031; P08/VCP; RF-P02 C020/C022 support only"
+    },
+    {
+      "id": "RA06-F073-01",
+      "feature": "F073",
+      "mode": "deterministic qualified declarations",
+      "parents": [
+        "RF-P02-F073-UNIT-01",
+        "RF-P02-F073-POS-02"
+      ],
+      "input": "schema.root and schema.child with profile and explicit symbols, complete scope.",
+      "oracle": "Exact schema.expected_dts bytes; root and child one declaration each, optional keys, exact nullable and Select literals, layout excluded.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01/04/06; E44; A01 F019; RF-P02 NF-06, C029; P07/P19/P20/CRC; F041 navigation"
+    },
+    {
+      "id": "RA06-F073-02",
+      "feature": "F073",
+      "mode": "deterministic ordering",
+      "parents": [
+        "RF-P02-F073-UNIT-01",
+        "RF-P02-F073-INT-05"
+      ],
+      "input": "Shuffle index enumeration of root/child and dependency lookups; retain actual source field order; repeat.",
+      "oracle": "Byte-identical UTF-8 LF declarations, no timestamps/paths, identical source mapping; no order-dependent symbol names.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01/04/06; E44; A01 F019; RF-P02 NF-06, C029; P07/P19/P20/CRC; F041 navigation"
+    },
+    {
+      "id": "RA06-F073-03",
+      "feature": "F073",
+      "mode": "nullable vs required",
+      "parents": [
+        "RF-P02-F073-UNIT-01",
+        "RF-P02-F073-EDGE-04"
+      ],
+      "input": "title reqd true nullable false; notes nullable true; then title nullable unknown.",
+      "oracle": "Optional property remains optional independently of reqd; unknown nullability admits null, metadata shown; no full payload guarantee.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01/04/06; E44; A01 F019; RF-P02 NF-06, C029; P07/P19/P20/CRC; F041 navigation"
+    },
+    {
+      "id": "RA06-F073-04",
+      "feature": "F073",
+      "mode": "select literal escaping",
+      "parents": [
+        "RF-P02-F073-UNIT-01",
+        "RF-P02-F073-EDGE-04"
+      ],
+      "input": "schema.root.status choices including empty, Unicode and quote; add backslash and newline literal under qualified parser separately.",
+      "oracle": "Exact escaped literal values and order, no trimming or injection; unknown choice set not asserted closed.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01/04/06; E44; A01 F019; RF-P02 NF-06, C029; P07/P19/P20/CRC; F041 navigation"
+    },
+    {
+      "id": "RA06-F073-05",
+      "feature": "F073",
+      "mode": "dynamic link selector",
+      "parents": [
+        "RF-P02-F073-UNIT-01",
+        "RF-P02-F073-EDGE-04"
+      ],
+      "input": "party depends on party_type; unknown selector/target separately.",
+      "oracle": "String identifier only when value role qualified; source selector provenance or explicit unknown, no invented object/type union.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01/04/06; E44; A01 F019; RF-P02 NF-06, C029; P07/P19/P20/CRC; F041 navigation"
+    },
+    {
+      "id": "RA06-F073-06",
+      "feature": "F073",
+      "mode": "child and Table MultiSelect",
+      "parents": [
+        "RF-P02-F073-UNIT-01",
+        "RF-P02-F073-INT-05"
+      ],
+      "input": "items Table target Alpha Line; add qualified Table MultiSelect target same row shape, then shared child referenced twice.",
+      "oracle": "One child declaration, correct array reference for each qualified table role, no duplicate interface.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01/04/06; E44; A01 F019; RF-P02 NF-06, C029; P07/P19/P20/CRC; F041 navigation"
+    },
+    {
+      "id": "RA06-F073-07",
+      "feature": "F073",
+      "mode": "recursive closure",
+      "parents": [
+        "RF-P02-F073-EDGE-04",
+        "RF-P02-F073-INT-05"
+      ],
+      "input": "Synthetic qualified row references itself or mutually references another row via table roles; independently.",
+      "oracle": "Finite visited graph and declared recursive references, no infinite expansion; unsupported/incomplete closure not certified.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01/04/06; E44; A01 F019; RF-P02 NF-06, C029; P07/P19/P20/CRC; F041 navigation"
+    },
+    {
+      "id": "RA06-F073-08",
+      "feature": "F073",
+      "mode": "unknown child or type",
+      "parents": [
+        "RF-P02-F073-NEG-03",
+        "RF-P02-F073-EDGE-04"
+      ],
+      "input": "Missing child metadata; unknown fieldtype; unknown numeric serialization; malformed property setter individually.",
+      "oracle": "Incomplete preview with unknown/unknown[] only when shape proven; no any, guessed child, final qualified write or false clean.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01/04/06; E44; A01 F019; RF-P02 NF-06, C029; P07/P19/P20/CRC; F041 navigation"
+    },
+    {
+      "id": "RA06-F073-09",
+      "feature": "F073",
+      "mode": "duplicate field key and symbol",
+      "parents": [
+        "RF-P02-F073-NEG-03",
+        "RF-P02-F073-EDGE-04"
+      ],
+      "input": "schema.symbol_collision, normalized duplicate DocType owner, duplicate effective field key separately.",
+      "oracle": "Require proven distinct aliases or withhold; no silent overwrite/collision or missing field claim.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01/04/06; E44; A01 F019; RF-P02 NF-06, C029; P07/P19/P20/CRC; F041 navigation"
+    },
+    {
+      "id": "RA06-F073-10",
+      "feature": "F073",
+      "mode": "Unicode and invalid identifier",
+      "parents": [
+        "RF-P02-F073-UNIT-01",
+        "RF-P02-F073-EDGE-04"
+      ],
+      "input": "Field 雪-field and quoted/slashed name; Unicode DocType symbol selection.",
+      "oracle": "Exact JSON-escaped string property keys; explicit legal stable symbol, collision requires review; no property renaming.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01/04/06; E44; A01 F019; RF-P02 NF-06, C029; P07/P19/P20/CRC; F041 navigation"
+    },
+    {
+      "id": "RA06-F073-11",
+      "feature": "F073",
+      "mode": "base and effective provenance",
+      "parents": [
+        "RF-P02-F073-INT-05",
+        "RF-P02-F073-POS-02"
+      ],
+      "input": "Synthetic Custom Field adds notes, Property Setter changes status choices; qualified effective view vs base.",
+      "oracle": "Correct selected effective fields/order and source mapping; no live acquisition or base/effective mixing.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01/04/06; E44; A01 F019; RF-P02 NF-06, C029; P07/P19/P20/CRC; F041 navigation"
+    },
+    {
+      "id": "RA06-F073-12",
+      "feature": "F073",
+      "mode": "unknown or stale effective schema",
+      "parents": [
+        "RF-P02-F073-NEG-03",
+        "RF-P02-F073-SEC-06",
+        "RF-P02-C029-B"
+      ],
+      "input": "Index incomplete, membership ambiguous, changed schema r2 after preview; each separately.",
+      "oracle": "Withhold qualified write/drift; no guessed absent field, no stale output or overwrite.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01/04/06; E44; A01 F019; RF-P02 NF-06, C029; P07/P19/P20/CRC; F041 navigation"
+    },
+    {
+      "id": "RA06-F073-13",
+      "feature": "F073",
+      "mode": "exclusive export target",
+      "parents": [
+        "RF-P02-F073-INT-05",
+        "RF-P02-F073-SEC-06"
+      ],
+      "input": "Explicit authorized absent .d.ts output; target becomes existing, symlink, remote/root mismatch, changed parent independently.",
+      "oracle": "Only qualified exclusive create exact bytes; reject races/unauthorized, existing identical target not rewritten.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01/04/06; E44; A01 F019; RF-P02 NF-06, C029; P07/P19/P20/CRC; F041 navigation"
+    },
+    {
+      "id": "RA06-F073-14",
+      "feature": "F073",
+      "mode": "existing declaration file",
+      "parents": [
+        "RF-P02-F073-NEG-03",
+        "RF-P02-F073-EDGE-04",
+        "RF-P02-F073-SEC-06"
+      ],
+      "input": "Existing .d.ts with custom code and differing or identical output.",
+      "oracle": "Preview/copy only unless separately qualified reviewed current-buffer edit; no automatic overwrite or truncation.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01/04/06; E44; A01 F019; RF-P02 NF-06, C029; P07/P19/P20/CRC; F041 navigation"
+    },
+    {
+      "id": "RA06-F073-15",
+      "feature": "F073",
+      "mode": "native drift positive",
+      "parents": [
+        "RF-P02-F073-INT-05",
+        "RF-P02-NF-06-AC-01",
+        "RF-P02-C029-A"
+      ],
+      "input": "schema.native_before and independently qualified native_expected_facts, complete schema; old_field stale and notes missing.",
+      "oracle": "Read-only missing notes and stale old_field, exact field/annotation navigation; title unchanged; TS preview deterministic, developer source unchanged.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01/04/06; E44; A01 F019; RF-P02 NF-06, C029; P07/P19/P20/CRC; F041 navigation"
+    },
+    {
+      "id": "RA06-F073-16",
+      "feature": "F073",
+      "mode": "native type changed",
+      "parents": [
+        "RF-P02-F073-INT-05",
+        "RF-P02-NF-06-AC-01",
+        "RF-P02-C029-A"
+      ],
+      "input": "Native block title uses DF.Int, qualified oracle DF.Data; Select and child changes separately with verified native mapping.",
+      "oracle": "Report only proven type drift and correct navigation; do not use TS union as native expected annotation.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01/04/06; E44; A01 F019; RF-P02 NF-06, C029; P07/P19/P20/CRC; F041 navigation"
+    },
+    {
+      "id": "RA06-F073-17",
+      "feature": "F073",
+      "mode": "outside generated block",
+      "parents": [
+        "RF-P02-F073-NEG-03",
+        "RF-P02-F073-SEC-06",
+        "RF-P02-NF-06-AC-01",
+        "RF-P02-C029-B"
+      ],
+      "input": "Custom annotation custom_value outside block differs from schema, custom method retained.",
+      "oracle": "No drift or generator write outside owned block, no new diagnostic; unchanged custom code.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01/04/06; E44; A01 F019; RF-P02 NF-06, C029; P07/P19/P20/CRC; F041 navigation"
+    },
+    {
+      "id": "RA06-F073-18",
+      "feature": "F073",
+      "mode": "malformed marker or unsupported generator",
+      "parents": [
+        "RF-P02-F073-NEG-03",
+        "RF-P02-F073-EDGE-04",
+        "RF-P02-NF-06-AC-01",
+        "RF-P02-C029-B"
+      ],
+      "input": "Missing end marker, two blocks, unrecognized marker version, unsupported generator, unknown native expected mapping separately.",
+      "oracle": "Unknown/no authoritative drift; no synthetic reconstruction or regeneration.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01/04/06; E44; A01 F019; RF-P02 NF-06, C029; P07/P19/P20/CRC; F041 navigation"
+    },
+    {
+      "id": "RA06-F073-19",
+      "feature": "F073",
+      "mode": "explicit native regeneration qualification",
+      "parents": [
+        "RF-P02-F073-INT-05",
+        "RF-P02-F073-SEC-06",
+        "RF-P02-NF-06-AC-01",
+        "RF-P02-C029-A"
+      ],
+      "input": "User separately requests native generator; qualified actual version and selected owned block, independently reviewed guard; simulate actual outcome.",
+      "oracle": "Only qualified native effect with expected block change, other bytes retained; no custom duplicate generator or auto invocation.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01/04/06; E44; A01 F019; RF-P02 NF-06, C029; P07/P19/P20/CRC; F041 navigation"
+    },
+    {
+      "id": "RA06-F073-20",
+      "feature": "F073",
+      "mode": "native command unsafe scope",
+      "parents": [
+        "RF-P02-F073-NEG-03",
+        "RF-P02-F073-SEC-06",
+        "RF-P02-NF-06-AC-01",
+        "RF-P02-C029-B"
+      ],
+      "input": "Native generation may rewrite developer code, scope cannot be enforced or stale after review.",
+      "oracle": "Withhold executable effect; guidance only; no unrelated source overwrite.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01/04/06; E44; A01 F019; RF-P02 NF-06, C029; P07/P19/P20/CRC; F041 navigation"
+    },
+    {
+      "id": "RA06-F073-21",
+      "feature": "F073",
+      "mode": "UI preview and cancellation",
+      "parents": [
+        "RF-P02-F073-UI-07",
+        "RF-P02-F073-NEG-03"
+      ],
+      "input": "Choose schema, profile, symbol alias, destination; cancel each step or change focus.",
+      "oracle": "Explicit provenance/completeness/output diff, no clipboard or writes on cancel, no implicit retarget or auto generator.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01/04/06; E44; A01 F019; RF-P02 NF-06, C029; P07/P19/P20/CRC; F041 navigation"
+    },
+    {
+      "id": "RA06-F073-22",
+      "feature": "F073",
+      "mode": "downstream consumer shape",
+      "parents": [
+        "RF-P02-F073-INT-05",
+        "RF-P02-F073-POS-02"
+      ],
+      "input": "Use proposed declarations in isolated Desk JSDoc and external TS consumer fixtures; no framework runtime required.",
+      "oracle": "Same exported interface usable by type tooling; no runtime import, no claim that actual payload or permissions match; qualified toolchain later.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01/04/06; E44; A01 F019; RF-P02 NF-06, C029; P07/P19/P20/CRC; F041 navigation"
+    },
+    {
+      "id": "RA06-F073-23",
+      "feature": "F073",
+      "mode": "bounded graph generation",
+      "parents": [
+        "RF-P02-F073-PERF-08"
+      ],
+      "input": "performance workload with 100 distinct children and 5000 fields, repeat/cancel; qualified large corpus.",
+      "oracle": "Deterministic full preview when qualified; respect approved lease and cancellation budgets; no recursive scan/unbounded retention, explicit incomplete if cannot fit; no silent truncation.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01/04/06; E44; A01 F019; RF-P02 NF-06, C029; P07/P19/P20/CRC; F041 navigation"
+    },
+    {
+      "id": "RA06-F073-24",
+      "feature": "F073",
+      "mode": "installed export and inspection",
+      "parents": [
+        "RF-P02-F073-E2E-09",
+        "RF-P02-F073-INT-05",
+        "RF-P02-F073-UI-07",
+        "RF-P02-NF-06-AC-01"
+      ],
+      "input": "Qualified installed VSIX, temp app with effective schema and native generated block.",
+      "oracle": "Exact .d.ts bytes for absent target, inspect/navigate native differences and no unauthorized changes; actual version and host qualification, no auto-regeneration.",
+      "qualification": "Actual qualified source, framework, host and applicable proof gates; NOT RUN.",
+      "evidence": "A06-AUTH01/04/06; E44; A01 F019; RF-P02 NF-06, C029; P07/P19/P20/CRC; F041 navigation"
+    }
+  ],
+  "queue_profile": {
+    "qualification": "Synthetic independently qualified scheduler mapping for cases only; exact installed worker routing and cron grammar still need qualification.",
+    "daily": "default",
+    "daily_long": "long",
+    "cron": "default"
+  }
+}

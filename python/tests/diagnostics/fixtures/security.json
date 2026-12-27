@@ -1,0 +1,42 @@
+{
+  "category": "security",
+  "rules": [
+    "FR-SEC-001",
+    "FR-SEC-002",
+    "FR-SEC-003",
+    "FR-SEC-004",
+    "FR-SEC-005",
+    "FR-SEC-006",
+    "FR-SEC-007",
+    "FR-SEC-008",
+    "FR-SEC-009",
+    "FR-SEC-010",
+    "FR-SEC-011",
+    "FR-SEC-012",
+    "FR-SEC-013",
+    "FR-SEC-014",
+    "FR-SEC-015"
+  ],
+  "cases": [
+    {
+      "id": "sec_001_fstring_sql_injection",
+      "kind": "positive",
+      "language": "python",
+      "rel_path": "my_app/api.py",
+      "code": "def run(name):\n    return frappe.db.sql(f\"SELECT * FROM tabUser WHERE name = '{name}'\")\n",
+      "expect_present": [
+        "FR-SEC-001"
+      ]
+    },
+    {
+      "id": "sec_001_parameterized_sql_clean",
+      "kind": "negative",
+      "language": "python",
+      "rel_path": "my_app/api.py",
+      "code": "def run(name):\n    return frappe.db.sql(\"SELECT * FROM tabUser WHERE name = %s\", (name,))\n",
+      "expect_absent": [
+        "FR-SEC-001"
+      ]
+    }
+  ]
+}

@@ -1,6 +1,6 @@
-import * as cp from 'child_process';
 import * as fs from 'fs-extra';
 import * as path from 'path';
+import { runTier0Probe } from './effects';
 
 export interface BenchDiscoveryResult {
     benchLocation?: string;
@@ -29,16 +29,12 @@ function parseBenchFindOutput(stdout: string): string | undefined {
     return undefined;
 }
 
-function runBenchFindAsync(cwd?: string): Promise<string | undefined> {
-    return new Promise((resolve) => {
-        cp.execFile('bench', ['find'], { cwd, timeout: 3000, encoding: 'utf8' }, (err, stdout) => {
-            if (err || !stdout) {
-                resolve(undefined);
-                return;
-            }
-            resolve(parseBenchFindOutput(stdout));
-        });
-    });
+async function runBenchFindAsync(cwd?: string): Promise<string | undefined> {
+    const res = await runTier0Probe('bench', ['find'], { cwd, timeoutMs: 3000 });
+    if (!res.ok || !res.stdout) {
+        return undefined;
+    }
+    return parseBenchFindOutput(res.stdout);
 }
 
 async function isBenchDirectory(candidate: string): Promise<boolean> {
@@ -47,8 +43,7 @@ async function isBenchDirectory(candidate: string): Promise<boolean> {
         return false;
     }
     return (
-        (await fs.pathExists(path.join(candidate, 'sites'))) ||
-        (await fs.pathExists(path.join(candidate, 'Procfile')))
+        (await fs.pathExists(path.join(candidate, 'sites'))) || (await fs.pathExists(path.join(candidate, 'Procfile')))
     );
 }
 
@@ -89,6 +84,7 @@ async function isSingleAppDirectory(candidate: string): Promise<boolean> {
 export async function discoverBenchLocation(
     workspaceRoots: readonly string[],
     configuredBenchPath?: string,
+    options?: { isTrusted?: boolean },
 ): Promise<BenchDiscoveryResult> {
     const trimmed = configuredBenchPath?.trim();
     if (trimmed && (await fs.pathExists(trimmed))) {
@@ -109,9 +105,11 @@ export async function discoverBenchLocation(
         }
     }
 
-    const fromCli = await runBenchFindAsync(workspaceRoots[0]);
-    if (fromCli && (await fs.pathExists(fromCli))) {
-        return { benchLocation: fromCli, mode: 'bench' };
+    if (options?.isTrusted !== false) {
+        const fromCli = await runBenchFindAsync(workspaceRoots[0]);
+        if (fromCli && (await fs.pathExists(fromCli))) {
+            return { benchLocation: fromCli, mode: 'bench' };
+        }
     }
 
     for (const root of workspaceRoots) {

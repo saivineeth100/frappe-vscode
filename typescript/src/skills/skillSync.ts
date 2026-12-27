@@ -97,8 +97,17 @@ export async function syncSkillsToWorkspace(options: {
 
     const pickedTargets = await vscode.window.showQuickPick(
         [
-            { label: '.agents/skills/', description: 'Cross-agent Agent Skills standard', target: 'agents' as const, picked: true },
-            { label: '.github/instructions/', description: 'GitHub Copilot workspace instructions', target: 'github' as const },
+            {
+                label: '.agents/skills/',
+                description: 'Cross-agent Agent Skills standard',
+                target: 'agents' as const,
+                picked: true,
+            },
+            {
+                label: '.github/instructions/',
+                description: 'GitHub Copilot workspace instructions',
+                target: 'github' as const,
+            },
             { label: '.cursor/rules/', description: 'Cursor .mdc rules', target: 'cursor' as const },
         ],
         {

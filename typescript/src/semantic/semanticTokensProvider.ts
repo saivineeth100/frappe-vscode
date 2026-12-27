@@ -222,7 +222,9 @@ export class FrappeSemanticTokensManager implements vscode.DocumentSemanticToken
     }
 
     private _registerBucket(bucket: LanguageBucket, legend: SemanticTokensLegendLike): void {
-        const selector = getDocumentSelector().filter((filter) => getBucketForLanguage(filter.language) === bucket);
+        const selector = getDocumentSelector().filter(
+            (filter) => typeof filter.language === 'string' && getBucketForLanguage(filter.language) === bucket,
+        );
         this._registrations.get(bucket)?.dispose();
         this._legends.set(bucket, legend);
         this._registrations.set(

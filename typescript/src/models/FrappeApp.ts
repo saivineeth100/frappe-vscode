@@ -120,4 +120,3 @@ export class FrappeDocTypeField {
         this.Options = options;
     }
 }
-

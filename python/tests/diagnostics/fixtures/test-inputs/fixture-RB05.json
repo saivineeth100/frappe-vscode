@@ -1,0 +1,624 @@
+{
+  "fixture_id": "RB05-SYN",
+  "base_fixture": "round-b/fixture-RB04.json",
+  "scope": "Synthetic variants only; independent fixtures/oracles, not claimed upstream runtime metadata. Frozen General Ledger pair uses existing authority references only.",
+  "contexts": {
+    "A": {
+      "root": "/workspace/alpha",
+      "app": "sales",
+      "site": "a.example.test",
+      "revision": "r1",
+      "generation": 1
+    },
+    "B": {
+      "root": "/workspace/beta",
+      "app": "other",
+      "site": "b.example.test",
+      "revision": "r2",
+      "generation": 2
+    }
+  },
+  "G0": {
+    "root": "Invoice",
+    "fields": [
+      {
+        "fieldname": "customer",
+        "fieldtype": "Link",
+        "options": "Customer"
+      },
+      {
+        "fieldname": "billing_customer",
+        "fieldtype": "Link",
+        "options": "Customer"
+      },
+      {
+        "fieldname": "items",
+        "fieldtype": "Table",
+        "options": "Invoice Item"
+      },
+      {
+        "fieldname": "tags",
+        "fieldtype": "Table MultiSelect",
+        "options": "Invoice Tag"
+      },
+      {
+        "fieldname": "ref_type",
+        "fieldtype": "Link",
+        "options": "DocType",
+        "default": "Customer"
+      },
+      {
+        "fieldname": "ref",
+        "fieldtype": "Dynamic Link",
+        "options": "ref_type"
+      }
+    ],
+    "child_fields": {
+      "Invoice Item": [
+        {
+          "fieldname": "item",
+          "fieldtype": "Link",
+          "options": "Item"
+        }
+      ]
+    },
+    "variants": "Independent mutations as case input; source spans determined from serialized fixture, verify against independently enumerated edges. Baseline three-field variant excludes billing_customer/ref until their cases."
+  },
+  "Glarge": {
+    "generator": "nodes N000–N400; 1201 distinct edges from each i to (i+1),(i+2),(i+3) modulo 401, first 1201 in ordered (i,offset) sequence; each field distinct; use independent enumeration oracle.",
+    "nodes": 401,
+    "edges": 1201
+  },
+  "Rscript": {
+    "metadata": {
+      "name": "Synthetic Ledger",
+      "report_type": "Script Report",
+      "is_standard": "Yes",
+      "prepared_report": 0,
+      "disabled": 0
+    },
+    "json_path": "sales/report/synthetic_ledger/synthetic_ledger.json",
+    "js_path": "sales/report/synthetic_ledger/synthetic_ledger.js",
+    "js": "frappe.query_reports[\"Synthetic Ledger\"] = {filters: [{fieldname: \"company\", fieldtype: \"Link\", options: \"Company\", reqd: 1}]};",
+    "py_path": "sales/report/synthetic_ledger/synthetic_ledger.py",
+    "py": "def execute(filters=None):\n    company = filters.get(\"company\")\n    return [], []\n",
+    "test_path": "sales/report/synthetic_ledger/test_synthetic_ledger.py",
+    "test_source": "# synthetic test source; no run status"
+  },
+  "Rquery": {
+    "metadata": {
+      "name": "Synthetic Query",
+      "report_type": "Query Report",
+      "query": "select name from `tabCustomer` where company = %(company)s"
+    },
+    "js": "frappe.query_reports[\"Synthetic Query\"] = {filters: [{fieldname: \"company\", fieldtype: \"Link\", options: \"Company\"}]};",
+    "scope": "SQL text only, never execute; dialect and parameter role qualification required"
+  },
+  "Rduplicate": {
+    "variant": "clone Rscript into app other and change filter to branch; same report name, different root/path and source revision"
+  },
+  "Rlarge": {
+    "generator": "401 distinct report identities with app index i modulo 3 and names Report 000–400; variant single oversized 1048577 byte record; independent expected identity set"
+  },
+  "frozen_report_receipt": "RF-P02 F077 source_evidence_exact: ERPNext general_ledger.js:4–45 and general_ledger.py:28–55; Frappe desk/query_report.py:95–184,247–328; W12. Actual exact version/source range oracles require retained frozen archive at qualification; no new source scan.",
+  "workload": {
+    "warmups": 5,
+    "samples": 100,
+    "oversize_bytes": 1048577,
+    "cursor_count": 33,
+    "idle_seconds": 61,
+    "ingress_bytes": 262145,
+    "active_views": 9
+  },
+  "witnesses": [
+    "Reset each variant; record context, revision, exact expected source range, projection identities, effects and host spies.",
+    "Read-only requests zero live/execute/write effects; explicit snippet insertion limited to reviewed current buffer.",
+    "Measure approved budgets only; no actual tests performed."
+  ],
+  "cases": [
+    {
+      "id": "RB05-F070-01",
+      "feature": "F070",
+      "parents": [
+        "RF-P02-F070-UNIT-01",
+        "RF-P02-F070-POS-02"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "G0: root Invoice with literal customer Link, items Table, tags Table MultiSelect; inspect both directions",
+      "oracle": "Three distinct outgoing field edges and reverse views share exact provenance and direction; no effects.",
+      "qualification": "Planned fixture; exact installed adapter, native route, schema/ordering, UI behavior and owner integration require qualification as applicable. NOT RUN."
+    },
+    {
+      "id": "RB05-F070-02",
+      "feature": "F070",
+      "parents": [
+        "RF-P02-F070-UNIT-01",
+        "RF-P02-F070-EDGE-04"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "G0: second customer Link billing_customer with same target",
+      "oracle": "Two field identities remain distinct; reverse projection has both; no collapsing by node label.",
+      "qualification": "Planned fixture; exact installed adapter, native route, schema/ordering, UI behavior and owner integration require qualification as applicable. NOT RUN."
+    },
+    {
+      "id": "RB05-F070-03",
+      "feature": "F070",
+      "parents": [
+        "RF-P02-F070-UNIT-01",
+        "RF-P02-F070-POS-02"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "G0: Dynamic Link ref uses ref_type with literal default Customer",
+      "oracle": "Declared default-derived edge labeled as such, not actual record relation; selector provenance retained.",
+      "qualification": "Planned fixture; exact installed adapter, native route, schema/ordering, UI behavior and owner integration require qualification as applicable. NOT RUN."
+    },
+    {
+      "id": "RB05-F070-04",
+      "feature": "F070",
+      "parents": [
+        "RF-P02-F070-NEG-03",
+        "RF-P02-F070-EDGE-04"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "G0 variant ref_type default removed or dynamic expression",
+      "oracle": "Unknown edge with selector source and reason, no guessed target or arbitrary expansion.",
+      "qualification": "Planned fixture; exact installed adapter, native route, schema/ordering, UI behavior and owner integration require qualification as applicable. NOT RUN."
+    },
+    {
+      "id": "RB05-F070-05",
+      "feature": "F070",
+      "parents": [
+        "RF-P02-F070-NEG-03",
+        "RF-P02-F070-EDGE-04"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "G0 variant default refers to ambiguous same-name Customer in two roots or missing schema",
+      "oracle": "Partial/ambiguous target explicit; no unauthorized node navigation or fabricated relation.",
+      "qualification": "Planned fixture; exact installed adapter, native route, schema/ordering, UI behavior and owner integration require qualification as applicable. NOT RUN."
+    },
+    {
+      "id": "RB05-F070-06",
+      "feature": "F070",
+      "parents": [
+        "RF-P02-F070-INT-05",
+        "RF-P02-F070-EDGE-04"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "G0 with Invoice self-loop and Invoice→Customer→Invoice cycle, and diamond through Item",
+      "oracle": "Traversal terminates with each node identity visited once per traversal; all proven distinct edges survive, not a tree-only projection.",
+      "qualification": "Planned fixture; exact installed adapter, native route, schema/ordering, UI behavior and owner integration require qualification as applicable. NOT RUN."
+    },
+    {
+      "id": "RB05-F070-07",
+      "feature": "F070",
+      "parents": [
+        "RF-P02-F070-INT-05",
+        "RF-P02-F070-POS-02"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "G0 dashboard to Delivery Note and nonstandard reverse Payment Entry",
+      "oracle": "Separate dashboard/nonstandard kind, correct direction and source; never relabel as Link.",
+      "qualification": "Planned fixture; exact installed adapter, native route, schema/ordering, UI behavior and owner integration require qualification as applicable. NOT RUN."
+    },
+    {
+      "id": "RB05-F070-08",
+      "feature": "F070",
+      "parents": [
+        "RF-P02-F070-INT-05",
+        "RF-P02-F070-UI-07"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Open graph directly then Inspector Graph tab on same Invoice context",
+      "oracle": "Same semantic edge identities and provenance in both; no second index, no implicit live reads.",
+      "qualification": "Planned fixture; exact installed adapter, native route, schema/ordering, UI behavior and owner integration require qualification as applicable. NOT RUN."
+    },
+    {
+      "id": "RB05-F070-09",
+      "feature": "F070",
+      "parents": [
+        "RF-P02-F070-UI-07",
+        "RF-P02-F070-POS-02"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Filter Table, search Item, recenter and expand from keyboard; switch to accessible list",
+      "oracle": "Same filtered edges and source links; focus returns and keyboard commands labeled; no write or query.",
+      "qualification": "Planned fixture; exact installed adapter, native route, schema/ordering, UI behavior and owner integration require qualification as applicable. NOT RUN."
+    },
+    {
+      "id": "RB05-F070-10",
+      "feature": "F070",
+      "parents": [
+        "RF-P02-F070-UI-07",
+        "RF-P02-F070-NEG-03"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Loading, complete-empty, partial unknown, error, canceled each independent",
+      "oracle": "Distinct status; unknown/partial never shown as complete no-relations; focus not trapped.",
+      "qualification": "Planned fixture; exact installed adapter, native route, schema/ordering, UI behavior and owner integration require qualification as applicable. NOT RUN."
+    },
+    {
+      "id": "RB05-F070-11",
+      "feature": "F070",
+      "parents": [
+        "RF-P02-F070-SEC-06",
+        "RF-P02-F070-NEG-03"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Inject label <img src=x onerror=alert(1)> and forged unknown command",
+      "oracle": "Literal text, no script/DOM action; unknown message rejected and zero effects.",
+      "qualification": "Planned fixture; exact installed adapter, native route, schema/ordering, UI behavior and owner integration require qualification as applicable. NOT RUN."
+    },
+    {
+      "id": "RB05-F070-12",
+      "feature": "F070",
+      "parents": [
+        "RF-P02-F070-SEC-06",
+        "RF-P02-F070-NEG-03"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Graph source path ../outside.py or symlink escaping root; wrong-site response",
+      "oracle": "No open outside authorization, no cross-site projection or fallback.",
+      "qualification": "Planned fixture; exact installed adapter, native route, schema/ordering, UI behavior and owner integration require qualification as applicable. NOT RUN."
+    },
+    {
+      "id": "RB05-F070-13",
+      "feature": "F070",
+      "parents": [
+        "RF-P02-F070-EDGE-04",
+        "RF-P02-F070-INT-05"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Pause A generation read, change to B context or overlay r2, then release A",
+      "oracle": "Old response cannot publish; current filter/identity preserved only for same context.",
+      "qualification": "Planned fixture; exact installed adapter, native route, schema/ordering, UI behavior and owner integration require qualification as applicable. NOT RUN."
+    },
+    {
+      "id": "RB05-F070-14",
+      "feature": "F070",
+      "parents": [
+        "RF-P02-F070-PERF-08",
+        "RF-P02-F070-EDGE-04"
+      ],
+      "mode": "pinned resource workload",
+      "input": "Glarge: 401 nodes, 1201 edges including dense cyclic component, expand repeatedly",
+      "oracle": "Each expansion within B07 node/edge caps; omitted coverage explicit; complete authoritative source unaffected; deterministic continuation.",
+      "qualification": "Planned fixture; exact installed adapter, native route, schema/ordering, UI behavior and owner integration require qualification as applicable. NOT RUN."
+    },
+    {
+      "id": "RB05-F070-15",
+      "feature": "F070",
+      "parents": [
+        "RF-P02-F070-PERF-08"
+      ],
+      "mode": "pinned resource workload",
+      "input": "Accessible edge list 201 records; one 1048577-byte record; 33 cursors; idle 61s",
+      "oracle": "B06 item/byte caps, oversize typed issue, bounded continuation, explicit restart when expired; no truncated record treated as complete.",
+      "qualification": "Planned fixture; exact installed adapter, native route, schema/ordering, UI behavior and owner integration require qualification as applicable. NOT RUN."
+    },
+    {
+      "id": "RB05-F070-16",
+      "feature": "F070",
+      "parents": [
+        "RF-P02-F070-PERF-08",
+        "RF-P02-F070-UI-07"
+      ],
+      "mode": "pinned resource workload",
+      "input": "5 warmups then 100 first-page static queries and render on pinned profile",
+      "oracle": "Measure B21 p95 service <=250ms, render <=500ms and max 2s; report full completion separately; no scope dropping.",
+      "qualification": "Planned fixture; exact installed adapter, native route, schema/ordering, UI behavior and owner integration require qualification as applicable. NOT RUN."
+    },
+    {
+      "id": "RB05-F070-17",
+      "feature": "F070",
+      "parents": [
+        "RF-P02-F070-PERF-08",
+        "RF-P02-F070-EDGE-04"
+      ],
+      "mode": "pinned resource workload",
+      "input": "Hide/dispose during layout, reopen repeatedly; attempt 9 views and 3 replaceable reads",
+      "oracle": "B08/09/30 limits, cancel obsolete work, release leases and heavy data; no late output, listeners not accumulated; track actual retained bytes.",
+      "qualification": "Planned fixture; exact installed adapter, native route, schema/ordering, UI behavior and owner integration require qualification as applicable. NOT RUN."
+    },
+    {
+      "id": "RB05-F070-18",
+      "feature": "F070",
+      "parents": [
+        "RF-P02-F070-SEC-06",
+        "RF-P02-F070-PERF-08"
+      ],
+      "mode": "pinned resource workload",
+      "input": "Closed message 262145 UTF-8 bytes or 33 outstanding custom reads",
+      "oracle": "B10 typed reject/busy before effects, preserve terminal state; no unsafe parse or oversized allocation where controllable.",
+      "qualification": "Planned fixture; exact installed adapter, native route, schema/ordering, UI behavior and owner integration require qualification as applicable. NOT RUN."
+    },
+    {
+      "id": "RB05-F070-19",
+      "feature": "F070",
+      "parents": [
+        "RF-P02-F070-E2E-09"
+      ],
+      "mode": "installed VSIX / disposable qualified host",
+      "input": "Installed VSIX and disposable qualified multi-app DocType fixture G0; inspect source ranges from tree and Inspector",
+      "oracle": "Independent schema/overlay declarations match graph and accessible list; default-derived/unknown distinct, no invented runtime links; zero site reads/writes.",
+      "qualification": "Planned fixture; exact installed adapter, native route, schema/ordering, UI behavior and owner integration require qualification as applicable. NOT RUN."
+    },
+    {
+      "id": "RB05-F077-01",
+      "feature": "F077",
+      "parents": [
+        "RF-P02-F077-UNIT-01",
+        "RF-P02-F077-POS-02",
+        "RF-P02-F077-FIXTURE-10"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Rscript fixture report JSON, JS literal company filter, Python filters.get(\"company\") and test file",
+      "oracle": "Exact qualified artifact and filter identities, required/type values and source ranges; no report run.",
+      "qualification": "Planned fixture; exact installed adapter, native route, schema/ordering, UI behavior and owner integration require qualification as applicable. NOT RUN."
+    },
+    {
+      "id": "RB05-F077-02",
+      "feature": "F077",
+      "parents": [
+        "RF-P02-F077-POS-02",
+        "RF-P02-F077-INT-05",
+        "RF-P02-C031-A",
+        "RF-P02-PX-13-AC-01"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Frozen General Ledger JS/Python pair at existing authority ranges, then explicit qualified Desk link",
+      "oracle": "Independent exact filter declaration and backend consumption ranges; native navigation separate and no report execution from extension.",
+      "qualification": "Planned fixture; exact installed adapter, native route, schema/ordering, UI behavior and owner integration require qualification as applicable. NOT RUN."
+    },
+    {
+      "id": "RB05-F077-03",
+      "feature": "F077",
+      "parents": [
+        "RF-P02-F077-UNIT-01",
+        "RF-P02-F077-POS-02"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Rscript variant filters[\"from_date\"] and filters.to_date under established same binding",
+      "oracle": "Only proven roles link to exact range; no arbitrary equal-string hits.",
+      "qualification": "Planned fixture; exact installed adapter, native route, schema/ordering, UI behavior and owner integration require qualification as applicable. NOT RUN."
+    },
+    {
+      "id": "RB05-F077-04",
+      "feature": "F077",
+      "parents": [
+        "RF-P02-F077-NEG-03",
+        "RF-P02-F077-EDGE-04",
+        "RF-P02-C031-B"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Computed filter fieldname or backend alias with unresolved binding",
+      "oracle": "Unknown/candidate with reason, no proven definition or unsafe insertion.",
+      "qualification": "Planned fixture; exact installed adapter, native route, schema/ordering, UI behavior and owner integration require qualification as applicable. NOT RUN."
+    },
+    {
+      "id": "RB05-F077-05",
+      "feature": "F077",
+      "parents": [
+        "RF-P02-F077-NEG-03",
+        "RF-P02-F077-EDGE-04",
+        "RF-P02-F077-FIXTURE-10"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Script metadata but backend file absent",
+      "oracle": "Partial missing backend, no fabricated path or Python file, no automatic scaffold.",
+      "qualification": "Planned fixture; exact installed adapter, native route, schema/ordering, UI behavior and owner integration require qualification as applicable. NOT RUN."
+    },
+    {
+      "id": "RB05-F077-06",
+      "feature": "F077",
+      "parents": [
+        "RF-P02-F077-NEG-03",
+        "RF-P02-F077-EDGE-04",
+        "RF-P02-C031-B",
+        "RF-P02-F077-FIXTURE-10"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Declared Query Report with only Script execute file or Script Report with unrelated SQL",
+      "oracle": "Report type mismatch explicit, no invented relation or misleading assist.",
+      "qualification": "Planned fixture; exact installed adapter, native route, schema/ordering, UI behavior and owner integration require qualification as applicable. NOT RUN."
+    },
+    {
+      "id": "RB05-F077-07",
+      "feature": "F077",
+      "parents": [
+        "RF-P02-F077-POS-02",
+        "RF-P02-F077-UNIT-01",
+        "RF-P02-PX-13-AC-01"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Rquery actual declared parameterized SQL and literal company filter",
+      "oracle": "Qualified parameter role and source link only; no Python execute invented, no SQL evaluation.",
+      "qualification": "Planned fixture; exact installed adapter, native route, schema/ordering, UI behavior and owner integration require qualification as applicable. NOT RUN."
+    },
+    {
+      "id": "RB05-F077-08",
+      "feature": "F077",
+      "parents": [
+        "RF-P02-F077-EDGE-04",
+        "RF-P02-F077-POS-02",
+        "RF-P02-PX-13-AC-01"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Report has explicit empty filter array vs malformed or unavailable JS",
+      "oracle": "Known empty distinct from unknown; no guessed required/default values.",
+      "qualification": "Planned fixture; exact installed adapter, native route, schema/ordering, UI behavior and owner integration require qualification as applicable. NOT RUN."
+    },
+    {
+      "id": "RB05-F077-09",
+      "feature": "F077",
+      "parents": [
+        "RF-P02-F077-EDGE-04",
+        "RF-P02-F077-UNIT-01"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Rscript prepared_report flag true vs false; no site observation",
+      "oracle": "Display declared flag only; no inference of prepared data, cache or execution status.",
+      "qualification": "Planned fixture; exact installed adapter, native route, schema/ordering, UI behavior and owner integration require qualification as applicable. NOT RUN."
+    },
+    {
+      "id": "RB05-F077-10",
+      "feature": "F077",
+      "parents": [
+        "RF-P02-F077-NEG-03",
+        "RF-P02-F077-EDGE-04",
+        "RF-P02-C031-B"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Disabled metadata or fake site adapter returns denied; source authorized",
+      "oracle": "Read-only source still visible; native capability/permission denied not inferred from source; no bypass/run.",
+      "qualification": "Planned fixture; exact installed adapter, native route, schema/ordering, UI behavior and owner integration require qualification as applicable. NOT RUN."
+    },
+    {
+      "id": "RB05-F077-11",
+      "feature": "F077",
+      "parents": [
+        "RF-P02-F077-NEG-03",
+        "RF-P02-F077-EDGE-04"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Malformed JSON, duplicate field names or unsupported required/type values",
+      "oracle": "Typed partial/error or conflict, no silent normalized value or incorrect navigation.",
+      "qualification": "Planned fixture; exact installed adapter, native route, schema/ordering, UI behavior and owner integration require qualification as applicable. NOT RUN."
+    },
+    {
+      "id": "RB05-F077-12",
+      "feature": "F077",
+      "parents": [
+        "RF-P02-F077-INT-05",
+        "RF-P02-F077-EDGE-04"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Rduplicate same report name in two app roots; change selected context A→B",
+      "oracle": "Distinct artifact identities, selected provenance correct; late A discarded, no merged filter roles.",
+      "qualification": "Planned fixture; exact installed adapter, native route, schema/ordering, UI behavior and owner integration require qualification as applicable. NOT RUN."
+    },
+    {
+      "id": "RB05-F077-13",
+      "feature": "F077",
+      "parents": [
+        "RF-P02-F077-SEC-06",
+        "RF-P02-F077-NEG-03"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Malicious report label, path traversal/symlink and forged execute or edit message",
+      "oracle": "Escaped text, unauthorized path or command rejected; no mutation or execution.",
+      "qualification": "Planned fixture; exact installed adapter, native route, schema/ordering, UI behavior and owner integration require qualification as applicable. NOT RUN."
+    },
+    {
+      "id": "RB05-F077-14",
+      "feature": "F077",
+      "parents": [
+        "RF-P02-F077-SEC-06",
+        "RF-P02-F077-NEG-03",
+        "RF-P02-C031-B"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "No site/remote origin not qualified or wrong-site route; explicit native open",
+      "oracle": "Reasoned unavailable/denied; no fallback URL, credential leak, hidden live read or site switch.",
+      "qualification": "Planned fixture; exact installed adapter, native route, schema/ordering, UI behavior and owner integration require qualification as applicable. NOT RUN."
+    },
+    {
+      "id": "RB05-F077-15",
+      "feature": "F077",
+      "parents": [
+        "RF-P02-F077-UI-07",
+        "RF-P02-F077-POS-02"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Native tree or QuickPick search, open report JSON/JS/Python/test via keyboard",
+      "oracle": "Only actual artifacts, correct focus return and source links; no builder/runner UI.",
+      "qualification": "Planned fixture; exact installed adapter, native route, schema/ordering, UI behavior and owner integration require qualification as applicable. NOT RUN."
+    },
+    {
+      "id": "RB05-F077-16",
+      "feature": "F077",
+      "parents": [
+        "RF-P02-F077-UI-07",
+        "RF-P02-F077-NEG-03",
+        "RF-P02-F077-EDGE-04"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Loading, empty, partial, error, canceled independently; switch site during delayed page",
+      "oracle": "Distinct states; current generation only, no focus trap, stale page discarded.",
+      "qualification": "Planned fixture; exact installed adapter, native route, schema/ordering, UI behavior and owner integration require qualification as applicable. NOT RUN."
+    },
+    {
+      "id": "RB05-F077-17",
+      "feature": "F077",
+      "parents": [
+        "RF-P02-F077-POS-02",
+        "RF-P02-F077-SEC-06",
+        "RF-P02-PX-13-AC-01"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Existing qualified Rscript selected; preview filter-access source snippet in authorized editor at r1; explicitly accept",
+      "oracle": "Only reviewed editor insertion, exact target revision; no companion file created, no native metadata mutation or run.",
+      "qualification": "Planned fixture; exact installed adapter, native route, schema/ordering, UI behavior and owner integration require qualification as applicable. NOT RUN."
+    },
+    {
+      "id": "RB05-F077-18",
+      "feature": "F077",
+      "parents": [
+        "RF-P02-F077-NEG-03",
+        "RF-P02-F077-EDGE-04",
+        "RF-P02-PX-13-AC-01"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Cancel snippet preview, change revision to r2, or missing existing report",
+      "oracle": "Each prevents insertion; no guessed path or automatic file creation; preserve unrelated buffers.",
+      "qualification": "Planned fixture; exact installed adapter, native route, schema/ordering, UI behavior and owner integration require qualification as applicable. NOT RUN."
+    },
+    {
+      "id": "RB05-F077-19",
+      "feature": "F077",
+      "parents": [
+        "RF-P02-F077-PERF-08",
+        "RF-P02-F077-EDGE-04"
+      ],
+      "mode": "pinned resource workload",
+      "input": "Rlarge inventory 401 reports across 3 apps, huge single source record; paginate then cancel",
+      "oracle": "B06 limits whole-record/typed oversize, no full source copy; deterministic qualified page and partial status; authoritative inventory unaffected.",
+      "qualification": "Planned fixture; exact installed adapter, native route, schema/ordering, UI behavior and owner integration require qualification as applicable. NOT RUN."
+    },
+    {
+      "id": "RB05-F077-20",
+      "feature": "F077",
+      "parents": [
+        "RF-P02-F077-PERF-08",
+        "RF-P02-F077-UI-07"
+      ],
+      "mode": "pinned resource workload",
+      "input": "Pinned warm profile 5 warmups and 100 first-page queries/render, repeated dispose/reopen",
+      "oracle": "B21 service/render/max thresholds; B08–10/B30 retained projection and cleanup; no latency pass by dropping scope.",
+      "qualification": "Planned fixture; exact installed adapter, native route, schema/ordering, UI behavior and owner integration require qualification as applicable. NOT RUN."
+    },
+    {
+      "id": "RB05-F077-21",
+      "feature": "F077",
+      "parents": [
+        "RF-P02-F077-NEG-03",
+        "RF-P02-F077-EDGE-04",
+        "RF-P02-PX-13-AC-01"
+      ],
+      "mode": "synthetic host / deterministic barrier",
+      "input": "Fake native Desk navigation returns timeout or page with huge prepared result",
+      "oracle": "Extension reports only observed dispatch outcome/unknown; no fetch/ingest or claimed execution success, no direct arbitrary SQL.",
+      "qualification": "Planned fixture; exact installed adapter, native route, schema/ordering, UI behavior and owner integration require qualification as applicable. NOT RUN."
+    },
+    {
+      "id": "RB05-F077-22",
+      "feature": "F077",
+      "parents": [
+        "RF-P02-F077-E2E-09"
+      ],
+      "mode": "installed VSIX / disposable qualified host",
+      "input": "Installed VSIX against qualified disposable General Ledger fixture and source tree; open exact backend, then explicitly open native route",
+      "oracle": "Independent frozen/current source comparison and target origin, no extension query, no native duplicate builder; no site/source changes except separately authorized editor action if tested.",
+      "qualification": "Planned fixture; exact installed adapter, native route, schema/ordering, UI behavior and owner integration require qualification as applicable. NOT RUN."
+    }
+  ]
+}

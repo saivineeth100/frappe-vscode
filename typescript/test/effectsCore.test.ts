@@ -1,0 +1,213 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+    EffectGateway,
+    MAX_FINITE_EFFECTS_PER_HOST,
+    MAX_MANAGED_PROCESS_GROUPS_PER_HOST,
+    MAX_OUTPUT_RING_BYTES,
+    RedactedOutputRing,
+    classifyEffectTier,
+    redactSecrets,
+    validateBenchArgv,
+    type EffectExecutor,
+    type EffectRequest,
+    type ProcessGroupHandle,
+} from '../src/commands/effects.ts';
+
+test('classifyEffectTier separates Tier 1 routine dev commands from Tier 2 mutating/destructive commands', () => {
+    assert.equal(classifyEffectTier('clear-cache'), 1);
+    assert.equal(classifyEffectTier('clear-website-cache'), 1);
+    assert.equal(classifyEffectTier('build'), 1);
+    assert.equal(classifyEffectTier('watch'), 1);
+    assert.equal(classifyEffectTier('console'), 1);
+    assert.equal(classifyEffectTier('start'), 1);
+
+    assert.equal(classifyEffectTier('new-site'), 2);
+    assert.equal(classifyEffectTier('drop-site'), 2);
+    assert.equal(classifyEffectTier('migrate'), 2);
+    assert.equal(classifyEffectTier('reload-doc'), 2);
+    assert.equal(classifyEffectTier('export-fixtures'), 2);
+    assert.equal(classifyEffectTier('install-app'), 2);
+    assert.equal(classifyEffectTier('uninstall-app'), 2);
+    assert.equal(classifyEffectTier('backup'), 2);
+    assert.equal(classifyEffectTier('restore'), 2);
+    assert.equal(classifyEffectTier('clone'), 2);
+    assert.equal(classifyEffectTier('execute'), 2);
+    assert.equal(classifyEffectTier('set-config'), 2);
+    assert.equal(classifyEffectTier('use'), 2);
+});
+
+test('validateBenchArgv rejects shell metacharacters, NUL bytes, and disallowed subcommands', () => {
+    assert.equal(validateBenchArgv('clear-cache', ['--site', 'site1.local', 'clear-cache']).ok, true);
+    assert.equal(validateBenchArgv('migrate', ['--site', 'site1.local', 'migrate']).ok, true);
+
+    // Reject shell injection / metacharacters
+    const badMeta = validateBenchArgv('clear-cache', ['--site', 'site1.local; rm -rf /', 'clear-cache']);
+    assert.equal(badMeta.ok, false);
+
+    // Reject NUL byte
+    const badNul = validateBenchArgv('clear-cache', ['--site', 'site1.local\0', 'clear-cache']);
+    assert.equal(badNul.ok, false);
+
+    // Reject unknown/unlisted operation
+    const badOp = validateBenchArgv('arbitrary-shell' as never, ['arbitrary-shell']);
+    assert.equal(badOp.ok, false);
+});
+
+test('redactSecrets strips passwords, tokens, and API credentials and RedactedOutputRing bounds to 1 MiB', () => {
+    const raw =
+        'Connecting with --admin-password supersecret123 --mariadb-root-password=rootpw! Authorization: Bearer tok_abc123 api_secret: "mysecret"';
+    const clean = redactSecrets(raw);
+    assert.ok(!clean.includes('supersecret123'));
+    assert.ok(!clean.includes('rootpw!'));
+    assert.ok(!clean.includes('tok_abc123'));
+    assert.ok(!clean.includes('mysecret'));
+    assert.ok(clean.includes('[REDACTED]'));
+
+    // Ring buffer enforces 1 MiB cap and tracks omitted bytes
+    const ring = new RedactedOutputRing(1024);
+    ring.append('a'.repeat(600));
+    ring.append('b'.repeat(700));
+    assert.ok(ring.byteLength <= 1024);
+    assert.ok(ring.omittedBytes > 0);
+    assert.equal(MAX_OUTPUT_RING_BYTES, 1024 * 1024);
+});
+
+test('EffectGateway enforces Tier 1 direct vs Tier 2 confirmation, untrusted workspace rejection, and per-bench conflict locks', async () => {
+    let confirmCalls = 0;
+    let confirmResult = true;
+    const executed: string[][] = [];
+
+    const executor: EffectExecutor = {
+        async runFinite(req, _signal, onChunk) {
+            executed.push([...req.argv]);
+            onChunk('running ' + req.operation);
+            await new Promise((resolve) => setTimeout(resolve, 30));
+            return { exitCode: 0 };
+        },
+        spawnProcessGroup(): ProcessGroupHandle {
+            return {
+                id: 'pg-1',
+                pid: 12345,
+                isOwned: true,
+                async stop() {
+                    return { exited: true };
+                },
+            };
+        },
+    };
+
+    const gateway = new EffectGateway(executor, {
+        confirmTier2: async () => {
+            confirmCalls += 1;
+            return confirmResult;
+        },
+        isWorkspaceTrusted: () => true,
+    });
+
+    const tier1Req: EffectRequest = {
+        hostId: 'local',
+        benchRoot: '/benches/bench-a',
+        site: 'site1.local',
+        operation: 'clear-cache',
+        executable: 'bench',
+        argv: ['--site', 'site1.local', 'clear-cache'],
+    };
+    const r1 = await gateway.executeFinite(tier1Req);
+    assert.equal(r1.status, 'succeeded');
+    assert.equal(confirmCalls, 0);
+
+    // Tier 2 requires confirmation; declining rejects before dispatch
+    confirmResult = false;
+    const tier2Req: EffectRequest = {
+        hostId: 'local',
+        benchRoot: '/benches/bench-a',
+        site: 'site1.local',
+        operation: 'migrate',
+        executable: 'bench',
+        argv: ['--site', 'site1.local', 'migrate'],
+    };
+    const declined = await gateway.executeFinite(tier2Req);
+    assert.equal(declined.status, 'rejected');
+    assert.equal(confirmCalls, 1);
+
+    // Tier 2 approved runs and acquires per-bench mutating conflict lock (rejecting concurrent mutation on same bench)
+    confirmResult = true;
+    const firstMut = gateway.executeFinite(tier2Req);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const concurrentMut = await gateway.executeFinite({
+        ...tier2Req,
+        operation: 'drop-site',
+        argv: ['drop-site', 'site1.local'],
+    });
+    assert.equal(concurrentMut.status, 'busy');
+    const firstDone = await firstMut;
+    assert.equal(firstDone.status, 'succeeded');
+
+    // Untrusted workspace rejects all effects before dispatch
+    const untrustedGateway = new EffectGateway(executor, {
+        confirmTier2: async () => true,
+        isWorkspaceTrusted: () => false,
+    });
+    const untrusted = await untrustedGateway.executeFinite(tier1Req);
+    assert.equal(untrusted.status, 'rejected');
+    assert.match(untrusted.reason ?? '', /untrusted/i);
+    assert.equal(MAX_FINITE_EFFECTS_PER_HOST, 4);
+    assert.equal(MAX_MANAGED_PROCESS_GROUPS_PER_HOST, 4);
+});
+
+test('EffectGateway tracks owned process groups and refuses to kill unowned processes', async () => {
+    let stopCalled = 0;
+    let nextPid = 5000;
+    const executor: EffectExecutor = {
+        async runFinite() {
+            return { exitCode: 0 };
+        },
+        spawnProcessGroup(req): ProcessGroupHandle {
+            return {
+                id: `pg-${nextPid}`,
+                pid: nextPid++,
+                isOwned: req.operation !== 'watch', // simulate external/unowned check
+                async stop() {
+                    stopCalled += 1;
+                    return { exited: true };
+                },
+            };
+        },
+    };
+
+    const gateway = new EffectGateway(executor, {
+        confirmTier2: async () => true,
+        isWorkspaceTrusted: () => true,
+    });
+
+    const started = await gateway.startProcessGroup({
+        hostId: 'local',
+        benchRoot: '/benches/bench-a',
+        operation: 'start',
+        executable: 'bench',
+        argv: ['start'],
+    });
+    assert.equal(started.status, 'running');
+    assert.ok(started.groupId);
+
+    // Duplicate start on same bench is rejected (1 start/watch group per bench)
+    const dup = await gateway.startProcessGroup({
+        hostId: 'local',
+        benchRoot: '/benches/bench-a',
+        operation: 'start',
+        executable: 'bench',
+        argv: ['start'],
+    });
+    assert.equal(dup.status, 'busy');
+
+    // Stopping owned group succeeds
+    const stopped = await gateway.stopProcessGroup(started.groupId!);
+    assert.equal(stopped.status, 'stopped');
+    assert.equal(stopCalled, 1);
+
+    // Stopping unknown/unowned group ID is rejected safely
+    const unknownStop = await gateway.stopProcessGroup('external-pid-9999');
+    assert.equal(unknownStop.status, 'rejected');
+    assert.equal(stopCalled, 1);
+});

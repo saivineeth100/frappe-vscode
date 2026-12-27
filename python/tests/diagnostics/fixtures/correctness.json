@@ -1,0 +1,39 @@
+{
+  "category": "correctness",
+  "rules": [
+    "FR-CR-001",
+    "FR-CR-002",
+    "FR-CR-003",
+    "FR-CR-004",
+    "FR-CR-005",
+    "FR-CR-006",
+    "FR-CR-007",
+    "FR-CR-008",
+    "FR-CR-009",
+    "FR-CR-010",
+    "FR-CR-011",
+    "FR-CR-012"
+  ],
+  "cases": [
+    {
+      "id": "cr_008_js_cur_frm",
+      "kind": "positive",
+      "language": "javascript",
+      "rel_path": "my_app/public/js/form.js",
+      "code": "cur_frm.refresh();\n",
+      "expect_present": [
+        "FR-CR-008"
+      ]
+    },
+    {
+      "id": "cr_008_js_frm_clean",
+      "kind": "negative",
+      "language": "javascript",
+      "rel_path": "my_app/public/js/form.js",
+      "code": "frappe.ui.form.on(\"Note\", { refresh(frm) { frm.refresh(); } });\n",
+      "expect_absent": [
+        "FR-CR-008"
+      ]
+    }
+  ]
+}

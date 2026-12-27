@@ -1,0 +1,214 @@
+"""Unit tests for Task 08.3: Hooks, Patches, Endpoints & References Navigation (F034, F036, F038-F041)."""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import unittest
+
+from lsprotocol import types as lsp
+
+from frappe_engine.bench_graph import FrappeEngine
+from frappe_vscode.navigation_service import NavigationService
+
+
+def _write(path: str, content: str) -> str:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(content)
+    return path
+
+
+class TestEditorNavigation(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.bench = self._tmp.name
+        app_root = os.path.join(self.bench, "apps", "demo_app")
+        self.pkg = os.path.join(app_root, "demo_app")
+        _write(os.path.join(self.bench, "sites", "apps.txt"), "demo_app\n")
+        _write(os.path.join(app_root, "pyproject.toml"), '[project]\nname = "demo_app"\n')
+        _write(os.path.join(self.pkg, "__init__.py"), '__version__ = "0.0.1"\n')
+
+        # DocType Sales Invoice
+        self.si_json = _write(
+            os.path.join(self.pkg, "selling", "doctype", "sales_invoice", "sales_invoice.json"),
+            json.dumps(
+                {
+                    "doctype": "DocType",
+                    "name": "Sales Invoice",
+                    "module": "Selling",
+                    "fields": [
+                        {"fieldname": "customer", "fieldtype": "Link", "options": "Customer"},
+                        {"fieldname": "status", "fieldtype": "Select", "options": "Draft\nSubmitted"},
+                    ],
+                },
+                indent=2,
+            ),
+        )
+        self.si_py = _write(
+            os.path.join(self.pkg, "selling", "doctype", "sales_invoice", "sales_invoice.py"),
+            (
+                "import frappe\n"
+                "from frappe.model.document import Document\n\n"
+                "class SalesInvoice(Document):\n"
+                "    def validate(self):\n"
+                "        self.status = 'Draft'\n"
+            ),
+        )
+
+        # API + override
+        self.api_py = _write(
+            os.path.join(self.pkg, "api.py"),
+            (
+                "import frappe\n\n"
+                "@frappe.whitelist()\n"
+                "def get_summary(invoice):\n"
+                '    doc = frappe.get_doc("Sales Invoice", invoice)\n'
+                "    return doc.customer\n\n"
+                "@frappe.whitelist(allow_guest=True)\n"
+                "def override_summary(invoice):\n"
+                "    return {}\n\n"
+                "def on_invoice_validate(doc, method):\n"
+                "    pass\n"
+            ),
+        )
+
+        # Patch module with nested execute() inside class + top-level def execute()
+        self.patch_py = _write(
+            os.path.join(self.pkg, "patches", "v1", "fix_status.py"),
+            (
+                "class Helper:\n"
+                "    def execute(self):\n"
+                "        return 0\n\n"
+                "def execute():\n"
+                "    pass\n"
+            ),
+        )
+        _write(os.path.join(self.pkg, "patches", "__init__.py"), "")
+        _write(os.path.join(self.pkg, "patches", "v1", "__init__.py"), "")
+
+        self.patches_txt = _write(
+            os.path.join(self.pkg, "patches.txt"),
+            (
+                "[pre_model_sync]\n"
+                "demo_app.patches.v1.fix_status #2026-01\n"
+                "[post_model_sync]\n"
+                "execute:frappe.reload_doc('selling', 'doctype', 'sales_invoice')\n"
+            ),
+        )
+
+        self.hooks_py = _write(
+            os.path.join(self.pkg, "hooks.py"),
+            (
+                'app_name = "demo_app"\n'
+                'doc_events = {\n'
+                '    "Sales Invoice": {\n'
+                '        "validate": "demo_app.api.on_invoice_validate",\n'
+                '    }\n'
+                '}\n'
+                'override_whitelisted_methods = {\n'
+                '    "demo_app.api.get_summary": "demo_app.api.override_summary",\n'
+                '}\n'
+            ),
+        )
+
+        self.engine = FrappeEngine(storage_dir=os.path.join(self.bench, ".cache"))
+        self.engine.initialize([self.bench])
+        self.nav = NavigationService(self.engine)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    # --- F036 & F038: patches.txt completion & navigation ---
+
+    def test_f036_patches_txt_header_and_module_completion(self) -> None:
+        src = "[pre_\n"
+        res = self.nav.complete_patches_txt(src, lsp.Position(line=0, character=5))
+        self.assertIsNotNone(res)
+        labels = [i.label for i in res.items]
+        self.assertIn("[pre_model_sync]", labels)
+
+        # No completion inside comment or inline execute:
+        self.assertIsNone(self.nav.complete_patches_txt("# [pre_", lsp.Position(line=0, character=7)))
+        self.assertIsNone(
+            self.nav.complete_patches_txt("execute:demo_app.", lsp.Position(line=0, character=17))
+        )
+
+        # Module completion offers indexed patch modules
+        mod_src = "[pre_model_sync]\ndemo_app.patches.v1.\n"
+        mod_res = self.nav.complete_patches_txt(mod_src, lsp.Position(line=1, character=20))
+        self.assertIsNotNone(mod_res)
+        self.assertIn("demo_app.patches.v1.fix_status", [i.label for i in mod_res.items])
+
+    def test_f038_patches_txt_navigates_to_top_level_execute_preserving_suffix(self) -> None:
+        with open(self.patches_txt, encoding="utf-8") as fh:
+            src = fh.read()
+        # Cursor on line 1 ("demo_app.patches.v1.fix_status #2026-01")
+        locs = self.nav.definition_in_patches_txt(
+            src, self.patches_txt, lsp.Position(line=1, character=15)
+        )
+        self.assertEqual(len(locs), 1)
+        self.assertTrue(locs[0].uri.endswith("fix_status.py"))
+        # Line 4 (0-indexed) is top-level `def execute():`, NOT line 1 nested `Helper.execute`
+        self.assertEqual(locs[0].range.start.line, 4)
+
+        # Inline execute: returns empty (no synthesized execute target)
+        inline_locs = self.nav.definition_in_patches_txt(
+            src, self.patches_txt, lsp.Position(line=3, character=10)
+        )
+        self.assertEqual(inline_locs, [])
+
+    # --- F034 & F039: hooks.py dotted-path completion & bidirectional navigation ---
+
+    def test_f034_and_f039_hooks_dotted_path_and_bidirectional_navigation(self) -> None:
+        res = self.nav.complete_dotted_path(
+            "demo_app.api.",
+            lsp.Position(line=0, character=13),
+            within_string=True,
+            target_kind="callable",
+        )
+        self.assertIsNotNone(res)
+        labels = [i.label for i in res.items]
+        self.assertIn("demo_app.api.on_invoice_validate", labels)
+        self.assertLessEqual(len(res.items), 40)
+
+        # Reverse navigation: from on_invoice_validate -> hooks.py registration
+        reverse = self.nav.find_hook_registrations_for_target("demo_app.api.on_invoice_validate")
+        self.assertGreaterEqual(len(reverse), 1)
+        self.assertTrue(any(loc.uri.endswith("hooks.py") for loc in reverse))
+
+    # --- F040: JS Whitelisted Method Navigation (original + override) ---
+
+    def test_f040_js_endpoint_navigation_returns_original_and_override_with_eligibility(self) -> None:
+        resolved = self.nav.resolve_endpoint_targets("demo_app.api.get_summary")
+        self.assertEqual(len(resolved), 2)
+        roles = {t.role for t in resolved}
+        self.assertIn("original", roles)
+        self.assertIn("override", roles)
+        orig = next(t for t in resolved if t.role == "original")
+        ovr = next(t for t in resolved if t.role == "override")
+        self.assertTrue(orig.is_whitelisted)
+        self.assertFalse(orig.allow_guest)
+        self.assertTrue(ovr.is_whitelisted)
+        self.assertTrue(ovr.allow_guest)
+
+    # --- F041: DocType & Field References ---
+
+    def test_f041_find_doctype_and_field_references_partitions_proven_and_uncertain(self) -> None:
+        report = self.nav.find_doctype_references("Sales Invoice")
+        self.assertTrue(report.coverage_complete)
+        self.assertGreaterEqual(len(report.proven), 1)
+        uris = [loc.uri for loc in report.proven]
+        self.assertTrue(any(u.endswith("api.py") or u.endswith("hooks.py") for u in uris))
+
+        field_report = self.nav.find_field_references("Sales Invoice", "customer")
+        self.assertEqual(field_report.owner_doctype, "Sales Invoice")
+        self.assertEqual(field_report.fieldname, "customer")
+        # Definition of field in sales_invoice.json is always included
+        field_uris = [loc.uri for loc in field_report.proven]
+        self.assertTrue(any(u.endswith("sales_invoice.json") for u in field_uris))
+
+
+if __name__ == "__main__":
+    unittest.main()

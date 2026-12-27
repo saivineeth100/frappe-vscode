@@ -8,21 +8,9 @@ import {
     formatBenchCommand,
     type TerminalDispatchAdapter,
 } from '../src/commands/bench_terminal_core.ts';
-import {
-    buildFixturesSnippet,
-    insertPatchIntoPatchesTxt,
-    sanitizePatchName,
-} from '../src/commands/scaffold_core.ts';
-import {
-    inferAppAndModule,
-    parseBenchTestOutput,
-    parseFrappeTestFile,
-} from '../src/testing/frappeTestCore.ts';
-import {
-    isAllowedBenchLogFile,
-    mapTracebackPathToLocal,
-    parseTracebackLinks,
-} from '../src/views/log_streamer_core.ts';
+import { buildFixturesSnippet, insertPatchIntoPatchesTxt, sanitizePatchName } from '../src/commands/scaffold_core.ts';
+import { inferAppAndModule, parseBenchTestOutput, parseFrappeTestFile } from '../src/testing/frappeTestCore.ts';
+import { isAllowedBenchLogFile, mapTracebackPathToLocal, parseTracebackLinks } from '../src/views/log_streamer_core.ts';
 
 test('parseFrappeTestFile discovers FrappeTestCase, IntegrationTestCase, and UnitTestCase methods', () => {
     const src = [

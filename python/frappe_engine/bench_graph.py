@@ -8,7 +8,6 @@ import json
 import os
 import pathlib
 import re
-import sqlite3
 import sys
 import threading
 import time
@@ -23,17 +22,30 @@ from contextvars import ContextVar
 from dataclasses import asdict, replace
 from typing import Any, Literal
 
-from .diagnostic_cache import depend_on
+from .dependency_tracking import depend_on
 from .hook_index import FileHooks, HookTraceIndex
-from .index import NameIndex, SnapshotMap, TextIndex
 from .python_source import PythonSource, python_source
+from .queries import OverlayRegistry, SemanticQueryService
 from .site_context import SiteContext, resolve_site_context
+from .storage.cache_store import DiagnosticCacheStore
+from .storage.invalidation import SqliteDependencyStore
+from .storage.sqlite_store import (
+    CustomizationRow,
+    DocTypeRow,
+    FieldRow,
+    FileContribution,
+    FileRow,
+    HookRow,
+    ParseStatus,
+    PatchRow,
+    ReportRow,
+    SqliteStore,
+    SymbolRow,
+)
 
 from .models import (
-    CACHE_SCHEMA_VERSION,
     AppInfo,
     BenchDiscovery,
-    BenchSnapshot,
     DocTypeField,
     DocTypeSchema,
     HookRegistrationUsage,
@@ -43,6 +55,7 @@ from .models import (
     PythonTreeNode,
     ReportInfo,
     TracedHookCallSite,
+    WorkspaceState,
     TracedHookInfo,
     WhitelistedApiInfo,
     scrub,
@@ -65,7 +78,7 @@ from .security import (
     validated_path,
 )
 
-_EDITOR_SNAPSHOT: ContextVar[tuple[object, BenchSnapshot] | None] = ContextVar("frappe_editor_snapshot", default=None)
+_EDITOR_SNAPSHOT: ContextVar[tuple[object, WorkspaceState] | None] = ContextVar("frappe_editor_snapshot", default=None)
 
 # These file contributions are sufficient for schema and report features.
 METADATA_FILE_KINDS = ("doctype_json", "report_json", "fixture_json", "custom_json", "hooks")
@@ -373,11 +386,18 @@ def _is_frappe_app_dir(candidate: pathlib.Path) -> str | None:
         candidate / app_name / "modules.txt"
     ).is_file():
         return app_name
-    for entry in os.scandir(candidate):
-        if entry.is_dir() and entry.name not in IGNORED_DIRS:
-            sub = pathlib.Path(entry.path)
-            if (sub / "hooks.py").is_file() or (sub / "modules.txt").is_file():
-                return entry.name
+    try:
+        entries = list(os.scandir(candidate))
+    except OSError:
+        return None
+    for entry in entries:
+        try:
+            if entry.is_dir() and entry.name not in IGNORED_DIRS:
+                sub = pathlib.Path(entry.path)
+                if (sub / "hooks.py").is_file() or (sub / "modules.txt").is_file():
+                    return entry.name
+        except OSError:
+            continue
     return None
 
 
@@ -508,152 +528,601 @@ def discover_bench(
     )
 
 
+def _payload_to_contribution(
+    file_path: str,
+    app_name: str,
+    file_kind: str,
+    mtime_ns: int,
+    file_size: int,
+    payload_json: str,
+    *,
+    dev: int | None = None,
+    ino: int | None = None,
+) -> tuple[FileContribution, str]:
+    """Translate an indexed file payload into a normalized SQLite v7 FileContribution."""
+    try:
+        payload = json.loads(payload_json) if payload_json else {}
+    except ValueError:
+        payload = {}
+    if not isinstance(payload, dict):
+        payload = {}
+
+    digest = str(payload.get("digest") or hashlib.sha256(payload_json.encode("utf-8")).hexdigest())
+    rel_path = str(payload.get("rel_path") or os.path.basename(file_path))
+    frow = FileRow(
+        file_path=file_path,
+        app_id=app_name,
+        kind=file_kind,
+        rel_path=rel_path,
+        dev=dev,
+        ino=ino,
+        mtime_ns=int(mtime_ns),
+        size_bytes=int(file_size),
+        content_digest=digest,
+        parse_status=ParseStatus.OK,
+    )
+
+    doctypes: list[DocTypeRow] = []
+    fields_rows: list[FieldRow] = []
+    customizations: list[CustomizationRow] = []
+    symbols: list[SymbolRow] = []
+    hooks: list[HookRow] = []
+    patches: list[PatchRow] = []
+    reports: list[ReportRow] = []
+
+    if file_kind == "doctype_json" and payload.get("name"):
+        dt_name = str(payload["name"])
+        doctypes.append(
+            DocTypeRow(
+                file_path=file_path,
+                doctype_name=dt_name,
+                app_id=app_name,
+                module=str(payload.get("module") or ""),
+                issingle=bool(payload.get("issingle")),
+                istable=bool(payload.get("istable")),
+                is_submittable=bool(payload.get("is_submittable")),
+                is_virtual=bool(payload.get("is_virtual")),
+                payload_json=payload_json,
+            )
+        )
+        raw_fields = payload.get("fields") or []
+        if isinstance(raw_fields, dict):
+            raw_fields = list(raw_fields.values())
+        for idx, fld in enumerate(raw_fields):
+            if not isinstance(fld, dict):
+                continue
+            fname = str(fld.get("fieldname") or "")
+            if not fname:
+                continue
+            fields_rows.append(
+                FieldRow(
+                    file_path=file_path,
+                    doctype_name=dt_name,
+                    field_ordinal=idx,
+                    fieldname=fname,
+                    fieldtype=str(fld.get("fieldtype") or "Data"),
+                    label=str(fld.get("label") or ""),
+                    options=str(fld["options"]) if fld.get("options") is not None else None,
+                    reqd=bool(fld.get("reqd")),
+                    fetch_from=str(fld["fetch_from"]) if fld.get("fetch_from") is not None else None,
+                )
+            )
+    elif file_kind == "report_json" and payload.get("name"):
+        reports.append(
+            ReportRow(
+                file_path=file_path,
+                report_name=str(payload["name"]),
+                app_id=app_name,
+                module=str(payload.get("module") or ""),
+                report_type=str(payload.get("report_type") or ""),
+                ref_doctype=str(payload["ref_doctype"]) if payload.get("ref_doctype") else None,
+                is_standard=bool(payload.get("is_standard")),
+                payload_json=payload_json,
+            )
+        )
+    elif file_kind == "python":
+        mod_name = str(payload.get("mod") or payload.get("module") or "")
+        ordinal = 0
+        for fn in payload.get("symbol_functions") or payload.get("fns") or ():
+            if not isinstance(fn, dict):
+                continue
+            name = str(fn.get("name") or fn.get("n") or "")
+            if not name:
+                continue
+            dotted = f"{mod_name}.{name}" if mod_name else name
+            line = int(fn.get("line") or fn.get("l") or 1)
+            symbols.append(
+                SymbolRow(
+                    file_path=file_path,
+                    ordinal=ordinal,
+                    module_name=mod_name,
+                    dotted_path=dotted,
+                    qualname=name,
+                    kind="function",
+                    line=line,
+                    end_line=int(fn.get("end_line") or line),
+                    is_whitelisted=bool(fn.get("is_whitelisted") or fn.get("wl") or fn.get("whitelisted")),
+                    allow_guest=bool(fn.get("allow_guest") or fn.get("ag")),
+                    owner_class=None,
+                    signature=None,
+                )
+            )
+            ordinal += 1
+        for cls in payload.get("symbol_classes") or payload.get("cls") or ():
+            if not isinstance(cls, dict):
+                continue
+            cname = str(cls.get("name") or cls.get("n") or "")
+            if not cname:
+                continue
+            dotted = f"{mod_name}.{cname}" if mod_name else cname
+            line = int(cls.get("line") or cls.get("l") or 1)
+            symbols.append(
+                SymbolRow(
+                    file_path=file_path,
+                    ordinal=ordinal,
+                    module_name=mod_name,
+                    dotted_path=dotted,
+                    qualname=cname,
+                    kind="class",
+                    line=line,
+                    end_line=int(cls.get("end_line") or line),
+                    is_whitelisted=False,
+                    allow_guest=False,
+                    owner_class=None,
+                    signature=None,
+                )
+            )
+            ordinal += 1
+    elif file_kind == "hooks":
+        hooks.extend(_extract_hook_rows(file_path, payload))
+    elif file_kind in ("fixture_json", "custom_json"):
+        customizations.extend(_extract_customization_rows(file_path, file_kind, payload))
+    elif file_kind == "patches_txt":
+        patches.extend(_extract_patch_rows(file_path, app_name, payload))
+
+    return (
+        FileContribution(
+            file=frow,
+            doctypes=tuple(doctypes),
+            fields=tuple(fields_rows),
+            customizations=tuple(customizations),
+            symbols=tuple(symbols),
+            hooks=tuple(hooks),
+            patches=tuple(patches),
+            reports=tuple(reports),
+        ),
+        payload_json,
+    )
+
+
+def _find_text_line(code: str, needle: str) -> int:
+    if not code or not needle:
+        return 1
+    idx = code.find(needle)
+    if idx < 0:
+        return 1
+    return code.count("\n", 0, idx) + 1
+
+
+def _norm_hook_targets(val: Any) -> list[str]:
+    if isinstance(val, str):
+        return [val] if val else []
+    if isinstance(val, (list, tuple)):
+        return [item for item in val if isinstance(item, str) and item]
+    return []
+
+
+def _extract_hook_rows(file_path: str, payload: dict[str, Any]) -> list[HookRow]:
+    rows: list[HookRow] = []
+    ordinal = 0
+    code = payload.get("text") if isinstance(payload.get("text"), str) else ""
+    hook_values = payload.get("hook_values")
+    if isinstance(hook_values, dict):
+        for hook_name, value in hook_values.items():
+            if not isinstance(hook_name, str) or not hook_name:
+                continue
+            if hook_name == "doc_events" and isinstance(value, dict):
+                for dt_key, event_map in value.items():
+                    if not isinstance(dt_key, str) or not isinstance(event_map, dict):
+                        continue
+                    for event_name, raw_targets in event_map.items():
+                        if not isinstance(event_name, str):
+                            continue
+                        for target in _norm_hook_targets(raw_targets):
+                            rows.append(
+                                HookRow(
+                                    file_path=file_path,
+                                    ordinal=ordinal,
+                                    hook_name="doc_events",
+                                    doctype_key=dt_key,
+                                    event_name=event_name,
+                                    target_path=target,
+                                    target_kind="callable",
+                                    line=_find_text_line(code, target),
+                                    is_opaque=False,
+                                )
+                            )
+                            ordinal += 1
+            elif hook_name == "scheduler_events" and isinstance(value, dict):
+                for freq, targets in value.items():
+                    if not isinstance(freq, str):
+                        continue
+                    if isinstance(targets, dict):
+                        for cron_expr, cron_targets in targets.items():
+                            for target in _norm_hook_targets(cron_targets):
+                                rows.append(
+                                    HookRow(
+                                        file_path=file_path,
+                                        ordinal=ordinal,
+                                        hook_name="scheduler_events",
+                                        doctype_key=None,
+                                        event_name=f"cron:{cron_expr}",
+                                        target_path=target,
+                                        target_kind="callable",
+                                        line=_find_text_line(code, target),
+                                        is_opaque=False,
+                                    )
+                                )
+                                ordinal += 1
+                    else:
+                        for target in _norm_hook_targets(targets):
+                            rows.append(
+                                HookRow(
+                                    file_path=file_path,
+                                    ordinal=ordinal,
+                                    hook_name="scheduler_events",
+                                    doctype_key=None,
+                                    event_name=freq,
+                                    target_path=target,
+                                    target_kind="callable",
+                                    line=_find_text_line(code, target),
+                                    is_opaque=False,
+                                )
+                            )
+                            ordinal += 1
+            elif isinstance(value, dict):
+                target_kind = "asset" if hook_name.endswith(("_js", "_css")) else "callable"
+                for dt_key, raw_targets in value.items():
+                    if not isinstance(dt_key, str):
+                        continue
+                    for target in _norm_hook_targets(raw_targets):
+                        rows.append(
+                            HookRow(
+                                file_path=file_path,
+                                ordinal=ordinal,
+                                hook_name=hook_name,
+                                doctype_key=dt_key,
+                                event_name=None,
+                                target_path=target,
+                                target_kind=target_kind,
+                                line=_find_text_line(code, target),
+                                is_opaque=False,
+                            )
+                        )
+                        ordinal += 1
+            elif isinstance(value, (list, tuple)):
+                for item in value:
+                    if isinstance(item, str) and item:
+                        rows.append(
+                            HookRow(
+                                file_path=file_path,
+                                ordinal=ordinal,
+                                hook_name=hook_name,
+                                doctype_key=None,
+                                event_name=None,
+                                target_path=item,
+                                target_kind="hook",
+                                line=_find_text_line(code, item),
+                                is_opaque=False,
+                            )
+                        )
+                        ordinal += 1
+                    elif isinstance(item, dict) and hook_name == "fixtures":
+                        dt_val = item.get("dt") or item.get("doctype")
+                        if isinstance(dt_val, str) and dt_val:
+                            rows.append(
+                                HookRow(
+                                    file_path=file_path,
+                                    ordinal=ordinal,
+                                    hook_name="fixtures",
+                                    doctype_key=dt_val,
+                                    event_name=None,
+                                    target_path=dt_val,
+                                    target_kind="fixture",
+                                    line=_find_text_line(code, dt_val),
+                                    is_opaque=False,
+                                )
+                            )
+                            ordinal += 1
+            elif isinstance(value, str) and value:
+                rows.append(
+                    HookRow(
+                        file_path=file_path,
+                        ordinal=ordinal,
+                        hook_name=hook_name,
+                        doctype_key=None,
+                        event_name=None,
+                        target_path=value,
+                        target_kind="hook",
+                        line=_find_text_line(code, value),
+                        is_opaque=False,
+                    )
+                )
+                ordinal += 1
+
+    opaque_hooks = payload.get("opaque_hooks")
+    if isinstance(opaque_hooks, list):
+        for item in opaque_hooks:
+            if not isinstance(item, dict):
+                continue
+            hname = item.get("hook_name")
+            if not isinstance(hname, str) or not hname:
+                continue
+            rows.append(
+                HookRow(
+                    file_path=file_path,
+                    ordinal=ordinal,
+                    hook_name=hname,
+                    doctype_key=None,
+                    event_name=None,
+                    target_path="",
+                    target_kind="opaque",
+                    line=int(item.get("line") or 1),
+                    is_opaque=True,
+                )
+            )
+            ordinal += 1
+    return rows
+
+
+def _extract_customization_rows(
+    file_path: str, file_kind: str, payload: dict[str, Any]
+) -> list[CustomizationRow]:
+    raw = payload.get("records")
+    rows: list[CustomizationRow] = []
+    ordinal = 0
+
+    def _add_cf(target_dt: str, rec: dict[str, Any]) -> None:
+        nonlocal ordinal
+        fname = rec.get("fieldname")
+        rows.append(
+            CustomizationRow(
+                file_path=file_path,
+                ordinal=ordinal,
+                target_doctype=target_dt,
+                record_role="custom_field",
+                fieldname=str(fname) if isinstance(fname, str) and fname else None,
+                property=None,
+                value_json=json.dumps(rec, separators=(",", ":")),
+            )
+        )
+        ordinal += 1
+
+    def _add_ps(target_dt: str, rec: dict[str, Any]) -> None:
+        nonlocal ordinal
+        fname = rec.get("field_name") or rec.get("fieldname")
+        prop = rec.get("property")
+        value_json = (
+            json.dumps(rec.get("value"), separators=(",", ":")) if "value" in rec else None
+        )
+        rows.append(
+            CustomizationRow(
+                file_path=file_path,
+                ordinal=ordinal,
+                target_doctype=target_dt,
+                record_role="property_setter",
+                fieldname=str(fname) if isinstance(fname, str) and fname else None,
+                property=str(prop) if isinstance(prop, str) and prop else None,
+                value_json=value_json,
+            )
+        )
+        ordinal += 1
+
+    if file_kind == "fixture_json":
+        records = raw if isinstance(raw, list) else ([raw] if isinstance(raw, dict) else [])
+        for rec in records:
+            if not isinstance(rec, dict):
+                continue
+            rec_dt = rec.get("doctype")
+            if rec_dt == "Custom Field" and isinstance(rec.get("dt"), str) and rec["dt"]:
+                _add_cf(rec["dt"], rec)
+            elif rec_dt == "Property Setter" and isinstance(rec.get("doc_type"), str) and rec["doc_type"]:
+                _add_ps(rec["doc_type"], rec)
+    elif file_kind == "custom_json" and isinstance(raw, dict):
+        file_dt = raw.get("doctype") if isinstance(raw.get("doctype"), str) else None
+        for cf in raw.get("custom_fields") if isinstance(raw.get("custom_fields"), list) else ():
+            if not isinstance(cf, dict):
+                continue
+            target_dt = cf.get("dt") if isinstance(cf.get("dt"), str) else file_dt
+            if target_dt:
+                _add_cf(target_dt, cf)
+        for ps in raw.get("property_setters") if isinstance(raw.get("property_setters"), list) else ():
+            if not isinstance(ps, dict):
+                continue
+            target_dt = ps.get("doc_type") if isinstance(ps.get("doc_type"), str) else file_dt
+            if target_dt:
+                _add_ps(target_dt, ps)
+    return rows
+
+
+def _extract_patch_rows(
+    file_path: str, app_name: str, payload: dict[str, Any]
+) -> list[PatchRow]:
+    text = payload.get("text")
+    if not isinstance(text, str):
+        return []
+    from .patches import parse_patches_document  # pylint: disable=import-outside-toplevel
+
+    parsed = parse_patches_document(text)
+    return [
+        PatchRow(
+            file_path=file_path,
+            ordinal=idx,
+            app_id=app_name,
+            phase=entry.phase.value,
+            execution_key=entry.execution_key,
+            module_identity=entry.module_identity,
+            line=entry.line,
+            is_inline=entry.is_inline,
+        )
+        for idx, entry in enumerate(parsed.entries)
+    ]
+
+
 class CacheStore:
-    """Thread-safe SQLite WAL cache for parsed bench file payloads."""
+    """Thread-safe SQLite v7 + FTS5 cache adapter delegating to :class:`SqliteStore` (C05)."""
 
     def __init__(self, db_path: str | pathlib.Path) -> None:
         self.db_path = pathlib.Path(db_path)
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
-        self._conn = sqlite3.connect(
-            os.fspath(self.db_path),
-            check_same_thread=False,
-            timeout=5.0,
-        )
-        self._configure()
+        self.sqlite_store = SqliteStore(self.db_path)
+        self.cache_store = DiagnosticCacheStore(self.sqlite_store)
+        self.dependency_store = SqliteDependencyStore(self.sqlite_store)
 
-    def _configure(self) -> None:
+    def get_metadata(self, key: str) -> str | None:
         with self._lock:
-            self._conn.execute("PRAGMA journal_mode=WAL;")
-            self._conn.execute("PRAGMA synchronous=NORMAL;")
-            self._conn.execute("PRAGMA busy_timeout=5000;")
-            self._ensure_schema()
+            with self.sqlite_store.read_transaction() as conn:
+                row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+            return str(row["value"]) if row else None
 
-    def _ensure_schema(self) -> None:
-        self._conn.execute(
-            "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);"
-        )
-        row = self._conn.execute(
-            "SELECT value FROM meta WHERE key = 'cache_schema_version';"
-        ).fetchone()
-        if row is None or row[0] != str(CACHE_SCHEMA_VERSION):
-            self._conn.execute("DROP TABLE IF EXISTS files;")
-            self._conn.execute("DROP TABLE IF EXISTS dep_symbols;")
-            self._conn.execute("DROP TABLE IF EXISTS py_index;")
-        self._conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS files (
-                file_path TEXT PRIMARY KEY,
-                app_name TEXT NOT NULL,
-                file_kind TEXT NOT NULL,
-                mtime_ns INTEGER NOT NULL,
-                file_size INTEGER NOT NULL,
-                payload_json TEXT NOT NULL
-            );
-            """
-        )
-        self._conn.execute("CREATE INDEX IF NOT EXISTS idx_files_app ON files(app_name);")
-        self._conn.execute("CREATE INDEX IF NOT EXISTS idx_files_kind ON files(file_kind);")
-        if "diagnostics_json" not in {col[1] for col in self._conn.execute("PRAGMA table_info(files)")}:
-            self._conn.execute("ALTER TABLE files ADD COLUMN diagnostics_json TEXT;")
-        self._conn.execute(
-            "INSERT OR REPLACE INTO meta(key, value) VALUES('cache_schema_version', ?);",
-            (str(CACHE_SCHEMA_VERSION),),
-        )
-        self._conn.commit()
-
-    def get_metadata(self, key):
+    def set_metadata(self, key: str, value: str) -> None:
         with self._lock:
-            row = self._conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
-        return row[0] if row else None
-
-    def set_metadata(self, key, value):
-        with self._lock, self._conn:
-            self._conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (key, value))
+            with self.sqlite_store.write_transaction() as conn:
+                conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (key, value))
 
     def has_files(self) -> bool:
         with self._lock:
-            return self._conn.execute("SELECT 1 FROM files LIMIT 1").fetchone() is not None
+            with self.sqlite_store.read_transaction() as conn:
+                return conn.execute("SELECT 1 FROM files LIMIT 1").fetchone() is not None
 
-    def load_all_files(self) -> dict[str, tuple[str, str, int, int, str]]:
+    def load_all_files(self) -> dict[str, tuple[str, str, int, int, str, int | None, int | None, str]]:
         return self.load_files()
 
-    def load_files(self, kinds: Sequence[str] = (), *, exclude: bool = False) -> dict[str, tuple[str, str, int, int, str]]:
-        sql = "SELECT file_path, app_name, file_kind, mtime_ns, file_size, payload_json FROM files"
+    def load_files(
+        self, kinds: Sequence[str] = (), *, exclude: bool = False
+    ) -> dict[str, tuple[str, str, int, int, str, int | None, int | None, str]]:
+        sql = (
+            "SELECT file_path, app_id, kind, mtime_ns, size_bytes, payload_json, dev, ino, content_digest "
+            "FROM files WHERE payload_json IS NOT NULL"
+        )
+        params: tuple[Any, ...] = ()
         if kinds:
             operator = "NOT IN" if exclude else "IN"
             placeholders = ",".join("?" for _ in kinds)
-            sql += f" WHERE file_kind {operator} ({placeholders})"
+            sql += f" AND kind {operator} ({placeholders})"
+            params = tuple(kinds)
         with self._lock:
-            return {row[0]: row[1:] for row in self._conn.execute(sql, kinds)}
-
-    def load_file_diagnostics(self) -> dict[str, str]:
-        with self._lock:
-            return dict(self._conn.execute(
-                "SELECT file_path, diagnostics_json FROM files WHERE diagnostics_json IS NOT NULL"
-            ))
-
-    def save_file_diagnostics(self, entries) -> None:
-        with self._lock, self._conn:
-            self._conn.executemany(
-                "UPDATE files SET diagnostics_json = ? WHERE file_path = ? AND mtime_ns = ? AND file_size = ?",
-                entries,
-            )
+            with self.sqlite_store.read_transaction() as conn:
+                return {
+                    str(row["file_path"]): (
+                        str(row["app_id"]),
+                        str(row["kind"]),
+                        int(row["mtime_ns"]),
+                        int(row["size_bytes"]),
+                        str(row["payload_json"]),
+                        int(row["dev"]) if row["dev"] is not None else None,
+                        int(row["ino"]) if row["ino"] is not None else None,
+                        str(row["content_digest"] or ""),
+                    )
+                    for row in conn.execute(sql, params)
+                }
 
     def apply_delta(
         self,
-        upserts: Sequence[tuple[str, str, str, int, int, str]],
+        upserts: Sequence[tuple[Any, ...]],
         deleted_paths: Sequence[str],
         active_apps: Sequence[str] | None = None,
         *,
         keep_unchanged_diagnostics: bool = False,
     ) -> None:
         with self._lock:
-            cur = self._conn.cursor()
-            cur.execute("BEGIN IMMEDIATE;")
-            try:
-                if deleted_paths:
-                    cur.executemany(
-                        "DELETE FROM files WHERE file_path = ?;",
-                        [(p,) for p in deleted_paths],
-                    )
+            with self.sqlite_store.write_transaction() as conn:
+                for p in deleted_paths:
+                    self.sqlite_store.delete_file(p, conn=conn)
+
                 if active_apps is not None:
                     if active_apps:
                         placeholders = ",".join("?" for _ in active_apps)
-                        cur.execute(
-                            f"DELETE FROM files WHERE app_name NOT IN ({placeholders});",
-                            tuple(active_apps),
-                        )
+                        stale = [
+                            str(r["file_path"])
+                            for r in conn.execute(
+                                f"SELECT file_path FROM files WHERE app_id NOT IN ({placeholders})",
+                                tuple(active_apps),
+                            )
+                        ]
                     else:
-                        cur.execute("DELETE FROM files;")
-                if upserts:
-                    cur.executemany(
-                        """
-                        INSERT INTO files(file_path, app_name, file_kind, mtime_ns, file_size, payload_json)
-                        VALUES (?, ?, ?, ?, ?, ?)
-                        ON CONFLICT(file_path) DO UPDATE SET
-                            app_name = excluded.app_name, file_kind = excluded.file_kind,
-                            mtime_ns = excluded.mtime_ns, file_size = excluded.file_size,
-                            payload_json = excluded.payload_json,
-                            diagnostics_json = CASE
-                                WHEN ? AND files.payload_json = excluded.payload_json THEN files.diagnostics_json
-                                ELSE NULL END;
-                        """,
-                        ((*entry, keep_unchanged_diagnostics) for entry in upserts),
+                        stale = [str(r["file_path"]) for r in conn.execute("SELECT file_path FROM files")]
+                    for p in stale:
+                        self.sqlite_store.delete_file(p, conn=conn)
+
+                if not upserts:
+                    return
+
+                prev_diags: dict[str, tuple[str, int, int | None]] = {}
+                if keep_unchanged_diagnostics:
+                    upsert_paths = [entry[0] for entry in upserts]
+                    payload_by_path = {entry[0]: entry[5] for entry in upserts}
+                    for i in range(0, len(upsert_paths), 500):
+                        chunk = upsert_paths[i : i + 500]
+                        placeholders = ",".join("?" for _ in chunk)
+                        for prev in conn.execute(
+                            f"SELECT file_path, payload_json, diagnostics_json, diagnostics_size, diagnostics_write_seq FROM files WHERE file_path IN ({placeholders})",
+                            chunk,
+                        ).fetchall():
+                            fp = str(prev["file_path"])
+                            if prev["payload_json"] == payload_by_path.get(fp) and prev["diagnostics_json"] is not None:
+                                prev_diags[fp] = (
+                                    str(prev["diagnostics_json"]),
+                                    int(prev["diagnostics_size"] or 0),
+                                    prev["diagnostics_write_seq"],
+                                )
+
+                contribs: list[FileContribution] = []
+                payload_updates: list[tuple[str, str]] = []
+                diag_restores: list[tuple[str, str, int, int | None, str]] = []
+                for entry in upserts:
+                    file_path, app_name, file_kind, mtime_ns, file_size, payload_json = entry[:6]
+                    dev = entry[6] if len(entry) >= 8 else None
+                    ino = entry[7] if len(entry) >= 8 else None
+                    contrib, raw_payload = _payload_to_contribution(
+                        file_path,
+                        app_name,
+                        file_kind,
+                        mtime_ns,
+                        file_size,
+                        payload_json,
+                        dev=dev,
+                        ino=ino,
                     )
-                self._conn.commit()
-            except Exception:
-                self._conn.rollback()
-                raise
+                    contribs.append(contrib)
+                    prev_diag = prev_diags.get(file_path)
+                    if prev_diag is not None:
+                        diag_restores.append((raw_payload, prev_diag[0], prev_diag[1], prev_diag[2], file_path))
+                    else:
+                        payload_updates.append((raw_payload, file_path))
+
+                self.sqlite_store.upsert_file_contributions_batch(contribs, conn=conn)
+                if payload_updates:
+                    conn.executemany(
+                        "UPDATE files SET payload_json = ? WHERE file_path = ?",
+                        payload_updates,
+                    )
+                if diag_restores:
+                    conn.executemany(
+                        "UPDATE files SET payload_json = ?, diagnostics_json = ?, diagnostics_size = ?, diagnostics_write_seq = ? WHERE file_path = ?",
+                        diag_restores,
+                    )
 
     def clear_all(self) -> None:
         with self._lock:
-            self._conn.execute("DELETE FROM files;")
-            self._conn.commit()
+            with self.sqlite_store.read_transaction() as conn:
+                paths = [str(r["file_path"]) for r in conn.execute("SELECT file_path FROM files")]
+            for p in paths:
+                self.sqlite_store.delete_file(p)
 
     def close(self) -> None:
         with self._lock:
-            self._conn.close()
+            self.sqlite_store.close()
 
 
 def _parse_doctype_json(
@@ -740,6 +1209,7 @@ def _parse_report_json(
     name = raw.get("report_name")
     if not isinstance(name, str) or not name.strip():
         return None
+    ref_doctype = raw.get("ref_doctype")
     return ReportInfo(
         name=name,
         report_type=raw.get("report_type"),
@@ -748,6 +1218,7 @@ def _parse_report_json(
         dir_path=dir_path,
         json_path=json_path,
         is_standard=raw.get("is_standard", "No") == "Yes",
+        ref_doctype=ref_doctype if isinstance(ref_doctype, str) and ref_doctype.strip() else None,
     )
 
 
@@ -808,13 +1279,61 @@ def _module_from_path(file_path: pathlib.Path, app_pkg_dir: pathlib.Path, module
     return module_lookup.get(top, top.replace("_", " ").title() if top else "Core")
 
 
+def _classify_rel_parts(
+    parts: tuple[str, ...],
+    name_lower: str,
+    app_pkg_name: str,
+) -> str | None:
+    if not parts:
+        return None
+    if parts[0] == app_pkg_name:
+        pkg_parts = parts[1:]
+        if not pkg_parts:
+            return None
+        if pkg_parts == ("hooks.py",):
+            return "hooks"
+        if pkg_parts == ("patches.txt",):
+            return "patches_txt"
+        if pkg_parts[0] == "fixtures" and name_lower.endswith(".json"):
+            return "fixture_json"
+        if len(pkg_parts) >= 4 and pkg_parts[-3] == "doctype" and name_lower == f"{pkg_parts[-2].lower()}.json":
+            return "doctype_json"
+        if len(pkg_parts) >= 4 and pkg_parts[-3] == "report" and name_lower == f"{pkg_parts[-2].lower()}.json":
+            return "report_json"
+        if len(pkg_parts) >= 4 and pkg_parts[-3] == "report" and name_lower.endswith(".sql"):
+            return "report_sql"
+        if len(pkg_parts) >= 3 and pkg_parts[-2] == "custom" and name_lower.endswith(".json"):
+            return "custom_json"
+        if name_lower.endswith(".py"):
+            return "python"
+        if name_lower.endswith((".js", ".jsx")):
+            return "js"
+        if name_lower.endswith(".json"):
+            return "json"
+        return None
+    # Outside the importable app package directory
+    if name_lower.endswith(".py"):
+        return "workspace_python"
+    if name_lower.endswith((".js", ".jsx")):
+        return "workspace_js"
+    if name_lower.endswith(".json"):
+        return "json"
+    return None
+
+
 def _scan_app_files(
     app_name: str,
     app_dir: pathlib.Path,
     allowed_roots: Sequence[str],
-) -> tuple[dict[str, str], dict[str, tuple[str, int, int]]]:
-    """Return (module_dir_slug -> ModuleName, norm_file_path -> (file_kind, mtime_ns, size))."""
-    app_pkg_dir = app_dir / app_name
+) -> tuple[dict[str, str], dict[str, tuple[str, int, int, int | None, int | None]]]:
+    """Return (module_dir_slug -> ModuleName, norm_file_path -> (file_kind, mtime_ns, size, dev, ino))."""
+    try:
+        canonical_app_dir = validated_path(app_dir, allowed_roots)
+    except OSError:
+        return {}, {}
+
+    app_dir_path = pathlib.Path(canonical_app_dir)
+    app_pkg_dir = app_dir_path / app_name
     module_lookup: dict[str, str] = {}
     modules_txt = app_pkg_dir / "modules.txt"
     if modules_txt.is_file():
@@ -826,26 +1345,76 @@ def _scan_app_files(
         except (OSError, SensitivePathError, FileTooLargeError):
             pass
 
-    found: dict[str, tuple[str, int, int]] = {}
+    found: dict[str, tuple[str, int, int, int | None, int | None]] = {}
     if not app_pkg_dir.is_dir():
         return module_lookup, found
 
-    for root, dirs, files in os.walk(app_dir, topdown=True):
-        dirs[:] = [d for d in dirs if d not in IGNORED_DIRS]
-        root_path = pathlib.Path(root)
-        for fname in files:
-            fpath = root_path / fname
-            file_kind = _classify_app_file(fpath, app_name, app_pkg_dir)
-            if file_kind is None:
-                file_kind = _classify_workspace_file(fpath, app_dir, app_pkg_dir)
-            if file_kind is None:
-                continue
-            try:
-                norm = validated_path(fpath, allowed_roots)
-                st = os.stat(norm)
-            except OSError:
-                continue
-            found[norm] = (file_kind, st.st_mtime_ns, st.st_size)
+    # Fast iterative scandir walk (no per-file realpath syscalls on regular files
+    # under an already-canonicalized, authorized app_dir; symlinks are still
+    # explicitly validated against allowed_roots).
+    stack: list[tuple[str, tuple[str, ...]]] = [(canonical_app_dir, ())]
+    ignored = IGNORED_DIRS
+    while stack:
+        dir_path, rel_prefix = stack.pop()
+        try:
+            with os.scandir(dir_path) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        is_sym = entry.is_symlink()
+                        if is_sym:
+                            # Validate symlink target before descending or recording
+                            try:
+                                target = validated_path(entry.path, allowed_roots)
+                            except OSError:
+                                continue
+                            if os.path.isdir(target):
+                                if name not in ignored:
+                                    stack.append((target, rel_prefix + (name,)))
+                                continue
+                            name_lower = name.lower()
+                            file_kind = _classify_rel_parts(rel_prefix + (name,), name_lower, app_name)
+                            if file_kind is None:
+                                continue
+                            st = os.stat(target)
+                            found[target] = (
+                                file_kind,
+                                st.st_mtime_ns,
+                                st.st_size,
+                                int(st.st_dev) if hasattr(st, "st_dev") else None,
+                                int(st.st_ino) if hasattr(st, "st_ino") else None,
+                            )
+                            continue
+
+                        if entry.is_dir(follow_symlinks=False):
+                            if name not in ignored:
+                                stack.append((entry.path, rel_prefix + (name,)))
+                            continue
+
+                        if not entry.is_file(follow_symlinks=False):
+                            continue
+                        name_lower = name.lower()
+                        if not (
+                            name_lower.endswith((".py", ".js", ".jsx", ".json", ".sql"))
+                            or name_lower == "patches.txt"
+                        ):
+                            continue
+                        file_kind = _classify_rel_parts(rel_prefix + (name,), name_lower, app_name)
+                        if file_kind is None:
+                            continue
+                        st = entry.stat(follow_symlinks=False)
+                        norm = normalize_path(entry.path)
+                        found[norm] = (
+                            file_kind,
+                            st.st_mtime_ns,
+                            st.st_size,
+                            int(st.st_dev) if hasattr(st, "st_dev") else None,
+                            int(st.st_ino) if hasattr(st, "st_ino") else None,
+                        )
+                    except OSError:
+                        continue
+        except OSError:
+            continue
 
     return module_lookup, found
 
@@ -857,6 +1426,17 @@ class FrappeEngine:
         self._lock = threading.RLock()
         self._storage_dir = storage_dir or os.environ.get("FRAPPE_VSCODE_STORAGE_DIR") or _default_storage_dir()
         self._cache: CacheStore | None = None
+        self.overlays: OverlayRegistry = OverlayRegistry()
+        self.sqlite_store: SqliteStore | None = None
+        self.cache_store: DiagnosticCacheStore | None = None
+        self.dependency_store: SqliteDependencyStore | None = None
+        self.query_service: SemanticQueryService | None = None
+        self.last_discovery_stats: dict[str, int] = {
+            "stat_fast_path_hits": 0,
+            "sha256_verified": 0,
+            "sha256_reused": 0,
+            "parsed": 0,
+        }
         self._buffers: dict[str, LiveBuffer] = {}
         self._python_sources: dict[str, PythonSource] = {}
         self._initial_app_versions: dict[str, str | None] = {}
@@ -876,14 +1456,14 @@ class FrappeEngine:
         self._available_sites: tuple[str, ...] = ()
         self._indexed_descendants: dict[str, set[str]] = {}
         self._registry = DEFAULT_REGISTRY
-        self._visible_snapshot: BenchSnapshot | None = None
-        self._site_snapshot: BenchSnapshot | None = None
+        self._visible_snapshot: WorkspaceState | None = None
+        self._site_snapshot: WorkspaceState | None = None
         self._site_context = SiteContext(None, (), "bench")
         self._selected_site: str | None = None
         self._disabled_apps: frozenset[str] = frozenset()
         self._disabled_by_site: dict[str, frozenset[str]] = {}
         self._live_contributions: dict[str, tuple[str, str, dict[str, Any]]] = {}
-        self._snapshot = BenchSnapshot(
+        self._snapshot = WorkspaceState(
             discovery=BenchDiscovery(
                 mode="none",
                 bench_root=None,
@@ -916,6 +1496,10 @@ class FrappeEngine:
         if self._cache is not None:
             self._cache.close()
         self._cache = CacheStore(db_file)
+        self.sqlite_store = self._cache.sqlite_store
+        self.cache_store = self._cache.cache_store
+        self.dependency_store = self._cache.dependency_store
+        self.query_service = SemanticQueryService(self.sqlite_store, overlays=self.overlays)
         return self._cache
 
     def initialize(
@@ -927,8 +1511,8 @@ class FrappeEngine:
         configured_frappe_version: str | None = None,
         force_reindex: bool = False,
         use_process_workers: bool = False,
-        metadata_ready_cb: Callable[[BenchSnapshot, BenchSnapshot, SiteContext], None] | None = None,
-    ) -> BenchSnapshot:
+        metadata_ready_cb: Callable[[WorkspaceState, WorkspaceState, SiteContext], None] | None = None,
+    ) -> WorkspaceState:
         with self._lock:
             started = time.perf_counter()
             self.last_index_profile = {}
@@ -939,10 +1523,15 @@ class FrappeEngine:
                 self._configured_frappe_version = (
                     None if not clean_ver or clean_ver.lower() == "auto" else clean_ver
                 )
+            effective_configured_ver = self._configured_frappe_version
+            if effective_configured_ver is None:
+                env_ver = (os.getenv("FRAPPE_VERSION") or "").strip()
+                if env_ver and env_ver.lower() != "auto":
+                    effective_configured_ver = env_ver
             discovery = discover_bench(workspace_roots, configured_bench_path)
-            if self._configured_frappe_version is not None:
+            if effective_configured_ver is not None:
                 discovery = replace(
-                    discovery, configured_frappe_version=self._configured_frappe_version
+                    discovery, configured_frappe_version=effective_configured_ver
                 )
             self._initial_app_versions = discovery.app_versions
             self._app_roots = {path: name for name, path in discovery.app_paths.items()}
@@ -960,7 +1549,7 @@ class FrappeEngine:
                 self._python_count = 0
                 self._visible_snapshot = None
                 self._site_snapshot = None
-                self._snapshot = BenchSnapshot(
+                self._snapshot = WorkspaceState(
                     discovery=discovery,
                     apps=OrderedDict(),
                     doctypes={},
@@ -983,6 +1572,7 @@ class FrappeEngine:
 
             inventory_started = time.perf_counter()
             disk_entries: dict[str, tuple[str, str, int, int, str]] = {}
+            disk_dev_ino: dict[str, tuple[int | None, int | None]] = {}
             module_lookups: dict[str, dict[str, str]] = {}
             total_apps = len(discovery.app_order)
             for idx, app_name in enumerate(discovery.app_order, start=1):
@@ -991,39 +1581,84 @@ class FrappeEngine:
                 app_dir = pathlib.Path(discovery.app_paths[app_name])
                 mod_lookup, scanned = _scan_app_files(app_name, app_dir, allowed_roots)
                 module_lookups[app_name] = mod_lookup
-                for fpath, (fkind, mtime_ns, fsize) in scanned.items():
-                    mod_name = _module_from_path(
-                        pathlib.Path(fpath), app_dir / app_name, mod_lookup
-                    )
+                pkg_prefix = normalize_path(str(app_dir / app_name)).rstrip("/\\") + os.sep
+                pkg_prefix_len = len(pkg_prefix)
+                for fpath, (fkind, mtime_ns, fsize, fdev, fino) in scanned.items():
+                    if fpath.startswith(pkg_prefix):
+                        rest = fpath[pkg_prefix_len:]
+                        sep_idx = rest.find(os.sep)
+                        top = rest[:sep_idx] if sep_idx != -1 else rest
+                    else:
+                        top = ""
+                    mod_name = mod_lookup.get(top, top.replace("_", " ").title() if top else "Core")
                     disk_entries[fpath] = (app_name, fkind, mtime_ns, fsize, mod_name)
+                    disk_dev_ino[fpath] = (fdev, fino)
 
             inventory_elapsed = time.perf_counter() - inventory_started
             analysis_started = time.perf_counter()
-            upserts: list[tuple[str, str, str, int, int, str]] = []
+            upserts: list[tuple[Any, ...]] = []
             payload_by_path: dict[str, tuple[str, str, dict[str, Any]]] = {}
             metadata_elapsed = None
+            discovery_stats = {
+                "stat_fast_path_hits": 0,
+                "sha256_verified": 0,
+                "sha256_reused": 0,
+                "parsed": 0,
+            }
+            self.last_discovery_stats = discovery_stats
 
             def find_misses(paths, cached_rows):
                 missing = []
                 for fpath in paths:
                     app_name, fkind, mtime_ns, fsize, mod_name = disk_entries[fpath]
+                    fdev, fino = disk_dev_ino.get(fpath, (None, None))
                     cached = cached_rows.get(fpath)
                     if (
                         not force_reindex
                         and cached is not None
-                        and cached[:4] == (app_name, fkind, mtime_ns, fsize)
                         and not (invalidate_context and fkind in ("python", "hooks"))
                     ):
-                        try:
-                            payload = _decode_cached_file_payload(cached[4], fkind)
-                            if (
-                                fkind != "hooks"
-                                or payload.get("app_version") == discovery.app_versions.get(app_name)
-                            ):
-                                payload_by_path[fpath] = (app_name, fkind, payload)
-                                continue
-                        except ValueError:
-                            pass
+                        c_app, c_kind, c_mtime, c_size, c_payload_json, c_dev, c_ino, c_digest = cached
+                        stat_match = (
+                            c_app == app_name
+                            and c_kind == fkind
+                            and c_mtime == mtime_ns
+                            and c_size == fsize
+                            and (c_dev is None or c_dev == fdev)
+                            and (c_ino is None or c_ino == fino)
+                        )
+                        if stat_match:
+                            try:
+                                payload = _decode_cached_file_payload(c_payload_json, fkind)
+                                if (
+                                    fkind != "hooks"
+                                    or payload.get("app_version") == discovery.app_versions.get(app_name)
+                                ):
+                                    discovery_stats["stat_fast_path_hits"] += 1
+                                    payload_by_path[fpath] = (app_name, fkind, payload)
+                                    continue
+                            except ValueError:
+                                pass
+                        elif c_app == app_name and c_kind == fkind and c_digest:
+                            # Stat mismatch: verify SHA-256 content digest before re-parsing (SLA-1).
+                            try:
+                                text_on_disk = safe_read_text(fpath, allowed_roots)
+                                disk_digest = self._digest(text_on_disk)
+                                discovery_stats["sha256_verified"] += 1
+                                if disk_digest == c_digest:
+                                    payload = _decode_cached_file_payload(c_payload_json, fkind)
+                                    if (
+                                        fkind != "hooks"
+                                        or payload.get("app_version") == discovery.app_versions.get(app_name)
+                                    ):
+                                        discovery_stats["sha256_reused"] += 1
+                                        payload_by_path[fpath] = (app_name, fkind, payload)
+                                        upserts.append(
+                                            (fpath, app_name, fkind, mtime_ns, fsize, c_payload_json, fdev, fino)
+                                        )
+                                        continue
+                            except (OSError, ValueError, SensitivePathError, FileTooLargeError):
+                                pass
                     missing.append((fpath, app_name, fkind, mtime_ns, fsize, mod_name))
                 return missing
 
@@ -1042,8 +1677,10 @@ class FrappeEngine:
 
             def collect(results):
                 for fpath, app_name, fkind, mtime_ns, fsize, payload in results:
+                    discovery_stats["parsed"] += 1
                     payload_json = json.dumps(payload, separators=(",", ":"))
-                    upserts.append((fpath, app_name, fkind, mtime_ns, fsize, payload_json))
+                    fdev, fino = disk_dev_ino.get(fpath, (None, None))
+                    upserts.append((fpath, app_name, fkind, mtime_ns, fsize, payload_json, fdev, fino))
                     payload_by_path[fpath] = (app_name, fkind, payload)
 
             cpu_count = getattr(os, "process_cpu_count", os.cpu_count)() or 1
@@ -1066,6 +1703,7 @@ class FrappeEngine:
                 )), source_index_ready=False)
                 site_context, _ = self._resolve_site_context(discovery)
                 editor_metadata = self._make_site_snapshot(metadata, site_context)
+                self._visible_snapshot = metadata
                 metadata_ready_cb(metadata, editor_metadata, site_context)
                 metadata_elapsed = time.perf_counter() - started
 
@@ -1101,9 +1739,8 @@ class FrappeEngine:
                         missing_pending = [entry for entry in missing if entry[0] not in payload_by_path]
                         collect(map(analyze_file, missing_pending))
                 else:
-                    with ThreadPoolExecutor(max_workers=worker_count) as workers:
-                        for start in range(0, len(missing), 64):
-                            collect(workers.map(analyze_file, missing[start:start + 64]))
+                    # Avoid ThreadPoolExecutor for CPU-bound Python parsing (GIL contention slows it ~1.7x).
+                    collect(map(analyze_file, missing))
             else:
                 collect(map(analyze_file, missing))
             # Preserve workspace/discovery ordering independent of parallel cache misses.
@@ -1526,7 +2163,7 @@ class FrappeEngine:
         discovery: BenchDiscovery,
         module_lookups: dict[str, dict[str, str]],
         payload_by_path: dict[str, tuple[str, str, dict[str, Any]]],
-    ) -> BenchSnapshot:
+    ) -> WorkspaceState:
         apps: dict[str, AppInfo] = OrderedDict()
         for app_name in discovery.app_order:
             app_path = discovery.app_paths[app_name]
@@ -1544,6 +2181,7 @@ class FrappeEngine:
             apps[app_name] = app_info
 
         doctypes: dict[str, DocTypeSchema] = {}
+        reports: dict[str, ReportInfo] = {}
         file_index: dict[str, tuple[str, str]] = {}
         file_payloads: dict[str, dict[str, Any]] = {}
 
@@ -1577,6 +2215,7 @@ class FrappeEngine:
                     ),
                 )
                 mod.reports[rep.name] = rep
+                reports[rep.name] = rep
 
         for app_info in apps.values():
             for mod in app_info.modules.values():
@@ -1588,10 +2227,11 @@ class FrappeEngine:
             sorted((name.lower().strip(), name) for name in doctypes.keys())
         )
         python_tree, python_modules, app_assets = self._build_python_tree_and_assets(discovery, file_index, file_payloads)
-        return BenchSnapshot(
+        return WorkspaceState(
             discovery=discovery,
             apps=apps,
             doctypes=doctypes,
+            reports=reports,
             doctype_lookup=doctype_lookup,
             file_index=file_index,
             file_payloads=file_payloads,
@@ -1605,7 +2245,7 @@ class FrappeEngine:
         )
 
     def _classify_buffer_path(
-        self, norm_path: str, snapshot: BenchSnapshot
+        self, norm_path: str, snapshot: WorkspaceState
     ) -> tuple[str | None, str | None]:
         meta = snapshot.file_index.get(norm_path)
         if meta is not None:
@@ -1624,7 +2264,7 @@ class FrappeEngine:
         deleted_paths: Sequence[str],
         *,
         reconciled: set[str] | None = None,
-    ) -> BenchSnapshot:
+    ) -> WorkspaceState:
         with self._lock:
             disc = self._snapshot.discovery
             norm_changed = {normalize_path(p) for p in changed_paths if p}
@@ -1933,7 +2573,7 @@ class FrappeEngine:
             if changes_schema:
                 doctype_lookup = OrderedDict(sorted(doctype_lookup.items()))
 
-        python_tree, python_modules, symbols, symbol_search = self._patch_python_tree(snap, changed_modules)
+        python_tree, python_modules, symbols = self._patch_python_tree(snap, changed_modules)
         hook_index = snap.hook_traces or HookTraceIndex.empty()
         if hook_updates or changed_doctypes:
             hook_index = hook_index.apply(
@@ -1974,7 +2614,7 @@ class FrappeEngine:
             file_index=file_index, file_payloads=file_payloads, python_tree=python_tree,
             python_modules=python_modules, discovered_hooks=discovered_hooks, traced_hooks=traced_hooks,
             known_hook_names=self._registry.known_hook_names | discovered_hooks,
-            app_assets=app_assets, hook_traces=hook_index, symbols=symbols, symbol_search=symbol_search, endpoints=endpoints,
+            app_assets=app_assets, hook_traces=hook_index, symbols=symbols, endpoints=endpoints,
             endpoints_by_file=by_file, customization_files=customization_files,
             symbol_revision=snap.symbol_revision + int(bool(changed_modules)),
             reports=({name: report for app in apps.values() for module in app.modules.values()
@@ -2005,9 +2645,7 @@ class FrappeEngine:
 
     def _patch_python_tree(self, snap, changed_modules):
         if not changed_modules:
-            return snap.python_tree, snap.python_modules, snap.symbols, snap.symbol_search
-        removed = set()
-        added = set()
+            return snap.python_tree, snap.python_modules, snap.symbols
         tree = dict(snap.python_tree)
         modules = snap.python_modules.copy()
         symbols = snap.symbols.copy()
@@ -2016,7 +2654,6 @@ class FrappeEngine:
             old = modules.get(dotted)
             if old:
                 for symbol in old.symbols.values():
-                    removed.add(symbol.dotted_path)
                     symbols.pop(symbol.dotted_path, None)
             if entry:
                 path, app, payload = entry
@@ -2027,7 +2664,6 @@ class FrappeEngine:
                     self._symbols_from_py_summary(path, app, payload),
                 )
                 symbols.update((sym.dotted_path, sym) for sym in current.symbols.values())
-                added.update(sym.dotted_path for sym in current.symbols.values())
             elif old and (old.children or dotted == top_app):
                 current = replace(old, kind="package", file_path=None, symbols={})
             else:
@@ -2056,23 +2692,13 @@ class FrappeEngine:
                 else:
                     current = PythonTreeNode(parent.rsplit(".", 1)[-1], parent, "package", top_app, children=children)
                 key = parent
-        search = snap.symbol_search.updated(removed - added, added - removed) if snap.symbol_search else NameIndex(symbols)
-        return tree, modules, symbols, search
+        return tree, modules, symbols
 
     def file_diagnostic_version(self, path: str) -> tuple[int, int] | None:
         stat = self._file_stats.get(path)
         return stat[2:] if stat else None
 
-    def load_file_diagnostics(self) -> dict[str, str]:
-        with self._lock:
-            return self._cache.load_file_diagnostics() if self._cache else {}
-
-    def save_file_diagnostics(self, entries) -> None:
-        with self._lock:
-            if self._cache:
-                self._cache.save_file_diagnostics(entries)
-
-    def refresh_if_stale(self, ttl_seconds: float = 2.0) -> BenchSnapshot:
+    def refresh_if_stale(self, ttl_seconds: float = 2.0) -> WorkspaceState:
         with self._lock:
             if not self._workspace_roots:
                 return self._snapshot
@@ -2115,7 +2741,24 @@ class FrappeEngine:
 
             old = self._live_contributions.get(norm)
             self._prepare_live_contribution(norm, text)
-            if old != self._live_contributions.get(norm) or fkind in ("fixture_json", "custom_json", "hooks"):
+            live = self._live_contributions.get(norm)
+            if live is not None:
+                live_app, live_kind, live_payload = live
+                try:
+                    contrib, _ = _payload_to_contribution(
+                        norm,
+                        live_app,
+                        live_kind,
+                        time.time_ns(),
+                        len(text.encode("utf-8")),
+                        json.dumps(live_payload, separators=(",", ":")),
+                    )
+                    self.overlays.set_overlay(norm, contrib)
+                except Exception:
+                    self.overlays.clear_overlay(norm)
+            else:
+                self.overlays.clear_overlay(norm)
+            if old != live or fkind in ("fixture_json", "custom_json", "hooks"):
                 self._publish_visible_snapshot(changed_paths={norm})
             else:
                 current = self._visible_snapshot or self._snapshot
@@ -2127,6 +2770,7 @@ class FrappeEngine:
         with self._lock:
             norm = normalize_path(path_or_uri)
             self._python_sources.pop(norm, None)
+            self.overlays.clear_overlay(norm)
             removed = self._buffers.pop(norm, None)
             if removed is None:
                 return
@@ -2178,7 +2822,9 @@ class FrappeEngine:
 
     @staticmethod
     def _digest(text: str) -> str:
-        return hashlib.blake2b(text.encode("utf-8"), digest_size=16).hexdigest()
+        from .models import digest_source_text  # pylint: disable=import-outside-toplevel
+
+        return digest_source_text(text)
 
     @classmethod
     def _json_hook_value(cls, value):
@@ -2250,7 +2896,7 @@ class FrappeEngine:
         ):
             self._hooks_rev += 1
 
-    def _populate_lookups(self, snapshot: BenchSnapshot) -> BenchSnapshot:
+    def _populate_lookups(self, snapshot: WorkspaceState) -> WorkspaceState:
         disc = snapshot.discovery
         app_ranks = {app: rank for rank, app in enumerate(disc.app_order)}
         app_kinds = {app: classify_app_kind(app, disc) for app in disc.app_order}
@@ -2264,18 +2910,18 @@ class FrappeEngine:
             snapshot, known_hook_names=self._registry.known_hook_names | frozenset(hook_index.traces),
             hook_traces=hook_index, traced_hooks=hook_index.traces, discovered_hooks=frozenset(hook_index.traces),
             app_ranks=app_ranks, app_kinds=app_kinds,
-            file_index=SnapshotMap(snapshot.file_index), file_payloads=SnapshotMap(snapshot.file_payloads),
-            python_modules=SnapshotMap(snapshot.python_modules),
+            file_index=dict(snapshot.file_index), file_payloads=dict(snapshot.file_payloads),
+            python_modules=dict(snapshot.python_modules),
             endpoints=self._endpoints(snapshot),
             endpoints_by_file={path: self._file_endpoints(path, app, snapshot.file_payloads[path])
                                for path, (app, kind) in snapshot.file_index.items()
                                if kind == "python" and snapshot.file_payloads[path].get("wl")},
-            symbols=SnapshotMap((symbol.dotted_path, symbol)
+            symbols=dict((symbol.dotted_path, symbol)
                                 for node in snapshot.python_modules.values() for symbol in node.symbols.values()),
             reports={name: report for app in snapshot.apps.values() for module in app.modules.values()
                      for name, report in module.reports.items()},
         )
-        snapshot = replace(snapshot, customization_files=SnapshotMap(
+        snapshot = replace(snapshot, customization_files=dict(
             (path, meta) for path, meta in snapshot.file_index.items() if meta[1] in ("fixture_json", "custom_json")
         ))
         snapshot = self._set_merged_hooks(snapshot)
@@ -2339,23 +2985,10 @@ class FrappeEngine:
 
     @staticmethod
     def _set_search_indexes(snapshot, *, doctypes=False, reports=False, endpoints=False, hooks=False, symbols=False):
-        indexes = {}
-        if doctypes:
-            indexes["doctype_search"] = TextIndex((name, (key,)) for key, name in snapshot.doctype_lookup.items())
-            indexes["single_doctype_search"] = TextIndex((name, (name,)) for name, schema in snapshot.doctypes.items()
-                                                         if schema.issingle)
-        if reports:
-            indexes["report_search"] = TextIndex((name, (name,)) for name in sorted(snapshot.reports))
         if hooks:
             names = sorted(snapshot.known_hook_names)
-            indexes["hook_search"] = TextIndex((name, (name,)) for name in names)
-            indexes["hook_names_signature"] = FrappeEngine._digest("|".join(names))
-        if endpoints:
-            indexes["endpoint_search"] = TextIndex((item, (item.dotted_path, item.docstring or ""))
-                                                   for item in snapshot.endpoints)
-        if symbols:
-            indexes["symbol_search"] = NameIndex(snapshot.symbols)
-        return replace(snapshot, **indexes) if indexes else snapshot
+            return replace(snapshot, hook_names_signature=FrappeEngine._digest("|".join(names)))
+        return snapshot
 
     def _publish_visible_snapshot(self, *, refresh_site: bool = False, changed_paths=None) -> None:
         base = self._snapshot
@@ -2405,7 +3038,7 @@ class FrappeEngine:
         snap = self._visible_snapshot or self._snapshot
         self._site_snapshot = self._make_site_snapshot(snap, self._site_context, changed_paths)
 
-    def _make_site_snapshot(self, snap, site_context, changed_paths=None) -> BenchSnapshot:
+    def _make_site_snapshot(self, snap, site_context, changed_paths=None) -> WorkspaceState:
         from .schema_index import EditorSchemas, changed_doctypes
         from .schema_merger import SchemaMerger
 
@@ -2489,30 +3122,49 @@ class FrappeEngine:
         site = (context or self._site_context).site
         return app not in self._disabled_apps and app not in self._disabled_by_site.get(site, ())
 
-    def get_snapshot(self) -> BenchSnapshot:
+    def get_snapshot(self) -> WorkspaceState:
         selected = _EDITOR_SNAPSHOT.get()
         if selected is not None and selected[0] is self:
             return selected[1]
         return self._visible_snapshot or self._snapshot
 
     def search_doctypes(self, query: str, max_count: int = 10, *, single_only=False) -> list[str]:
-        from itertools import islice
-
         snap = self.get_snapshot()
-        index = snap.single_doctype_search if single_only else snap.doctype_search
-        return list(islice(index.find((query or "").strip(), prefix_first=not single_only), max_count)) if index else []
+        q = (query or "").strip().lower()
+        if single_only:
+            names = [name for name, schema in snap.doctypes.items() if schema.issingle]
+        else:
+            names = list(snap.doctype_lookup.values())
+        if not q:
+            return names[:max_count]
+        prefix: list[str] = []
+        sub: list[str] = []
+        for name in names:
+            low = name.lower()
+            if low.startswith(q):
+                prefix.append(name)
+            elif q in low:
+                sub.append(name)
+        ordered = (prefix + sub) if not single_only else [n for n in names if q in n.lower()]
+        return ordered[:max_count]
 
     def search_reports(self, query: str, max_count: int = 30) -> list[str]:
-        from itertools import islice
-
-        index = self.get_snapshot().report_search
-        return list(islice(index.find(query, prefix_first=True), max_count)) if index else []
+        snap = self.get_snapshot()
+        q = (query or "").strip().lower()
+        names = sorted(snap.reports)
+        if not q:
+            return names[:max_count]
+        prefix = [n for n in names if n.lower().startswith(q)]
+        sub = [n for n in names if not n.lower().startswith(q) and q in n.lower()]
+        return (prefix + sub)[:max_count]
 
     def search_hook_names(self, query: str):
         snap = self.get_snapshot()
-        if snap.hook_search is None or not snap.file_index:
-            return (name for name in sorted(self._registry.known_hook_names) if query in name)
-        return snap.hook_search.find(query)
+        q = (query or "").strip().lower()
+        names = sorted(snap.known_hook_names) if snap.file_index else sorted(self._registry.known_hook_names)
+        if not q:
+            return iter(names)
+        return (name for name in names if q in name.lower())
 
     def get_doctype(self, name: str) -> DocTypeSchema | None:
         depend_on("doctype", name)
@@ -2527,9 +3179,14 @@ class FrappeEngine:
     def close(self) -> None:
         with self._lock:
             self._python_sources.clear()
+            self.overlays.clear_all()
             if self._cache is not None:
                 self._cache.close()
                 self._cache = None
+            self.sqlite_store = None
+            self.cache_store = None
+            self.dependency_store = None
+            self.query_service = None
 
     @staticmethod
     def infer_dotted_module(file_path: str, app_paths: dict[str, str]) -> str | None:
@@ -2574,9 +3231,19 @@ class FrappeEngine:
         app_paths: dict[str, str],
         py_ver: tuple[int, int],
     ) -> dict[str, Any]:
+        from .ast_indexer import try_fast_python_analysis
         from .parso_analyzer import analyze_python
 
-        analysis = analyze_python(code, file_path=fpath, py_version=py_ver, registry=self.get_registry())
+        reg = self.get_registry()
+        analysis = try_fast_python_analysis(code, file_path=fpath, registry=reg)
+        if analysis is None:
+            analysis = analyze_python(
+                code,
+                file_path=fpath,
+                py_version=py_ver,
+                registry=reg,
+                check_syntax=False,
+            )
         app_dir = app_paths.get(app_name)
         mod_dotted = self._dotted_path_for_app(fpath, app_dir) if app_dir else None
 
@@ -2596,6 +3263,7 @@ class FrappeEngine:
                 "n": fn.name,
                 "q": fn.qualname,
                 "l": fn.line,
+                "el": fn.end_line,
                 "wl": bool(fn.is_whitelisted),
                 "g": bool(fn.allow_guest),
                 "p": _pack_params(fn.params),
@@ -2607,12 +3275,14 @@ class FrappeEngine:
             {
                 "n": c.name,
                 "l": c.line,
+                "el": c.end_line,
                 "b": list(c.bases),
                 "m": [
                     {
                         "n": m.name,
                         "q": m.qualname,
                         "l": m.line,
+                        "el": m.end_line,
                         "wl": bool(m.is_whitelisted),
                         "g": bool(m.allow_guest),
                         "p": _pack_params(m.params),
@@ -2698,8 +3368,6 @@ class FrappeEngine:
             "wrapper_candidates": wrapper_candidates,
             "imports": analysis.imports,
             "module_vars": analysis.module_vars,
-            "symbol_functions": [asdict(symbol) for symbol in analysis.functions],
-            "symbol_classes": [asdict(symbol) for symbol in analysis.classes],
         }
 
     def get_traced_hooks(self) -> dict[str, TracedHookInfo]:
@@ -2840,7 +3508,11 @@ class FrappeEngine:
             # If user typed a non-empty fragment matching symbols directly, append matching symbols
             if q and len(results) < max_count:
                 seen_paths = {r["dotted_path"] for r in results}
-                candidates = snap.symbol_search.find(q) if snap.symbol_search else ()
+                candidates = (
+                    dotted
+                    for dotted, sym in snap.symbols.items()
+                    if q in dotted.lower() or q in sym.name.lower()
+                )
                 for dotted in candidates:
                     sym = snap.symbols[dotted]
                     if sym.dotted_path in seen_paths or not _symbol_matches_target(
@@ -2962,7 +3634,7 @@ class FrappeEngine:
         )
 
     @classmethod
-    def _endpoints(cls, snapshot: BenchSnapshot) -> tuple[WhitelistedApiInfo, ...]:
+    def _endpoints(cls, snapshot: WorkspaceState) -> tuple[WhitelistedApiInfo, ...]:
         return tuple(
             item for path, (app, kind) in sorted(snapshot.file_index.items()) if kind == "python"
             for item in cls._file_endpoints(path, app, snapshot.file_payloads[path])
@@ -2973,11 +3645,15 @@ class FrappeEngine:
     ) -> list[WhitelistedApiInfo]:
         from itertools import islice
 
-        index = self.get_snapshot().endpoint_search
-        if index is None:
-            return []
-        matches = (item for item in index.find(query.strip()) if (not app or item.app_name == app)
-                   and (not allow_guest_only or item.allow_guest))
+        snap = self.get_snapshot()
+        q = (query or "").strip().lower()
+        matches = (
+            item
+            for item in snap.endpoints
+            if (not app or item.app_name == app)
+            and (not allow_guest_only or item.allow_guest)
+            and (not q or q in item.dotted_path.lower() or q in (item.docstring or "").lower())
+        )
         return list(islice(matches, limit)) if limit is not None else list(matches)
 
     def get_available_sites(self) -> list[str]:

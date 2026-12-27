@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .index import SnapshotMap
 from .models import HookRegistrationUsage, TracedHookCallSite
 
 
@@ -71,20 +70,20 @@ class FileHooks:
 
 @dataclass(frozen=True)
 class HookTraceIndex:
-    files: SnapshotMap
-    wrappers: SnapshotMap
-    callers: SnapshotMap
-    sites_by_path: SnapshotMap
-    sites_by_name: SnapshotMap
-    usages_by_name: SnapshotMap
-    names_by_doctype: SnapshotMap
-    doctypes_by_name: SnapshotMap
-    traces: SnapshotMap
+    files: dict
+    wrappers: dict
+    callers: dict
+    sites_by_path: dict
+    sites_by_name: dict
+    usages_by_name: dict
+    names_by_doctype: dict
+    doctypes_by_name: dict
+    traces: dict
     changed_names: frozenset[str] = frozenset()
 
     @classmethod
     def empty(cls):
-        return cls(*(SnapshotMap() for _ in range(9)))
+        return cls(*(dict() for _ in range(9)))
 
     def apply(self, updates, ranks, doctype_lookup, changed_doctypes, assemble, *, empty_doctypes_changed=False):
         files, definitions, callers = self.files.copy(), self.wrappers.copy(), self.callers.copy()

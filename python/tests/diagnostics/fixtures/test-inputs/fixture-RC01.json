@@ -1,0 +1,426 @@
+{
+  "id": "RC01-F078",
+  "basis": "Synthetic inputs and mutations; exact P21 fixtures and runtime pins must be materialized in later authorized implementation. No observed behavior.",
+  "candidate_invocation": {
+    "argv": [
+      "python",
+      "validate_ci.py",
+      "--workspace",
+      "/fixture/A",
+      "--settings",
+      "/fixture/config.json"
+    ],
+    "exit_codes": {
+      "complete_zero": 0,
+      "complete_findings": 1,
+      "invalid_or_incomplete": 2,
+      "handled_interrupt": 130
+    }
+  },
+  "fixture_context": {
+    "root": "/fixture/A",
+    "denied_root": "/fixture/B",
+    "scope": "explicit qualified scope",
+    "secret_marker": "CI_ONLY_SECRET",
+    "source_states": [
+      "complete",
+      "partial",
+      "not_applicable",
+      "rejected",
+      "failed",
+      "cancelled",
+      "stale"
+    ],
+    "partition": 64,
+    "p20_text_bytes": 65536,
+    "source_bytes": 2000000,
+    "cases_reset_independently": true
+  },
+  "cases": [
+    {
+      "id": "RC01-F078-S01",
+      "feature": "F078",
+      "title": "Strict explicit invocation",
+      "parents": [
+        "RF-P02-F078-UNIT-01",
+        "RF-P02-F078-UI-07",
+        "RF-P02-F078-NEG-03",
+        "RF-P02-C040-B"
+      ],
+      "input": "Invoke reserved python/validate_ci.py with --workspace /fixture/A --settings /fixture/config.json; repeat omitting either, unknown --site-default, duplicate --workspace, malformed settings file.",
+      "oracle": "Only complete explicit input accepted; invalid invocation gives fixed sanitized stderr/structured failed terminal where output initialized, exit 2; no implicit cwd, site or previous settings fallback. --help alone exits 0 without starting engine.",
+      "independent_witness": "Spy on composition and file acquisition, exact argv, exit and stdout/stderr; assert zero engine calls for rejected arguments.",
+      "status": "NOT RUN",
+      "qualification": "Exact pinned P21/P22/CRC runtime, authorized disposable fixture, installed target where applicable; candidate CLI schema/exit qualification required."
+    },
+    {
+      "id": "RC01-F078-S02",
+      "feature": "F078",
+      "title": "Config snapshot parity",
+      "parents": [
+        "RF-P02-F078-UNIT-01",
+        "RF-P02-F078-POS-02",
+        "RF-P02-F078-INT-05",
+        "RF-P02-C040-A"
+      ],
+      "input": "P21 pinned fixture with same accepted P06/P20 settings and source-ready metadata; independently vary app severity and enabled/disabled participation.",
+      "oracle": "Exact effective policy, default severities, mandatory syntax and participation as shared service; no CI-specific defaults.",
+      "independent_witness": "Compare authoritative P06/P21 oracle and neutral result; record raw config digest and normalized policy.",
+      "status": "NOT RUN",
+      "qualification": "Exact pinned P21/P22/CRC runtime, authorized disposable fixture, installed target where applicable; candidate CLI schema/exit qualification required."
+    },
+    {
+      "id": "RC01-F078-S03",
+      "feature": "F078",
+      "title": "Invalid policy versus valid syntax",
+      "parents": [
+        "RF-P02-F078-NEG-03",
+        "RF-P02-F078-EDGE-04",
+        "RF-P02-C040-B"
+      ],
+      "input": "Use malformed JSON, invalid P06 rule override, and eligible syntax-error source under invalid policy separately.",
+      "oracle": "Parse/shape errors fail closed; invalid accepted policy gives explicit unavailable ordinary coverage, mandatory syntax only per existing contract; never clean.",
+      "independent_witness": "P06 mandatory syntax fixture, exact issues/coverage; no last-good fallback.",
+      "status": "NOT RUN",
+      "qualification": "Exact pinned P21/P22/CRC runtime, authorized disposable fixture, installed target where applicable; candidate CLI schema/exit qualification required."
+    },
+    {
+      "id": "RC01-F078-S04",
+      "feature": "F078",
+      "title": "Clean fixture",
+      "parents": [
+        "RF-P02-F078-POS-02",
+        "RF-P02-F078-FIXTURE-10",
+        "RF-P02-PX-20-AC-01"
+      ],
+      "input": "Independently certified P21 positive clean source set with at least one eligible file, no surviving findings, complete source-ready coverage.",
+      "oracle": "Terminal complete, zero surviving findings, exit 0; no skipped unknown files.",
+      "independent_witness": "Expected manifest of source identities and coverage; actual terminal and process exit.",
+      "status": "NOT RUN",
+      "qualification": "Exact pinned P21/P22/CRC runtime, authorized disposable fixture, installed target where applicable; candidate CLI schema/exit qualification required."
+    },
+    {
+      "id": "RC01-F078-S05",
+      "feature": "F078",
+      "title": "Findings without severity reinterpretation",
+      "parents": [
+        "RF-P02-F078-POS-02",
+        "RF-P02-F078-INT-05",
+        "RF-P02-PX-20-AC-01",
+        "RF-P02-C040-A"
+      ],
+      "input": "Run pinned positive rule fixtures with one surviving warning and one surviving error independently; repeat with all applicable findings suppressed using exact P06 fixture.",
+      "oracle": "Exit 1 for complete scan with any surviving finding; fully suppressed complete clean exits 0; severity unchanged, no new profile or threshold.",
+      "independent_witness": "P21 known rule/evidence and suppression identities; independent suppression oracle.",
+      "status": "NOT RUN",
+      "qualification": "Exact pinned P21/P22/CRC runtime, authorized disposable fixture, installed target where applicable; candidate CLI schema/exit qualification required."
+    },
+    {
+      "id": "RC01-F078-S06",
+      "feature": "F078",
+      "title": "Canonical branch and evidence parity",
+      "parents": [
+        "RF-P02-F078-INT-05",
+        "RF-P02-F078-FIXTURE-10",
+        "RF-P02-C040-A"
+      ],
+      "input": "Use P21 D–F selected rule/branch fixtures including multi-evidence, duplicate discriminator, related path, suppression span and syntax branch. Run same disk bytes/policy/site/registry through CI, saved LSP and MCP file route.",
+      "oracle": "Exact P05 neutral rule/branch/evidence, counts, coverage, severity, discriminator, related locations and suppression after normalization. P20 bounded omission is not semantic difference; compare neutral evidence or exact returned prefix plus counts.",
+      "independent_witness": "P21 expected native rule result, raw host/LSP/MCP receipts, independent source maps; compare P20 transport separately.",
+      "status": "NOT RUN",
+      "qualification": "Exact pinned P21/P22/CRC runtime, authorized disposable fixture, installed target where applicable; candidate CLI schema/exit qualification required."
+    },
+    {
+      "id": "RC01-F078-S07",
+      "feature": "F078",
+      "title": "Unicode and CRLF source mapping",
+      "parents": [
+        "RF-P02-F078-UNIT-01",
+        "RF-P02-F078-EDGE-04",
+        "RF-P02-F078-INT-05",
+        "RF-P02-C040-A"
+      ],
+      "input": "Use same P21 Unicode fixture with supplementary scalar, CRLF, embedded JSON escaped expression and approved zero-width syntax span; path with space and non-ASCII.",
+      "oracle": "Canonical half-open code-point ranges in CI; LSP UTF-16 conversion using actual source; no split scalar, lost equal endpoints, case-fold or invented range.",
+      "independent_witness": "Independent raw bytes, index positions and P20-A/P20-C coordinate oracle.",
+      "status": "NOT RUN",
+      "qualification": "Exact pinned P21/P22/CRC runtime, authorized disposable fixture, installed target where applicable; candidate CLI schema/exit qualification required."
+    },
+    {
+      "id": "RC01-F078-S08",
+      "feature": "F078",
+      "title": "Unknown version",
+      "parents": [
+        "RF-P02-F078-NEG-03",
+        "RF-P02-C040-B",
+        "RF-P02-F078-E2E-09"
+      ],
+      "input": "Replace qualified version evidence with missing or unsupported Frappe/ERPNext/Bench/interpreter version while keeping source.",
+      "oracle": "No unqualified registry or fallback parser; explicit unknown/failed or partial as underlying service permits; exit 2, no clean.",
+      "independent_witness": "Capability receipts, P22 bootstrap and registry proof; no runtime dependency install.",
+      "status": "NOT RUN",
+      "qualification": "Exact pinned P21/P22/CRC runtime, authorized disposable fixture, installed target where applicable; candidate CLI schema/exit qualification required."
+    },
+    {
+      "id": "RC01-F078-S09",
+      "feature": "F078",
+      "title": "Metadata readiness",
+      "parents": [
+        "RF-P02-F078-EDGE-04",
+        "RF-P02-F078-NEG-03",
+        "RF-P02-C040-B"
+      ],
+      "input": "Hold source indexing at metadata-only barrier; include cross-file reference whose target not yet indexed.",
+      "oracle": "Incomplete scan terminal partial/failed, exit 2; no missing-symbol conclusion from unavailable coverage and no empty success.",
+      "independent_witness": "Deterministic barrier, exact coverage and target source manifest.",
+      "status": "NOT RUN",
+      "qualification": "Exact pinned P21/P22/CRC runtime, authorized disposable fixture, installed target where applicable; candidate CLI schema/exit qualification required."
+    },
+    {
+      "id": "RC01-F078-S10",
+      "feature": "F078",
+      "title": "Empty versus excluded",
+      "parents": [
+        "RF-P02-F078-EDGE-04",
+        "RF-P02-PX-20-AC-01"
+      ],
+      "input": "A: empty authorized fixture. B: all classified sources not_applicable due to explicit participation. C: known eligible source with complete clean result.",
+      "oracle": "A/B report zero eligible explicitly; candidate exit 2 rather than vacuous clean; C exit 0. Enumerate exclusions without exposing denied paths.",
+      "independent_witness": "Independent enumeration and P06 participation fixtures.",
+      "status": "NOT RUN",
+      "qualification": "Exact pinned P21/P22/CRC runtime, authorized disposable fixture, installed target where applicable; candidate CLI schema/exit qualification required."
+    },
+    {
+      "id": "RC01-F078-S11",
+      "feature": "F078",
+      "title": "Path identity and aliases",
+      "parents": [
+        "RF-P02-F078-UNIT-01",
+        "RF-P02-F078-SEC-06",
+        "RF-P02-F078-EDGE-04"
+      ],
+      "input": "Same root via symlink alias; sibling root /fixture/B, symlink escape, ../private, different remote identity, changed symlink after check.",
+      "oracle": "Canonical authorized aliases deduplicate; reject scope escape before content access; recheck at capture, no absolute protected path in output; exit 2 for denied required coverage.",
+      "independent_witness": "Filesystem access spies, canonical root and raw revision receipts.",
+      "status": "NOT RUN",
+      "qualification": "Exact pinned P21/P22/CRC runtime, authorized disposable fixture, installed target where applicable; candidate CLI schema/exit qualification required."
+    },
+    {
+      "id": "RC01-F078-S12",
+      "feature": "F078",
+      "title": "Secret-bearing source and config",
+      "parents": [
+        "RF-P02-F078-SEC-06",
+        "RF-P02-F078-UI-07"
+      ],
+      "input": "Fixture contains synthetic secret CI_ONLY_SECRET in settings, file contents, denied related location and raised dependency exception.",
+      "oracle": "Only allowed typed evidence/sanitized output; no source bodies, config raw, protected paths, token or traceback on stdout/stderr. If required evidence cannot safely serialize, explicit incomplete/failure not silent omission.",
+      "independent_witness": "Byte search all stdout/stderr/diagnostic artifacts; verify read authorization and no external network calls.",
+      "status": "NOT RUN",
+      "qualification": "Exact pinned P21/P22/CRC runtime, authorized disposable fixture, installed target where applicable; candidate CLI schema/exit qualification required."
+    },
+    {
+      "id": "RC01-F078-S13",
+      "feature": "F078",
+      "title": "Untrusted executable source",
+      "parents": [
+        "RF-P02-F078-SEC-06",
+        "RF-P02-F078-NEG-03"
+      ],
+      "input": "Authorized fixture hooks.py and module contain sentinel top-level file-write/network code, shell metacharacter path and malicious config string.",
+      "oracle": "Static parse only; zero import/eval/Bench/site calls, no shell interpolation or effect authority; invalid settings rejected.",
+      "independent_witness": "Sentinel file absent, process/network audit and filesystem baseline; test isolated fixture only.",
+      "status": "NOT RUN",
+      "qualification": "Exact pinned P21/P22/CRC runtime, authorized disposable fixture, installed target where applicable; candidate CLI schema/exit qualification required."
+    },
+    {
+      "id": "RC01-F078-S14",
+      "feature": "F078",
+      "title": "Missing dependency and native import",
+      "parents": [
+        "RF-P02-F078-NEG-03",
+        "RF-P02-C040-B",
+        "RF-P02-F078-E2E-09"
+      ],
+      "input": "Installed target with corrupted grammar or unavailable pinned dependency; vary mismatched ABI separately.",
+      "oracle": "Typed capability failure, exit 2, no scanner/runtime install/unqualified parser, unrelated qualified domains not misclassified.",
+      "independent_witness": "P22-T03–T08 receipts and actual child process exit.",
+      "status": "NOT RUN",
+      "qualification": "Exact pinned P21/P22/CRC runtime, authorized disposable fixture, installed target where applicable; candidate CLI schema/exit qualification required."
+    },
+    {
+      "id": "RC01-F078-S15",
+      "feature": "F078",
+      "title": "Same length/mtime edit",
+      "parents": [
+        "RF-P02-F078-EDGE-04",
+        "RF-P02-F078-INT-05"
+      ],
+      "input": "During captured scan replace a file with same length and mtime but different digest; also change app policy or registry epoch before final acceptance.",
+      "oracle": "Stale captured result never emitted as current complete; explicit stale/partial terminal exit 2; new invocation independently captures new state.",
+      "independent_witness": "Barrier before acceptance; compare actual digests and changed dependency observations.",
+      "status": "NOT RUN",
+      "qualification": "Exact pinned P21/P22/CRC runtime, authorized disposable fixture, installed target where applicable; candidate CLI schema/exit qualification required."
+    },
+    {
+      "id": "RC01-F078-S16",
+      "feature": "F078",
+      "title": "Cancellation before and during work",
+      "parents": [
+        "RF-P02-F078-EDGE-04",
+        "RF-P02-F078-PERF-08"
+      ],
+      "input": "Interrupt before admission, during 64-source partition, during native parse and immediately before terminal commit.",
+      "oracle": "Stop new admission; cooperative cancellation, actual worker accounted until exit; cancelled exit 130 when handler completes, otherwise missing valid terminal non-success. No false successful final record.",
+      "independent_witness": "Signal and actual PID/worker lifecycle, B26/B30/P19 raw timing; no force-kill unowned process.",
+      "status": "NOT RUN",
+      "qualification": "Exact pinned P21/P22/CRC runtime, authorized disposable fixture, installed target where applicable; candidate CLI schema/exit qualification required."
+    },
+    {
+      "id": "RC01-F078-S17",
+      "feature": "F078",
+      "title": "Stale output / stream interruption",
+      "parents": [
+        "RF-P02-F078-EDGE-04",
+        "RF-P02-F078-UI-07"
+      ],
+      "input": "Consumer closes pipe during file output, then run with disk full or serialization failure; repeat abrupt process kill before terminal.",
+      "oracle": "Incomplete stream cannot certify success; no rerun, no swallowed exception, cleanup owned cursor/workers; consumer rejects missing terminal regardless exit.",
+      "independent_witness": "Independent output parser and process receipt, FD and worker counts.",
+      "status": "NOT RUN",
+      "qualification": "Exact pinned P21/P22/CRC runtime, authorized disposable fixture, installed target where applicable; candidate CLI schema/exit qualification required."
+    },
+    {
+      "id": "RC01-F078-S18",
+      "feature": "F078",
+      "title": "Machine stream framing",
+      "parents": [
+        "RF-P02-F078-UNIT-01",
+        "RF-P02-F078-UI-07",
+        "RF-P02-PX-20-AC-01"
+      ],
+      "input": "Three independently qualified source results emitted in captured deterministic order with Unicode and line breaks in message; logs generated on stderr.",
+      "oracle": "One JSON object per line, exact UTF-8 escaped strings, monotonic sequence; start then per-source records then one terminal. Stdout contains no banners/progress/tracebacks. Consumer checks counts and exit.",
+      "independent_witness": "Byte-level NDJSON reader, known ordered source list; repeat independent captures ignoring run-specific evidence identifiers.",
+      "status": "NOT RUN",
+      "qualification": "Exact pinned P21/P22/CRC runtime, authorized disposable fixture, installed target where applicable; candidate CLI schema/exit qualification required."
+    },
+    {
+      "id": "RC01-F078-S19",
+      "feature": "F078",
+      "title": "Bounded record output",
+      "parents": [
+        "RF-P02-F078-EDGE-04",
+        "RF-P02-F078-PERF-08",
+        "RF-P02-PX-20-AC-01"
+      ],
+      "input": "Use P20 pathological 65,537-byte record, 127 coverage branches and large Unicode field plus partial issues.",
+      "oracle": "Reuse whole-record projection cap 65,536 bytes for per-source envelope as candidate CI limit; no split fields; explicit returned/omitted counts; if required evidence omitted terminal exit 2 even if neutral analysis complete. No transport cap change.",
+      "independent_witness": "P20 independent serializer tests and measured UTF-8 bytes; count neutral vs projected records.",
+      "status": "NOT RUN",
+      "qualification": "Exact pinned P21/P22/CRC runtime, authorized disposable fixture, installed target where applicable; candidate CLI schema/exit qualification required."
+    },
+    {
+      "id": "RC01-F078-S20",
+      "feature": "F078",
+      "title": "Scale and stable order",
+      "parents": [
+        "RF-P02-F078-PERF-08",
+        "RF-P02-F078-FIXTURE-10"
+      ],
+      "input": "P22-C LARGE exact 100k eligible sources, LIMIT separately, then warm unchanged repeat on W01 reference profile; no all-source result list.",
+      "oracle": "64-source partitions; existing B02/B03/B23/B25/B26/B27/B28/B30 bounds, P22 metrics and exact eligible counts; no new global source cap or unbounded stdout buffer; same canonical ordered results for unchanged captures.",
+      "independent_witness": "Frozen corpus manifest, raw samples, independent expected findings and operation counts; compare neutral results and output counts.",
+      "status": "NOT RUN",
+      "qualification": "Exact pinned P21/P22/CRC runtime, authorized disposable fixture, installed target where applicable; candidate CLI schema/exit qualification required."
+    },
+    {
+      "id": "RC01-F078-S21",
+      "feature": "F078",
+      "title": "Disk pressure and cache isolation",
+      "parents": [
+        "RF-P02-F078-PERF-08",
+        "RF-P02-F078-NEG-03"
+      ],
+      "input": "W10 isolated cache with SQLITE_BUSY/full disk, incompatible schema and two-store contention; no user cache.",
+      "oracle": "Existing P19/CRC typed storage issue, no unrelated deletion or fallback to stale data; read-only validation no diagnostic persistence eligibility from CI; complete result only if actual current proof/coverage and evidence remain complete.",
+      "independent_witness": "DB/WAL/SHM before/after, transaction and proof receipts, isolated path, resource limits.",
+      "status": "NOT RUN",
+      "qualification": "Exact pinned P21/P22/CRC runtime, authorized disposable fixture, installed target where applicable; candidate CLI schema/exit qualification required."
+    },
+    {
+      "id": "RC01-F078-S22",
+      "feature": "F078",
+      "title": "Installed CLI on qualified host",
+      "parents": [
+        "RF-P02-F078-E2E-09",
+        "RF-P02-F078-INT-05",
+        "RF-P02-C040-A"
+      ],
+      "input": "Clean pinned CI image and exact installed target VSIX; run candidate CLI route with explicit settings and same pinned fixture via LSP and MCP.",
+      "oracle": "Actual installed path and parser origin match manifest; exact normalized findings, exit code and evidence; no source checkout fallback. Unsupported matrix cell blocked.",
+      "independent_witness": "P22 installed host/target import receipts, source/lock/VSIX digests, external runner exit and oracle.",
+      "status": "NOT RUN",
+      "qualification": "Exact pinned P21/P22/CRC runtime, authorized disposable fixture, installed target where applicable; candidate CLI schema/exit qualification required."
+    },
+    {
+      "id": "RC01-F078-S23",
+      "feature": "F078",
+      "title": "CI never releases",
+      "parents": [
+        "RF-P02-F078-E2E-09",
+        "RF-P02-F078-SEC-06"
+      ],
+      "input": "Run qualification workflow with test-only environment and no publish token; attempt wrong tag/artifact digest or unsupported target via release gate fixture.",
+      "oracle": "No publishing in CI; mismatch blocks release; no actual publication and no rebuild on publish route.",
+      "independent_witness": "P22-T18, workflow test witness and external artifact hashes.",
+      "status": "NOT RUN",
+      "qualification": "Exact pinned P21/P22/CRC runtime, authorized disposable fixture, installed target where applicable; candidate CLI schema/exit qualification required."
+    },
+    {
+      "id": "RC01-F078-S24",
+      "feature": "F078",
+      "title": "Optional SARIF disabled",
+      "parents": [
+        "RF-P02-F078-UI-07",
+        "RF-P02-F078-NEG-03",
+        "RF-P02-PX-20-AC-01"
+      ],
+      "input": "Request --format sarif before separate SARIF contract approved/qualified; request unknown formatter.",
+      "oracle": "Reject explicitly, exit 2; only proposed NDJSON route; no unapproved formatter/defaults or SARIF parity claim.",
+      "independent_witness": "CLI help and negative argv tests, no formatter invocation.",
+      "status": "NOT RUN",
+      "qualification": "Exact pinned P21/P22/CRC runtime, authorized disposable fixture, installed target where applicable; candidate CLI schema/exit qualification required."
+    },
+    {
+      "id": "RC01-F078-S25",
+      "feature": "F078",
+      "title": "Independently reject inconsistent terminal",
+      "parents": [
+        "RF-P02-F078-UNIT-01",
+        "RF-P02-F078-FIXTURE-10",
+        "RF-P02-F078-UI-07"
+      ],
+      "input": "Consumer receives complete terminal with eligible=3 but only 2 source records, wrong digest, repeated terminal, or exit 0 with surviving findings.",
+      "oracle": "Reject artifact as malformed/incomplete; exit code alone insufficient. Verify terminal counts against received records and independent eligible manifest.",
+      "independent_witness": "Synthetic stream mutation fixtures; independent decoder assertions.",
+      "status": "NOT RUN",
+      "qualification": "Exact pinned P21/P22/CRC runtime, authorized disposable fixture, installed target where applicable; candidate CLI schema/exit qualification required."
+    },
+    {
+      "id": "RC01-F078-S26",
+      "feature": "F078",
+      "title": "No arbitrary MCP transport extension",
+      "parents": [
+        "RF-P02-F078-INT-05",
+        "RF-P02-F078-SEC-06",
+        "RF-P02-C040-A"
+      ],
+      "input": "Run F078 CI while initialized validation MCP and authenticated sessionless non-validation requests execute under W06; cancel CI only.",
+      "oracle": "C27 reuses shared service; no new MCP tool, session rule, effect authority or cancellation of non-validation work; actual CPU cap/reserve and independent ownership respected.",
+      "independent_witness": "P20/R01 actual HTTP/stdio receipts and worker counters; compare W06 to unchanged contract.",
+      "status": "NOT RUN",
+      "qualification": "Exact pinned P21/P22/CRC runtime, authorized disposable fixture, installed target where applicable; candidate CLI schema/exit qualification required."
+    }
+  ]
+}

@@ -9,8 +9,175 @@ permissions:
   contents: write
 
 jobs:
+  verify:
+    name: Verify Release (Python 3.11)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Validate release tag format
+        id: tag_meta
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [[ ! "${TAG}" =~ ^tag-v?([0-9]+\.[0-9]+\.[0-9]+)(-(prerelease|beta))?$ ]]; then
+            echo "::error::Tag '${TAG}' does not match tag-{v} or tag-{v}-{prerelease|beta} (for example: tag-0.0.3, tag-v0.0.3, tag-0.0.3-beta, tag-0.0.3-prerelease)."
+            exit 1
+          fi
+          VERSION="${BASH_REMATCH[1]}"
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'npm'
+
+      - name: Verify package.json version matches tag
+        run: |
+          PKG_VERSION="$(node -p "require('./package.json').version")"
+          if [[ "${PKG_VERSION}" != "${{ steps.tag_meta.outputs.version }}" ]]; then
+            echo "::error::package.json version (${PKG_VERSION}) does not match release tag version (${{ steps.tag_meta.outputs.version }})."
+            exit 1
+          fi
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Install Nox
+        run: python -m pip install --disable-pip-version-check --no-cache-dir -r python/requirements-dev.txt
+
+      - name: Setup bundled Python & native dependencies
+        run: python -m nox -s setup
+
+      - name: Lint, typecheck, format & parity checks
+        run: python -m nox -s lint
+
+      - name: Run TypeScript & Python unit tests
+        run: python -m nox -s tests
+
+      - name: Run VS Code Extension Host E2E tests
+        run: python -m nox -s e2e
+
+  package-targets:
+    name: Package Platform VSIX (${{ matrix.target }})
+    needs: [verify]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x64
+            pip_platform: manylinux_2_28_x86_64
+          - target: linux-arm64
+            pip_platform: manylinux_2_28_aarch64
+          - target: darwin-arm64
+            pip_platform: macosx_11_0_arm64
+          - target: darwin-x64
+            pip_platform: macosx_10_13_x86_64
+          - target: win32-x64
+            pip_platform: win_amd64
+          - target: win32-arm64
+            pip_platform: win_arm64
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'npm'
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Build production bundle
+        run: npm run package
+
+      - name: Install bundled Python dependencies
+        run: |
+          python -m pip install --disable-pip-version-check \
+            -t ./bundled/libs \
+            --no-cache-dir \
+            --implementation py \
+            --no-deps \
+            --upgrade \
+            -r ./python/requirements.txt
+
+      - name: Stage native tree-sitter wheels into bundled/native (${{ matrix.target }}, cp311-cp314)
+        run: |
+          WHEELHOUSE="$(mktemp -d)"
+          for pyver in 3.11 3.12 3.13 3.14; do
+            abi="cp${pyver/./}"
+            python -m pip download --disable-pip-version-check \
+              --platform "${{ matrix.pip_platform }}" \
+              --python-version "${pyver}" \
+              --implementation cp \
+              --abi "${abi}" \
+              --only-binary=:all: \
+              --no-deps \
+              --dest "${WHEELHOUSE}" \
+              tree-sitter==0.25.2
+          done
+          python -m pip download --disable-pip-version-check \
+            --platform "${{ matrix.pip_platform }}" \
+            --python-version 3.11 \
+            --implementation cp \
+            --abi abi3 \
+            --only-binary=:all: \
+            --no-deps \
+            --dest "${WHEELHOUSE}" \
+            tree-sitter-javascript==0.25.0
+          python -m build.package_native --target "${{ matrix.target }}" --stage-root . --wheelhouse "${WHEELHOUSE}"
+          rm -rf "${WHEELHOUSE}"
+
+      - name: Package & verify platform VSIX (${{ matrix.target }})
+        run: |
+          # Note: cross-compiled non-Linux wheels are verified for archive presence & SHA-256 here;
+          # runtime binary load on macOS/Windows/arm64 remains unprobed until executed on native runners.
+          VSIX_NAME="frappe-vscode-${{ matrix.target }}.vsix"
+          npx vsce package --target "${{ matrix.target }}" -o "${VSIX_NAME}"
+          python build/verify_package.py --vsix "${VSIX_NAME}" --require-verified
+          VSIX_FILES="$(npx vsce ls)"
+          for required in \
+            "^dist/extension\.js$" \
+            "^skills/" \
+            "^python/mcp_server\.py$" \
+            "^bundled/libs/parso/" \
+            "^bundled/native/manifest\.json$" \
+            "^bundled/native/${{ matrix.target }}/cp311/.*\.(so|pyd)$" \
+            "^bundled/native/${{ matrix.target }}/cp312/.*\.(so|pyd)$" \
+            "^bundled/native/${{ matrix.target }}/cp313/.*\.(so|pyd)$" \
+            "^bundled/native/${{ matrix.target }}/cp314/.*\.(so|pyd)$" \
+            "^bundled/native/${{ matrix.target }}/grammar/.*\.(so|pyd)$"; do
+            echo "${VSIX_FILES}" | grep -Eq "${required}" || {
+              echo "::error::VSIX listing missing required entry matching ${required}"
+              exit 1
+            }
+          done
+
+      - name: Upload platform VSIX artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: frappe-vscode-vsix-${{ matrix.target }}
+          path: frappe-vscode-${{ matrix.target }}.vsix
+
   publish-marketplace:
-    name: Verify, Package & Publish to Marketplace
+    name: Publish All Platform VSIXes to Marketplace & GitHub Release
+    needs: [package-targets]
     runs-on: ubuntu-latest
 
     steps:
@@ -40,62 +207,17 @@ jobs:
           node-version-file: '.nvmrc'
           cache: 'npm'
 
-      - name: Verify package.json version matches tag
-        run: |
-          PKG_VERSION="$(node -p "require('./package.json').version")"
-          if [[ "${PKG_VERSION}" != "${{ steps.tag_meta.outputs.version }}" ]]; then
-            echo "::error::package.json version (${PKG_VERSION}) does not match release tag version (${{ steps.tag_meta.outputs.version }})."
-            exit 1
-          fi
-
-      - name: Set up Python 3.14
-        uses: actions/setup-python@v7
-        with:
-          python-version: '3.14'
-
       - name: Install Node dependencies
         run: npm ci
 
-      - name: Lint TypeScript
-        run: npm run lint
-
-      - name: Typecheck TypeScript
-        run: npm run typecheck
-
-      - name: Test TypeScript helpers
-        run: npm test
-
-      - name: Build production bundle
-        run: npm run package
-
-      - name: Install bundled Python dependencies
-        run: |
-          python -m pip install --disable-pip-version-check \
-            -t ./bundled/libs \
-            --no-cache-dir \
-            --implementation py \
-            --no-deps \
-            --upgrade \
-            -r ./python/requirements.txt
-
-      - name: Verify Python sources, bundled imports, and unit tests
-        run: |
-          python -m compileall -q python
-          python -c "import sys, importlib.metadata; sys.path.insert(0, 'python'); sys.path.insert(0, 'bundled/libs'); import pygls, lsprotocol, cattrs, attrs, packaging, parso, lsp_common, frappe_engine; from lsp_common import ToolServer, ToolServerConfig; from pygls.lsp.server import LanguageServer; print('OK pygls', importlib.metadata.version('pygls'), 'parso', parso.__version__)"
-          python -m unittest discover -s python/tests -p "test_*.py" -v
-
-      - name: Package VSIX
-        run: |
-          npm run vsce-package
-          npx vsce ls | grep -E "^(dist/extension\.js|skills/|python/mcp_server\.py|bundled/libs/parso/)"
-
-      - name: Upload VSIX artifact
-        uses: actions/upload-artifact@v7
+      - name: Download all platform VSIX artifacts
+        uses: actions/download-artifact@v7
         with:
-          name: frappe-vscode-vsix
-          path: frappe-vscode.vsix
+          pattern: frappe-vscode-vsix-*
+          path: dist-vsix
+          merge-multiple: true
 
-      - name: Publish to VS Code Marketplace
+      - name: Publish all platform VSIXes to VS Code Marketplace
         env:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
         run: |
@@ -103,17 +225,19 @@ jobs:
             echo "::error::VSCE_PAT secret is not configured. Add VSCE_PAT in repository secrets to publish to the VS Code Marketplace."
             exit 1
           fi
-          ARGS=(publish --packagePath frappe-vscode.vsix)
-          if [[ "${{ steps.tag_meta.outputs.pre_release }}" == "true" ]]; then
-            ARGS+=(--pre-release)
-          fi
-          npx vsce "${ARGS[@]}"
+          for vsix in dist-vsix/frappe-vscode-*.vsix; do
+            ARGS=(publish --packagePath "${vsix}")
+            if [[ "${{ steps.tag_meta.outputs.pre_release }}" == "true" ]]; then
+              ARGS+=(--pre-release)
+            fi
+            npx vsce "${ARGS[@]}"
+          done
 
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          RELEASE_ARGS=("${GITHUB_REF_NAME}" frappe-vscode.vsix --verify-tag --generate-notes)
+          RELEASE_ARGS=("${GITHUB_REF_NAME}" dist-vsix/frappe-vscode-*.vsix --verify-tag --generate-notes)
           if [[ "${{ steps.tag_meta.outputs.pre_release }}" == "true" ]]; then
             RELEASE_ARGS+=(--prerelease)
           fi

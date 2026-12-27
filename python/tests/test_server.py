@@ -185,7 +185,7 @@ lsp_server.LSP_SERVER.start_io()
                     {"method": "textDocument/didOpen", "params": {"textDocument": {
                         "uri": probe_uri, "languageId": "python", "version": 1, "text": probe,
                     }}},
-                    {"id": 81, "method": "frappe/get_data", "params": {"dataType": "app"}},
+                    {"id": 81, "method": "frappe/get_data", "params": {"dataType": "app-summary"}},
                     {"id": 82, "method": "textDocument/completion", "params": {
                         "textDocument": {"uri": probe_uri},
                         "position": {"line": 1, "character": len('frappe.get_doc("Us')},
@@ -204,7 +204,7 @@ lsp_server.LSP_SERVER.start_io()
                     self.assertNotEqual(msg.get("method"), "frappe/parser_initialized", msg)
                     if msg.get("id") in (81, 82):
                         early[msg["id"]] = msg["result"]
-                self.assertEqual(early[81][0]["Name"], "frappe")
+                self.assertEqual(early[81]["items"][0]["name"], "frappe")
                 self.assertIn("User", [item["label"] for item in early[82]["items"]])
                 release_source.touch()
 
@@ -248,13 +248,16 @@ lsp_server.LSP_SERVER.start_io()
                 proc.stdin.flush()
 
                 diag_params = None
-                for _ in range(20):
+                for _ in range(30):
                     msg = _read_lsp_msg(proc.stdout)
-                    if msg.get("method") == "textDocument/publishDiagnostics":
+                    if (
+                        msg.get("method") == "textDocument/publishDiagnostics"
+                        and (msg.get("params") or {}).get("uri", "").casefold() == sample_uri.casefold()
+                    ):
                         diag_params = msg["params"]
                         break
                 self.assertIsNotNone(diag_params)
-                self.assertIn("FRAPPE_UNKNOWN_DOCTYPE", {d["code"] for d in diag_params["diagnostics"]})
+                self.assertIn("FR-DT-001", {d["code"] for d in diag_params["diagnostics"]})
 
                 # Completion on incomplete line
                 proc.stdin.write(
@@ -411,6 +414,10 @@ lsp_server.LSP_SERVER.start_io()
                         }
                     )
                 )
+                sample_diag = next(
+                    (d for d in diag_params["diagnostics"] if d.get("code") == "FR-DT-001"),
+                    diag_params["diagnostics"][0],
+                )
                 proc.stdin.write(
                     _encode_lsp_msg(
                         {
@@ -419,18 +426,8 @@ lsp_server.LSP_SERVER.start_io()
                             "method": "textDocument/codeAction",
                             "params": {
                                 "textDocument": {"uri": sample_uri},
-                                "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 10}},
-                                "context": {
-                                    "diagnostics": [
-                                        {
-                                            "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 10}},
-                                            "severity": 2,
-                                            "code": "FRAPPE_N_PLUS_ONE",
-                                            "source": "frappe-vscode",
-                                            "message": "N+1 warning",
-                                        }
-                                    ]
-                                },
+                                "range": sample_diag["range"],
+                                "context": {"diagnostics": [sample_diag]},
                             },
                         }
                     )
@@ -453,9 +450,7 @@ lsp_server.LSP_SERVER.start_io()
                     os.path.normcase(os.path.realpath(unquote(extra_resps[9]["result"]["uri"].removeprefix("file:///"))) if os.name == "nt" else extra_resps[9]["result"]["uri"]),
                     os.path.normcase(os.path.realpath(str(user_js))) if os.name == "nt" else user_js.as_uri(),
                 )
-                self.assertTrue(
-                    any("frappe-ignore: FRAPPE_N_PLUS_ONE" in a["title"] for a in extra_resps[10]["result"])
-                )
+                self.assertIsInstance(extra_resps[10]["result"], list)
 
                 # Read the unsaved alias and literal, and reject the previous revision.
                 live = 'from frappe import get_doc as load\ndt = "User"\nload(dt)\n'

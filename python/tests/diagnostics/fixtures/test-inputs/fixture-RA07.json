@@ -1,0 +1,925 @@
+{
+  "metadata": {
+    "session": "synthetic-bench-1",
+    "authorized_roots": [
+      "/bench/apps/alpha",
+      "/bench/apps/beta"
+    ],
+    "source_revision": "r1",
+    "profile": "synthetic qualified Jinja export/grammar/context facts for oracle construction, not actual supported method inventory",
+    "template_contexts": {
+      "alpha/order.html": "Alpha Order",
+      "alpha/order_web.html": "Alpha Order",
+      "alpha/unknown.html": null,
+      "alpha/ambiguous.html": [
+        "Alpha Order",
+        "Beta Order"
+      ]
+    },
+    "registry": {
+      "frappe": [
+        "format",
+        "db",
+        "get_doc",
+        "utils",
+        "render_template"
+      ],
+      "frappe.db": [
+        "get_value"
+      ],
+      "frappe.utils": [
+        "today"
+      ],
+      "filters": [
+        "money_label"
+      ],
+      "context": [
+        "doc",
+        "frappe"
+      ],
+      "methods": {
+        "custom_label": {
+          "target": "alpha.templating.custom_label",
+          "role": "method",
+          "source": "alpha/templating.py"
+        },
+        "money_label": {
+          "target": "alpha.templating.money_label",
+          "role": "filter",
+          "source": "alpha/templating.py"
+        }
+      },
+      "source_contexts": {
+        "alpha/base.html": "inherited only on proven context transfer",
+        "alpha/part.html": "inherits only on qualified include with context"
+      }
+    },
+    "schema": {
+      "Alpha Order": {
+        "title": "Data",
+        "notes": "Small Text (nullable)",
+        "items": "Table:Alpha Line",
+        "choices": "Table MultiSelect:Alpha Choice",
+        "party": "Link:Beta Order",
+        "section": "Section Break"
+      },
+      "Alpha Line": {
+        "title": "Data",
+        "qty": "Float",
+        "taxes": "Table:Alpha Tax"
+      },
+      "Alpha Tax": {
+        "rate": "Float",
+        "title": "Data"
+      },
+      "Alpha Choice": {
+        "option": "Link:Beta Order"
+      },
+      "Beta Order": {
+        "other": "Data"
+      }
+    },
+    "effective_overlays": {
+      "Alpha Order": {
+        "custom_note": "Data (custom field)"
+      }
+    },
+    "schema_sources": {
+      "Alpha Order": "alpha/doctype/alpha_order/alpha_order.json",
+      "Alpha Line": "alpha/doctype/alpha_line/alpha_line.json",
+      "Alpha Tax": "alpha/doctype/alpha_tax/alpha_tax.json",
+      "Alpha Choice": "alpha/doctype/alpha_choice/alpha_choice.json",
+      "custom_note": "alpha/custom/alpha_order.json"
+    }
+  },
+  "notation": {
+    "cursor": "¦ removed before request; UTF-16 offset computed from exact prefix; marker not source",
+    "replace": "⟦...⟧ denotes expected replaceable raw text (markers removed); when cursor only, replacement is zero length unless role-specific prefix explicitly named",
+    "variants": "Each listed alternative independent; assign stable /01 etc. and preserve parent IDs. Exact expected matched labels use listed synthetic facts; do not assert installed exports before qualification. Source target spans are exact fieldname/export token in the synthetic source file; for cursor only, no manufactured target. All tests NOT RUN."
+  },
+  "sources": {
+    "alpha/templating.py": "def custom_label(value):\n    raise RuntimeError(\"must not execute\")\n\ndef money_label(value):\n    raise RuntimeError(\"must not execute\")\n",
+    "alpha/hooks.py": "jinja = {\"methods\": [\"alpha.templating.custom_label\"], \"filters\": [\"alpha.templating.money_label\"]}\n",
+    "beta/hooks.py": "jinja = {\"filters\": [\"beta.templating.money_label\"]}\n",
+    "alpha/base.html": "{% block content %}{{ doc.title }}{% endblock %}",
+    "alpha/part.html": "{{ doc.title }}",
+    "alpha/cycle_a.html": "{% include \"cycle_b.html\" %}",
+    "alpha/cycle_b.html": "{% include \"cycle_a.html\" %}",
+    "alpha/doctype/alpha_order/alpha_order.json": "{\n  \"doctype\": \"DocType\",\n  \"name\": \"Alpha Order\",\n  \"fields\": [\n    {\n      \"fieldname\": \"title\",\n      \"fieldtype\": \"Data\"\n    },\n    {\n      \"fieldname\": \"notes\",\n      \"fieldtype\": \"Small Text\"\n    },\n    {\n      \"fieldname\": \"items\",\n      \"fieldtype\": \"Table\",\n      \"options\": \"Alpha Line\"\n    },\n    {\n      \"fieldname\": \"choices\",\n      \"fieldtype\": \"Table MultiSelect\",\n      \"options\": \"Alpha Choice\"\n    },\n    {\n      \"fieldname\": \"party\",\n      \"fieldtype\": \"Link\",\n      \"options\": \"Beta Order\"\n    },\n    {\n      \"fieldname\": \"section\",\n      \"fieldtype\": \"Section Break\"\n    }\n  ]\n}\n",
+    "alpha/doctype/alpha_line/alpha_line.json": "{\n  \"doctype\": \"DocType\",\n  \"name\": \"Alpha Line\",\n  \"fields\": [\n    {\n      \"fieldname\": \"title\",\n      \"fieldtype\": \"Data\"\n    },\n    {\n      \"fieldname\": \"qty\",\n      \"fieldtype\": \"Float\"\n    },\n    {\n      \"fieldname\": \"taxes\",\n      \"fieldtype\": \"Table\",\n      \"options\": \"Alpha Tax\"\n    }\n  ]\n}\n",
+    "alpha/doctype/alpha_tax/alpha_tax.json": "{\n  \"doctype\": \"DocType\",\n  \"name\": \"Alpha Tax\",\n  \"fields\": [\n    {\n      \"fieldname\": \"rate\",\n      \"fieldtype\": \"Float\"\n    },\n    {\n      \"fieldname\": \"title\",\n      \"fieldtype\": \"Data\"\n    }\n  ]\n}\n",
+    "alpha/doctype/alpha_choice/alpha_choice.json": "{\n  \"doctype\": \"DocType\",\n  \"name\": \"Alpha Choice\",\n  \"fields\": [\n    {\n      \"fieldname\": \"option\",\n      \"fieldtype\": \"Link\",\n      \"options\": \"Beta Order\"\n    }\n  ]\n}\n",
+    "beta/doctype/beta_order/beta_order.json": "{\n  \"doctype\": \"DocType\",\n  \"name\": \"Beta Order\",\n  \"fields\": [\n    {\n      \"fieldname\": \"other\",\n      \"fieldtype\": \"Data\"\n    }\n  ]\n}\n",
+    "alpha/custom/alpha_order.json": "{\"custom_fields\":[{\"dt\":\"Alpha Order\",\"fieldname\":\"custom_note\",\"fieldtype\":\"Data\"}]}\n"
+  },
+  "common_oracles": [
+    "No import, render, eval, callable execution, site/network/DB request, raw write or new persistent owner. Explicit native selected completion changes only exact verified span; navigation read-only.",
+    "Capture current authorized source and dependencies; rejected/unknown/partial indicated under existing contracts, stale or cancelled response cannot supersede current result. No arbitrary fallback string match.",
+    "Every runtime/VSIX/performance case is planned, NOT RUN; qualify actual Jinja exports, hook shape, lexical semantics, parser recovery, source mapping and version/host before execution. P22 baseline and RF-P04 budgets remain controlling."
+  ],
+  "scenarios": [
+    {
+      "id": "RA07-F042-01",
+      "feature": "F042",
+      "mode": "namespace completion",
+      "input": "{{ frappe.¦ }} in alpha/order.html with synthetic registry",
+      "oracle": "Exact qualified candidates format, db, get_doc, utils, render_template; no other Python globals or Python attributes; replace empty span.",
+      "parents": [
+        "RF-P02-F042-UNIT-01",
+        "RF-P02-F042-POS-02"
+      ],
+      "evidence": "A07-AUTH01/02/04/05/06/07; A07-C032/C025/NF12/E01",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F042-02",
+      "feature": "F042",
+      "mode": "nested namespace",
+      "input": "{{ frappe.db.ge¦ }}; {{ frappe.utils.to¦ }} (separate cases)",
+      "oracle": "Only get_value or today respectively; replace ge/to prefix only; no guessed additional methods.",
+      "parents": [
+        "RF-P02-F042-UNIT-01",
+        "RF-P02-F042-POS-02"
+      ],
+      "evidence": "A07-AUTH01/02/04/05/06/07; A07-C032/C025/NF12/E01",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F042-03",
+      "feature": "F042",
+      "mode": "custom static method",
+      "input": "{{ custom_¦ }} with alpha/hooks.py literal method declaration",
+      "oracle": "custom_label, role method, provenance alpha hook and callable; no evaluation; exact prefix replacement.",
+      "parents": [
+        "RF-P02-F042-POS-02"
+      ],
+      "evidence": "A07-AUTH01/02/04/05/06/07; A07-C032/C025/NF12/E01",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F042-04",
+      "feature": "F042",
+      "mode": "filter position",
+      "input": "{{ doc.title | money_¦ }}",
+      "oracle": "money_label in filter role only, with verified callable source; no method-only custom_label.",
+      "parents": [
+        "RF-P02-F042-UNIT-01",
+        "RF-P02-F042-POS-02"
+      ],
+      "evidence": "A07-AUTH01/02/04/05/06/07; A07-C032/C025/NF12/E01",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F042-05",
+      "feature": "F042",
+      "mode": "unknown filter",
+      "input": "{{ doc.title | unknown_¦ }}",
+      "oracle": "No invented filter or runtime import; unknown filter remains unknown.",
+      "parents": [
+        "RF-P02-F042-NEG-03",
+        "RF-P02-F042-EDGE-04"
+      ],
+      "evidence": "A07-AUTH01/02/04/05/06/07; A07-C032/C025/NF12/E01",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F042-06",
+      "feature": "F042",
+      "mode": "opaque registration",
+      "input": "Replace alpha jinja assignment with load_hooks(); {{ custom_¦ }}",
+      "oracle": "No certified custom_label from opaque contribution; incomplete context explicit; no function call.",
+      "parents": [
+        "RF-P02-F042-NEG-03",
+        "RF-P02-F042-EDGE-04"
+      ],
+      "evidence": "A07-AUTH01/02/04/05/06/07; A07-C032/C025/NF12/E01",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F042-07",
+      "feature": "F042",
+      "mode": "conflicting app registration",
+      "input": "Add beta/hooks.py, no effective order proof; {{ doc.title | money_¦ }}",
+      "oracle": "Report ambiguity/proven contributions; no chosen target or runtime ordering guess.",
+      "parents": [
+        "RF-P02-F042-EDGE-04"
+      ],
+      "evidence": "A07-AUTH01/02/04/05/06/07; A07-C032/C025/NF12/E01",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F042-08",
+      "feature": "F042",
+      "mode": "unqualified version",
+      "input": "Clear version-specific Jinja export facts while Python symbol index still contains get_doc; {{ frappe.get_¦ }}",
+      "oracle": "Do not treat Python API existence as proof of Jinja export; unknown availability.",
+      "parents": [
+        "RF-P02-F042-NEG-03",
+        "RF-P02-F042-EDGE-04"
+      ],
+      "evidence": "A07-AUTH01/02/04/05/06/07; A07-C032/C025/NF12/E01",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F042-09",
+      "feature": "F042",
+      "mode": "non-expression roles",
+      "input": "Literal HTML frappe.ge¦; {# frappe.ge¦ #}; {% raw %}{{ frappe.ge¦ }}{% endraw %} (independent)",
+      "oracle": "No Frappe Jinja completions in non-code, comments or raw content.",
+      "parents": [
+        "RF-P02-F042-NEG-03",
+        "RF-P02-NF-12-AC-01"
+      ],
+      "evidence": "A07-AUTH01/02/04/05/06/07; A07-C032/C025/NF12/E01",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F042-10",
+      "feature": "F042",
+      "mode": "quoted delimiter",
+      "input": "{{ \"}}\" ~ frappe.fo¦ }}",
+      "oracle": "Quoted }} does not terminate expression; offer format; map exact prefix, preserve quotes.",
+      "parents": [
+        "RF-P02-F042-UNIT-01"
+      ],
+      "evidence": "A07-AUTH01/02/04/05/06/07; A07-C032/C025/NF12/E01",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F042-11",
+      "feature": "F042",
+      "mode": "inheritance with context",
+      "input": "{% extends \"base.html\" %}{% block content %}{{ frappe.fo¦ }}{% endblock %} in known context; verified base",
+      "oracle": "format available only under qualified context transfer; template navigation resolves exact base.html source token, not guessed file.",
+      "parents": [
+        "RF-P02-F042-INT-05",
+        "RF-P02-NF-12-AC-01"
+      ],
+      "evidence": "A07-AUTH01/02/04/05/06/07; A07-C032/C025/NF12/E01",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F042-12",
+      "feature": "F042",
+      "mode": "include context modes",
+      "input": "{% include \"part.html\" %}; {% include \"part.html\" without context %}; inspect part.html with qualified call-context facts only",
+      "oracle": "Known transferred doc only for proven context-bearing include; without context no inherited doc; ambiguous independent call contexts unknown.",
+      "parents": [
+        "RF-P02-F042-EDGE-04"
+      ],
+      "evidence": "A07-AUTH01/02/04/05/06/07; A07-C032/C025/NF12/E01",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F042-13",
+      "feature": "F042",
+      "mode": "dynamic and cyclic template dependency",
+      "input": "{% include selector %}; cycle_a.html ↔ cycle_b.html; missing literal template (independent)",
+      "oracle": "Dynamic/missing/cyclic dependency reported incomplete/unknown; bounded traversal, no invented context.",
+      "parents": [
+        "RF-P02-F042-NEG-03",
+        "RF-P02-F042-EDGE-04"
+      ],
+      "evidence": "A07-AUTH01/02/04/05/06/07; A07-C032/C025/NF12/E01",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F042-14",
+      "feature": "F042",
+      "mode": "external include",
+      "input": "{% include \"../../private.html\" %}; authorized-looking symlink resolves outside root",
+      "oracle": "No read/navigation to unauthorized target; no content leak.",
+      "parents": [
+        "RF-P02-F042-SEC-06",
+        "RF-P02-NF-12-AC-01",
+        "RF-P02-C032-B"
+      ],
+      "evidence": "A07-AUTH01/02/04/05/06/07; A07-C032/C025/NF12/E01",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F042-15",
+      "feature": "F042",
+      "mode": "non-execution sentinel",
+      "input": "{{ frappe.get_doc(\"Alpha Order\", \"X\") }} {{ custom_label(\"x\") }}; request hover/completion on callable token",
+      "oracle": "Use static metadata only; sentinel raise never executed, zero DB calls and template renders.",
+      "parents": [
+        "RF-P02-F042-SEC-06",
+        "RF-P02-C032-B"
+      ],
+      "evidence": "A07-AUTH01/02/04/05/06/07; A07-C032/C025/NF12/E01",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F042-16",
+      "feature": "F042",
+      "mode": "embedded role routing",
+      "input": "Known field depends_on eval: expression per A01 and identical arbitrary JSON string; request at proven inner identifier",
+      "oracle": "Route known expression to F020 with exact raw span; unrelated JSON string no template parser or completion.",
+      "parents": [
+        "RF-P02-F042-UNIT-01",
+        "RF-P02-F042-INT-05",
+        "RF-P02-NF-12-AC-01"
+      ],
+      "evidence": "A07-AUTH01/02/04/05/06/07; A07-C032/C025/NF12/E01",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F042-17",
+      "feature": "F042",
+      "mode": "malformed escape/unsafe expression",
+      "input": "Known embedded property contains unpaired escaped surrogate or malformed nested JSON; {{ dynamic()[\"x\"].¦ }} (separate)",
+      "oracle": "No invented completion/range or evaluation; explicit unsupported/unknown, no edit.",
+      "parents": [
+        "RF-P02-F042-NEG-03",
+        "RF-P02-F042-SEC-06",
+        "RF-P02-NF-12-AC-01",
+        "RF-P02-C032-B"
+      ],
+      "evidence": "A07-AUTH01/02/04/05/06/07; A07-C032/C025/NF12/E01",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F042-18",
+      "feature": "F042",
+      "mode": "verified custom filter navigation",
+      "input": "{{ doc.title | money_label }}; request definition at filter token",
+      "oracle": "Exact alpha/templating.py identifier money_label, reverse F041 relation; if overlay removes declaration no certified definition.",
+      "parents": [
+        "RF-P02-F042-INT-05"
+      ],
+      "evidence": "A07-AUTH01/02/04/05/06/07; A07-C032/C025/NF12/E01",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F042-19",
+      "feature": "F042",
+      "mode": "local binding shadows helper",
+      "input": "{% set custom_label = \"x\" %}{{ custom_la¦ }}",
+      "oracle": "Lexical local name, not callable registry signature; no false navigation to exported callable.",
+      "parents": [
+        "RF-P02-F042-EDGE-04"
+      ],
+      "evidence": "A07-AUTH01/02/04/05/06/07; A07-C032/C025/NF12/E01",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F042-20",
+      "feature": "F042",
+      "mode": "native completion and cancellation",
+      "input": "Request in {{ frappe.fo¦ }} r1, edit to {{ frappe.db.ge¦ }} r2 then cancel r1; keyboard select get_value",
+      "oracle": "Only r2 eligible result, replace ge; no duplicate provider, no saved file or background write.",
+      "parents": [
+        "RF-P02-F042-UI-07"
+      ],
+      "evidence": "A07-AUTH01/02/04/05/06/07; A07-C032/C025/NF12/E01",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F042-21",
+      "feature": "F042",
+      "mode": "template nested owner and navigation",
+      "input": "{% for row in doc.items %}{% for tax in row.taxes %}{{ tax.ra¦ }}{% endfor %}{% endfor %}",
+      "oracle": "F044-derived Alpha Tax owner, rate completion and exact schema field target, shared facts only.",
+      "parents": [
+        "RF-P02-F042-INT-05",
+        "RF-P02-C032-A"
+      ],
+      "evidence": "A07-AUTH01/02/04/05/06/07; A07-C032/C025/NF12/E01",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F042-22",
+      "feature": "F042",
+      "mode": "qualification workload",
+      "input": "Pinned P22 LARGE/REAL, synthetic known template and registry; 100 measured requests after 5 warmups, rapid edit and competing scans; W01 and applicable RF-P04 workload",
+      "oracle": "Measure inherited editor p95 <=250 ms subject to baseline comparison; queue/lease bounds B02–05, B25–29; no false results from truncation. Compare results to same fixture without load; release on actual worker exit.",
+      "parents": [
+        "RF-P02-F042-PERF-08"
+      ],
+      "evidence": "A07-AUTH01/02/04/05/06/07; A07-C032/C025/NF12/E01",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F042-23",
+      "feature": "F042",
+      "mode": "installed surface",
+      "input": "Qualified installed VSIX; open authorized actual linked template and ordinary HTML with identical text, invoke custom filter completion/definition",
+      "oracle": "Exact qualified role and token span on Jinja fixture only; unknown/non-template negative case no false suggestions; actual pinned export evidence required.",
+      "parents": [
+        "RF-P02-F042-E2E-09"
+      ],
+      "evidence": "A07-AUTH01/02/04/05/06/07; A07-C032/C025/NF12/E01",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F043-01",
+      "feature": "F043",
+      "mode": "known print format",
+      "input": "alpha/order.html: {{ doc.ti¦ }}",
+      "oracle": "title only for prefix ti, owner Alpha Order; exact prefix, not label.",
+      "parents": [
+        "RF-P02-F043-UNIT-01",
+        "RF-P02-F043-POS-02"
+      ],
+      "evidence": "A07-AUTH01/02/03/05/06/07/08; A07-C032/C025",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F043-02",
+      "feature": "F043",
+      "mode": "web view context",
+      "input": "alpha/order_web.html: {{ doc.no¦ }}",
+      "oracle": "notes from known linked Alpha Order metadata; nullable label, no runtime claim.",
+      "parents": [
+        "RF-P02-F043-POS-02"
+      ],
+      "evidence": "A07-AUTH01/02/03/05/06/07/08; A07-C032/C025",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F043-03",
+      "feature": "F043",
+      "mode": "effective custom metadata",
+      "input": "{{ doc.custom_¦ }} with custom_note overlay",
+      "oracle": "custom_note with effective provenance alpha/custom/alpha_order.json; no duplicate base field.",
+      "parents": [
+        "RF-P02-F043-POS-02"
+      ],
+      "evidence": "A07-AUTH01/02/03/05/06/07/08; A07-C032/C025",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F043-04",
+      "feature": "F043",
+      "mode": "field argument role",
+      "input": "{{ doc.get_formatted(\"ti¦\") }} and single-quoted equivalent",
+      "oracle": "title, replace only ti; preserve quote pair; conditional on qualified get_formatted signature.",
+      "parents": [
+        "RF-P02-F043-UNIT-01"
+      ],
+      "evidence": "A07-AUTH01/02/03/05/06/07/08; A07-C032/C025",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F043-05",
+      "feature": "F043",
+      "mode": "unrelated string",
+      "input": "{{ other(\"ti¦\") }}; {{ doc.other_method(\"ti¦\") }}",
+      "oracle": "No field suggestions for unrelated argument or unqualified method.",
+      "parents": [
+        "RF-P02-F043-NEG-03"
+      ],
+      "evidence": "A07-AUTH01/02/03/05/06/07/08; A07-C032/C025",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F043-06",
+      "feature": "F043",
+      "mode": "unknown context",
+      "input": "alpha/unknown.html: {{ doc.ti¦ }}",
+      "oracle": "Unknown owner; no inferred schema from variable/file name.",
+      "parents": [
+        "RF-P02-F043-NEG-03"
+      ],
+      "evidence": "A07-AUTH01/02/03/05/06/07/08; A07-C032/C025",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F043-07",
+      "feature": "F043",
+      "mode": "ambiguous context",
+      "input": "alpha/ambiguous.html: {{ doc.¦ }}",
+      "oracle": "No selected owner or blended field set; ambiguity explicit.",
+      "parents": [
+        "RF-P02-F043-EDGE-04"
+      ],
+      "evidence": "A07-AUTH01/02/03/05/06/07/08; A07-C032/C025",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F043-08",
+      "feature": "F043",
+      "mode": "shadowed and null document",
+      "input": "{% set doc = \"x\" %}{{ doc.ti¦ }}; {% set doc = none %}{{ doc.ti¦ }}",
+      "oracle": "No Alpha Order field suggestion for scalar or null doc; correct lexical context.",
+      "parents": [
+        "RF-P02-F043-NEG-03",
+        "RF-P02-F043-EDGE-04"
+      ],
+      "evidence": "A07-AUTH01/02/03/05/06/07/08; A07-C032/C025",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F043-09",
+      "feature": "F043",
+      "mode": "nullable field metadata",
+      "input": "{{ doc.no¦ }} with notes nullable; no actual record available",
+      "oracle": "notes still suggested on known document; no claim value exists or non-null.",
+      "parents": [
+        "RF-P02-F043-EDGE-04"
+      ],
+      "evidence": "A07-AUTH01/02/03/05/06/07/08; A07-C032/C025",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F043-10",
+      "feature": "F043",
+      "mode": "proven alias",
+      "input": "{% set order = doc %}{{ order.ti¦ }}",
+      "oracle": "title on Alpha Order only when assignment proves owner; no runtime access.",
+      "parents": [
+        "RF-P02-F043-POS-02"
+      ],
+      "evidence": "A07-AUTH01/02/03/05/06/07/08; A07-C032/C025",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F043-11",
+      "feature": "F043",
+      "mode": "reassigned alias",
+      "input": "{% set order = doc %}{% set order = get_unknown() %}{{ order.ti¦ }}",
+      "oracle": "Drop proven binding after unknown reassignment, no execution.",
+      "parents": [
+        "RF-P02-F043-NEG-03"
+      ],
+      "evidence": "A07-AUTH01/02/03/05/06/07/08; A07-C032/C025",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F043-12",
+      "feature": "F043",
+      "mode": "inherited context",
+      "input": "Proven inheritance with context; base.html doc.ti¦ vs independently opened base with no proven owner",
+      "oracle": "title only for proven transferred owner; isolated ambiguous context unknown.",
+      "parents": [
+        "RF-P02-F043-EDGE-04"
+      ],
+      "evidence": "A07-AUTH01/02/03/05/06/07/08; A07-C032/C025",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F043-13",
+      "feature": "F043",
+      "mode": "value field filtering",
+      "input": "{{ doc.sec¦ }} and {{ doc.it¦ }}",
+      "oracle": "No section value field; items table field eligible under qualified value role.",
+      "parents": [
+        "RF-P02-F043-UNIT-01"
+      ],
+      "evidence": "A07-AUTH01/02/03/05/06/07/08; A07-C032/C025",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F043-14",
+      "feature": "F043",
+      "mode": "link dereference",
+      "input": "{{ doc.party.ot¦ }} with party a Link identifier, no proven dereference",
+      "oracle": "No Beta Order field suggestion merely from Link target.",
+      "parents": [
+        "RF-P02-F043-NEG-03"
+      ],
+      "evidence": "A07-AUTH01/02/03/05/06/07/08; A07-C032/C025",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F043-15",
+      "feature": "F043",
+      "mode": "exact field navigation",
+      "input": "{{ doc.title }} then definition and reverse references; same field title exists in Alpha Line and Alpha Tax",
+      "oracle": "Only Alpha Order schema fieldname token and proven owner-specific references; no unrelated same spelling.",
+      "parents": [
+        "RF-P02-F043-INT-05"
+      ],
+      "evidence": "A07-AUTH01/02/03/05/06/07/08; A07-C032/C025",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F043-16",
+      "feature": "F043",
+      "mode": "metadata overlay removal",
+      "input": "r1 custom_note present; r2 overlay deleted and metadata generation changed; same template source",
+      "oracle": "No stale custom_note, re-resolve dependency, proven field set from r2.",
+      "parents": [
+        "RF-P02-F043-INT-05"
+      ],
+      "evidence": "A07-AUTH01/02/03/05/06/07/08; A07-C032/C025",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F043-17",
+      "feature": "F043",
+      "mode": "unauthorized context source",
+      "input": "Linked metadata points to untrusted/symlinked app outside authorized roots",
+      "oracle": "Withhold source and completion requiring unauthorized facts; no access or edit.",
+      "parents": [
+        "RF-P02-F043-SEC-06"
+      ],
+      "evidence": "A07-AUTH01/02/03/05/06/07/08; A07-C032/C025",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F043-18",
+      "feature": "F043",
+      "mode": "Unicode/CRLF replacement",
+      "input": "😀\r\n{{ doc.get_formatted(\"ti¦\") }}; select title",
+      "oracle": "Native LSP UTF-16 line 1 prefix span precisely ti, replace with title; emoji and CRLF unchanged.",
+      "parents": [
+        "RF-P02-F043-UI-07"
+      ],
+      "evidence": "A07-AUTH01/02/03/05/06/07/08; A07-C032/C025",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F043-19",
+      "feature": "F043",
+      "mode": "partial schema",
+      "input": "Known title, unknown custom metadata coverage; {{ doc.¦ }}",
+      "oracle": "Return only proven qualified fields with incompleteness per contract, no missing field assertion.",
+      "parents": [
+        "RF-P02-F043-EDGE-04"
+      ],
+      "evidence": "A07-AUTH01/02/03/05/06/07/08; A07-C032/C025",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F043-20",
+      "feature": "F043",
+      "mode": "qualification workload",
+      "input": "Pinned P22 LARGE/REAL with known template/overlay and 100 completion/navigation samples after 5 warmups; concurrent index activity, cancel stale requests",
+      "oracle": "Measure P22 editor target and baseline comparison, B02–05/B25–29; identical known fields/provenance under load; no retained historical snapshot or extra cache.",
+      "parents": [
+        "RF-P02-F043-PERF-08"
+      ],
+      "evidence": "A07-AUTH01/02/03/05/06/07/08; A07-C032/C025",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F043-21",
+      "feature": "F043",
+      "mode": "installed surface",
+      "input": "Qualified VSIX, actual linked Print Format/Web View and unlinked negative fixture; invoke dot and formatted completion",
+      "oracle": "Exact source field label/insert span and provenance for known contexts; no false doc owner for unlinked; no live site data.",
+      "parents": [
+        "RF-P02-F043-E2E-09"
+      ],
+      "evidence": "A07-AUTH01/02/03/05/06/07/08; A07-C032/C025",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F044-01",
+      "feature": "F044",
+      "mode": "child body",
+      "input": "{% for row in doc.items %}{{ row.q¦ }}{% endfor %}",
+      "oracle": "qty on Alpha Line, not parent or Alpha Tax.",
+      "parents": [
+        "RF-P02-F044-UNIT-01",
+        "RF-P02-F044-POS-02"
+      ],
+      "evidence": "A07-AUTH01/02/03/05/06/07/08; A07-C032",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F044-02",
+      "feature": "F044",
+      "mode": "nested child table",
+      "input": "{% for row in doc.items %}{% for tax in row.taxes %}{{ tax.ra¦ }}{% endfor %}{% endfor %}",
+      "oracle": "rate on Alpha Tax, parent Alpha Line remains in outer binding.",
+      "parents": [
+        "RF-P02-F044-POS-02"
+      ],
+      "evidence": "A07-AUTH01/02/03/05/06/07/08; A07-C032",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F044-03",
+      "feature": "F044",
+      "mode": "inner name shadows",
+      "input": "{% for row in doc.items %}{% for row in row.taxes %}{{ row.ra¦ }}{% endfor %}{{ row.q¦ }}{% endfor %}",
+      "oracle": "Inner iterable evaluated in outer row scope; inside rate on Alpha Tax, after inner loop qty on Alpha Line; independent cursors.",
+      "parents": [
+        "RF-P02-F044-UNIT-01",
+        "RF-P02-F044-EDGE-04"
+      ],
+      "evidence": "A07-AUTH01/02/03/05/06/07/08; A07-C032",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F044-04",
+      "feature": "F044",
+      "mode": "empty table",
+      "input": "Known schema with fixture runtime items=[]; inspect loop body {{ row.q¦ }}",
+      "oracle": "qty remains schema candidate; never iterate actual records or assume row value exists.",
+      "parents": [
+        "RF-P02-F044-EDGE-04"
+      ],
+      "evidence": "A07-AUTH01/02/03/05/06/07/08; A07-C032",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F044-05",
+      "feature": "F044",
+      "mode": "loop else and after",
+      "input": "{% for row in doc.items %}{{ row.qty }}{% else %}{{ row.q¦ }}{% endfor %}{{ row.q¦ }}",
+      "oracle": "No body-local row owner in else or after loop without independently proven outer binding; independent cursors.",
+      "parents": [
+        "RF-P02-F044-NEG-03",
+        "RF-P02-F044-EDGE-04"
+      ],
+      "evidence": "A07-AUTH01/02/03/05/06/07/08; A07-C032",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F044-06",
+      "feature": "F044",
+      "mode": "restore outer variable",
+      "input": "{% set row = doc %}{% for row in doc.items %}{{ row.qty }}{% endfor %}{{ row.ti¦ }}",
+      "oracle": "Outer Alpha Order restored if qualified lexical semantics; title not Alpha Line owner.",
+      "parents": [
+        "RF-P02-F044-EDGE-04"
+      ],
+      "evidence": "A07-AUTH01/02/03/05/06/07/08; A07-C032",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F044-07",
+      "feature": "F044",
+      "mode": "dynamic iterable",
+      "input": "{% for row in get_rows() %}{{ row.q¦ }}{% endfor %}",
+      "oracle": "Unknown row owner; no function execution.",
+      "parents": [
+        "RF-P02-F044-NEG-03"
+      ],
+      "evidence": "A07-AUTH01/02/03/05/06/07/08; A07-C032",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F044-08",
+      "feature": "F044",
+      "mode": "unknown parent",
+      "input": "{% for row in doc.items %}{{ row.q¦ }}{% endfor %} in alpha/unknown.html",
+      "oracle": "No Alpha Line inference based on field spelling.",
+      "parents": [
+        "RF-P02-F044-NEG-03"
+      ],
+      "evidence": "A07-AUTH01/02/03/05/06/07/08; A07-C032",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F044-09",
+      "feature": "F044",
+      "mode": "non-table iterable",
+      "input": "{% for row in doc.title %}{{ row.q¦ }}{% endfor %}",
+      "oracle": "Scalar iterable does not prove document child schema.",
+      "parents": [
+        "RF-P02-F044-NEG-03"
+      ],
+      "evidence": "A07-AUTH01/02/03/05/06/07/08; A07-C032",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F044-10",
+      "feature": "F044",
+      "mode": "missing child metadata",
+      "input": "Remove Alpha Line effective metadata; loop over doc.items",
+      "oracle": "Known table relation but row fields unknown/incomplete; no fabricated qty.",
+      "parents": [
+        "RF-P02-F044-EDGE-04"
+      ],
+      "evidence": "A07-AUTH01/02/03/05/06/07/08; A07-C032",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F044-11",
+      "feature": "F044",
+      "mode": "table multiselect",
+      "input": "{% for row in doc.choices %}{{ row.op¦ }}{% endfor %}",
+      "oracle": "option on Alpha Choice only if Table MultiSelect child-row contract qualified.",
+      "parents": [
+        "RF-P02-F044-POS-02"
+      ],
+      "evidence": "A07-AUTH01/02/03/05/06/07/08; A07-C032",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F044-12",
+      "feature": "F044",
+      "mode": "shape-changing filter",
+      "input": "{% for row in doc.items | mystery %}{{ row.q¦ }}{% endfor %}",
+      "oracle": "No inference without element-preserving proof; no filter call.",
+      "parents": [
+        "RF-P02-F044-EDGE-04"
+      ],
+      "evidence": "A07-AUTH01/02/03/05/06/07/08; A07-C032",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F044-13",
+      "feature": "F044",
+      "mode": "proven preserving filter",
+      "input": "Synthetic qualifier proves selected filter preserves row shape; {% for row in doc.items | keep_rows %}{{ row.q¦ }}{% endfor %}",
+      "oracle": "qty only under explicit qualified shape proof; if absent, unknown. No assumed built-in list.",
+      "parents": [
+        "RF-P02-F044-POS-02"
+      ],
+      "evidence": "A07-AUTH01/02/03/05/06/07/08; A07-C032",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F044-14",
+      "feature": "F044",
+      "mode": "unqualified unpack",
+      "input": "{% for key,row in doc.items %}{{ row.q¦ }}{% endfor %}",
+      "oracle": "No child owner for unsupported destructuring without qualified grammar and shape proof.",
+      "parents": [
+        "RF-P02-F044-EDGE-04"
+      ],
+      "evidence": "A07-AUTH01/02/03/05/06/07/08; A07-C032",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F044-15",
+      "feature": "F044",
+      "mode": "same spelling source ownership",
+      "input": "{% for row in doc.items %}{% for tax in row.taxes %}{{ tax.title }}{% endfor %}{{ row.title }}{% endfor %}{{ doc.title }}",
+      "oracle": "Three distinct exact schema field tokens and owner-specific reverse references; no merged same-name usages.",
+      "parents": [
+        "RF-P02-F044-INT-05"
+      ],
+      "evidence": "A07-AUTH01/02/03/05/06/07/08; A07-C032",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F044-16",
+      "feature": "F044",
+      "mode": "schema dependency change",
+      "input": "r1 doc.items→Alpha Line; r2 overlay changes target to Alpha Choice; stale r1 request finishes after r2",
+      "oracle": "r2 option only under qualified schema, no old qty; currentness check includes child metadata and relation.",
+      "parents": [
+        "RF-P02-F044-INT-05"
+      ],
+      "evidence": "A07-AUTH01/02/03/05/06/07/08; A07-C032",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F044-17",
+      "feature": "F044",
+      "mode": "unsafe nested source",
+      "input": "Nested loop child metadata resolves outside authorized root; request definition and completion",
+      "oracle": "No out-of-root read/navigation or fabricated owner; preserve authorized state.",
+      "parents": [
+        "RF-P02-F044-SEC-06"
+      ],
+      "evidence": "A07-AUTH01/02/03/05/06/07/08; A07-C032",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F044-18",
+      "feature": "F044",
+      "mode": "incomplete source and UI",
+      "input": "{% for row in doc.items %}{{ row.q¦ ; incomplete closing delimiter; then cancel and close",
+      "oracle": "Only if qualified tolerant parser proves body and exact prefix, qty; otherwise no result; no stale result after close; no speculative recovery edit.",
+      "parents": [
+        "RF-P02-F044-UI-07"
+      ],
+      "evidence": "A07-AUTH01/02/03/05/06/07/08; A07-C032",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F044-19",
+      "feature": "F044",
+      "mode": "macro parameter boundary",
+      "input": "{% macro render_row(row) %}{{ row.q¦ }}{% endmacro %} without proven argument facts",
+      "oracle": "No Alpha Line assumption from name; qualified actual parameter context required.",
+      "parents": [
+        "RF-P02-F044-EDGE-04"
+      ],
+      "evidence": "A07-AUTH01/02/03/05/06/07/08; A07-C032",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F044-20",
+      "feature": "F044",
+      "mode": "qualification workload",
+      "input": "Pinned P22 LARGE/REAL plus synthetic template with 32 nested qualified scopes and 100 edit/completion requests after 5 warmups; competing source scans and cancellations",
+      "oracle": "Measure P22 editor target and baseline, B02–05/B25–29; no unbounded traversal/retained parser trees, correct innermost owner and stale rejection. Nesting fixture is workload, not new depth limit.",
+      "parents": [
+        "RF-P02-F044-PERF-08"
+      ],
+      "evidence": "A07-AUTH01/02/03/05/06/07/08; A07-C032",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    },
+    {
+      "id": "RA07-F044-21",
+      "feature": "F044",
+      "mode": "installed surface",
+      "input": "Qualified VSIX opens real linked template with child and nested loops and dynamic negative fixture; native completion and definition",
+      "oracle": "Exact row and inner owner labels, correct raw span/target and no unrelated document suggestions; no actual rows fetched.",
+      "parents": [
+        "RF-P02-F044-E2E-09"
+      ],
+      "evidence": "A07-AUTH01/02/03/05/06/07/08; A07-C032",
+      "qualification": "NOT RUN — Synthetic planned case; installed version and actual provider qualification mandatory."
+    }
+  ]
+}

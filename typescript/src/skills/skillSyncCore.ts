@@ -16,7 +16,8 @@ export interface ParsedSkillDoc {
 }
 
 const LEGACY_TOP_MARKER_RE = /^<!--\s*frappe-vscode-managed:\s*([^>]+?)\s*-->\r?\n?/;
-const POST_FRONTMATTER_MARKER_RE = /^(---\r?\n[\s\S]*?\r?\n---)\r?\n<!--\s*frappe-vscode-managed:\s*([^>]+?)\s*-->(\r?\n[\s\S]*)$/;
+const POST_FRONTMATTER_MARKER_RE =
+    /^(---\r?\n[\s\S]*?\r?\n---)\r?\n<!--\s*frappe-vscode-managed:\s*([^>]+?)\s*-->(\r?\n[\s\S]*)$/;
 const SHA_RE = /\bsha256=([a-f0-9]{64})\b/;
 
 function decodeYamlScalar(rawVal: string): string {
@@ -40,10 +41,7 @@ function decodeYamlScalar(rawVal: string): string {
 
 function formatYamlScalar(value: string, alwaysQuote: boolean): string {
     const needsQuote =
-        alwaysQuote ||
-        value.length === 0 ||
-        /[:#"'{}[\],&*!|>%@`\r\n]/.test(value) ||
-        /^\s|\s$/.test(value);
+        alwaysQuote || value.length === 0 || /[:#"'{}[\],&*!|>%@`\r\n]/.test(value) || /^\s|\s$/.test(value);
     return needsQuote ? JSON.stringify(value) : value;
 }
 
