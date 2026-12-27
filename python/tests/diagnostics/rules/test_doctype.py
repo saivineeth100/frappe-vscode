@@ -357,6 +357,28 @@ class TestDocTypeRules(unittest.TestCase):
         )
         self.assertFalse(any(f.rule_id == "FR-DT-002" for f in res.findings))
 
+    def test_dt003_allows_fetch_from_dynamic_link_and_still_flags_data_field(self) -> None:
+        schema = (
+            '{"doctype": "DocType", "name": "Activity Log", "fields": ['
+            '{"fieldname": "reference_doctype", "fieldtype": "Link", "options": "Customer"},'
+            '{"fieldname": "reference_name", "fieldtype": "Dynamic Link", "options": "reference_doctype"},'
+            '{"fieldname": "reference_owner", "fieldtype": "Read Only", "fetch_from": "reference_name.owner"},'
+            '{"fieldname": "plain", "fieldtype": "Data"},'
+            '{"fieldname": "bad_fetch", "fieldtype": "Read Only", "fetch_from": "plain.owner"}'
+            ']}'
+        )
+        res = self.svc.validate(
+            ValidationRequest(
+                source=_src(schema, SourceLanguage.JSON, "/b/apps/my_app/my_app/doctype/activity_log/activity_log.json"),
+                app_name="my_app",
+                rel_path="my_app/doctype/activity_log/activity_log.json",
+                lookup=self.qsvc,
+            )
+        )
+        dt003 = [f for f in res.findings if f.rule_id == "FR-DT-003"]
+        self.assertEqual(len(dt003), 1)
+        self.assertIn("bad_fetch", dt003[0].message)
+
     def test_category_fixture_file(self) -> None:
         from tests.diagnostics.rules._fixture_loader import load_category_fixture, run_fixture_case
 

@@ -722,6 +722,9 @@ def _detect_invalid_field_relationship(ctx: ValidationContext, branch: RuleBranc
             link_fn, remote_fn = ff.value.split(".", 1)
             candidates += 1
             link_info = local_fields.get(link_fn)
+            if link_info is not None and link_info[0] == "Dynamic Link":
+                # Dynamic Link targets are only known at runtime; skip static remote check.
+                continue
             if link_info is None or link_info[0] != "Link" or not link_info[1]:
                 evidence.append(
                     make_evidence(
