@@ -6,7 +6,7 @@ node_modules
 .venv/
 .vs/
 .nox/
-bundled/libs/
+bundled/**
 .frappe-bench/
 **/__pycache__
 **/.pytest_cache

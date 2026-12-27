@@ -62,6 +62,7 @@ def _validate_file(engine: FrappeEngine, path: str):
 def _validate_snippet(engine: FrappeEngine, code: str, language: str):
     lang = SourceLanguage(language)
     snap = engine.get_snapshot()
+    rel_path = "snippet.js" if lang is SourceLanguage.JAVASCRIPT else "snippet.py"
     src = AnalysisSource(
         canonical_path=None,
         origin="snippet",
@@ -73,6 +74,7 @@ def _validate_snippet(engine: FrappeEngine, code: str, language: str):
     return ValidationService().validate(
         ValidationRequest(
             source=src,
+            rel_path=rel_path,
             registry=engine.get_registry(),
             py_version=snap.discovery.python_version,
             lookup=EngineLookupAdapter(engine),

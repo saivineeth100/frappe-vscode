@@ -207,7 +207,7 @@ suite('Frappe VS Code — Real Extension Host E2E Integration Suite', () => {
                     `Expected '${exp}' inside ${needle} on line ${line}, got: ${JSON.stringify(labels)}`,
                 );
                 const item = list.items.find((i) => (typeof i.label === 'string' ? i.label : i.label.label) === exp)!;
-                const ins = typeof item.insertText === 'string' ? item.insertText : item.insertText?.value ?? exp;
+                const ins = typeof item.insertText === 'string' ? item.insertText : (item.insertText?.value ?? exp);
                 assert.ok(
                     !ins.startsWith('"') && !ins.startsWith("'"),
                     `Expected quote-safe insertText for '${exp}', got: ${JSON.stringify(ins)}`,

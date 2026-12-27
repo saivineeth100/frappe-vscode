@@ -86,6 +86,8 @@ class _ServiceValidator:
                 rel_path = os.path.relpath(file_path, app_root).replace(os.sep, "/")
             except ValueError:
                 rel_path = os.path.basename(file_path)
+        if not rel_path:
+            rel_path = "snippet.js" if lang is SourceLanguage.JAVASCRIPT else "snippet.py"
         src = AnalysisSource(file_path, "snippet", lang, code, SnippetRevision("test", digest_source_text(code)), 0)
         return list(
             self._service.validate(

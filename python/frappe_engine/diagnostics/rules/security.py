@@ -53,11 +53,25 @@ class TemplateCallee(StrEnum):
     MARKUP = "Markup"
 
 
+class MutatingCallee(StrEnum):
+    SET_VALUE = "frappe.db.set_value"
+    DELETE = "frappe.db.delete"
+    SQL = "frappe.db.sql"
+
+
+class MutatingMethodName(StrEnum):
+    SAVE = "save"
+    INSERT = "insert"
+    DELETE = "delete"
+    SUBMIT = "submit"
+    CANCEL = "cancel"
+
+
 _FS_CALLEES = frozenset(FilesystemCallee)
 _DYNAMIC_EXEC_CALLEES = frozenset(DynamicExecCallee)
 _TEMPLATE_CALLEES = frozenset(TemplateCallee)
-_MUTATING_CALLEES = frozenset({"frappe.db.set_value", "frappe.db.delete", "frappe.db.sql"})
-_MUTATING_METHOD_NAMES = frozenset({"save", "insert", "delete", "submit", "cancel"})
+_MUTATING_CALLEES = frozenset(MutatingCallee)
+_MUTATING_METHOD_NAMES = frozenset(MutatingMethodName)
 
 
 def _whitelisted_func_map(tree) -> dict[str, tuple[bool, tuple[str, ...] | None]]:

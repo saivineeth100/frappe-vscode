@@ -70,28 +70,28 @@ _SINGLE_WRITE_CALLEES = frozenset(SingleWriteCallee)
 _REGULAR_WRITE_CALLEES = frozenset(RegularOnlyWriteCallee)
 _SUBMIT_EVENTS = frozenset(SubmitEventName)
 _STANDARD_FIELDS = frozenset(BASE_DOC_FIELDS) | frozenset(CHILD_DOC_FIELDS)
-_DB_QUERY_CALLEES = frozenset(
-    {
-        "frappe.get_all",
-        "frappe.get_list",
-        "frappe.get_value",
-        "frappe.db.get_all",
-        "frappe.db.get_list",
-        "frappe.db.get_value",
-        "frappe.db.set_value",
-        "frappe.db.count",
-        "frappe.db.delete",
-        "frappe.db.exists",
-        "frappe.db.get_single_value",
-        "frappe.db.set_single_value",
-        "frappe.db.get",
-        "frappe.db.add_index",
-        "frappe.db.add_unique",
-        "frappe.db.bulk_insert",
-        "frappe.db.drop_columns",
-        "frappe.db.get_single_dict",
-    }
-)
+class DbQueryCallee(StrEnum):
+    GET_ALL = "frappe.get_all"
+    GET_LIST = "frappe.get_list"
+    GET_VALUE = "frappe.get_value"
+    DB_GET_ALL = "frappe.db.get_all"
+    DB_GET_LIST = "frappe.db.get_list"
+    DB_GET_VALUE = "frappe.db.get_value"
+    DB_SET_VALUE = "frappe.db.set_value"
+    DB_COUNT = "frappe.db.count"
+    DB_DELETE = "frappe.db.delete"
+    DB_EXISTS = "frappe.db.exists"
+    DB_GET_SINGLE_VALUE = "frappe.db.get_single_value"
+    DB_SET_SINGLE_VALUE = "frappe.db.set_single_value"
+    DB_GET = "frappe.db.get"
+    DB_ADD_INDEX = "frappe.db.add_index"
+    DB_ADD_UNIQUE = "frappe.db.add_unique"
+    DB_BULK_INSERT = "frappe.db.bulk_insert"
+    DB_DROP_COLUMNS = "frappe.db.drop_columns"
+    DB_GET_SINGLE_DICT = "frappe.db.get_single_dict"
+
+
+_DB_QUERY_CALLEES = frozenset(DbQueryCallee)
 
 
 def _runtime_field_names(schema_rec) -> set[str]:

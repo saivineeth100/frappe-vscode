@@ -50,12 +50,14 @@ class _ServiceValidator:
     def validate_snippet(self, code: str, language: str):
         snap = self._engine.get_snapshot()
         lang = SourceLanguage(language)
+        rel_path = "snippet.js" if lang is SourceLanguage.JAVASCRIPT else "snippet.py"
         src = AnalysisSource(None, "snippet", lang, code, SnippetRevision("test", digest_source_text(code)), 0)
         return list(
             self._service.validate(
                 ValidationRequest(
                     source=src,
-                    source_role=classify_source_role(None, lang),
+                    rel_path=rel_path,
+                    source_role=classify_source_role(rel_path, lang),
                     host_config=self._host_config,
                     installed_apps=tuple(snap.discovery.app_order or ()),
                     all_bench_apps=tuple(snap.discovery.app_order or ()),
