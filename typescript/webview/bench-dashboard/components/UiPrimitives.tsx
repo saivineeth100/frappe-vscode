@@ -97,6 +97,18 @@ export function ModeSwitchRow({
     );
 }
 
+const UI_ANSI_OSC_RE = /\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g;
+const UI_ANSI_CSI_RE = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
+const UI_CONTROL_CHARS_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g;
+
+/**
+ * Defense-in-depth sanitizer ensuring terminal control bytes (such as ASCII BEL
+ * `\x07`) and ANSI color sequences never render as missing-glyph boxes in the UI.
+ */
+export function sanitizeUiText(raw: string): string {
+    return raw.replace(UI_ANSI_OSC_RE, '').replace(UI_ANSI_CSI_RE, '').replace(UI_CONTROL_CHARS_RE, '');
+}
+
 export function InlineResultBanner({ result, onDismiss }: { result?: FormResultPayload; onDismiss?: () => void }) {
     if (!result) {
         return null;
@@ -109,7 +121,7 @@ export function InlineResultBanner({ result, onDismiss }: { result?: FormResultP
               : 'fb-banner';
     return (
         <div className={cls} role="status">
-            <span>{result.message}</span>
+            <span>{sanitizeUiText(result.message)}</span>
             {onDismiss ? (
                 <button type="button" className="fb-btn fb-btn-ghost fb-btn-sm" onClick={onDismiss}>
                     Dismiss
