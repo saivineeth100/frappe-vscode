@@ -210,19 +210,23 @@ export class FrappeExplorerProvider implements vscode.TreeDataProvider<ExplorerT
             };
         } else {
             const ft = element.fieldtype ?? '';
-            const iconId =
-                ft === 'Link' || ft === 'Dynamic Link'
-                    ? 'link'
-                    : ft === 'Table' || ft === 'Table MultiSelect'
-                      ? 'table'
-                      : element.isCustom
-                        ? 'symbol-property'
-                        : 'symbol-field';
+            const iconId = element.isRuntime
+                ? 'symbol-property'
+                : ft === 'Link' || ft === 'Dynamic Link'
+                  ? 'link'
+                  : ft === 'Table' || ft === 'Table MultiSelect'
+                    ? 'table'
+                    : element.isCustom
+                      ? 'symbol-property'
+                      : 'symbol-field';
             item.iconPath = new vscode.ThemeIcon(iconId);
+            if (element.isRuntime) {
+                item.tooltip = 'Runtime-only controller attribute (not a database column)';
+            }
             if (element.filePath) {
                 item.command = {
                     command: 'frappe-vscode.openFileAtLine',
-                    title: 'Open Field Definition',
+                    title: element.isRuntime ? 'Open Runtime Field Definition' : 'Open Field Definition',
                     arguments: [element.filePath, element.line ?? 1],
                 };
             }

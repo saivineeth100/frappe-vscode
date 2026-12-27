@@ -80,6 +80,7 @@ export interface ExplorerTreeNode {
     line?: number;
     issingle?: boolean;
     istable?: boolean;
+    isRuntime?: boolean;
     hasChildren: boolean;
     nextCursor?: string;
     parentKey?: string;
@@ -728,6 +729,7 @@ export function mapPaginatedItemsToTreeNodes(
                 hasChildren: false,
             });
         } else if (kind === 'field') {
+            const isRuntime = raw.isRuntime === true;
             const fieldtype = typeof raw.fieldtype === 'string' ? raw.fieldtype : '';
             const options = typeof raw.options === 'string' ? raw.options : '';
             const labelText = typeof raw.label === 'string' ? raw.label : '';
@@ -741,13 +743,15 @@ export function mapPaginatedItemsToTreeNodes(
                 (source.includes(':') ? source.split('+', 1)[0].split(':', 2)[1] : undefined) ||
                 undefined;
 
-            const baseDesc = options
-                ? `${fieldtype} → ${options}`
-                : dtName && !fieldtype
-                  ? `Field · ${dtName}`
-                  : fieldtype;
+            const baseDesc = isRuntime
+                ? 'Runtime · controller __init__'
+                : options
+                  ? `${fieldtype} → ${options}`
+                  : dtName && !fieldtype
+                    ? `Field · ${dtName}`
+                    : fieldtype;
             const descParts: string[] = [];
-            if (isSearch && dtName && fieldtype) {
+            if (isSearch && dtName && (fieldtype || isRuntime)) {
                 descParts.push(dtName);
             }
             if (baseDesc) {
@@ -760,15 +764,20 @@ export function mapPaginatedItemsToTreeNodes(
                 descParts.push(sourceApp ? `Custom · ${sourceApp}` : 'Custom');
             }
 
-            const tipParts = [
-                `${labelText || name} (${fieldtype || 'Field'}${options ? ` → ${options}` : ''})`,
-                reqd ? 'Required' : undefined,
-                isCustom ? `Custom Field (${sourceApp ?? 'app'})` : undefined,
-                dtName ? `DocType: ${dtName}` : undefined,
-            ].filter(Boolean);
+            const tipParts = isRuntime
+                ? [
+                      `${name} (Runtime-only controller attribute, not a database column)`,
+                      dtName ? `DocType: ${dtName}` : undefined,
+                  ].filter(Boolean)
+                : [
+                      `${labelText || name} (${fieldtype || 'Field'}${options ? ` → ${options}` : ''})`,
+                      reqd ? 'Required' : undefined,
+                      isCustom ? `Custom Field (${sourceApp ?? 'app'})` : undefined,
+                      dtName ? `DocType: ${dtName}` : undefined,
+                  ].filter(Boolean);
 
             nodes.push({
-                id: `field:${app}/${mod ?? ''}/${dtName}/${name}`,
+                id: `${isRuntime ? 'runtime-field' : 'field'}:${app}/${mod ?? ''}/${dtName}/${name}`,
                 kind: 'field',
                 label: name,
                 description: descParts.join(' · ') || undefined,
@@ -783,6 +792,7 @@ export function mapPaginatedItemsToTreeNodes(
                 dirPath,
                 filePath,
                 line,
+                isRuntime,
                 hasChildren: false,
             });
         } else {

@@ -284,10 +284,27 @@ def build_doctype_inspector_payload(engine: FrappeEngine, doctype: str) -> dict[
             "options": fobj.options or "",
             "reqd": bool(fobj.reqd),
             "is_custom": bool(fobj.is_custom),
+            "is_runtime": False,
             "source_app": fobj.source_app or eff.app_name,
         }
         for fname, fobj in eff.fields.items()
     ]
+    for rf in getattr(eff, "runtime_fields", {}).values():
+        fields.append(
+            {
+                "fieldname": rf.fieldname,
+                "fieldtype": "Runtime",
+                "label": f"Runtime ({rf.source})",
+                "options": "",
+                "reqd": False,
+                "is_custom": False,
+                "is_runtime": True,
+                "runtime_source": rf.source,
+                "file_path": rf.file_path or "",
+                "line": rf.line or 1,
+                "source_app": eff.app_name,
+            }
+        )
 
     return {
         "doctype": eff.name,

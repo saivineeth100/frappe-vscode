@@ -21,6 +21,7 @@ from .models import (
     FunctionSymbol,
     ParamInfo,
     PythonFileAnalysis,
+    RuntimeField,
 )
 from .registry import DEFAULT_REGISTRY, VersionedRegistry
 
@@ -140,6 +141,129 @@ def _resolve_callee(dotted: str, imports: dict[str, str]) -> str:
     if mapped:
         return f"{mapped}.{tail}" if sep else mapped
     return dotted
+
+
+_WRAPPER_COERCIONS = frozenset({"bool", "str", "int", "float", "bytes", "tuple", "list", "set", "cint", "flt", "cstr"})
+
+
+def _match_self_get_or_pop(expr: ast.AST | None, expected_name: str) -> bool:
+    """Return True if *expr* matches ``self.get("<expected_name>", ...)`` or ``self.pop(...)`` (with simple wrappers)."""
+    cur = expr
+    while cur is not None:
+        if isinstance(cur, ast.Call):
+            if (
+                isinstance(cur.func, ast.Attribute)
+                and isinstance(cur.func.value, ast.Name)
+                and cur.func.value.id == "self"
+                and cur.func.attr in ("get", "pop")
+                and cur.args
+                and _const_str(cur.args[0]) == expected_name
+            ):
+                return True
+            if (
+                isinstance(cur.func, ast.Name)
+                and cur.func.id in _WRAPPER_COERCIONS
+                and cur.args
+            ):
+                cur = cur.args[0]
+                continue
+            return False
+        if isinstance(cur, ast.BoolOp) and isinstance(cur.op, ast.Or) and cur.values:
+            cur = cur.values[0]
+            continue
+        if isinstance(cur, ast.IfExp):
+            if _match_self_get_or_pop(cur.test, expected_name) or _match_self_get_or_pop(cur.body, expected_name):
+                return True
+            return False
+        return False
+    return False
+
+
+def _extract_init_runtime_fields_from_fn(
+    init_fn: ast.FunctionDef | ast.AsyncFunctionDef,
+    file_path: str,
+    *,
+    line_offset: int = 0,
+) -> list[RuntimeField]:
+    """Extract strict, high-signal runtime fields from a controller ``__init__`` method.
+
+    Only two idioms qualify (preventing bare ``self.get("typo")`` in other methods
+    from self-whitelisting typos):
+    1. ``self.<k> = self.get("<k>", ...)`` / ``self.pop("<k>", ...)`` (matching LHS & RHS).
+    2. ``kwargs.get("<k>", ...)`` / ``kwargs.pop("<k>", ...)`` when ``**kwargs`` is declared.
+    """
+    kwarg_name = init_fn.args.kwarg.arg if init_fn.args.kwarg is not None else None
+    found: dict[str, RuntimeField] = {}
+
+    def _walk(node: ast.AST) -> None:
+        if node is not init_fn and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            return
+        if isinstance(node, ast.Assign):
+            for tgt in node.targets:
+                if (
+                    isinstance(tgt, ast.Attribute)
+                    and isinstance(tgt.value, ast.Name)
+                    and tgt.value.id == "self"
+                    and _match_self_get_or_pop(node.value, tgt.attr)
+                ):
+                    found.setdefault(
+                        tgt.attr,
+                        RuntimeField(
+                            fieldname=tgt.attr,
+                            source="init_self_get",
+                            file_path=file_path,
+                            line=node.lineno + line_offset,
+                        ),
+                    )
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            tgt = node.target
+            if (
+                isinstance(tgt, ast.Attribute)
+                and isinstance(tgt.value, ast.Name)
+                and tgt.value.id == "self"
+                and _match_self_get_or_pop(node.value, tgt.attr)
+            ):
+                found.setdefault(
+                    tgt.attr,
+                    RuntimeField(
+                        fieldname=tgt.attr,
+                        source="init_self_get",
+                        file_path=file_path,
+                        line=node.lineno + line_offset,
+                    ),
+                )
+        elif (
+            kwarg_name is not None
+            and isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == kwarg_name
+            and node.func.attr in ("get", "pop")
+            and node.args
+        ):
+            key = _const_str(node.args[0])
+            if key and key.isidentifier():
+                found.setdefault(
+                    key,
+                    RuntimeField(
+                        fieldname=key,
+                        source="init_kwargs",
+                        file_path=file_path,
+                        line=node.lineno + line_offset,
+                    ),
+                )
+        for child in ast.iter_child_nodes(node):
+            _walk(child)
+
+    _walk(init_fn)
+    return list(found.values())
+
+
+def _extract_init_runtime_fields(cls_node: ast.ClassDef, file_path: str) -> list[RuntimeField]:
+    for item in cls_node.body:
+        if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name == "__init__":
+            return _extract_init_runtime_fields_from_fn(item, file_path)
+    return []
 
 
 def _extract_strings(node: ast.AST | None) -> list[str]:
@@ -278,6 +402,7 @@ def try_fast_python_analysis(
                     bases=bases,
                     decorators=dec_names,
                     methods=methods,
+                    runtime_fields=_extract_init_runtime_fields(stmt, file_path),
                     has_syntax_error=False,
                 )
             )

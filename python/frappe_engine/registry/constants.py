@@ -14,6 +14,10 @@ LAYOUT_FIELD_TYPES: frozenset[str] = frozenset(
     {"Section Break", "Tab Break", "Column Break", "Fold"}
 )
 
+NON_DB_FIELD_TYPES: frozenset[str] = LAYOUT_FIELD_TYPES | frozenset(
+    {"HTML", "Button", "Heading", "Table", "Table MultiSelect"}
+)
+
 BASE_DOC_FIELDS: tuple[str, ...] = (
     "name",
     "owner",

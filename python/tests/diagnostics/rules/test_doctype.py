@@ -20,6 +20,7 @@ from frappe_engine.storage.sqlite_store import (
     FileContribution,
     FileRow,
     SqliteStore,
+    SymbolRow,
 )
 
 
@@ -193,6 +194,156 @@ class TestDocTypeRules(unittest.TestCase):
         self.assertIn("CustomInternal", reg_v17.builtin_tables)
         self.assertNotIn("Singles", reg_v17.builtin_tables)
 
+
+    def test_dt_002_runtime_fields_per_field_spans_child_tables_and_dt_008(self) -> None:
+        import json
+
+        # Seed File DocType with controller runtime_fields (content, decode)
+        p_file_json = "/b/apps/my_app/my_app/doctype/file/file.json"
+        p_file_py = "/b/apps/my_app/my_app/doctype/file/file.py"
+        self.store.upsert_file_contribution(
+            FileContribution(
+                file=FileRow(p_file_json, "my_app", "doctype_json", "my_app/doctype/file/file.json", 1, 3, 1, 100, "f1"),
+                doctypes=(DocTypeRow(p_file_json, "File", "my_app", "Core", False, False, False, False, "{}"),),
+                fields=(FieldRow(p_file_json, "File", 0, "file_name", "Data", "File Name", None, False, None),),
+            )
+        )
+        self.store.upsert_file_contribution(
+            FileContribution(
+                file=FileRow(p_file_py, "my_app", "python", "my_app/doctype/file/file.py", 1, 4, 1, 100, "fp1"),
+                symbols=(
+                    SymbolRow(
+                        p_file_py,
+                        0,
+                        "my_app.doctype.file.file",
+                        "my_app.doctype.file.file.File",
+                        "File",
+                        None,
+                        "class",
+                        1,
+                        20,
+                        None,
+                        False,
+                        False,
+                        json.dumps({"runtime_fields": [{"n": "content", "s": "init_self_get", "l": 5}, {"n": "decode", "s": "init_self_get", "l": 6}]}),
+                    ),
+                ),
+            )
+        )
+        # Seed Sales Invoice + Sales Invoice Item
+        p_si = "/b/apps/my_app/my_app/doctype/sales_invoice/sales_invoice.json"
+        p_sii = "/b/apps/my_app/my_app/doctype/sales_invoice_item/sales_invoice_item.json"
+        self.store.upsert_file_contribution(
+            FileContribution(
+                file=FileRow(p_si, "my_app", "doctype_json", "my_app/doctype/sales_invoice/sales_invoice.json", 1, 5, 1, 100, "si1"),
+                doctypes=(DocTypeRow(p_si, "Sales Invoice", "my_app", "Accounts", False, False, True, False, "{}"),),
+                fields=(
+                    FieldRow(p_si, "Sales Invoice", 0, "section_break_1", "Section Break", "Sec", None, False, None),
+                    FieldRow(p_si, "Sales Invoice", 1, "items", "Table", "Items", "Sales Invoice Item", False, None),
+                ),
+            )
+        )
+        self.store.upsert_file_contribution(
+            FileContribution(
+                file=FileRow(p_sii, "my_app", "doctype_json", "my_app/doctype/sales_invoice_item/sales_invoice_item.json", 1, 6, 1, 100, "sii1"),
+                doctypes=(DocTypeRow(p_sii, "Sales Invoice Item", "my_app", "Accounts", False, True, False, False, "{}"),),
+                fields=(FieldRow(p_sii, "Sales Invoice Item", 0, "item_code", "Data", "Item", None, True, None),),
+            )
+        )
+
+        # 1. Dict-doc with runtime fields (content, decode) -> zero FR-DT-002 / FR-DT-008
+        ok_code = (
+            "file = frappe.get_doc(\n"
+            "    {\n"
+            '        "doctype": "File",\n'
+            '        "file_name": "a.txt",\n'
+            '        "content": data,\n'
+            '        "decode": True,\n'
+            "    }\n"
+            ")\n"
+        )
+        res_ok = self.svc.validate(
+            ValidationRequest(
+                source=_src(ok_code, SourceLanguage.PYTHON, "/b/apps/my_app/my_app/client.py"),
+                app_name="my_app",
+                rel_path="my_app/client.py",
+                lookup=self.qsvc,
+            )
+        )
+        self.assertFalse(any(f.rule_id in ("FR-DT-002", "FR-DT-008") for f in res_ok.findings), f"Unexpected: {res_ok.findings}")
+
+        # 2. Dict-doc with typo_key -> FR-DT-002 underlined ONLY on "typo_key" (line 4, 0-based line 3)
+        typo_code = (
+            "frappe.get_doc(\n"
+            "    {\n"
+            '        "doctype": "File",\n'
+            '        "typo_key": 1,\n'
+            "    }\n"
+            ")\n"
+        )
+        res_typo = self.svc.validate(
+            ValidationRequest(
+                source=_src(typo_code, SourceLanguage.PYTHON, "/b/apps/my_app/my_app/client.py"),
+                app_name="my_app",
+                rel_path="my_app/client.py",
+                lookup=self.qsvc,
+            )
+        )
+        dt002 = [f for f in res_typo.findings if f.rule_id == "FR-DT-002"]
+        self.assertEqual(len(dt002), 1)
+        # Verify span covers only `"typo_key"`, NOT the multi-line call!
+        slice_txt = typo_code[dt002[0].primary_span.start : dt002[0].primary_span.end]
+        self.assertEqual(slice_txt, '"typo_key"')
+
+        # 3. Runtime field used in SQL/ORM query -> FR-DT-008 only (NOT FR-DT-002)
+        q_code = 'frappe.db.get_value("File", "F1", "content")\n'
+        res_q = self.svc.validate(
+            ValidationRequest(
+                source=_src(q_code, SourceLanguage.PYTHON, "/b/apps/my_app/my_app/client.py"),
+                app_name="my_app",
+                rel_path="my_app/client.py",
+                lookup=self.qsvc,
+            )
+        )
+        q_dt008 = [f for f in res_q.findings if f.rule_id in ("FR-DT-002", "FR-DT-008")]
+        self.assertEqual([f.rule_id for f in q_dt008], ["FR-DT-008"])
+        self.assertEqual(q_code[q_dt008[0].primary_span.start : q_dt008[0].primary_span.end], '"content"')
+
+        # 4. Non-DB fieldtypes (Section Break, Table) in ORM query -> FR-DT-008 only
+        ndb_code = 'frappe.get_all("Sales Invoice", fields=["section_break_1", "items"])\n'
+        res_ndb = self.svc.validate(
+            ValidationRequest(
+                source=_src(ndb_code, SourceLanguage.PYTHON, "/b/apps/my_app/my_app/client.py"),
+                app_name="my_app",
+                rel_path="my_app/client.py",
+                lookup=self.qsvc,
+            )
+        )
+        dt008 = [f for f in res_ndb.findings if f.rule_id == "FR-DT-008"]
+        self.assertEqual(len(dt008), 2)
+        self.assertFalse(any(f.rule_id == "FR-DT-002" for f in res_ndb.findings))
+
+        # 5. Nested child row dict in frappe.get_doc({...}) validates against child DocType schema
+        child_code = (
+            'frappe.get_doc({\n'
+            '    "doctype": "Sales Invoice",\n'
+            '    "items": [{"item_code": "A", "typo_child": 1}],\n'
+            '})\n'
+        )
+        res_child = self.svc.validate(
+            ValidationRequest(
+                source=_src(child_code, SourceLanguage.PYTHON, "/b/apps/my_app/my_app/client.py"),
+                app_name="my_app",
+                rel_path="my_app/client.py",
+                lookup=self.qsvc,
+            )
+        )
+        child_dt002 = [f for f in res_child.findings if f.rule_id == "FR-DT-002"]
+        self.assertEqual(len(child_dt002), 1)
+        self.assertEqual(
+            child_code[child_dt002[0].primary_span.start : child_dt002[0].primary_span.end],
+            '"typo_child"',
+        )
 
     def test_category_fixture_file(self) -> None:
         from tests.diagnostics.rules._fixture_loader import load_category_fixture, run_fixture_case

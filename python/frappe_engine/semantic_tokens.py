@@ -164,7 +164,9 @@ class FrappeSemanticTokenizer:
             return child.options
         return None
 
-    def _classify_field(self, doctype: str, fieldname: str) -> tuple[bool, bool]:
+    def _classify_field(
+        self, doctype: str, fieldname: str, *, allow_runtime: bool = False
+    ) -> tuple[bool, bool]:
         """Return (is_valid_field, is_custom_field) for *fieldname* on *doctype*."""
         eff = self._get_effective_doctype(doctype)
         if eff is None:
@@ -172,6 +174,8 @@ class FrappeSemanticTokenizer:
         fobj = eff.fields.get(fieldname)
         if fobj is not None and fobj.fieldtype not in LAYOUT_FIELD_TYPES:
             return True, bool(fobj.is_custom)
+        if allow_runtime and fieldname in getattr(eff, "runtime_fields", {}):
+            return True, False
         if fieldname in STANDARD_DOC_FIELDS:
             return True, False
         if eff.istable and fieldname in CHILD_DOC_FIELDS:
@@ -258,18 +262,18 @@ class FrappeSemanticTokenizer:
                 return info[3]
             return None
 
-        def field_at(doctype, name, span):
-            valid, custom = self._classify_field(doctype, name)
+        def field_at(doctype, name, span, *, allow_runtime: bool = False):
+            valid, custom = self._classify_field(doctype, name, allow_runtime=allow_runtime)
             if valid:
                 emit(span, "frappeField", ("frappeCustom",) if custom else ())
 
-        def _emit_field_node(doctype, node, *, expression=False):
+        def _emit_field_node(doctype, node, *, expression=False, allow_runtime: bool = False):
             info = literal(node)
             if not info:
                 return
             line, start, size, name = info
             if not expression or name.isidentifier():
-                field_at(doctype, name, info)
+                field_at(doctype, name, info, allow_runtime=allow_runtime)
                 return
             # Only map simple source-aligned identifiers, never SQL expressions or escapes.
             if _py_col_to_utf16(name, len(name)) != size:
@@ -454,8 +458,12 @@ class FrappeSemanticTokenizer:
                 return
             if spec.allows_dict_doc:
                 for key, _ in entries(spec.resolve_role_node(ArgRole.DOCTYPE, pos, kwargs)):
-                    if _safe_string_literal(key) != "doctype":
-                        _emit_field_node(dt, key)
+                    if _safe_string_literal(key) == "doctype":
+                        info = literal(key)
+                        if info:
+                            emit(info, "keyword")
+                    else:
+                        _emit_field_node(dt, key, allow_runtime=True)
             _handle_fields(dt, spec, pos, kwargs)
 
         def _visit(node: parso.tree.NodeOrLeaf, *, is_module_level: bool = True) -> None:

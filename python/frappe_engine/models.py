@@ -326,6 +326,16 @@ class FunctionSymbol:
     calls_db_commit: list[int] = field(default_factory=list)
 
 
+@dataclass(frozen=True, slots=True)
+class RuntimeField:
+    """Transient attribute accepted by a DocType controller's ``__init__``."""
+
+    fieldname: str
+    source: Literal["init_self_get", "init_kwargs"] = "init_self_get"
+    file_path: str | None = None
+    line: int | None = None
+
+
 @dataclass
 class ClassSymbol:
     """Extracted Python class symbol."""
@@ -339,6 +349,7 @@ class ClassSymbol:
     bases: list[str] = field(default_factory=list)
     decorators: list[str] = field(default_factory=list)
     methods: list[FunctionSymbol] = field(default_factory=list)
+    runtime_fields: list[RuntimeField] = field(default_factory=list)
     has_syntax_error: bool = False
 
 
@@ -371,6 +382,9 @@ class FrappeCallSite:
     doc_method_name: str | None = None
     table_field_args: tuple[str, ...] = ()
     child_field_targets: tuple[tuple[str, str], ...] = ()
+    field_spans: tuple[tuple[str, int, int, int, int], ...] = ()
+    filter_field_spans: tuple[tuple[str | None, str, int, int, int, int], ...] = ()
+    child_field_spans: tuple[tuple[str, str, int, int, int, int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -627,6 +641,7 @@ class EffectiveDocType:
     autoname: str | None = None
     track_changes: bool = False
     fields: dict[str, DocTypeField] = field(default_factory=dict)
+    runtime_fields: dict[str, RuntimeField] = field(default_factory=dict)
     property_overrides: list[PropertyOverride] = field(default_factory=list)
     child_tables: dict[str, "EffectiveDocType"] = field(default_factory=dict)
     controller_methods: list[dict[str, Any]] = field(default_factory=list)

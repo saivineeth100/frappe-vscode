@@ -1,10 +1,15 @@
-"""DocType & Field diagnostic rules: FR-DT-001 through FR-DT-007 (WP-R01, C09)."""
+"""DocType & Field diagnostic rules: FR-DT-001 through FR-DT-008 (WP-R01, C09)."""
 
 from __future__ import annotations
 
 from enum import StrEnum
 
-from ...registry.constants import BASE_DOC_FIELDS, CHILD_DOC_FIELDS
+from ...registry.constants import (
+    BASE_DOC_FIELDS,
+    CHILD_DOC_FIELDS,
+    NON_DB_FIELD_TYPES,
+    TREE_DOC_FIELDS,
+)
 from ..context import ValidationContext
 from ..facts import Capability
 from ..facts.json import JsonArray, JsonObject, JsonString
@@ -65,6 +70,71 @@ _SINGLE_WRITE_CALLEES = frozenset(SingleWriteCallee)
 _REGULAR_WRITE_CALLEES = frozenset(RegularOnlyWriteCallee)
 _SUBMIT_EVENTS = frozenset(SubmitEventName)
 _STANDARD_FIELDS = frozenset(BASE_DOC_FIELDS) | frozenset(CHILD_DOC_FIELDS)
+_DB_QUERY_CALLEES = frozenset(
+    {
+        "frappe.get_all",
+        "frappe.get_list",
+        "frappe.get_value",
+        "frappe.db.get_all",
+        "frappe.db.get_list",
+        "frappe.db.get_value",
+        "frappe.db.set_value",
+        "frappe.db.count",
+        "frappe.db.delete",
+        "frappe.db.exists",
+        "frappe.db.get_single_value",
+        "frappe.db.set_single_value",
+        "frappe.db.get",
+        "frappe.db.add_index",
+        "frappe.db.add_unique",
+        "frappe.db.bulk_insert",
+        "frappe.db.drop_columns",
+        "frappe.db.get_single_dict",
+    }
+)
+
+
+def _runtime_field_names(schema_rec) -> set[str]:
+    return {rf.fieldname for rf in (getattr(schema_rec, "runtime_fields", ()) or ())}
+
+
+def _non_db_field_map(schema_rec) -> dict[str, str]:
+    return {
+        f.fieldname: f.fieldtype
+        for f in schema_rec.fields
+        if f.fieldtype in NON_DB_FIELD_TYPES
+    }
+
+
+def _standard_fields_for(schema_rec) -> frozenset[str]:
+    if getattr(schema_rec.doctype, "is_tree", False):
+        return _STANDARD_FIELDS | frozenset(TREE_DOC_FIELDS)
+    return _STANDARD_FIELDS
+
+
+def _resolve_field_span(
+    smap,
+    call,
+    fname: str,
+    fallback_span,
+    *,
+    filter_target: tuple[str | None, str] | None = None,
+    child_target: tuple[str, str] | None = None,
+):
+    if child_target is not None:
+        t_field, c_field = child_target
+        for tf, cf, l, c, el, ec in getattr(call, "child_field_spans", ()) or ():
+            if tf == t_field and cf == c_field:
+                return line_col_span(smap, l, c, el, ec)
+    if filter_target is not None:
+        f_dt, f_name = filter_target
+        for dt, fn, l, c, el, ec in getattr(call, "filter_field_spans", ()) or ():
+            if dt == f_dt and fn == f_name:
+                return line_col_span(smap, l, c, el, ec)
+    for fn, l, c, el, ec in getattr(call, "field_spans", ()) or ():
+        if fn == fname:
+            return line_col_span(smap, l, c, el, ec)
+    return fallback_span
 class JsTableCallee(StrEnum):
     ADD_CHILD = "frm.add_child"
     CLEAR_TABLE = "frm.clear_table"
@@ -180,41 +250,67 @@ def _check_call_fields(
     evidence = []
     candidates = 0
     for idx, call in enumerate(calls):
-        span = line_col_span(smap, call.line, call.col, call.end_line, call.end_col)
-        if call.doctype_arg and not call.doctype_is_dynamic and call.field_args:
+        call_span = line_col_span(smap, call.line, call.col, call.end_line, call.end_col)
+        is_db_query = (not getattr(call, "is_dict_doc", False)) and call.callee in _DB_QUERY_CALLEES
+        is_dict_doc = bool(getattr(call, "is_dict_doc", False))
+        parent_schema = None
+        if call.doctype_arg and not call.doctype_is_dynamic:
             schema_res = _lookup_schema(ctx, call.doctype_arg)
             if schema_res is not None and schema_res.value is not None:
-                valid_fields = {f.fieldname for f in schema_res.value.fields} | _STANDARD_FIELDS
-                for f_idx, fname in enumerate(call.field_args):
-                    if not fname or fname == "*" or "." in fname or " " in fname or "(" in fname:
-                        continue
-                    candidates += 1
-                    if fname not in valid_fields:
-                        evidence.append(
-                            make_evidence(
-                                "FR-DT-002",
-                                branch.key,
-                                SubjectKind.FIELD_REFERENCE,
-                                span,
-                                f"dt002:{prefix}:{idx}:{f_idx}:{call.doctype_arg}.{fname}:{span.start}",
-                                sorted_fields(
-                                    doctype=call.doctype_arg,
-                                    field=fname,
-                                    callee=call.callee,
-                                    reason="unknown_field",
-                                ),
-                            )
+                parent_schema = schema_res.value
+
+        if parent_schema is not None and call.field_args:
+            schema_fields = {f.fieldname for f in parent_schema.fields}
+            runtime_fields = _runtime_field_names(parent_schema)
+            non_db_fields = _non_db_field_map(parent_schema)
+            valid_fields = schema_fields | _standard_fields_for(parent_schema)
+            if is_dict_doc or getattr(call, "is_doc_method", False):
+                valid_fields |= runtime_fields
+            for f_idx, fname in enumerate(call.field_args):
+                if not fname or fname == "*" or "." in fname or " " in fname or "(" in fname:
+                    continue
+                if is_db_query and (fname in runtime_fields or fname in non_db_fields):
+                    continue
+                candidates += 1
+                if fname not in valid_fields:
+                    span = _resolve_field_span(smap, call, fname, call_span)
+                    evidence.append(
+                        make_evidence(
+                            "FR-DT-002",
+                            branch.key,
+                            SubjectKind.FIELD_REFERENCE,
+                            span,
+                            f"dt002:{prefix}:{idx}:{f_idx}:{call.doctype_arg}.{fname}:{span.start}",
+                            sorted_fields(
+                                doctype=call.doctype_arg,
+                                field=fname,
+                                callee=call.callee,
+                                reason="unknown_field",
+                            ),
                         )
-        # Also validate explicit filter_field_targets (target_dt, target_field)
+                    )
+        # Validate explicit filter_field_targets (target_dt, target_field)
         for ft_idx, (target_dt, target_field) in enumerate(getattr(call, "filter_field_targets", ()) or ()):
             if not target_dt or not target_field or "." in target_field or " " in target_field:
                 continue
             schema_res = _lookup_schema(ctx, target_dt)
             if schema_res is None or schema_res.value is None:
                 continue
-            valid_fields = {f.fieldname for f in schema_res.value.fields} | _STANDARD_FIELDS
+            t_schema = schema_res.value
+            runtime_fields = _runtime_field_names(t_schema)
+            non_db_fields = _non_db_field_map(t_schema)
+            if is_db_query and (target_field in runtime_fields or target_field in non_db_fields):
+                continue
+            valid_fields = {f.fieldname for f in t_schema.fields} | _standard_fields_for(t_schema)
             candidates += 1
             if target_field not in valid_fields:
+                span = _resolve_field_span(
+                    smap,
+                    call,
+                    target_field,
+                    call_span,
+                    filter_target=(target_dt, target_field),
+                )
                 evidence.append(
                     make_evidence(
                         "FR-DT-002",
@@ -230,7 +326,185 @@ def _check_call_fields(
                         ),
                     )
                 )
+        # Validate nested child-table row keys (doc.append/extend/get & frappe.get_doc({...}))
+        if parent_schema is not None and getattr(call, "child_field_targets", ()):
+            parent_table_opts = {
+                f.fieldname: f.options.strip()
+                for f in parent_schema.fields
+                if f.fieldtype in _TABLE_FIELDTYPES and f.options and f.options.strip()
+            }
+            child_cache: dict[str, set[str] | None] = {}
+            for ct_idx, (table_field, child_fname) in enumerate(call.child_field_targets):
+                if not child_fname or "." in child_fname or " " in child_fname:
+                    continue
+                child_dt = parent_table_opts.get(table_field)
+                if not child_dt:
+                    continue
+                if child_dt not in child_cache:
+                    c_res = _lookup_schema(ctx, child_dt)
+                    if c_res is None or c_res.value is None:
+                        child_cache[child_dt] = None
+                    else:
+                        c_schema = c_res.value
+                        c_valid = {f.fieldname for f in c_schema.fields} | _standard_fields_for(c_schema) | frozenset(CHILD_DOC_FIELDS)
+                        if is_dict_doc or getattr(call, "is_doc_method", False):
+                            c_valid |= _runtime_field_names(c_schema)
+                        child_cache[child_dt] = c_valid
+                valid_child = child_cache[child_dt]
+                if valid_child is None:
+                    continue
+                candidates += 1
+                if child_fname not in valid_child:
+                    span = _resolve_field_span(
+                        smap,
+                        call,
+                        child_fname,
+                        call_span,
+                        child_target=(table_field, child_fname),
+                    )
+                    evidence.append(
+                        make_evidence(
+                            "FR-DT-002",
+                            branch.key,
+                            SubjectKind.FIELD_REFERENCE,
+                            span,
+                            f"dt002:{prefix}:ch:{idx}:{ct_idx}:{child_dt}.{child_fname}:{span.start}",
+                            sorted_fields(
+                                doctype=child_dt,
+                                field=child_fname,
+                                callee=call.callee,
+                                reason="unknown_child_field",
+                            ),
+                        )
+                    )
     return evidence, candidates
+
+
+def _check_non_db_query_fields(
+    ctx: ValidationContext,
+    branch: RuleBranch,
+    smap,
+    calls,
+    prefix: str,
+) -> tuple[list, int]:
+    evidence = []
+    candidates = 0
+    for idx, call in enumerate(calls):
+        if getattr(call, "is_dict_doc", False) or call.callee not in _DB_QUERY_CALLEES:
+            continue
+        call_span = line_col_span(smap, call.line, call.col, call.end_line, call.end_col)
+        if call.doctype_arg and not call.doctype_is_dynamic and call.field_args:
+            schema_res = _lookup_schema(ctx, call.doctype_arg)
+            if schema_res is not None and schema_res.value is not None:
+                s_rec = schema_res.value
+                runtime_fields = _runtime_field_names(s_rec)
+                non_db_fields = _non_db_field_map(s_rec)
+                for f_idx, fname in enumerate(call.field_args):
+                    if not fname or fname == "*" or "." in fname or " " in fname or "(" in fname:
+                        continue
+                    candidates += 1
+                    if fname in runtime_fields:
+                        span = _resolve_field_span(smap, call, fname, call_span)
+                        evidence.append(
+                            make_evidence(
+                                "FR-DT-008",
+                                branch.key,
+                                SubjectKind.FIELD_REFERENCE,
+                                span,
+                                f"dt008:{prefix}:{idx}:{f_idx}:{call.doctype_arg}.{fname}:{span.start}",
+                                sorted_fields(
+                                    doctype=call.doctype_arg,
+                                    field=fname,
+                                    callee=call.callee,
+                                    reason="runtime_only_field",
+                                ),
+                            )
+                        )
+                    elif fname in non_db_fields:
+                        span = _resolve_field_span(smap, call, fname, call_span)
+                        evidence.append(
+                            make_evidence(
+                                "FR-DT-008",
+                                branch.key,
+                                SubjectKind.FIELD_REFERENCE,
+                                span,
+                                f"dt008:{prefix}:{idx}:{f_idx}:{call.doctype_arg}.{fname}:{span.start}",
+                                sorted_fields(
+                                    doctype=call.doctype_arg,
+                                    field=fname,
+                                    callee=call.callee,
+                                    target=non_db_fields[fname],
+                                    reason="non_db_fieldtype",
+                                ),
+                            )
+                        )
+        for ft_idx, (target_dt, target_field) in enumerate(getattr(call, "filter_field_targets", ()) or ()):
+            if not target_dt or not target_field or "." in target_field or " " in target_field:
+                continue
+            schema_res = _lookup_schema(ctx, target_dt)
+            if schema_res is None or schema_res.value is None:
+                continue
+            s_rec = schema_res.value
+            runtime_fields = _runtime_field_names(s_rec)
+            non_db_fields = _non_db_field_map(s_rec)
+            candidates += 1
+            if target_field in runtime_fields or target_field in non_db_fields:
+                span = _resolve_field_span(
+                    smap,
+                    call,
+                    target_field,
+                    call_span,
+                    filter_target=(target_dt, target_field),
+                )
+                reason = "runtime_only_field" if target_field in runtime_fields else "non_db_fieldtype"
+                extra = {"target": non_db_fields[target_field]} if reason == "non_db_fieldtype" else {}
+                evidence.append(
+                    make_evidence(
+                        "FR-DT-008",
+                        branch.key,
+                        SubjectKind.FIELD_REFERENCE,
+                        span,
+                        f"dt008:{prefix}:flt:{idx}:{ft_idx}:{target_dt}.{target_field}:{span.start}",
+                        sorted_fields(
+                            doctype=target_dt,
+                            field=target_field,
+                            callee=call.callee,
+                            reason=reason,
+                            **extra,
+                        ),
+                    )
+                )
+    return evidence, candidates
+
+
+def _detect_non_db_field_in_query(ctx: ValidationContext, branch: RuleBranch) -> BranchOutcome:
+    """FR-DT-008: Runtime-only controller field or non-DB DocField type used in SQL/ORM query."""
+    if ctx.lookup is None:
+        return BranchOutcome(state=BranchState.PARTIAL, indeterminate_candidates=1)
+
+    if branch.domain is SourceDomain.PYTHON:
+        py_res = ctx.fact(Capability.PYTHON)
+        if py_res.status is FactStatus.NOT_APPLICABLE:
+            return BranchOutcome(state=BranchState.NOT_APPLICABLE)
+        if py_res.value is None:
+            return BranchOutcome(state=BranchState.UNAVAILABLE)
+        evidence, candidates = _check_non_db_query_fields(
+            ctx, branch, py_res.value.source_map, py_res.value.analysis.frappe_calls, "py"
+        )
+        return BranchOutcome(evidence=tuple(evidence), state=BranchState.EVALUATED, evaluated_candidates=candidates)
+
+    if branch.domain is SourceDomain.JAVASCRIPT:
+        js_res = ctx.fact(Capability.JAVASCRIPT)
+        if js_res.status is FactStatus.NOT_APPLICABLE:
+            return BranchOutcome(state=BranchState.NOT_APPLICABLE)
+        if js_res.value is None:
+            return BranchOutcome(state=BranchState.UNAVAILABLE)
+        evidence, candidates = _check_non_db_query_fields(
+            ctx, branch, js_res.value.source_map, js_res.value.scan.analysis.calls, "js"
+        )
+        return BranchOutcome(evidence=tuple(evidence), state=BranchState.EVALUATED, evaluated_candidates=candidates)
+
+    return BranchOutcome(state=BranchState.NOT_APPLICABLE)
 
 
 def _detect_unknown_field(ctx: ValidationContext, branch: RuleBranch) -> BranchOutcome:
@@ -838,6 +1112,41 @@ FR_DT_007 = RuleSpec(
     ),
 )
 
+def _format_dt008_message(evs) -> str:
+    fields = dict((f.name, f.value) for f in evs[0].fields)
+    fname = fields.get("field")
+    dt = fields.get("doctype")
+    if fields.get("reason") == "runtime_only_field":
+        return f"'{fname}' is a runtime-only controller field on DocType '{dt}' and is not a database column."
+    ftype = fields.get("target") or "non-DB"
+    return f"'{fname}' ({ftype}) on DocType '{dt}' is not a database column and cannot be queried directly."
+
+
+FR_DT_008 = RuleSpec(
+    id="FR-DT-008",
+    title="Non-DB field used in database query",
+    subject_kind=SubjectKind.FIELD_REFERENCE,
+    branches=(
+        RuleBranch(
+            "python-non-db-query-field",
+            SourceDomain.PYTHON,
+            ("PYTHON",),
+            applicability=BranchApplicability(path=PathProfile.NOT_TEST),
+            evidence_schema=GENERIC_REASON_SCHEMA,
+        ),
+        RuleBranch(
+            "js-non-db-query-field",
+            SourceDomain.JAVASCRIPT,
+            ("JAVASCRIPT",),
+            applicability=BranchApplicability(path=PathProfile.NOT_TEST),
+            evidence_schema=GENERIC_REASON_SCHEMA,
+        ),
+    ),
+    default_policy=RuleDefaultPolicy(enabled=True, severity=DiagnosticSeverity.ERROR),
+    detector=_detect_non_db_field_in_query,
+    format_message=_format_dt008_message,
+)
+
 RULES: tuple[RuleSpec, ...] = (
     FR_DT_001,
     FR_DT_002,
@@ -846,4 +1155,5 @@ RULES: tuple[RuleSpec, ...] = (
     FR_DT_005,
     FR_DT_006,
     FR_DT_007,
+    FR_DT_008,
 )

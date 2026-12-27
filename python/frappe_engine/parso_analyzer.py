@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 from dataclasses import dataclass
 import re
+import textwrap
 from typing import Any
 
 import parso
@@ -915,7 +916,11 @@ def _analyze_source(
         callable_arg: str | None = None
         hook_arg: str | None = None
         field_args: list[str] = []
+        field_spans: list[tuple[str, int, int, int, int]] = []
         filter_field_targets: list[tuple[str | None, str]] = []
+        filter_field_spans: list[tuple[str | None, str, int, int, int, int]] = []
+        child_field_targets: list[tuple[str, str]] = []
+        child_field_spans: list[tuple[str, str, int, int, int, int]] = []
         sql_unsafe = False
         sql_raw: str | None = None
         is_dict_doc = False
@@ -962,7 +967,39 @@ def _analyze_source(
                     and getattr(node.children[0], "value", None) == "{"
                 ):
                     is_dict_doc = True
-                    field_args.extend(k for key in string_nodes(node, bindings) if (k := _safe_string_literal(key)) and k != "doctype")
+                    for raw_k, raw_v in dict_entries(node):
+                        k_node = bindings.value(raw_k)
+                        k_name = _safe_string_literal(k_node)
+                        if not k_name or k_name == "doctype":
+                            continue
+                        field_args.append(k_name)
+                        field_spans.append((
+                            k_name,
+                            raw_k.start_pos[0],
+                            raw_k.start_pos[1],
+                            raw_k.end_pos[0],
+                            raw_k.end_pos[1],
+                        ))
+                        v_node = bindings.value(raw_v)
+                        if v_node is not None and getattr(v_node, "type", None) == "atom":
+                            v_rows = _extract_list_elements(v_node) if getattr(v_node.children[0], "value", None) in ("[", "(") else [v_node]
+                            for row in v_rows:
+                                row_val = bindings.value(row)
+                                if row_val is None or getattr(row_val, "type", None) != "atom" or not getattr(row_val, "children", None) or getattr(row_val.children[0], "value", None) != "{":
+                                    continue
+                                for ck_raw, _ in dict_entries(row_val):
+                                    ck_name = _safe_string_literal(bindings.value(ck_raw))
+                                    if not ck_name:
+                                        continue
+                                    child_field_targets.append((k_name, ck_name))
+                                    child_field_spans.append((
+                                        k_name,
+                                        ck_name,
+                                        ck_raw.start_pos[0],
+                                        ck_raw.start_pos[1],
+                                        ck_raw.end_pos[0],
+                                        ck_raw.end_pos[1],
+                                    ))
                     node = doctype_node(spec, pos_args, kwargs, bindings)
                 resolved_dt, is_dyn = _resolve_string_or_const(node)
                 if resolved_dt is not None:
@@ -970,7 +1007,16 @@ def _analyze_source(
                 elif is_dyn:
                     doctype_is_dynamic = True
             elif arg_spec.role in (ArgRole.FIELD, ArgRole.FIELDS, ArgRole.TABLE_FIELD, ArgRole.FIELD_VALUE_MAP):
-                field_args.extend(name for item in string_nodes(node, bindings) if (name := _safe_string_literal(item)))
+                for item in string_nodes(node, bindings):
+                    if name := _safe_string_literal(item):
+                        field_args.append(name)
+                        field_spans.append((
+                            name,
+                            item.start_pos[0],
+                            item.start_pos[1],
+                            item.end_pos[0],
+                            item.end_pos[1],
+                        ))
             elif arg_spec.role == ArgRole.FILTERS:
                 if node.type == "atom":
                     for dt_token, field_token in filter_nodes(node, bindings):
@@ -979,8 +1025,23 @@ def _analyze_source(
                         if not fname:
                             continue
                         filter_field_targets.append((dt_override, fname))
+                        filter_field_spans.append((
+                            dt_override,
+                            fname,
+                            field_token.start_pos[0],
+                            field_token.start_pos[1],
+                            field_token.end_pos[0],
+                            field_token.end_pos[1],
+                        ))
                         if dt_override is None:
                             field_args.append(fname)
+                            field_spans.append((
+                                fname,
+                                field_token.start_pos[0],
+                                field_token.start_pos[1],
+                                field_token.end_pos[0],
+                                field_token.end_pos[1],
+                            ))
 
         analysis.frappe_calls.append(
             FrappeCallSite(
@@ -1005,6 +1066,10 @@ def _analyze_source(
                 passed_kwarg_names=tuple(dict.fromkeys(passed_kwarg_names)),
                 positional_count=len(pos_args),
                 hook_arg=hook_arg,
+                child_field_targets=tuple(dict.fromkeys(child_field_targets)),
+                field_spans=tuple(field_spans),
+                filter_field_spans=tuple(filter_field_spans),
+                child_field_spans=tuple(child_field_spans),
             )
         )
 
@@ -1015,6 +1080,8 @@ def _analyze_source(
             return
         canonical = (spec.alias_of or spec.name) if spec else m.name
         fields, tables, children = [], [], []
+        field_spans: list[tuple[str, int, int, int, int]] = []
+        child_spans: list[tuple[str, str, int, int, int, int]] = []
         table = table_argument(spec, m.pos, m.kwargs, bindings) if spec else None
         for arg in spec.args if spec else ():
             node = bindings.value(arg.resolve_node(m.pos, m.kwargs))
@@ -1025,15 +1092,18 @@ def _analyze_source(
                     for key, _ in dict_entries(bindings.value(row)):
                         if value := _safe_string_literal(bindings.value(key)):
                             children.append((table, value))
+                            child_spans.append((table, value, key.start_pos[0], key.start_pos[1], key.end_pos[0], key.end_pos[1]))
             elif arg.role == ArgRole.FILTERS:
                 # Document.get treats non-dict arguments as defaults.
                 if table and child_doctype(schema_merger, dt, table):
                     for key, _ in dict_entries(node):
                         if value := _safe_string_literal(bindings.value(key)):
                             children.append((table, value))
+                            child_spans.append((table, value, key.start_pos[0], key.start_pos[1], key.end_pos[0], key.end_pos[1]))
             elif arg.role == ArgRole.TABLE_FIELD:
                 if value := _safe_string_literal(node):
                     tables.append(value)
+                    field_spans.append((value, node.start_pos[0], node.start_pos[1], node.end_pos[0], node.end_pos[1]))
             elif arg.role in (ArgRole.FIELD, ArgRole.FIELDS, ArgRole.FIELD_VALUE_MAP):
                 if canonical in ("get", "getone") and not _safe_string_literal(node):
                     continue
@@ -1041,8 +1111,10 @@ def _analyze_source(
                     if value := _safe_string_literal(item):
                         if canonical == "precision" and table:
                             children.append((table, value))
+                            child_spans.append((table, value, item.start_pos[0], item.start_pos[1], item.end_pos[0], item.end_pos[1]))
                         elif canonical != "precision" or spec.resolve_role_node(ArgRole.TABLE_FIELD, m.pos, m.kwargs) is None:
                             fields.append(value)
+                            field_spans.append((value, item.start_pos[0], item.start_pos[1], item.end_pos[0], item.end_pos[1]))
         analysis.frappe_calls.append(FrappeCallSite(
             callee="doc." + m.name, file_path=file_path, is_doc_method=True, doc_method_name=m.name,
             line=m.leaf.start_pos[0], col=m.leaf.start_pos[1],
@@ -1050,6 +1122,7 @@ def _analyze_source(
             doctype_arg=dt, field_args=tuple(fields), table_field_args=tuple(tables),
             child_field_targets=tuple(children), raw_kwargs={k: v.get_code().strip() for k,v in m.kwargs.items()},
             positional_count=len(m.pos), passed_kwarg_names=tuple(m.kwargs),
+            field_spans=tuple(field_spans), child_field_spans=tuple(child_spans),
         ))
 
     def _try_extract_call(
@@ -1202,6 +1275,22 @@ def _analyze_source(
 
         if ntype == "funcdef":
             fname = node.name.value if getattr(node, "name", None) else "<anonymous>"
+            if active_class is not None and fname == "__init__":
+                try:
+                    from .ast_indexer import _extract_init_runtime_fields_from_fn
+
+                    parsed_init = ast.parse(textwrap.dedent(node.get_code()))
+                    for init_stmt in parsed_init.body:
+                        if isinstance(init_stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                            active_class.runtime_fields.extend(
+                                _extract_init_runtime_fields_from_fn(
+                                    init_stmt,
+                                    file_path,
+                                    line_offset=node.start_pos[0] - 1,
+                                )
+                            )
+                except SyntaxError:
+                    pass
             qual = f"{active_class.name}.{fname}" if active_class is not None else fname
             decs, is_wl, allow_guest = _extract_decorators(node, bindings)
             fn_sym = FunctionSymbol(

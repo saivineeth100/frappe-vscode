@@ -617,6 +617,57 @@ class TestFrappeSemanticTokens(unittest.TestCase):
             finally:
                 engine.close()
 
+    def test_runtime_fields_highlighted_in_dict_doc_only(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            engine, root = _build_sample_bench(pathlib.Path(tmp))
+            try:
+                file_dir = root / "apps" / "my_app" / "my_app" / "my_mod" / "doctype" / "file_demo"
+                _write(
+                    file_dir / "file_demo.json",
+                    json.dumps(
+                        {
+                            "doctype": "DocType",
+                            "name": "File Demo",
+                            "module": "My Mod",
+                            "fields": [{"fieldname": "file_name", "fieldtype": "Data", "label": "File Name"}],
+                        }
+                    ),
+                )
+                _write(
+                    file_dir / "file_demo.py",
+                    "\n".join(
+                        [
+                            "class FileDemo:",
+                            "    def __init__(self, *args, **kwargs):",
+                            '        self.content = self.get("content") or b""',
+                            '        self.decode = self.get("decode", False)',
+                            "",
+                        ]
+                    ),
+                )
+                engine.reconcile_paths([str(file_dir / "file_demo.json"), str(file_dir / "file_demo.py")], [])
+                code = "\n".join(
+                    [
+                        "file = frappe.get_doc({",
+                        '    "doctype": "File Demo",',
+                        '    "file_name": "a.txt",',
+                        '    "content": data,',
+                        '    "decode": True,',
+                        "})",
+                        'frappe.db.get_value("File Demo", "F1", "content")',
+                        "",
+                    ]
+                )
+                tokenizer = FrappeSemanticTokenizer(engine)
+                spans = tokenizer.tokenize_python(code)
+                field_lines = sorted(s.line for s in spans if s.token_type == "frappeField")
+                # 0-based lines: 2=file_name, 3=content, 4=decode; line 6 (get_value "content") MUST NOT highlight as valid DB field
+                self.assertEqual(field_lines, [2, 3, 4])
+                keyword_lines = sorted(s.line for s in spans if s.token_type == "keyword")
+                self.assertEqual(keyword_lines, [1])
+            finally:
+                engine.close()
+
     def test_lsp_semantic_tokens_endpoint_contract(self) -> None:
         import asyncio  # pylint: disable=import-outside-toplevel
         import inspect  # pylint: disable=import-outside-toplevel

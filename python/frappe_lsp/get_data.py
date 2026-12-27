@@ -622,6 +622,32 @@ def execute_get_data(
                     for fld in eff_fields.values()
                     if not filt_lower or filt_lower in fld.fieldname.lower()
                 )
+                try:
+                    from frappe_engine.schema_merger import SchemaMerger
+
+                    eff = SchemaMerger(engine).get_effective_doctype(dt_obj.name, include_child_tables=False)
+                except Exception:  # pylint: disable=broad-except
+                    eff = None
+                if eff is not None and getattr(eff, "runtime_fields", None):
+                    for rf in eff.runtime_fields.values():
+                        if filt_lower and filt_lower not in rf.fieldname.lower():
+                            continue
+                        items.append(
+                            {
+                                "kind": "field",
+                                "name": rf.fieldname,
+                                "fieldtype": "Runtime",
+                                "options": "",
+                                "label": f"Runtime ({rf.source})",
+                                "isRuntime": True,
+                                "doctype": dt_obj.name,
+                                "app": dt_obj.app_name,
+                                "module": dt_obj.module or "Core",
+                                "dirPath": dt_obj.dir_path,
+                                "filePath": rf.file_path or "",
+                                "line": rf.line or 1,
+                            }
+                        )
         elif parent_str.startswith("app:"):
             app_part = parent_str[len("app:") :]
             if browse_category == "hook":

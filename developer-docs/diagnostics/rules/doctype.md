@@ -13,6 +13,8 @@ These diagnostics check references to Frappe DocTypes, effective fields, schema 
 - [FR-DT-005 — Non-submittable lifecycle hook](#fr-dt-005)
 - [FR-DT-006 — Incorrect Single DocType write API](#fr-dt-006)
 - [FR-DT-007 — Non-table field used as table](#fr-dt-007)
+- [FR-DT-008 — Non-DB field used in database query](#fr-dt-008)
+- [Runtime field extraction logic](#runtime-field-extraction-logic)
 
 ## How effective schema validation works
 
@@ -848,6 +850,64 @@ The examples isolate the field-kind contract, not a complete invoice-entry routi
 ### Quick actions and suppression
 
 A reviewed replacement may be offered for a compatible same-owner table with usable child schema and compatible downstream row fields. No automatic schema-type change or guessed child owner. Use [configuration and suppression](../configuration.md) for ordinary policy.
+
+<a id="fr-dt-008"></a>
+## Non-DB field used in database query (FR-DT-008)
+
+**Default:** Error · enabled · configurable.
+
+Reports runtime-only controller fields and non-DB DocField types (`NON_DB_FIELD_TYPES`: `Section Break`, `Tab Break`, `Column Break`, `Fold`, `HTML`, `Button`, `Heading`, `Table`, `Table MultiSelect`) referenced in SQL/ORM query APIs (`frappe.get_all`, `frappe.get_list`, `frappe.get_value`, `frappe.db.get_all`, `frappe.db.get_list`, `frappe.db.get_value`, `frappe.db.set_value`, `frappe.db.count`, `frappe.db.delete`, `frappe.db.exists`, `frappe.db.get_single_value`, `frappe.db.set_single_value`, `frappe.db.get`, `frappe.db.add_index`, `frappe.db.add_unique`, `frappe.db.bulk_insert`, `frappe.db.drop_columns`, `frappe.db.get_single_dict`).
+
+| Rule ID | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
+|---|---|---|---|---|---|---|
+| `FR-DT-008` | `python-non-db-query-field` | PYTHON | not-test | any | any | — |
+| `FR-DT-008` | `js-non-db-query-field` | JAVASCRIPT | not-test | any | any | — |
+
+When `FR-DT-008` applies, `FR-DT-002` defers that field so users receive one accurate diagnostic on the exact offending field/key span instead of duplicate findings.
+
+<a id="runtime-field-extraction-logic"></a>
+## Runtime field extraction logic
+
+Frappe controllers commonly accept transient attributes in `frappe.get_doc({...})` that do not exist in the DocType JSON schema or SQL table (for example `File.content` and `File.decode` in `frappe/core/doctype/file/file.py`). Rather than hardcoding framework-specific names, the indexer extracts them statically from controller `__init__` methods.
+
+### Extraction pipeline
+
+```mermaid
+flowchart TD
+    PY["Controller .py (__init__)"] --> EXT["ast_indexer._extract_init_runtime_fields_from_fn<br/>(reused by parso_analyzer)"]
+    EXT -->|"ClassSymbol.runtime_fields"| BG["bench_graph._summarize_python_text<br/>→ files.payload_json cls[i]['rf']"]
+    BG --> SYM["SymbolRow.meta_json<br/>(pure SQLite queries)"]
+    BG --> SM["SchemaMerger.get_effective_doctype<br/>(base + override_doctype_class)"]
+    SM --> EFF["EffectiveDocType.runtime_fields<br/>(kept separate from fields)"]
+    EFF --> DIAG["FR-DT-002 / FR-DT-008"]
+    EFF --> UI["Explorer TreeView (get_data.py)<br/>+ DocType Inspector"]
+```
+
+### Strict positive rules and false-positive guards
+
+Because `self.get("...")` inside a controller is itself validated by `FR-DT-002`, naively treating every `self.get("<key>")` as a runtime field would whitelist real typos. Only two high-signal idioms inside `__init__` qualify:
+
+| Pattern inside `__init__` | Extracted? | `source` | Notes |
+|---|---|---|---|
+| `self.<k> = self.get("<k>", ...)` (incl. `or ...`, `bool(...)`, ternary) | Yes | `init_self_get` | LHS attribute name must match RHS key literal |
+| `self.<k> = self.pop("<k>", ...)` | Yes | `init_self_get` | LHS attribute name must match RHS key literal |
+| `kwargs.get("<k>", ...)` / `kwargs.pop("<k>", ...)` when `**kwargs` is declared | Yes | `init_kwargs` | Explicit constructor kwarg consumption |
+| `self.get("descriptin")` in `validate()` / `on_update()` / other methods | No | — | Prevents self-whitelisting controller typos |
+| `self.other = self.get("contnt")` in `__init__` | No | — | Mismatched LHS/RHS identifier |
+| `self.x = self.get(key_var)` | No | — | Dynamic key |
+
+### Context-aware validation matrix
+
+- **Dict-doc construction (`is_dict_doc=True`, e.g. `frappe.get_doc({...})`):** accepts `schema_fields | standard_fields | runtime_fields` (and recursively validates nested `Table` / `Table MultiSelect` row dicts against their child DocType schemas).
+- **In-memory doc methods (`doc.get`, `doc.set`, `doc.append`, `doc.extend`):** accepts `schema_fields | standard_fields | runtime_fields`; `child_field_targets` are validated against the resolved child DocType schema.
+- **SQL/ORM query APIs (`_DB_QUERY_CALLEES`):** accepts only DB-backed schema fields plus standard/child/tree fields (`TREE_DOC_FIELDS` when `is_tree=True`). Runtime-only fields emit `FR-DT-008` (`runtime_only_field`); non-DB fieldtypes emit `FR-DT-008` (`non_db_fieldtype`).
+
+### Per-field spans and UI surfacing
+
+- `FrappeCallSite` records `field_spans`, `filter_field_spans`, and `child_field_spans` so `FR-DT-002` and `FR-DT-008` underline only the offending string literal or dictionary key rather than the entire call expression.
+- `EffectiveDocType.runtime_fields` is included in `EditorSchemas.fingerprints` so controller `__init__` edits invalidate cached diagnostics automatically.
+- In the Frappe Explorer TreeView (`get_data.py`, `frappeExplorerCore.ts`, `frappeExplorer.ts`) runtime fields appear inline alongside schema fields with the `Runtime · controller __init__` description and `symbol-property` icon; clicking opens the controller file at the extracted line. The DocType Inspector (`codelens_service.py`, `doctype_inspector_html.ts`) displays `Runtime (<source>)` in its Fields tab.
+- In semantic highlighting (`semantic_tokens.py`), `eff.runtime_fields` are emitted as `frappeField` tokens inside `allows_dict_doc` calls (such as `frappe.get_doc({...})`), but **not** in SQL/ORM query APIs.
 
 ## Suppression and independent detection
 

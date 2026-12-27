@@ -20,6 +20,7 @@ from .dependency_tracking import (
     DependencyObservation,
     record_observation,
 )
+from .models import RuntimeField
 from .storage.sqlite_store import (
     CustomizationRow,
     DocTypeRow,
@@ -95,6 +96,7 @@ class EffectiveSchemaRecord:
     doctype: DocTypeRow
     fields: tuple[FieldRow, ...]
     customizations_applied: tuple[CustomizationRow, ...] = ()
+    runtime_fields: tuple[RuntimeField, ...] = ()
 
 
 class OverlayRegistry:
@@ -415,15 +417,92 @@ class SemanticQueryService:
                     field_map[cust.fieldname] = FieldRow(**kwargs)
 
         merged_fields = tuple(field_map[fname] for fname in field_order)
+        runtime_fields = self._load_controller_runtime_fields(dt, overlays)
         return QueryResult(
             coverage=QueryCoverage.PRESENT,
             value=EffectiveSchemaRecord(
                 doctype=dt,
                 fields=merged_fields,
                 customizations_applied=tuple(applied),
+                runtime_fields=runtime_fields,
             ),
             from_overlay=from_overlay,
         )
+
+    def _load_controller_runtime_fields(
+        self,
+        dt: DocTypeRow,
+        overlays: Mapping[str, FileContribution],
+    ) -> tuple[RuntimeField, ...]:
+        """Load runtime fields persisted on the adjacent DocType controller class symbol."""
+        if not dt.file_path:
+            return ()
+        base_no_ext = dt.file_path[:-5] if dt.file_path.endswith(".json") else dt.file_path
+        ctrl_py = base_no_ext + ".py"
+        expected_cls = "".join(part.capitalize() for part in dt.doctype_name.replace("-", " ").split())
+        syms: Sequence[SymbolRow] = ()
+        if ctrl_py in overlays:
+            syms = overlays[ctrl_py].symbols
+        else:
+            with self._store.read_transaction() as conn:
+                rows = conn.execute(
+                    """
+                    SELECT file_path, ordinal, module_name, dotted_path, qualname,
+                           owner_class, kind, line, end_line, signature,
+                           is_whitelisted, allow_guest, meta_json
+                    FROM symbols
+                    WHERE file_path = ? AND kind = 'class'
+                    """,
+                    (ctrl_py,),
+                ).fetchall()
+                syms = tuple(
+                    SymbolRow(
+                        file_path=r["file_path"],
+                        ordinal=int(r["ordinal"]),
+                        module_name=r["module_name"],
+                        dotted_path=r["dotted_path"],
+                        qualname=r["qualname"],
+                        owner_class=r["owner_class"],
+                        kind=r["kind"],
+                        line=int(r["line"]),
+                        end_line=int(r["end_line"]),
+                        signature=r["signature"],
+                        is_whitelisted=bool(r["is_whitelisted"]),
+                        allow_guest=bool(r["allow_guest"]),
+                        meta_json=r["meta_json"] or "{}",
+                    )
+                    for r in rows
+                )
+        out: dict[str, RuntimeField] = {}
+        for sym in syms:
+            if sym.kind != "class":
+                continue
+            if expected_cls and sym.qualname != expected_cls:
+                continue
+            try:
+                meta = json.loads(sym.meta_json) if sym.meta_json else {}
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(meta, dict):
+                continue
+            for item in meta.get("runtime_fields") or ():
+                if not isinstance(item, dict):
+                    continue
+                fname = item.get("n") or item.get("fieldname")
+                if not isinstance(fname, str) or not fname:
+                    continue
+                src = item.get("s") or item.get("source")
+                ln = item.get("l") if "l" in item else item.get("line")
+                out.setdefault(
+                    fname,
+                    RuntimeField(
+                        fieldname=fname,
+                        source=src if src in ("init_self_get", "init_kwargs") else "init_self_get",
+                        file_path=ctrl_py,
+                        line=ln if isinstance(ln, int) else None,
+                    ),
+                )
+        return tuple(out.values())
 
     # -----------------------------------------------------------------------
     # 3. search_entities (FTS5 + keyset pagination)

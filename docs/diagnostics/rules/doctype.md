@@ -13,6 +13,7 @@ Read the explanation and example for the diagnostic code in your editor. Example
 - [FR-DT-005 — Submit hook on a non-submittable DocType](#fr-dt-005)
 - [FR-DT-006 — Incompatible Single DocType write](#fr-dt-006)
 - [FR-DT-007 — Non-table field used as table](#fr-dt-007)
+- [FR-DT-008 — Non-DB field used in database query](#fr-dt-008)
 
 <a id="fr-dt-001"></a>
 ## Unknown DocType (FR-DT-001)
@@ -57,7 +58,9 @@ Further reading: [Document API — get_doc](https://docs.frappe.io/framework/use
 
 ### Why this appears
 
-Check that a field belongs to the DocType you are using, including fields in child tables.
+Check that a field belongs to the DocType you are using, including fields in nested child tables. Diagnostics highlight the specific field or dictionary key rather than the entire call.
+
+Runtime-only attributes accepted by a DocType controller's `__init__` (such as `content` and `decode` on `File`) are accepted when constructing documents via `frappe.get_doc({...})` and inside in-memory document methods. Using those runtime fields in database queries is reported separately as [FR-DT-008](#fr-dt-008).
 
 ### What to check or change
 
@@ -172,6 +175,34 @@ Assume Sales Invoice has a Link field `customer` and a Table field `items`. If y
 Further reading: [Document API — doc.append](https://docs.frappe.io/framework/user/en/api/document) · [Sales Invoice schema](https://github.com/frappe/erpnext/blob/develop/erpnext/accounts/doctype/sales_invoice/sales_invoice.json) · [Form Scripts — frm.add_child and frm.refresh_field](https://docs.frappe.io/framework/user/en/api/form).
 
 **Quick fixes (when available):** [Replace field](../quick-actions.md#replace-field). Review before applying.
+
+<a id="fr-dt-008"></a>
+## Non-DB field used in database query (FR-DT-008)
+
+**Severity:** Error · **Default:** On
+
+### Why this appears
+
+A database/ORM query (`frappe.get_all`, `frappe.get_list`, `frappe.db.get_value`, `frappe.db.set_value`, `filters`, and related APIs) references a field that does not exist as a SQL column on the DocType's table. Two cases trigger this rule:
+
+- **Runtime-only controller field:** initialized transiently in the controller's `__init__` (for example, `content` and `decode` on `File`). Valid in `frappe.get_doc({...})`, not in SQL/ORM queries.
+- **Non-DB DocField type:** layout or child-table field types (`Section Break`, `Tab Break`, `Column Break`, `Fold`, `HTML`, `Button`, `Heading`, `Table`, `Table MultiSelect`).
+
+### What to check or change
+
+Remove the non-DB field from the query projection/filter, or fetch the document with `frappe.get_doc(...)` when you need controller-computed attributes or child table rows. For child table columns in `frappe.get_all`, use a dotted reference such as `items.item_code`.
+
+**Before**
+
+```python
+frappe.db.get_value("File", name, "content")
+```
+
+**After (illustrative)**
+
+```python
+frappe.get_doc("File", name).get_content()
+```
 
 ---
 

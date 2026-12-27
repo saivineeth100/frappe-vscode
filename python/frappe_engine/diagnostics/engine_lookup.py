@@ -157,7 +157,11 @@ class EngineLookupAdapter:
             )
         return QueryResult(
             QueryCoverage.PRESENT,
-            EffectiveSchemaRecord(doctype=dt_res.value, fields=tuple(fields)),
+            EffectiveSchemaRecord(
+                doctype=dt_res.value,
+                fields=tuple(fields),
+                runtime_fields=tuple(getattr(eff, "runtime_fields", {}).values()),
+            ),
         )
 
     def get_symbol(self, dotted_path: str) -> QueryResult[SymbolRow]:

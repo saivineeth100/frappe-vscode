@@ -20,7 +20,7 @@ Some optional coding conventions are off by default. A finding does not prove an
 |---|---:|
 | [APIs and callable targets](rules/api.md) | 7 |
 | [Frappe correctness](rules/correctness.md) | 12 |
-| [DocTypes and fields](rules/doctype.md) | 7 |
+| [DocTypes and fields](rules/doctype.md) | 8 |
 | [Fixtures](rules/fixtures.md) | 1 |
 | [Hooks and controllers](rules/hooks.md) | 16 |
 | [Patches](rules/patches.md) | 4 |
@@ -63,6 +63,7 @@ Some optional coding conventions are off by default. A finding does not prove an
 | [FR-DT-005](rules/doctype.md#fr-dt-005) | Submit hook on a non-submittable DocType | Warning | On |
 | [FR-DT-006](rules/doctype.md#fr-dt-006) | Incompatible Single DocType write | Error | On |
 | [FR-DT-007](rules/doctype.md#fr-dt-007) | Non-table field used as table | Error | On |
+| [FR-DT-008](rules/doctype.md#fr-dt-008) | Non-DB field used in database query | Error | On |
 | [FR-FX-001](rules/fixtures.md#fr-fx-001) | Broad fixture export | Warning | On |
 | [FR-HK-001](rules/hooks.md#fr-hk-001) | Unresolved hook target | Error | On |
 | [FR-HK-002](rules/hooks.md#fr-hk-002) | Permission query handler signature | Error | On |

@@ -670,6 +670,7 @@ def _payload_to_contribution(
                     allow_guest=False,
                     owner_class=None,
                     signature=None,
+                    meta_json=json.dumps({"runtime_fields": list(cls.get("rf") or ())}) if cls.get("rf") else "{}",
                 )
             )
             ordinal += 1
@@ -3277,6 +3278,10 @@ class FrappeEngine:
                 "l": c.line,
                 "el": c.end_line,
                 "b": list(c.bases),
+                "rf": [
+                    {"n": rf.fieldname, "s": rf.source, "l": rf.line}
+                    for rf in c.runtime_fields
+                ],
                 "m": [
                     {
                         "n": m.name,

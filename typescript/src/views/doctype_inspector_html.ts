@@ -26,6 +26,10 @@ export interface DocTypeInspectorPayload {
             options: string;
             reqd: boolean;
             is_custom: boolean;
+            is_runtime?: boolean;
+            runtime_source?: string;
+            file_path?: string;
+            line?: number;
             source_app: string;
         }>;
         property_overrides: number;
@@ -144,7 +148,11 @@ export function renderDocTypeInspectorHtml(
                 )}"><td><code>${escapeHtml(f.fieldname)}</code></td><td>${escapeHtml(f.label)}</td><td>${escapeHtml(
                     f.fieldtype,
                 )}</td><td>${escapeHtml(f.options)}</td><td>${f.reqd ? 'Yes' : 'No'}</td><td>${
-                    f.is_custom ? `Custom (${escapeHtml(f.source_app)})` : 'Base'
+                    f.is_runtime
+                        ? `Runtime (${escapeHtml(f.runtime_source ?? 'controller')})`
+                        : f.is_custom
+                          ? `Custom (${escapeHtml(f.source_app)})`
+                          : 'Base'
                 }</td></tr>`,
         )
         .join('');

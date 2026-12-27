@@ -501,6 +501,10 @@ Opt-in IDs: `FR-SYS-002`, `FR-HK-010`, `FR-HK-015`, `FR-HK-016`, `FR-PT-003`, `F
       "enabled": true,
       "severity": "error"
     },
+    "FR-DT-008": {
+      "enabled": true,
+      "severity": "error"
+    },
     "FR-HK-001": {
       "enabled": true,
       "severity": "error"
@@ -855,6 +859,10 @@ Opt-in IDs: `FR-SYS-002`, `FR-HK-010`, `FR-HK-015`, `FR-HK-016`, `FR-PT-003`, `F
       "enabled": true,
       "severity": "error"
     },
+    "FR-DT-008": {
+      "enabled": true,
+      "severity": "error"
+    },
     "FR-HK-001": {
       "enabled": true,
       "severity": "error"
@@ -1206,6 +1214,10 @@ Opt-in IDs: `FR-SYS-002`, `FR-HK-010`, `FR-HK-015`, `FR-HK-016`, `FR-PT-003`, `F
       "severity": "error"
     },
     "FR-DT-007": {
+      "enabled": true,
+      "severity": "error"
+    },
+    "FR-DT-008": {
       "enabled": true,
       "severity": "error"
     },

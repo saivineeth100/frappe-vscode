@@ -16,6 +16,7 @@ from .models import (
     EffectiveDocType,
     MergedHooks,
     PropertyOverride,
+    RuntimeField,
     scrub,
 )
 from .parso_analyzer import analyze_python
@@ -213,6 +214,28 @@ class SchemaMerger:
                 })
         return methods
 
+    def _extract_controller_runtime_fields(self, py_path: str, class_name: str) -> dict[str, RuntimeField]:
+        payload = self.engine.get_snapshot().file_payloads.get(os.path.normcase(py_path), {})
+        out: dict[str, RuntimeField] = {}
+        for cls in payload.get("cls", ()):
+            if cls.get("n") != class_name:
+                continue
+            for rf in cls.get("rf", ()):
+                fname = rf.get("n")
+                if not isinstance(fname, str) or not fname:
+                    continue
+                src = rf.get("s")
+                out.setdefault(
+                    fname,
+                    RuntimeField(
+                        fieldname=fname,
+                        source=src if src in ("init_self_get", "init_kwargs") else "init_self_get",
+                        file_path=py_path,
+                        line=rf.get("l") if isinstance(rf.get("l"), int) else None,
+                    ),
+                )
+        return out
+
     def get_effective_doctype(
         self,
         doctype_name: str,
@@ -340,17 +363,22 @@ class SchemaMerger:
                         if child_eff is not None:
                             effective.child_tables[fname] = child_eff
 
+        controller_py = os.path.join(base.dir_path, f"{scrub(base.name)}.py")
+        ctrl_cls = _controller_class(base.name)
+        effective.runtime_fields.update(
+            self._extract_controller_runtime_fields(controller_py, ctrl_cls)
+        )
+
         if not include_behavior:
             if _visited is None:
                 self._eff_cache[cache_key] = effective
             return effective
 
         # Behavioral surface: DocType controller + hooks overrides
-        controller_py = os.path.join(base.dir_path, f"{scrub(base.name)}.py")
         effective.controller_methods = [
             method
             for method in self._extract_controller_methods(controller_py)
-            if method["class"] == _controller_class(base.name)
+            if method["class"] == ctrl_cls
         ]
 
         hooks = self._get_hooks()
@@ -360,10 +388,13 @@ class SchemaMerger:
                 resolved = (self.dep_inspector.resolve_indexed(entry.target) if self._indexed_only
                             else self.dep_inspector.resolve_symbol(entry.target))
                 if resolved.get("found") and resolved.get("file_path"):
+                    ov_cls = entry.target.split(".")[-1]
                     for m in self._extract_controller_methods(resolved["file_path"]):
-                        if m["class"] == entry.target.split(".")[-1]:
+                        if m["class"] == ov_cls:
                             m["app"] = entry.app_name
                             effective.override_methods.append(m)
+                    for fname, rf in self._extract_controller_runtime_fields(resolved["file_path"], ov_cls).items():
+                        effective.runtime_fields.setdefault(fname, rf)
 
         for dt_key in (base.name, "*"):
             for event_name, entries in (hooks.doc_events.get(dt_key) or {}).items():

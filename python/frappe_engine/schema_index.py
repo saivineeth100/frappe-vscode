@@ -156,6 +156,7 @@ class EditorSchemas:
             def schema_shape(schema):
                 return (schema.issingle, schema.istable, schema.is_tree,
                         [(key, field.fieldtype, field.options, field.source) for key, field in schema.fields.items()],
+                        sorted(getattr(schema, "runtime_fields", {}).keys()),
                         schema.controller_methods, schema.override_methods)
             shape = (schema_shape(item), [(key, schema_shape(child)) for key, child in children.items()])
             fingerprints[name] = hashlib.blake2b(json.dumps(shape).encode(), digest_size=12).hexdigest()
