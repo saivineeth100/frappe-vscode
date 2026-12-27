@@ -86,7 +86,9 @@ const extensionConfig = {
 /** @type WebpackConfig */
 const webviewConfig = {
     target: 'web',
-    mode: 'none',
+    // Must not be 'none': React checks process.env.NODE_ENV, which webpack replaces
+    // automatically in 'development' (compile/watch) and 'production' (package).
+    mode: 'development',
     entry: './typescript/webview/bench-dashboard/index.tsx',
     output: {
         path: path.resolve(__dirname, 'dist', 'webview'),
@@ -118,8 +120,9 @@ const webviewConfig = {
             'bench-dashboard.css',
         ),
     ],
-    // Never use eval-based sourcemaps; webview enforces strict nonce CSP without unsafe-eval.
-    devtool: 'source-map',
+    // Never use eval-based sourcemaps (strict nonce CSP without unsafe-eval);
+    // hidden-source-map also avoids DevTools triggering blocked CSP source-map fetches.
+    devtool: 'hidden-source-map',
     performance: {
         hints: false,
     },

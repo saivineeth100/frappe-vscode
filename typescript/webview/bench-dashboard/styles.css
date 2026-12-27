@@ -3,15 +3,57 @@
     --fb-radius-sm: 4px;
     --fb-gap: 12px;
     --fb-border: var(--vscode-panel-border, rgba(128, 128, 128, 0.25));
-    --fb-surface: var(--vscode-sideBar-background, var(--vscode-editorWidget-background));
+    --fb-surface: var(--vscode-editorWidget-background, var(--vscode-sideBar-background));
+    --fb-surface-nested: var(--vscode-editor-background);
     --fb-surface-elevated: var(--vscode-editorWidget-background, var(--vscode-editor-background));
+    --fb-ghost-hover: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.16));
     --fb-muted: var(--vscode-descriptionForeground);
     --fb-accent: var(--vscode-button-background);
     --fb-danger: var(--vscode-errorForeground, #f14c4c);
     --fb-danger-bg: var(--vscode-inputValidation-errorBackground, rgba(241, 76, 76, 0.12));
     --fb-danger-border: var(--vscode-inputValidation-errorBorder, rgba(241, 76, 76, 0.55));
     --fb-success: var(--vscode-testing-iconPassed, #73c991);
+    --fb-success-bg: rgba(115, 201, 145, 0.16);
+    --fb-success-border: rgba(115, 201, 145, 0.42);
     --fb-warning: var(--vscode-editorWarning-foreground, #cca700);
+    --fb-warning-bg: rgba(204, 167, 0, 0.18);
+    --fb-warning-border: rgba(204, 167, 0, 0.45);
+}
+
+body.vscode-dark {
+    color-scheme: dark;
+    --fb-surface: color-mix(in srgb, var(--vscode-foreground) 4.5%, var(--vscode-editor-background));
+    --fb-surface-nested: color-mix(in srgb, var(--vscode-foreground) 2%, var(--vscode-editor-background));
+    --fb-surface-elevated: color-mix(in srgb, var(--vscode-foreground) 6%, var(--vscode-editor-background));
+    --fb-border: color-mix(in srgb, var(--vscode-foreground) 13%, transparent);
+    --fb-ghost-hover: color-mix(in srgb, var(--vscode-foreground) 10%, transparent);
+    --fb-success: var(--vscode-testing-iconPassed, #73c991);
+    --fb-success-bg: color-mix(in srgb, var(--fb-success) 16%, transparent);
+    --fb-success-border: color-mix(in srgb, var(--fb-success) 42%, transparent);
+}
+
+body.vscode-light {
+    color-scheme: light;
+    --fb-surface: var(
+        --vscode-sideBar-background,
+        color-mix(in srgb, var(--vscode-foreground) 3%, var(--vscode-editor-background))
+    );
+    --fb-surface-nested: var(--vscode-editor-background);
+    --fb-surface-elevated: var(--vscode-editorWidget-background, #f3f3f3);
+    --fb-border: var(--vscode-panel-border, rgba(0, 0, 0, 0.14));
+    --fb-ghost-hover: color-mix(in srgb, var(--vscode-foreground) 8%, transparent);
+    --fb-success: color-mix(in srgb, var(--vscode-testing-iconPassed, #1a7f37) 75%, #000);
+    --fb-success-bg: color-mix(in srgb, var(--vscode-testing-iconPassed, #1a7f37) 14%, transparent);
+    --fb-success-border: color-mix(in srgb, var(--vscode-testing-iconPassed, #1a7f37) 40%, transparent);
+    --fb-warning: color-mix(in srgb, var(--vscode-editorWarning-foreground, #9a6700) 85%, #000);
+}
+
+body.vscode-high-contrast,
+body.vscode-high-contrast-light {
+    --fb-border: var(--vscode-contrastBorder, currentColor);
+    --fb-surface: var(--vscode-editor-background);
+    --fb-surface-nested: var(--vscode-editor-background);
+    --fb-surface-elevated: var(--vscode-editor-background);
 }
 
 * {
@@ -87,7 +129,7 @@ body {
 .fb-path-btn:hover {
     color: var(--vscode-foreground);
     border-color: var(--fb-border);
-    background: var(--fb-surface);
+    background: var(--fb-ghost-hover);
 }
 
 .fb-header-controls {
@@ -136,7 +178,7 @@ body {
 
 .fb-tab:hover {
     color: var(--vscode-foreground);
-    background: var(--vscode-list-hoverBackground, rgba(128, 128, 128, 0.1));
+    background: var(--fb-ghost-hover);
 }
 
 .fb-tab[aria-selected='true'] {
@@ -167,8 +209,11 @@ body {
     margin: 0 auto;
 }
 
-/* Buttons & Inputs */
-button.fb-btn,
+/* Buttons & Inputs
+ * Keep base `.fb-btn` at single-class specificity so variant modifiers
+ * (`.fb-btn.fb-btn-secondary`, `.fb-btn.fb-btn-ghost`, `.fb-btn.fb-btn-danger`)
+ * and their hover states always override cleanly across dark and light themes.
+ */
 .fb-btn {
     display: inline-flex;
     align-items: center;
@@ -183,42 +228,51 @@ button.fb-btn,
     background: var(--vscode-button-background);
     color: var(--vscode-button-foreground);
     white-space: nowrap;
+    transition:
+        background-color 0.1s ease,
+        border-color 0.1s ease;
 }
 
 .fb-btn:hover:not(:disabled) {
     background: var(--vscode-button-hoverBackground);
+    color: var(--vscode-button-foreground);
 }
 
-.fb-btn-secondary {
+.fb-btn.fb-btn-secondary {
     background: var(--vscode-button-secondaryBackground);
     color: var(--vscode-button-secondaryForeground);
     border-color: var(--fb-border);
 }
 
-.fb-btn-secondary:hover:not(:disabled) {
-    background: var(--vscode-button-secondaryHoverBackground, var(--vscode-list-hoverBackground));
+.fb-btn.fb-btn-secondary:hover:not(:disabled) {
+    background: var(--vscode-button-secondaryHoverBackground, var(--fb-ghost-hover));
+    color: var(--vscode-button-secondaryForeground);
 }
 
-.fb-btn-ghost {
+.fb-btn.fb-btn-ghost {
     background: transparent;
     color: var(--vscode-foreground);
     border-color: var(--fb-border);
 }
 
-.fb-btn-ghost:hover:not(:disabled) {
-    background: var(--vscode-list-hoverBackground, rgba(128, 128, 128, 0.12));
+.fb-btn.fb-btn-ghost:hover:not(:disabled) {
+    background: var(--fb-ghost-hover);
+    color: var(--vscode-foreground);
+    border-color: color-mix(in srgb, var(--vscode-foreground) 26%, transparent);
 }
 
-.fb-btn-danger {
+.fb-btn.fb-btn-danger {
     background: var(--fb-danger);
+    color: #fff;
+    border-color: transparent;
+}
+
+.fb-btn.fb-btn-danger:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--fb-danger) 84%, #000);
     color: #fff;
 }
 
-.fb-btn-danger:hover:not(:disabled) {
-    opacity: 0.9;
-}
-
-.fb-btn-sm {
+.fb-btn.fb-btn-sm {
     padding: 3px 8px;
     font-size: 11px;
 }
@@ -273,9 +327,9 @@ summary:focus-visible {
 .fb-badge-healthy,
 .fb-badge-succeeded,
 .fb-badge-active {
-    background: rgba(115, 201, 145, 0.2);
+    background: var(--fb-success-bg);
     color: var(--fb-success);
-    border: 1px solid rgba(115, 201, 145, 0.45);
+    border: 1px solid var(--fb-success-border);
 }
 
 .fb-badge-unhealthy,
@@ -289,9 +343,9 @@ summary:focus-visible {
 .fb-badge-warning,
 .fb-badge-busy,
 .fb-badge-dirty {
-    background: rgba(204, 167, 0, 0.18);
+    background: var(--fb-warning-bg);
     color: var(--fb-warning);
-    border: 1px solid rgba(204, 167, 0, 0.45);
+    border: 1px solid var(--fb-warning-border);
 }
 
 .fb-badge-neutral,
@@ -453,7 +507,7 @@ summary:focus-visible {
     padding: 9px 11px;
     border-radius: var(--fb-radius-sm);
     border: 1px solid var(--fb-border);
-    background: var(--vscode-editor-background);
+    background: var(--fb-surface-nested);
 }
 
 .fb-switch {
@@ -462,15 +516,15 @@ summary:focus-visible {
     height: 18px;
     border-radius: 10px;
     border: 1px solid var(--fb-border);
-    background: var(--vscode-input-background);
+    background: color-mix(in srgb, var(--vscode-foreground) 14%, var(--vscode-editor-background));
     cursor: pointer;
     flex-shrink: 0;
     padding: 0;
 }
 
 .fb-switch-on {
-    background: var(--fb-success);
-    border-color: var(--fb-success);
+    background: var(--vscode-testing-iconPassed, #2da44e);
+    border-color: var(--vscode-testing-iconPassed, #2da44e);
 }
 
 .fb-switch-knob {
@@ -481,12 +535,15 @@ summary:focus-visible {
     height: 12px;
     border-radius: 50%;
     background: var(--vscode-foreground);
+    opacity: 0.85;
     transition: transform 0.12s ease;
 }
 
 .fb-switch-on .fb-switch-knob {
     transform: translateX(16px);
-    background: #111;
+    background: #fff;
+    opacity: 1;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
 }
 
 /* Forms */
@@ -582,7 +639,7 @@ table.fb-table {
 }
 
 .fb-banner-success {
-    border-color: rgba(115, 201, 145, 0.5);
+    border-color: var(--fb-success-border);
 }
 
 /* Danger Zone */
@@ -611,7 +668,7 @@ table.fb-table {
     bottom: 0;
     z-index: 15;
     border-top: 1px solid var(--fb-border);
-    background: var(--fb-surface);
+    background: var(--fb-surface-elevated);
     padding: 7px 18px;
     font-size: 12px;
 }
@@ -693,5 +750,5 @@ table.fb-table {
     padding: 10px 12px;
     border-radius: var(--fb-radius-sm);
     border: 1px solid var(--fb-border);
-    background: var(--vscode-editor-background);
+    background: var(--fb-surface-nested);
 }

@@ -11,8 +11,8 @@ export function HealthTab({ state, onAction }: { state: BenchDashboardState; onA
                 <div>
                     <h2 className="fb-card-title">Environment Health Probes</h2>
                     <div className="fb-muted">
-                        Read-only local checks for Python, Bench CLI, Node/Yarn, Database, Redis, Workers, and
-                        Scheduler.
+                        Read-only checks for Python, Bench CLI, Node/Yarn, Database, Redis, Workers, and Scheduler
+                        (supports local and containerized services).
                     </div>
                 </div>
                 <div className="fb-row">
