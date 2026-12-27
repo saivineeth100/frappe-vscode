@@ -674,7 +674,7 @@ def _detect_invalid_field_relationship(ctx: ValidationContext, branch: RuleBranc
             ref_field = op.value.strip()
             candidates += 1
             ref_info = local_fields.get(ref_field)
-            if ref_info is None or ref_info[0] != "Link":
+            if ref_info is None or ref_info[0] not in ("Link", "Select"):
                 evidence.append(
                     make_evidence(
                         "FR-DT-003",

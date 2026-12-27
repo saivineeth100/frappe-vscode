@@ -379,6 +379,27 @@ class TestDocTypeRules(unittest.TestCase):
         self.assertEqual(len(dt003), 1)
         self.assertIn("bad_fetch", dt003[0].message)
 
+    def test_dt003_allows_dynamic_link_to_select_field_and_flags_data_field(self) -> None:
+        schema = (
+            '{"doctype": "DocType", "name": "Desktop Icon", "fields": ['
+            '{"fieldname": "link_type", "fieldtype": "Select", "options": "Workspace Sidebar\\nExternal"},'
+            '{"fieldname": "link_to", "fieldtype": "Dynamic Link", "options": "link_type"},'
+            '{"fieldname": "bad_ref", "fieldtype": "Data"},'
+            '{"fieldname": "bad_dyn", "fieldtype": "Dynamic Link", "options": "bad_ref"}'
+            ']}'
+        )
+        res = self.svc.validate(
+            ValidationRequest(
+                source=_src(schema, SourceLanguage.JSON, "/b/apps/my_app/my_app/doctype/desktop_icon/desktop_icon.json"),
+                app_name="my_app",
+                rel_path="my_app/doctype/desktop_icon/desktop_icon.json",
+                lookup=self.qsvc,
+            )
+        )
+        dt003 = [f for f in res.findings if f.rule_id == "FR-DT-003"]
+        self.assertEqual(len(dt003), 1)
+        self.assertIn("bad_dyn", dt003[0].message)
+
     def test_category_fixture_file(self) -> None:
         from tests.diagnostics.rules._fixture_loader import load_category_fixture, run_fixture_case
 
