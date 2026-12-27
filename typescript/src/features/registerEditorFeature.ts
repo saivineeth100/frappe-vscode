@@ -288,16 +288,19 @@ export function registerEditorFeature(deps: EditorFeatureDeps): vscode.Disposabl
             });
             await vscode.window.showTextDocument(doc, { preview: true, viewColumn: vscode.ViewColumn.Beside });
         }),
-        registerCommand(`${serverId}.previewStaticSql`, async () => {
+        registerCommand(`${serverId}.previewStaticSql`, async (dialectArg?: 'mariadb' | 'postgres') => {
             const editor = vscode.window.activeTextEditor;
             const client = getClient?.();
             if (!editor || !client) {
                 void vscode.window.showInformationMessage('Open a Python file with a Frappe language server active.');
                 return;
             }
-            const dialect = await vscode.window.showQuickPick(['mariadb', 'postgres'], {
-                title: 'Static SQL Preview — Select Dialect',
-            });
+            const dialect =
+                dialectArg === 'mariadb' || dialectArg === 'postgres'
+                    ? dialectArg
+                    : await vscode.window.showQuickPick(['mariadb', 'postgres'], {
+                          title: 'Static SQL Preview — Select Dialect',
+                      });
             if (!dialect) {
                 return;
             }

@@ -148,22 +148,17 @@ def register_bench_handlers(
 
     @lsp_server.feature("frappe/configureEditor")
     async def configure_editor(params: Any) -> dict[str, Any] | None:
-        site, disabled, by_site = _editor_preferences(params)
+        from ._params import as_payload_dict
+
+        payload = as_payload_dict(params)
+        site, disabled, by_site = _editor_preferences(payload)
         await asyncio.to_thread(frappe_parser.engine.configure_editor, site, disabled, by_site)
-        diag_cfg = params.get("diagnostics") if isinstance(params, dict) else getattr(params, "diagnostics", None)
-        diag_issues = (
-            params.get("diagnosticsIssues")
-            if isinstance(params, dict)
-            else getattr(params, "diagnosticsIssues", None)
-        )
-        inlay_enabled = (
-            params.get("inlayHintsEnabled")
-            if isinstance(params, dict)
-            else getattr(params, "inlayHintsEnabled", None)
-        )
+        diag_cfg = payload.get("diagnostics")
+        diag_issues = payload.get("diagnosticsIssues")
+        inlay_enabled = payload.get("inlayHintsEnabled")
         if isinstance(inlay_enabled, bool):
             tool_server.global_settings["inlayHints.enabled"] = inlay_enabled
-        revision = params.get("revision", 0) if isinstance(params, dict) else getattr(params, "revision", 0)
+        revision = payload.get("revision", 0)
         ack = diagnostics_controller.update_host_config(
             diag_cfg if isinstance(diag_cfg, dict) else None,
             site_name=site,

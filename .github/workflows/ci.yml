@@ -81,6 +81,10 @@ jobs:
           python -c "import sys, importlib.metadata; sys.path.insert(0, 'python'); sys.path.insert(0, 'bundled/libs'); import pygls, lsprotocol, cattrs, attrs, packaging, parso, lsp_common, frappe_engine; from lsp_common import ToolServer, ToolServerConfig; from pygls.lsp.server import LanguageServer; print('OK pygls', importlib.metadata.version('pygls'), 'parso', parso.__version__)"
           python -m unittest discover -s python/tests -p "test_*.py" -v
 
+      - name: Run VS Code Extension Host E2E tests
+        if: matrix.python-version == '3.14'
+        run: xvfb-run -a npm run test:e2e
+
       - name: Package VSIX
         if: matrix.python-version == '3.14'
         run: |

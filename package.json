@@ -65,10 +65,12 @@
         "compile": "webpack",
         "watch": "webpack --watch",
         "package": "webpack --mode production --devtool source-map --config ./webpack.config.js",
-        "typecheck": "tsc -p . --noEmit && tsc -p tsconfig.test.json --noEmit",
+        "typecheck": "tsc -p . --noEmit && tsc -p tsconfig.test.json --noEmit && tsc -p tsconfig.e2e.json --noEmit",
         "lint": "eslint typescript/src --config typescript/eslint.config.mjs",
         "test": "node --import ./typescript/test/resolve_ts.mjs --test typescript/test/*.test.ts typescript/test/host/*.test.ts",
-        "format-check": "prettier --check \"typescript/src/**/*.ts\" \".github/**/*.yml\"",
+        "compile:e2e": "tsc -p tsconfig.e2e.json",
+        "test:e2e": "npm run package && npm run compile:e2e && node out/test/e2e/runTest.js",
+        "format-check": "prettier --check \"typescript/src/**/*.ts\" \"typescript/test/**/*.ts\" \".github/**/*.yml\"",
         "vsce-package": "vsce package -o frappe-vscode.vsix",
         "vsce-publish": "vsce publish"
     },
@@ -215,14 +217,21 @@
                 },
                 "frappe-vscode.lsp.disabledApps": {
                     "type": "array",
-                    "items": { "type": "string" },
+                    "items": {
+                        "type": "string"
+                    },
                     "default": [],
                     "scope": "window",
                     "description": "Apps with Frappe editor features disabled in this workspace."
                 },
                 "frappe-vscode.lsp.disabledAppsBySite": {
                     "type": "object",
-                    "additionalProperties": { "type": "array", "items": { "type": "string" } },
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
                     "default": {},
                     "scope": "window",
                     "description": "Additional apps with Frappe editor features disabled for each site."
@@ -651,36 +660,126 @@
         ],
         "menus": {
             "commandPalette": [
-                { "command": "frappe-vscode.openDocTypeController", "when": "false" },
-                { "command": "frappe-vscode.openDocTypeSchema", "when": "false" },
-                { "command": "frappe-vscode.copyName", "when": "false" },
-                { "command": "frappe-vscode.applyDiagnosticAction", "when": "false" },
-                { "command": "frappe-vscode.benchExecuteCallable", "when": "false" },
-                { "command": "frappe-vscode.openReportDetail", "when": "false" },
-                { "command": "frappe-vscode.searchExplorer", "when": "false" },
-                { "command": "frappe-vscode.refreshApps", "when": "false" },
-                { "command": "frappe-vscode.restart", "when": "false" },
-                { "command": "frappe-vscode.showLogs", "when": "false" },
-                { "command": "frappe-vscode.reindexBench", "when": "false" },
-                { "command": "frappe-vscode.clearDiagnosticCache", "when": "false" },
-                { "command": "frappe-vscode.showIndexStatistics", "when": "false" },
-                { "command": "frappe-vscode.cancelWorkspaceValidation", "when": "false" },
-                { "command": "frappe-vscode.configureWorkspaceLspApps", "when": "false" },
-                { "command": "frappe-vscode.configureSiteLspApps", "when": "false" },
-                { "command": "frappe-vscode.copyMcpConfig", "when": "false" },
-                { "command": "frappe-vscode.benchMigrate", "when": "false" },
-                { "command": "frappe-vscode.benchBuild", "when": "false" },
-                { "command": "frappe-vscode.benchClearCache", "when": "false" },
-                { "command": "frappe-vscode.newPatch", "when": "false" },
-                { "command": "frappe-vscode.newWhitelistedApi", "when": "false" },
-                { "command": "frappe-vscode.generateFixturesSnippet", "when": "false" },
-                { "command": "frappe-vscode.newScheduledJob", "when": "false" },
-                { "command": "frappe-vscode.generateTypeScriptInterface", "when": "false" },
-                { "command": "frappe-vscode.previewStaticSql", "when": "false" },
-                { "command": "frappe-vscode.previewRenameImpact", "when": "false" },
-                { "command": "frappe-vscode.peekRecords", "when": "false" },
-                { "command": "frappe-vscode.compareSiteMetadata", "when": "false" },
-                { "command": "frappe-vscode.lookupTranslations", "when": "false" }
+                {
+                    "command": "frappe-vscode.openDocTypeController",
+                    "when": "false"
+                },
+                {
+                    "command": "frappe-vscode.openDocTypeSchema",
+                    "when": "false"
+                },
+                {
+                    "command": "frappe-vscode.copyName",
+                    "when": "false"
+                },
+                {
+                    "command": "frappe-vscode.applyDiagnosticAction",
+                    "when": "false"
+                },
+                {
+                    "command": "frappe-vscode.benchExecuteCallable",
+                    "when": "false"
+                },
+                {
+                    "command": "frappe-vscode.openReportDetail",
+                    "when": "false"
+                },
+                {
+                    "command": "frappe-vscode.searchExplorer",
+                    "when": "false"
+                },
+                {
+                    "command": "frappe-vscode.refreshApps",
+                    "when": "false"
+                },
+                {
+                    "command": "frappe-vscode.restart",
+                    "when": "false"
+                },
+                {
+                    "command": "frappe-vscode.showLogs",
+                    "when": "false"
+                },
+                {
+                    "command": "frappe-vscode.reindexBench",
+                    "when": "false"
+                },
+                {
+                    "command": "frappe-vscode.clearDiagnosticCache",
+                    "when": "false"
+                },
+                {
+                    "command": "frappe-vscode.showIndexStatistics",
+                    "when": "false"
+                },
+                {
+                    "command": "frappe-vscode.cancelWorkspaceValidation",
+                    "when": "false"
+                },
+                {
+                    "command": "frappe-vscode.configureWorkspaceLspApps",
+                    "when": "false"
+                },
+                {
+                    "command": "frappe-vscode.configureSiteLspApps",
+                    "when": "false"
+                },
+                {
+                    "command": "frappe-vscode.copyMcpConfig",
+                    "when": "false"
+                },
+                {
+                    "command": "frappe-vscode.benchMigrate",
+                    "when": "false"
+                },
+                {
+                    "command": "frappe-vscode.benchBuild",
+                    "when": "false"
+                },
+                {
+                    "command": "frappe-vscode.benchClearCache",
+                    "when": "false"
+                },
+                {
+                    "command": "frappe-vscode.newPatch",
+                    "when": "false"
+                },
+                {
+                    "command": "frappe-vscode.newWhitelistedApi",
+                    "when": "false"
+                },
+                {
+                    "command": "frappe-vscode.generateFixturesSnippet",
+                    "when": "false"
+                },
+                {
+                    "command": "frappe-vscode.newScheduledJob",
+                    "when": "false"
+                },
+                {
+                    "command": "frappe-vscode.generateTypeScriptInterface",
+                    "when": "false"
+                },
+                {
+                    "command": "frappe-vscode.previewStaticSql",
+                    "when": "false"
+                },
+                {
+                    "command": "frappe-vscode.previewRenameImpact",
+                    "when": "false"
+                },
+                {
+                    "command": "frappe-vscode.peekRecords",
+                    "when": "false"
+                },
+                {
+                    "command": "frappe-vscode.compareSiteMetadata",
+                    "when": "false"
+                },
+                {
+                    "command": "frappe-vscode.lookupTranslations",
+                    "when": "false"
+                }
             ],
             "view/title": [
                 {
@@ -763,10 +862,13 @@
     },
     "devDependencies": {
         "@types/fs-extra": "^11.0.4",
+        "@types/mocha": "^10.0.10",
         "@types/node": "22.x",
         "@types/vscode": "^1.109.0",
+        "@vscode/test-electron": "^3.1.0",
         "@vscode/vsce": "^4.1.1",
         "eslint": "^10.16.0",
+        "mocha": "^12.0.3",
         "prettier": "^3.10.2",
         "ts-loader": "^9.6.2",
         "typescript": "~6.0.3",

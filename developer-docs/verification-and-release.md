@@ -100,6 +100,10 @@ sequenceDiagram
 | Performance and native packaging | Exact release artifact and environment pins, scale and native packaging verification; operation counts alone do not prove performance. |
 | Complete release evidence | Signed-off evidence with exact source and dependency lock hashes; no unexplained failures, skips or unauthorized capability gaps. |
 
+**Automated Extension Host & Multi-Platform Packaging:**
+- **Real VS Code Extension Host E2E (`npm run test:e2e` / `xvfb-run -a npm run test:e2e`):** Configured via [`tsconfig.e2e.json`](../tsconfig.e2e.json) and [`typescript/test/e2e/`](../typescript/test/e2e/runTest.ts) using `@vscode/test-electron` + Mocha. Runs in both [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) and [`.github/workflows/release.yml`](../.github/workflows/release.yml) against an isolated Frappe bench fixture to verify real `dist/extension.js` activation, registration of all 50 contributed commands, live `python/lsp_server.py` diagnostics/hover/completions/outlines/Static SQL Preview, `.frappenb` notebook serialization, and webview panels.
+- **6-Target Platform VSIX Matrix:** [`.github/workflows/release.yml`](../.github/workflows/release.yml) builds, stages `cp311`–`cp314` + `cp310-abi3` native Tree-sitter wheels, and verifies all 6 platform VSIX targets (`linux-x64`, `linux-arm64`, `darwin-arm64`, `darwin-x64`, `win32-x64`, `win32-arm64`) with `build/verify_package.py --vsix`.
+
 For every check, retain machine-readable raw output and the mapping from test case or parameter to actual result, command, elapsed time, environment pins, package and source hashes, discrepancy and any owner-authorized change. Missing evidence or unauthorized scope changes block release. Reconcile typed evidence and reason fields, branch-case semantics, independent scaffold capability, and source compatibility and cache-retention obligations against the controlling requirements.
 
 ## Additional release evidence

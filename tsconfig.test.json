@@ -8,5 +8,6 @@
         "noEmit": true,
         "allowImportingTsExtensions": true
     },
-    "include": ["typescript/src/**/*.ts", "typescript/test/**/*.ts"]
+    "include": ["typescript/src/**/*.ts", "typescript/test/**/*.ts"],
+    "exclude": ["typescript/test/e2e/**/*.ts"]
 }

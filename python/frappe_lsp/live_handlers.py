@@ -15,6 +15,7 @@ import asyncio
 from dataclasses import asdict
 from typing import Any, Callable
 
+from ._params import as_payload_dict
 from frappe_engine.bench_bridge import (
     BenchBridge,
     BenchBridgeDisabledError,
@@ -89,7 +90,7 @@ def handle_peek_records(
     allow_bench_execution: bool = False,
 ) -> dict[str, Any]:
     """Handle `frappe/live/peekRecords` and `frappe/siteWorkbench/peekRecords` (F067)."""
-    payload = params if isinstance(params, dict) else {}
+    payload = as_payload_dict(params)
     site = str(payload.get("site") or "").strip()
     doctype = str(payload.get("doctype") or "").strip()
     raw_fields = payload.get("fields")
@@ -196,7 +197,7 @@ def handle_compare_metadata(
     allow_bench_execution: bool = False,
 ) -> dict[str, Any]:
     """Handle `frappe/live/compareMetadata` and `frappe/siteWorkbench/compareMetadata` (F069)."""
-    payload = params if isinstance(params, dict) else {}
+    payload = as_payload_dict(params)
     site = str(payload.get("site") or "").strip()
     doctype = str(payload.get("doctype") or "").strip()
     if not doctype:
@@ -290,7 +291,7 @@ def _resolve_whitelisted_override(engine: Any, dotted_endpoint: str) -> list[str
 
 def handle_prepare_endpoint(engine: Any, params: Any) -> dict[str, Any]:
     """Handle `frappe/live/prepareEndpoint` and `frappe/siteWorkbench/prepareEndpoint` (F080)."""
-    payload = params if isinstance(params, dict) else {}
+    payload = as_payload_dict(params)
     site = str(payload.get("site") or "").strip()
     dotted = str(payload.get("dottedEndpoint") or payload.get("dotted_endpoint") or "").strip()
     # Enforce target site authorization when running in bench mode

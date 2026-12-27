@@ -6,6 +6,8 @@ import asyncio
 from dataclasses import asdict
 from typing import Any, Callable
 
+from ._params import as_payload_dict
+
 
 def register_inspector_handlers(
     lsp_server: Any,
@@ -21,7 +23,7 @@ def register_inspector_handlers(
     async def doctype_inspector_route(params: Any) -> dict[str, Any] | None:
         from frappe_vscode.codelens_service import build_doctype_inspector_payload
 
-        payload = params if isinstance(params, dict) else {}
+        payload = as_payload_dict(params)
         doctype = str(payload.get("doctype") or "").strip()
         if not doctype:
             return None
@@ -31,7 +33,7 @@ def register_inspector_handlers(
     async def report_detail_route(params: Any) -> dict[str, Any] | None:
         from frappe_engine.source_catalogs import inspect_report_source
 
-        payload = params if isinstance(params, dict) else {}
+        payload = as_payload_dict(params)
         json_path = str(payload.get("jsonPath") or payload.get("json_path") or "").strip()
         if not json_path:
             return None
@@ -46,11 +48,7 @@ def register_inspector_handlers(
 
     @lsp_server.feature("frappe/doctypeGraph")
     async def get_doctype_graph_handler(params: Any) -> dict[str, Any] | None:
-        doctype = (
-            params.get("doctype")
-            if isinstance(params, dict)
-            else getattr(params, "doctype", None)
-        )
+        doctype = as_payload_dict(params).get("doctype")
         if not doctype:
             return None
         metadata = get_editor_metadata()

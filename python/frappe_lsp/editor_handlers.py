@@ -9,6 +9,8 @@ from typing import Any, Callable
 
 from lsprotocol import types as lsp
 
+from ._params import as_payload_dict
+
 
 def handle_translations_lookup(engine: Any, params: Any) -> dict[str, Any]:
     """Handle ``frappe/translations/lookup`` (F079): query app translation CSVs and validate placeholders."""
@@ -18,7 +20,7 @@ def handle_translations_lookup(engine: Any, params: Any) -> dict[str, Any]:
         validate_translation_placeholders,
     )
 
-    payload = params if isinstance(params, dict) else {}
+    payload = as_payload_dict(params)
     query = str(payload.get("sourceText") or payload.get("source_text") or payload.get("query") or "").strip()
     app_filter = str(payload.get("app") or "").strip() or None
     locale_filter = str(payload.get("locale") or "").strip() or None
@@ -218,7 +220,7 @@ def register_editor_handlers(
     async def sql_preview_route(params: Any) -> dict[str, Any]:
         from frappe_engine.sql_preview import SqlDialect, preview_static_sql
 
-        payload = params if isinstance(params, dict) else {}
+        payload = as_payload_dict(params)
         source = str(payload.get("source") or "")
         line = int(payload.get("line") or 1)
         dialect = str(payload.get("dialect") or SqlDialect.MARIADB.value)
@@ -229,7 +231,7 @@ def register_editor_handlers(
     async def rename_impact_route(params: Any) -> dict[str, Any]:
         from frappe_vscode.rename_impact import preview_rename_impact
 
-        payload = params if isinstance(params, dict) else {}
+        payload = as_payload_dict(params)
         target_kind = str(payload.get("targetKind") or payload.get("target_kind") or "field")
         owner_doctype = str(payload.get("ownerDoctype") or payload.get("owner_doctype") or "")
         fieldname = payload.get("fieldname")
@@ -248,7 +250,7 @@ def register_editor_handlers(
     async def prepare_scaffold_route(params: Any) -> dict[str, Any]:
         from frappe_engine.scaffold_plans import prepare_scaffold_plan
 
-        payload = params if isinstance(params, dict) else {}
+        payload = as_payload_dict(params)
         kind = str(payload.get("kind") or "")
         args = payload.get("params") if isinstance(payload.get("params"), dict) else {}
         plan = await asyncio.to_thread(
