@@ -10,6 +10,7 @@ import ast
 from collections.abc import Iterator
 from dataclasses import dataclass
 from enum import StrEnum
+import re
 from typing import Any
 
 from ..models import (
@@ -388,11 +389,18 @@ def iter_parso_functions(tree: Any) -> Iterator[tuple[Any, tuple[Any, ...], str 
             stack.append((ch, cls_name))
 
 
+_WHITELIST_DECORATOR_RE = re.compile(r"^\s*@\s*(?:[A-Za-z_]\w*\.)*whitelist\b")
+
+
 def parse_whitelist_decorator(decorators: tuple[Any, ...]) -> tuple[bool, bool, tuple[str, ...] | None]:
-    """Return ``(is_whitelisted, allow_guest, http_methods_or_None)`` for a function's decorators."""
+    """Return ``(is_whitelisted, allow_guest, http_methods_or_None)`` for a function's decorators.
+
+    Matches only ``@whitelist`` / ``@<pkg>.whitelist`` so test-only helpers like
+    ``@whitelist_for_tests`` are not misclassified as production whitelisted endpoints.
+    """
     for dec in decorators:
         code = dec.get_code()
-        if "whitelist" not in code:
+        if not _WHITELIST_DECORATOR_RE.match(code):
             continue
         allow_guest = "allow_guest=True" in code.replace(" ", "")
         methods: tuple[str, ...] | None = None

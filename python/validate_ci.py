@@ -203,7 +203,9 @@ def main(
             engine.initialize([ws_canonical])
             snap = engine.get_snapshot()
             registry = engine.get_registry()
-            lookup = EngineLookupAdapter(engine)
+            from frappe_engine.dep_inspector import DepInspector
+
+            lookup = EngineLookupAdapter(engine, dep_inspector=DepInspector(engine))
             allowed_roots = engine.allowed_roots()
             all_bench_apps = tuple(snap.discovery.app_order or ())
 

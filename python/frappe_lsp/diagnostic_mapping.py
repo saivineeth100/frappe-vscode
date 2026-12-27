@@ -23,7 +23,36 @@ from frappe_engine.diagnostics.models import (
 from frappe_engine.spans import SourceMap, SourceSpan
 from frappe_engine.models import SourceLanguage
 
-DIAGNOSTIC_SOURCE = "frappe-vscode"
+DIAGNOSTIC_SOURCE = "frappe"
+DIAGNOSTIC_DOCS_BASE_URL = "https://saivineeth100.github.io/frappe-vscode/docs/diagnostics/rules"
+
+_RULE_CATEGORY_SLUGS: dict[str, str] = {
+    "API": "api",
+    "CR": "correctness",
+    "DT": "doctype",
+    "FX": "fixtures",
+    "HK": "hooks",
+    "PF": "performance",
+    "PT": "patches",
+    "QL": "quality",
+    "RP": "reports",
+    "SEC": "security",
+    "SYS": "system",
+    "TR": "translations",
+    "TX": "transactions",
+    "UX": "ux",
+}
+
+
+def rule_docs_url(rule_id: str) -> str | None:
+    """Return the GitHub Pages documentation URL for *rule_id*, if mapped."""
+    parts = rule_id.split("-")
+    if len(parts) != 3 or parts[0] != "FR":
+        return None
+    slug = _RULE_CATEGORY_SLUGS.get(parts[1])
+    if slug is None:
+        return None
+    return f"{DIAGNOSTIC_DOCS_BASE_URL}/{slug}.html#{rule_id.lower()}"
 
 _SEVERITY_MAP: dict[DiagnosticSeverity, lsp.DiagnosticSeverity] = {
     DiagnosticSeverity.ERROR: lsp.DiagnosticSeverity.Error,
@@ -157,10 +186,14 @@ def finding_to_lsp_diagnostic(
             "evidence_refs": evidence_refs,
         }
 
+    docs_url = rule_docs_url(finding.rule_id)
+    code_description = lsp.CodeDescription(href=docs_url) if docs_url else None
+
     return lsp.Diagnostic(
         range=lsp_range,
         severity=severity,
         code=finding.rule_id,
+        code_description=code_description,
         source=DIAGNOSTIC_SOURCE,
         message=finding.message,
         related_information=related_info,

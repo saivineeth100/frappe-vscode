@@ -215,28 +215,30 @@ class EngineLookupAdapter:
                 )
                 self._observe(DependencyKind.SYMBOL, dotted_path, QueryCoverage.PRESENT, signature=f"{row.file_path}:{row.line}")
                 return QueryResult(QueryCoverage.PRESENT, row)
+        # Fall back to DepInspector for both external packages and in-bench
+        # re-exports (e.g. symbols imported into package __init__.py).
+        if self._dep_inspector is not None:
+            resolved = self._dep_inspector.resolve_symbol(dotted_path)
+            if resolved and resolved.get("found"):
+                row = SymbolRow(
+                    file_path=str(resolved.get("file_path") or ""),
+                    ordinal=0,
+                    module_name=mod_path,
+                    dotted_path=dotted_path,
+                    qualname=sym_name,
+                    owner_class=None,
+                    kind=str(resolved.get("kind") or "symbol"),
+                    line=int(resolved.get("line") or 1),
+                    end_line=int(resolved.get("line") or 1),
+                    signature=None,
+                    is_whitelisted=bool(resolved.get("is_whitelisted", False)),
+                    allow_guest=bool(resolved.get("allow_guest", False)),
+                    meta_json="{}",
+                )
+                self._observe(DependencyKind.SYMBOL, dotted_path, QueryCoverage.PRESENT, signature=f"{row.file_path}:{row.line}")
+                return QueryResult(QueryCoverage.PRESENT, row)
         top_pkg = dotted_path.split(".", 1)[0]
         if top_pkg not in set(snap.discovery.app_order or ()):
-            if self._dep_inspector is not None:
-                resolved = self._dep_inspector.resolve_symbol(dotted_path)
-                if resolved and resolved.get("found"):
-                    row = SymbolRow(
-                        file_path=str(resolved.get("file_path") or ""),
-                        ordinal=0,
-                        module_name=mod_path,
-                        dotted_path=dotted_path,
-                        qualname=sym_name,
-                        owner_class=None,
-                        kind=str(resolved.get("kind") or "symbol"),
-                        line=int(resolved.get("line") or 1),
-                        end_line=int(resolved.get("line") or 1),
-                        signature=None,
-                        is_whitelisted=bool(resolved.get("is_whitelisted", False)),
-                        allow_guest=bool(resolved.get("allow_guest", False)),
-                        meta_json="{}",
-                    )
-                    self._observe(DependencyKind.SYMBOL, dotted_path, QueryCoverage.PRESENT, signature=f"{row.file_path}:{row.line}")
-                    return QueryResult(QueryCoverage.PRESENT, row)
             self._observe(DependencyKind.SYMBOL, dotted_path, QueryCoverage.UNKNOWN)
             return QueryResult(QueryCoverage.UNKNOWN, None)
         cov = QueryCoverage.UNKNOWN if not snap.source_index_ready else QueryCoverage.ABSENT

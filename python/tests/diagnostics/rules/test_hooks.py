@@ -133,5 +133,55 @@ class TestHooksRules(unittest.TestCase):
                 for rule_id in case.get("expect_absent", ()):
                     self.assertNotIn(rule_id, found, f"Unexpected {rule_id} in case {case['id']}; got {found}")
 
+    def test_in_bench_init_reexport_resolves_without_hk001(self) -> None:
+        from frappe_engine import FrappeEngine
+        from frappe_engine.dep_inspector import DepInspector
+        from frappe_engine.diagnostics.engine_lookup import EngineLookupAdapter
+        from frappe_engine.queries import QueryCoverage
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / "bench"
+            (root / "apps" / "frappe" / "frappe").mkdir(parents=True)
+            (root / "apps" / "frappe" / "frappe" / "__init__.py").write_text('__version__ = "15.10.0"\n', encoding="utf-8")
+            (root / "apps" / "frappe" / "frappe" / "hooks.py").write_text('app_name = "frappe"\n', encoding="utf-8")
+            (root / "sites").mkdir(parents=True)
+            (root / "sites" / "apps.txt").write_text("frappe\nmy_app\n", encoding="utf-8")
+            pkg = root / "apps" / "my_app" / "my_app" / "pkg"
+            pkg.mkdir(parents=True)
+            (root / "apps" / "my_app" / "my_app" / "__init__.py").write_text('__version__ = "0.0.1"\n', encoding="utf-8")
+            (root / "apps" / "my_app" / "my_app" / "hooks.py").write_text(
+                'app_name = "my_app"\n'
+                'doc_events = {"ToDo": {"validate": "my_app.pkg.dispatch"}}\n',
+                encoding="utf-8",
+            )
+            (pkg / "__init__.py").write_text(
+                "from my_app.pkg.impl import dispatch\n__all__ = ['dispatch']\n",
+                encoding="utf-8",
+            )
+            (pkg / "impl.py").write_text("def dispatch(doc, method=None):\n    pass\n", encoding="utf-8")
+
+            engine = FrappeEngine(storage_dir=str(pathlib.Path(tmp) / "store"))
+            try:
+                engine.initialize([str(root)])
+                lookup = EngineLookupAdapter(engine, dep_inspector=DepInspector(engine))
+                res_ok = lookup.get_symbol("my_app.pkg.dispatch")
+                self.assertIs(res_ok.coverage, QueryCoverage.PRESENT)
+                res_miss = lookup.get_symbol("my_app.pkg.does_not_exist")
+                self.assertIs(res_miss.coverage, QueryCoverage.ABSENT)
+
+                hooks_text = (root / "apps" / "my_app" / "my_app" / "hooks.py").read_text(encoding="utf-8")
+                v_res = ValidationService().validate(
+                    ValidationRequest(
+                        source=_src(hooks_text, str(root / "apps" / "my_app" / "my_app" / "hooks.py")),
+                        app_name="my_app",
+                        rel_path="my_app/hooks.py",
+                        lookup=lookup,
+                    )
+                )
+                hk001 = [f for f in v_res.findings if f.rule_id == "FR-HK-001"]
+                self.assertEqual(hk001, [], f"Unexpected FR-HK-001 for __init__ re-export: {hk001}")
+            finally:
+                engine.close()
+
 if __name__ == "__main__":
     unittest.main()

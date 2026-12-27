@@ -145,6 +145,44 @@ class TestSecurityRules(unittest.TestCase):
         self.assertEqual(len(sec015), 1)
         self.assertEqual(sec015[0].severity, DiagnosticSeverity.WARNING)
 
+    def test_whitelist_for_tests_is_not_flagged_as_frappe_whitelist(self) -> None:
+        svc = ValidationService()
+        code = (
+            '@whitelist_for_tests(methods=["GET"])\n'
+            "def get_only() -> str:\n"
+            '    return "get"\n\n'
+            "@frappe.whitelist_for_tests(allow_guest=True)\n"
+            "def guest_test_helper():\n"
+            "    return frappe.get_all('ToDo')\n"
+        )
+        res = svc.validate(
+            ValidationRequest(
+                source=_src(code, SourceLanguage.PYTHON, "/b/apps/my_app/my_app/tests/test_api.py"),
+                app_name="my_app",
+                rel_path="my_app/tests/test_api.py",
+            )
+        )
+        found = {f.rule_id for f in res.findings}
+        self.assertNotIn("FR-SEC-007", found)
+        self.assertNotIn("FR-SEC-002", found)
+        self.assertNotIn("FR-SEC-005", found)
+        self.assertNotIn("FR-SEC-015", found)
+
+        # Bare @whitelist() and @frappe.whitelist() must still trigger FR-SEC-007 in tests.
+        for dec in ("@frappe.whitelist()", "@whitelist()"):
+            with self.subTest(decorator=dec):
+                res_bad = svc.validate(
+                    ValidationRequest(
+                        source=_src(
+                            f"{dec}\ndef real_wl_in_test():\n    return 1\n",
+                            SourceLanguage.PYTHON,
+                            "/b/apps/my_app/my_app/tests/test_api.py",
+                        ),
+                        app_name="my_app",
+                        rel_path="my_app/tests/test_api.py",
+                    )
+                )
+                self.assertIn("FR-SEC-007", {f.rule_id for f in res_bad.findings})
 
     def test_category_fixture_file(self) -> None:
         from tests.diagnostics.rules._fixture_loader import load_category_fixture, run_fixture_case

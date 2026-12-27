@@ -120,8 +120,14 @@ class TestLspDiagnosticMapping(unittest.TestCase):
             text_digest=digest_source_text(text),
             include_data=True,
         )
-        self.assertEqual(diag.source, "frappe-vscode")
+        self.assertEqual(diag.source, "frappe")
         self.assertEqual(diag.code, "FR-UX-001")
+        self.assertIsNotNone(diag.code_description)
+        assert diag.code_description is not None
+        self.assertEqual(
+            diag.code_description.href,
+            "https://saivineeth100.github.io/frappe-vscode/docs/diagnostics/rules/ux.html#fr-ux-001",
+        )
         self.assertEqual(diag.severity, lsp.DiagnosticSeverity.Warning)
         self.assertEqual(diag.range.start, lsp.Position(line=0, character=3))
         self.assertEqual(diag.range.end, lsp.Position(line=0, character=4))
