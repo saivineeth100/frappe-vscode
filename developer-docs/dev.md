@@ -60,9 +60,9 @@ The diagram above describes the existing extension. The diagnostics retains the 
 | `runtime.txt` | Default Python version (`python-3.14.10`) for Frappe v16 / Dev Container |
 | `package.json` / `package-lock.json` | Extension manifest, settings schema, npm scripts, and Node dependencies |
 | `tsconfig.json` / `webpack.config.js` | Root TypeScript config (extends `typescript/tsconfig.json`) and webpack 5 bundle configuration |
-| `noxfile.py` | Python task runner (`setup`, `tests`, `lint`, `build_package`, `update_packages`) |
+| `noxfile.py` | Shared local and CI task runner (`setup`, `lint`, `tests`, `e2e`, `build_package`, `update_packages`) |
 | `.devcontainer/` | Docker Compose + Dev Container provisioning Frappe v16 (or v15), MariaDB 11.8, and Redis |
-| `.github/workflows/ci.yml` | GitHub Actions CI (lint, typecheck, webpack bundle, Python 3.11 unit/E2E checks, VSIX artifact) |
+| `.github/workflows/ci.yml` | GitHub Actions CI running `noxfile.py` sessions on Python 3.11 (lint, tests, E2E, VSIX artifact) |
 | `.vscodeignore` | Files excluded when packaging the `.vsix` |
 
 ---
@@ -174,11 +174,11 @@ python -m pip install --disable-pip-version-check \
   -r ./python/requirements.txt
 ```
 
-Or via Nox (which also runs `pip-compile` if `python/requirements.in` changed):
+Or via Nox (populates `bundled/libs/`, stages pinned native `tree-sitter` wheels into `bundled/native/`, and smoke-tests native resolution without mutating lockfiles):
 
 ```bash
 python -m pip install -r python/requirements-dev.txt
-nox --session setup
+python -m nox -s setup
 ```
 
 > [!NOTE]
@@ -262,26 +262,32 @@ npm run lint          # ESLint 10 (typescript/eslint.config.mjs) on typescript/s
 npm run format-check  # Prettier check on typescript/src/**/*.ts and .github/**/*.yml
 ```
 
-### Python (via Nox)
+### Full Lint, Typecheck & Parity Gate (via Nox)
 
 ```bash
-nox --session lint
+python -m nox -s lint
 ```
 
-Runs `pylint`, `black --check`, `isort --check` on `python/`, `noxfile.py`, followed by `npm run lint`.
+Runs `npm run lint`, `npm run typecheck`, `npm run format-check`, `python -m compileall -q python`, `build/verify_package.py`, and `build/verify_docs.py`.
 
 ---
 
 ## 12. Testing
 
-Run the Python unit, MCP, security, fuzz, and end-to-end LSP tests:
+Run the TypeScript helper tests, bundled Python import checks, and Python unit/MCP/security/LSP tests via Nox (the same entrypoints used in CI):
+
+```bash
+python -m nox -s tests
+python -m nox -s e2e      # Builds production bundle and runs VS Code Extension Host E2E tests
+```
+
+Or run the Python test suite directly:
 
 ```bash
 python -m compileall -q python
-python -m unittest discover -s python/tests -p "test_*.py" -v
-# or via pytest / nox:
+PYTHONPATH="python:bundled/libs" python -m unittest discover -s python/tests -p "test_*.py" -v
+# or via pytest:
 pytest python/tests
-nox --session tests
 ```
 
 Manual end-to-end verification in the Extension Development Host:
@@ -357,11 +363,14 @@ You can also run `nox --session update_packages` (which respects the `pinned` se
 
 ## 16. Continuous Integration
 
-GitHub Actions (`.github/workflows/ci.yml`) runs on every push and pull request to `main` / `master`:
+GitHub Actions (`.github/workflows/ci.yml`) runs on Python `3.11` (matching Frappe v15) on every push and pull request to `main` / `master`, delegating directly to `noxfile.py`:
 
-1. Sets up Node (from `.nvmrc`) and runs `npm ci`, `npm run lint`, `npm run typecheck`, `npm test`, `npm run package`.
-2. Runs on Python `3.11` (matching Frappe v15): installs `python/requirements.txt` into `bundled/libs/`, stages native `tree-sitter` wheels into `bundled/native/`, compiles `python/`, runs Python unit tests and VS Code Extension Host E2E tests, and smoke-tests importing `pygls`, `lsprotocol`, `cattrs`, `attrs`, `packaging`, and `parso`.
-3. Builds `frappe-vscode.vsix` and uploads it as a CI build artifact without publishing.
+1. Installs Node (`npm ci`) and Nox (`python -m pip install -r python/requirements-dev.txt`).
+2. `python -m nox -s setup` — populates `bundled/libs/` from `python/requirements.txt`, stages pinned native `tree-sitter` wheels into `bundled/native/`, and smoke-tests native resolution.
+3. `python -m nox -s lint` — runs `npm run lint`, `npm run typecheck`, `npm run format-check`, `python -m compileall -q python`, `build/verify_package.py`, and `build/verify_docs.py`.
+4. `python -m nox -s tests` — runs `npm test`, verifies bundled Python imports, and runs `unittest discover` with `PYTHONPATH="python:bundled/libs"`.
+5. `python -m nox -s e2e` — builds the production webpack bundle and runs the VS Code Extension Host E2E suite under `xvfb-run`.
+6. `python -m nox -s build_package` — builds `frappe-vscode.vsix`, verifies archive integrity and required entries, and uploads it as a CI artifact without publishing.
 
 ---
 

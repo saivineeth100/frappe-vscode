@@ -1048,19 +1048,28 @@ class TestPlan10c6PackagingAndTests(unittest.TestCase):
         self.assertIsNotNone(ToolServer)
         self.assertIsNotNone(ToolServerConfig)
 
-        # CI and release workflows must expose bundled/libs for smoke test and unittest discover
+        # noxfile.py must own the real bundled/libs + bundled/native workflow without mutating lockfiles in setup/build_package
+        nox_text = (repo_root / "noxfile.py").read_text(encoding="utf-8")
+        for session_name in ("def setup(", "def lint(", "def tests(", "def e2e(", "def build_package(", "def update_packages("):
+            self.assertIn(session_name, nox_text, f"noxfile.py missing session {session_name}")
+        self.assertIn("build.package_native", nox_text)
+        self.assertIn("build/verify_package.py", nox_text)
+        self.assertIn("build/verify_docs.py", nox_text)
+        self.assertIn("bundled/libs", nox_text)
+        self.assertNotIn(
+            "_update_pip_packages",
+            nox_text.split("def setup(", 1)[1].split("def update_packages(", 1)[0],
+            "setup/build_package must not mutate lockfiles via _update_pip_packages",
+        )
+
+        # CI and release workflows must delegate verification steps to noxfile.py on Python 3.11
         for wf_rel in (".github/workflows/ci.yml", ".github/workflows/release.yml"):
             text = (repo_root / wf_rel).read_text(encoding="utf-8")
-            self.assertIn(
-                "sys.path.insert(0, 'bundled/libs')",
-                text.split("Smoke test bundled/native resolution", 1)[1].split("Verify Python sources", 1)[0],
-                f"{wf_rel} smoke test must include bundled/libs on sys.path",
-            )
-            self.assertIn(
-                'PYTHONPATH="python:bundled/libs" python -m unittest discover',
-                text,
-                f"{wf_rel} must set PYTHONPATH=python:bundled/libs for unittest discover",
-            )
+            self.assertIn("requirements-dev.txt", text, f"{wf_rel} must install nox via requirements-dev.txt")
+            for sess in ("setup", "lint", "tests", "e2e"):
+                self.assertIn(f"python -m nox -s {sess}", text, f"{wf_rel} must run nox session {sess}")
+        ci_text = (repo_root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        self.assertIn("python -m nox -s build_package", ci_text)
 
 
 if __name__ == "__main__":

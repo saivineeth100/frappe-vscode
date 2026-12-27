@@ -50,56 +50,20 @@ jobs:
       - name: Install Node dependencies
         run: npm ci
 
-      - name: Lint TypeScript
-        run: npm run lint
+      - name: Install Nox
+        run: python -m pip install --disable-pip-version-check --no-cache-dir -r python/requirements-dev.txt
 
-      - name: Typecheck TypeScript
-        run: npm run typecheck
+      - name: Setup bundled Python & native dependencies
+        run: python -m nox -s setup
 
-      - name: Check Prettier formatting
-        run: npm run format-check
+      - name: Lint, typecheck, format & parity checks
+        run: python -m nox -s lint
 
-      - name: Test TypeScript helpers
-        run: npm test
-
-      - name: Build production bundle
-        run: npm run package
-
-      - name: Install bundled Python dependencies
-        run: |
-          python -m pip install --disable-pip-version-check \
-            -t ./bundled/libs \
-            --no-cache-dir \
-            --implementation py \
-            --no-deps \
-            --upgrade \
-            -r ./python/requirements.txt
-
-      - name: Stage native tree-sitter wheels into bundled/native
-        run: |
-          WHEELHOUSE="$(mktemp -d)"
-          python -m pip download --disable-pip-version-check \
-            --only-binary=:all: \
-            --no-deps \
-            --dest "${WHEELHOUSE}" \
-            tree-sitter==0.25.2 tree-sitter-javascript==0.25.0
-          python -m build.package_native --target linux-x64 --stage-root . --wheelhouse "${WHEELHOUSE}"
-          rm -rf "${WHEELHOUSE}"
-
-      - name: Smoke test bundled/native resolution
-        run: |
-          python -c "import pathlib, sys; sys.path.insert(0, 'python'); sys.path.insert(0, 'bundled/libs'); from lsp_common.native_bundle import load_js_parser, reset_native_cache; reset_native_cache(); bundle = load_js_parser(); assert bundle.available, bundle.reason; import tree_sitter, tree_sitter_javascript; native_root = (pathlib.Path.cwd() / 'bundled' / 'native').resolve(); assert pathlib.Path(tree_sitter.__file__).resolve().is_relative_to(native_root), tree_sitter.__file__; assert pathlib.Path(tree_sitter_javascript.__file__).resolve().is_relative_to(native_root), tree_sitter_javascript.__file__; tree = bundle.parse_bytes(b'frappe.ui.form.on(\"Sales Invoice\", {});'); assert tree is not None and tree.root_node.type == 'program'; print('OK bundled/native:', tree_sitter.__file__, tree_sitter_javascript.__file__)"
-
-      - name: Verify Python sources, bundled imports, native manifest, docs parity, and unit tests
-        run: |
-          python -m compileall -q python
-          python build/verify_package.py
-          python build/verify_docs.py
-          python -c "import sys, importlib.metadata; sys.path.insert(0, 'python'); sys.path.insert(0, 'bundled/libs'); import pygls, lsprotocol, cattrs, attrs, packaging, parso, lsp_common, frappe_engine; from lsp_common import ToolServer, ToolServerConfig; from pygls.lsp.server import LanguageServer; print('OK pygls', importlib.metadata.version('pygls'), 'parso', parso.__version__)"
-          PYTHONPATH="python:bundled/libs" python -m unittest discover -s python/tests -p "test_*.py" -v
+      - name: Run TypeScript & Python unit tests
+        run: python -m nox -s tests
 
       - name: Run VS Code Extension Host E2E tests
-        run: xvfb-run -a npm run test:e2e
+        run: python -m nox -s e2e
 
   package-targets:
     name: Package Platform VSIX (${{ matrix.target }})
