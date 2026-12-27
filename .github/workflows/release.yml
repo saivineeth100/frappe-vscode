@@ -92,7 +92,7 @@ jobs:
 
       - name: Smoke test bundled/native resolution
         run: |
-          python -c "import pathlib, sys; sys.path.insert(0, 'python'); from lsp_common.native_bundle import load_js_parser, reset_native_cache; reset_native_cache(); bundle = load_js_parser(); assert bundle.available, bundle.reason; import tree_sitter, tree_sitter_javascript; native_root = (pathlib.Path.cwd() / 'bundled' / 'native').resolve(); assert pathlib.Path(tree_sitter.__file__).resolve().is_relative_to(native_root), tree_sitter.__file__; assert pathlib.Path(tree_sitter_javascript.__file__).resolve().is_relative_to(native_root), tree_sitter_javascript.__file__; tree = bundle.parse_bytes(b'frappe.ui.form.on(\"Sales Invoice\", {});'); assert tree is not None and tree.root_node.type == 'program'; print('OK bundled/native:', tree_sitter.__file__, tree_sitter_javascript.__file__)"
+          python -c "import pathlib, sys; sys.path.insert(0, 'python'); sys.path.insert(0, 'bundled/libs'); from lsp_common.native_bundle import load_js_parser, reset_native_cache; reset_native_cache(); bundle = load_js_parser(); assert bundle.available, bundle.reason; import tree_sitter, tree_sitter_javascript; native_root = (pathlib.Path.cwd() / 'bundled' / 'native').resolve(); assert pathlib.Path(tree_sitter.__file__).resolve().is_relative_to(native_root), tree_sitter.__file__; assert pathlib.Path(tree_sitter_javascript.__file__).resolve().is_relative_to(native_root), tree_sitter_javascript.__file__; tree = bundle.parse_bytes(b'frappe.ui.form.on(\"Sales Invoice\", {});'); assert tree is not None and tree.root_node.type == 'program'; print('OK bundled/native:', tree_sitter.__file__, tree_sitter_javascript.__file__)"
 
       - name: Verify Python sources, bundled imports, native manifest, docs parity, and unit tests
         run: |
@@ -100,7 +100,7 @@ jobs:
           python build/verify_package.py
           python build/verify_docs.py
           python -c "import sys, importlib.metadata; sys.path.insert(0, 'python'); sys.path.insert(0, 'bundled/libs'); import pygls, lsprotocol, cattrs, attrs, packaging, parso, lsp_common, frappe_engine; from lsp_common import ToolServer, ToolServerConfig; from pygls.lsp.server import LanguageServer; print('OK pygls', importlib.metadata.version('pygls'), 'parso', parso.__version__)"
-          python -m unittest discover -s python/tests -p "test_*.py" -v
+          PYTHONPATH="python:bundled/libs" python -m unittest discover -s python/tests -p "test_*.py" -v
 
       - name: Run VS Code Extension Host E2E tests
         if: matrix.python-version == '3.14'

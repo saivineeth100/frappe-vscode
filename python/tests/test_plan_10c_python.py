@@ -1018,6 +1018,50 @@ class TestPlan10c6PackagingAndTests(unittest.TestCase):
         self.assertTrue(expected_notifs.issubset(notifs), f"Missing notifications: {expected_notifs - notifs}")
         self.assertEqual(mod.verify_docs_parity(repo_root), [])
 
+    def test_lsp_common_lazy_server_import_and_ci_bundled_libs_path(self) -> None:
+        import subprocess
+
+        repo_root = _PY_ROOT.parent
+        # Importing lsp_common.native_bundle must not require lsprotocol/pygls to be installed.
+        probe = (
+            "import sys; "
+            f"sys.path.insert(0, {str(_PY_ROOT)!r}); "
+            "sys.modules['lsprotocol'] = None; "
+            "sys.modules['lsprotocol.types'] = None; "
+            "sys.modules['pygls'] = None; "
+            "from lsp_common.native_bundle import load_js_parser, reset_native_cache; "
+            "print('OK', callable(load_js_parser), callable(reset_native_cache))"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", probe],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, f"stderr: {proc.stderr}\nstdout: {proc.stdout}")
+        self.assertIn("OK True True", proc.stdout)
+
+        # ToolServer and ToolServerConfig must remain importable from lsp_common
+        from lsp_common import ToolServer, ToolServerConfig
+
+        self.assertIsNotNone(ToolServer)
+        self.assertIsNotNone(ToolServerConfig)
+
+        # CI and release workflows must expose bundled/libs for smoke test and unittest discover
+        for wf_rel in (".github/workflows/ci.yml", ".github/workflows/release.yml"):
+            text = (repo_root / wf_rel).read_text(encoding="utf-8")
+            self.assertIn(
+                "sys.path.insert(0, 'bundled/libs')",
+                text.split("Smoke test bundled/native resolution", 1)[1].split("Verify Python sources", 1)[0],
+                f"{wf_rel} smoke test must include bundled/libs on sys.path",
+            )
+            self.assertIn(
+                'PYTHONPATH="python:bundled/libs" python -m unittest discover',
+                text,
+                f"{wf_rel} must set PYTHONPATH=python:bundled/libs for unittest discover",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

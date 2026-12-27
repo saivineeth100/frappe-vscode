@@ -24,7 +24,10 @@ from .process_runner import (
     update_environ_path,
     update_sys_path,
 )
-from .server import ToolServer, ToolServerConfig
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .server import ToolServer, ToolServerConfig
 
 __all__ = [
     # paths
@@ -52,3 +55,12 @@ __all__ = [
     "ToolServerConfig",
     "ToolServer",
 ]
+
+
+def __getattr__(name: str) -> Any:
+    """Lazy-load LSP server helpers so pure-stdlib submodules do not require bundled lsprotocol/pygls."""
+    if name in ("ToolServer", "ToolServerConfig"):
+        from . import server
+
+        return getattr(server, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
