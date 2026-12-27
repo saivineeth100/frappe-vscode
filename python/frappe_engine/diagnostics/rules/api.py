@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from ..context import ValidationContext
 from ..facts import Capability
 from ..models import (
@@ -445,6 +447,20 @@ def _detect_invalid_python_callable_target(ctx: ValidationContext, branch: RuleB
     return BranchOutcome(evidence=tuple(evidence), state=BranchState.EVALUATED, evaluated_candidates=candidates)
 
 
+def _missing_required_for_signature(parsed_sig: Any, positional_count: int, passed_kw: set[str]) -> list[str]:
+    required_params = [
+        p
+        for p in parsed_sig.params
+        if "=" not in p.label and not p.is_vararg and not p.is_kwarg and p.name not in ("self", "cls")
+    ]
+    return [
+        p.name
+        for p_idx, p in enumerate(required_params)
+        if not (p_idx < positional_count and not p.keyword_only)
+        and not (p.name in passed_kw and not p.positional_only)
+    ]
+
+
 def _detect_missing_required_args(ctx: ValidationContext, branch: RuleBranch) -> BranchOutcome:
     """FR-API-007: Missing required call arguments per VersionedRegistry MethodSpec signature."""
     from ...signature_help import parse_method_signature
@@ -460,38 +476,41 @@ def _detect_missing_required_args(ctx: ValidationContext, branch: RuleBranch) ->
         if call.is_incomplete:
             continue
         spec = reg.py_methods.get(call.callee)
-        sig_str = getattr(spec, "signature", None) if spec is not None else None
-        if not sig_str:
+        if spec is None:
             continue
-        parsed_sig = parse_method_signature(sig_str)
-        if parsed_sig is None:
-            continue
-        required_params = [
-            p
-            for p in parsed_sig.params
-            if "=" not in p.label and not p.is_vararg and not p.is_kwarg and p.name not in ("self", "cls")
+        sig_candidates = [
+            s for s in (getattr(spec, "signature", None), *getattr(spec, "overloads", ())) if s
         ]
-        if not required_params:
+        parsed_sigs = [ps for s in sig_candidates if (ps := parse_method_signature(s)) is not None]
+        if not parsed_sigs:
+            continue
+        has_required = any(
+            "=" not in p.label and not p.is_vararg and not p.is_kwarg and p.name not in ("self", "cls")
+            for ps in parsed_sigs
+            for p in ps.params
+        )
+        if not has_required:
             continue
         candidates += 1
         passed_kw = set(call.passed_kwarg_names)
-        missing = [
-            p.name
-            for p_idx, p in enumerate(required_params)
-            if p_idx >= call.positional_count and p.name not in passed_kw
+        missing_per_sig = [
+            _missing_required_for_signature(ps, call.positional_count, passed_kw)
+            for ps in parsed_sigs
         ]
-        if missing:
-            span = line_col_span(smap, call.line, call.col, call.end_line, call.end_col)
-            evidence.append(
-                make_evidence(
-                    "FR-API-007",
-                    branch.key,
-                    SubjectKind.CALL,
-                    span,
-                    f"api007:{idx}:{call.callee}:{','.join(missing)}:{span.start}",
-                    sorted_fields(callee=call.callee, target=",".join(missing), reason="missing_required_arguments"),
-                )
+        if any(not m for m in missing_per_sig):
+            continue
+        missing = missing_per_sig[0]
+        span = line_col_span(smap, call.line, call.col, call.end_line, call.end_col)
+        evidence.append(
+            make_evidence(
+                "FR-API-007",
+                branch.key,
+                SubjectKind.CALL,
+                span,
+                f"api007:{idx}:{call.callee}:{','.join(missing)}:{span.start}",
+                sorted_fields(callee=call.callee, target=",".join(missing), reason="missing_required_arguments"),
             )
+        )
     return BranchOutcome(evidence=tuple(evidence), state=BranchState.EVALUATED, evaluated_candidates=candidates)
 
 

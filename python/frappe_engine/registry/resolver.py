@@ -9,7 +9,7 @@ from functools import lru_cache
 from types import MappingProxyType
 from typing import Any
 
-from .constants import DEFAULT_REGISTRY_FLAGS, KWARG_COMPLETION_META
+from .constants import BASELINE_BUILTIN_TABLES, DEFAULT_REGISTRY_FLAGS, KWARG_COMPLETION_META
 from .hooks import DOC_EVENT_CATALOG, HOOK_SPEC_LIST, SCHEDULER_EVENT_CATALOG
 from .js_apis import JS_LIFECYCLE_EVENT_SPECS, JS_METHOD_SPECS
 from .py_client_perms import PY_CLIENT_PERMS_METHOD_SPECS
@@ -255,6 +255,9 @@ class VersionedRegistry:
     js_callable_callees: frozenset[str]
     js_tracked_calls: frozenset[str]
 
+    # Core internal non-DocType tables (versioned via VersionDelta)
+    builtin_tables: frozenset[str] = frozenset()
+
     @property
     def version_qualified(self) -> bool:
         """Return True when the requested Frappe version resolved directly without clamping.
@@ -286,6 +289,7 @@ class VersionedRegistry:
                 "removed_py_methods": sorted(self.removed_py_methods.keys()),
                 "removed_hooks": sorted(self.removed_hooks.keys()),
                 "removed_doc_events": sorted(self.removed_doc_events.keys()),
+                "builtin_tables": sorted(self.builtin_tables),
             },
         )
 
@@ -396,6 +400,7 @@ def _baseline_state() -> dict[str, Any]:
         "js_lifecycle_hooks": {s.name: s for s in JS_LIFECYCLE_EVENT_SPECS},
         "kwarg_completion_meta": {k: dict(v) for k, v in KWARG_COMPLETION_META.items()},
         "flags": dict(DEFAULT_REGISTRY_FLAGS),
+        "builtin_tables": set(BASELINE_BUILTIN_TABLES),
         "removed_py_methods": {},
         "removed_doc_methods": {},
         "removed_js_methods": {},
@@ -514,6 +519,8 @@ def _apply_delta_to_state(state: dict[str, Any], delta: VersionDelta) -> None:
         state["kwarg_completion_meta"][kw] = dict(meta)
 
     state["flags"].update(delta.flags)
+    state["builtin_tables"].update(delta.builtin_tables_add)
+    state["builtin_tables"].difference_update(delta.builtin_tables_remove)
 
 
 def _find_delta_path(
@@ -697,6 +704,7 @@ def _freeze_state(
         js_doctype_callees=js_doctype_callees,
         js_callable_callees=js_callable_callees,
         js_tracked_calls=js_tracked_calls,
+        builtin_tables=frozenset(state["builtin_tables"]),
     )
 
 

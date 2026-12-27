@@ -9,9 +9,11 @@ from ..context import ValidationContext
 from ..facts import Capability
 from ..facts.json import JsonArray, JsonObject, JsonString
 from ..models import (
+    BranchApplicability,
     BranchState,
     DiagnosticSeverity,
     FactStatus,
+    PathProfile,
     RuleBranch,
     RuleDefaultPolicy,
     RuleSpec,
@@ -123,8 +125,11 @@ def _detect_unknown_doctype(ctx: ValidationContext, branch: RuleBranch) -> Branc
         if py_res.value is None:
             return BranchOutcome(state=BranchState.UNAVAILABLE)
         smap = py_res.value.source_map
+        builtin_tables = getattr(ctx.registry, "builtin_tables", frozenset())
         for idx, call in enumerate(py_res.value.analysis.frappe_calls):
             if not call.doctype_arg or call.doctype_is_dynamic:
+                continue
+            if call.doctype_arg in builtin_tables:
                 continue
             candidates += 1
             res = _lookup_doctype(ctx, call.doctype_arg)
@@ -701,8 +706,20 @@ FR_DT_001 = RuleSpec(
     title="Unknown DocType",
     subject_kind=SubjectKind.DOCTYPE_REFERENCE,
     branches=(
-        RuleBranch("python-doctype", SourceDomain.PYTHON, ("PYTHON",), evidence_schema=GENERIC_REASON_SCHEMA),
-        RuleBranch("js-doctype", SourceDomain.JAVASCRIPT, ("JAVASCRIPT",), evidence_schema=GENERIC_REASON_SCHEMA),
+        RuleBranch(
+            "python-doctype",
+            SourceDomain.PYTHON,
+            ("PYTHON",),
+            applicability=BranchApplicability(path=PathProfile.NOT_TEST),
+            evidence_schema=GENERIC_REASON_SCHEMA,
+        ),
+        RuleBranch(
+            "js-doctype",
+            SourceDomain.JAVASCRIPT,
+            ("JAVASCRIPT",),
+            applicability=BranchApplicability(path=PathProfile.NOT_TEST),
+            evidence_schema=GENERIC_REASON_SCHEMA,
+        ),
     ),
     default_policy=RuleDefaultPolicy(enabled=True, severity=DiagnosticSeverity.ERROR),
     detector=_detect_unknown_doctype,
@@ -714,8 +731,20 @@ FR_DT_002 = RuleSpec(
     title="Unknown field",
     subject_kind=SubjectKind.FIELD_REFERENCE,
     branches=(
-        RuleBranch("python-field", SourceDomain.PYTHON, ("PYTHON",), evidence_schema=GENERIC_REASON_SCHEMA),
-        RuleBranch("js-field", SourceDomain.JAVASCRIPT, ("JAVASCRIPT",), evidence_schema=GENERIC_REASON_SCHEMA),
+        RuleBranch(
+            "python-field",
+            SourceDomain.PYTHON,
+            ("PYTHON",),
+            applicability=BranchApplicability(path=PathProfile.NOT_TEST),
+            evidence_schema=GENERIC_REASON_SCHEMA,
+        ),
+        RuleBranch(
+            "js-field",
+            SourceDomain.JAVASCRIPT,
+            ("JAVASCRIPT",),
+            applicability=BranchApplicability(path=PathProfile.NOT_TEST),
+            evidence_schema=GENERIC_REASON_SCHEMA,
+        ),
     ),
     default_policy=RuleDefaultPolicy(enabled=True, severity=DiagnosticSeverity.ERROR),
     detector=_detect_unknown_field,

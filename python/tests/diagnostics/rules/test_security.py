@@ -28,7 +28,14 @@ def _src(text: str, lang: SourceLanguage, path: str) -> AnalysisSource:
 class TestSecurityRules(unittest.TestCase):
     def test_sec_001_through_015(self) -> None:
         svc = ValidationService()
-        cfg = HostDiagnosticConfig(enabled=True, rules={"FR-SEC-014": RuleOverride(enabled=True)})
+        cfg = HostDiagnosticConfig(
+            enabled=True,
+            rules={
+                "FR-SEC-009": RuleOverride(enabled=True),
+                "FR-SEC-010": RuleOverride(enabled=True),
+                "FR-SEC-014": RuleOverride(enabled=True),
+            },
+        )
 
         py_code = (
             "@frappe.whitelist(allow_guest=True)\n"
@@ -60,6 +67,18 @@ class TestSecurityRules(unittest.TestCase):
             "FR-SEC-013", "FR-SEC-014", "FR-SEC-015",
         }
         self.assertTrue(expected.issubset(ids), msg=f"Missing: {expected - ids}")
+
+        # FR-SEC-009 and FR-SEC-010 are opt-in (off by default).
+        res_default = svc.validate(
+            ValidationRequest(
+                source=_src(py_code, SourceLanguage.PYTHON, "/b/apps/my_app/my_app/api.py"),
+                app_name="my_app",
+                rel_path="my_app/api.py",
+            )
+        )
+        default_ids = {f.rule_id for f in res_default.findings}
+        self.assertNotIn("FR-SEC-009", default_ids)
+        self.assertNotIn("FR-SEC-010", default_ids)
 
         # FR-SEC-007: @frappe.whitelist() inside test_*.py
         res_t = svc.validate(

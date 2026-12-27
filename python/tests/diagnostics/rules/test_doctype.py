@@ -116,6 +116,83 @@ class TestDocTypeRules(unittest.TestCase):
         )
         self.assertTrue(any(f.rule_id == "FR-DT-005" for f in res_h.findings))
 
+    def test_dt_002_excludes_test_files(self) -> None:
+        py_code = "frappe.db.get_value('Customer', 'C1', 'missing_field')\n"
+        res_test = self.svc.validate(
+            ValidationRequest(
+                source=_src(py_code, SourceLanguage.PYTHON, "/b/apps/my_app/my_app/test_customer.py"),
+                app_name="my_app",
+                rel_path="my_app/test_customer.py",
+                lookup=self.qsvc,
+            )
+        )
+        self.assertFalse(any(f.rule_id == "FR-DT-002" for f in res_test.findings))
+
+        res_prod = self.svc.validate(
+            ValidationRequest(
+                source=_src(py_code, SourceLanguage.PYTHON, "/b/apps/my_app/my_app/customer.py"),
+                app_name="my_app",
+                rel_path="my_app/customer.py",
+                lookup=self.qsvc,
+            )
+        )
+        self.assertTrue(any(f.rule_id == "FR-DT-002" for f in res_prod.findings))
+
+    def test_dt_001_excludes_tests_and_versioned_builtin_tables(self) -> None:
+        from frappe_engine.registry.resolver import build_registry
+        from frappe_engine.registry.types import VersionDelta
+
+        # Test files are excluded for FR-DT-001.
+        test_code = "frappe.db.get_value('NonExistentDT', 'X1', 'name')\n"
+        res_test = self.svc.validate(
+            ValidationRequest(
+                source=_src(test_code, SourceLanguage.PYTHON, "/b/apps/my_app/my_app/test_customer.py"),
+                app_name="my_app",
+                rel_path="my_app/test_customer.py",
+                lookup=self.qsvc,
+            )
+        )
+        self.assertFalse(any(f.rule_id == "FR-DT-001" for f in res_test.findings))
+
+        # Baseline built-in SQL tables (Series, Sessions, Singles) are allowed in prod.
+        builtin_code = (
+            "frappe.db.get_value('Singles', 'System Settings', 'value')\n"
+            "frappe.db.delete('Sessions', {'user': 'Guest'})\n"
+            "frappe.db.get_value('Series', 'INV-', 'current')\n"
+        )
+        res_builtin = self.svc.validate(
+            ValidationRequest(
+                source=_src(builtin_code, SourceLanguage.PYTHON, "/b/apps/my_app/my_app/sessions.py"),
+                app_name="my_app",
+                rel_path="my_app/sessions.py",
+                lookup=self.qsvc,
+            )
+        )
+        self.assertFalse(any(f.rule_id == "FR-DT-001" for f in res_builtin.findings))
+
+        # Historical patches are NOT skipped.
+        patch_code = "frappe.db.get_value('OldRemovedDT', 'X1', 'name')\n"
+        res_patch = self.svc.validate(
+            ValidationRequest(
+                source=_src(patch_code, SourceLanguage.PYTHON, "/b/apps/my_app/my_app/patches/v10_0/fix.py"),
+                app_name="my_app",
+                rel_path="my_app/patches/v10_0/fix.py",
+                lookup=self.qsvc,
+            )
+        )
+        self.assertTrue(any(f.rule_id == "FR-DT-001" for f in res_patch.findings))
+
+        # Version delta can add/remove built-in tables per Frappe version.
+        delta = VersionDelta(
+            from_version=16,
+            to_version=17,
+            builtin_tables_add=frozenset({"CustomInternal"}),
+            builtin_tables_remove=frozenset({"Singles"}),
+        )
+        reg_v17 = build_registry("17.0.0", deltas=(delta,), baseline_version=16)
+        self.assertIn("CustomInternal", reg_v17.builtin_tables)
+        self.assertNotIn("Singles", reg_v17.builtin_tables)
+
 
     def test_category_fixture_file(self) -> None:
         from tests.diagnostics.rules._fixture_loader import load_category_fixture, run_fixture_case

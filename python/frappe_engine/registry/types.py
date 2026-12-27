@@ -622,3 +622,7 @@ class VersionDelta:
     kwargs_meta_add: dict[str, dict[str, Any]] = field(default_factory=dict)
     kwargs_meta_remove: frozenset[str] = frozenset()
     flags: dict[str, Any] = field(default_factory=dict)
+
+    # Core internal non-DocType tables (e.g. Series, Sessions, Singles)
+    builtin_tables_add: frozenset[str] = frozenset()
+    builtin_tables_remove: frozenset[str] = frozenset()

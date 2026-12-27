@@ -350,7 +350,7 @@ Retained reference links (the current scoped contract above governs; mutable bra
 <a id="fr-sec-009"></a>
 ## Session user switching (FR-SEC-009)
 
-**Default:** Information · enabled · configurable.
+**Default:** Information · opt-in (disabled by default) · configurable.
 
 **Current behavior:** Keep resolved set_user identity-switch review; actual authentication setup or restored impersonation may be legitimate. No automatic escalation based on call spelling.
 
@@ -387,7 +387,7 @@ Retained reference links (the current scoped contract above governs; mutable bra
 <a id="fr-sec-010"></a>
 ## Filesystem access review (FR-SEC-010)
 
-**Default:** Information · enabled · configurable.
+**Default:** Information · opt-in (disabled by default) · configurable.
 
 **Current behavior:** Keep actual builtin open structural filesystem review with existing exclusions; fixed trusted path may be legitimate. No traversal claim without origin/containment proof; no new taint engine.
 

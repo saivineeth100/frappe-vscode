@@ -101,8 +101,8 @@ Some optional coding conventions are off by default. A finding does not prove an
 | [FR-SEC-006](rules/security.md#fr-sec-006) | Site-wide realtime event review | Warning | On |
 | [FR-SEC-007](rules/security.md#fr-sec-007) | Unprotected test endpoint | Error | On |
 | [FR-SEC-008](rules/security.md#fr-sec-008) | Broad All-role permission review | Warning | On |
-| [FR-SEC-009](rules/security.md#fr-sec-009) | Session identity switching review | Information | On |
-| [FR-SEC-010](rules/security.md#fr-sec-010) | Filesystem access review | Information | On |
+| [FR-SEC-009](rules/security.md#fr-sec-009) | Session identity switching review | Information | Opt-in |
+| [FR-SEC-010](rules/security.md#fr-sec-010) | Filesystem access review | Information | Opt-in |
 | [FR-SEC-011](rules/security.md#fr-sec-011) | Exception formatting review | Information | On |
 | [FR-SEC-012](rules/security.md#fr-sec-012) | Dynamic execution review | Information | On |
 | [FR-SEC-013](rules/security.md#fr-sec-013) | Template rendering review | Information | On |

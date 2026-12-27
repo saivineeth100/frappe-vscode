@@ -13,13 +13,13 @@ The performance category identifies repeated database-access patterns that deser
 
 **Default:** Information · enabled · configurable.
 
-**Current behavior:** Keep proven repeated evaluation in same loop scope, not measured database count; exclude one-shot phases, unresolved API identity. Distinguish cache hit possibility, cardinality and permission semantics in guidance.
+**Current behavior:** Keep proven repeated evaluation in same loop scope, not measured database count; exclude test files, `frappe.get_all`, `frappe.get_doc({...})` dict construction, one-shot phases, and unresolved API identity. Distinguish cache hit possibility, cardinality and permission semantics in guidance.
 
 ### Applicability
 
 | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|
-| `query-loop` | PYTHON | all | any | any | — |
+| `query-loop` | PYTHON | not-test | any | any | — |
 
 ### Examples and limits
 

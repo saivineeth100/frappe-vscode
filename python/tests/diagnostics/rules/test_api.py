@@ -92,6 +92,27 @@ class TestApiRules(unittest.TestCase):
             finally:
                 store.close()
 
+    def test_api_007_respects_method_overloads(self) -> None:
+        svc = ValidationService()
+        cases = (
+            ("get_doc_two_args", 'frappe.get_doc("ToDo", "TODO-0001")\n'),
+            ("get_doc_single_doctype", 'frappe.get_doc("System Settings")\n'),
+            ("get_doc_dict", 'frappe.get_doc({"doctype": "ToDo", "description": "hi"})\n'),
+            ("get_doc_kwargs", 'frappe.get_doc(doctype="ToDo", description="hi")\n'),
+            ("get_cached_doc_single_doctype", 'frappe.get_cached_doc("System Settings")\n'),
+            ("get_cached_doc_kwargs", 'frappe.get_cached_doc(doctype="ToDo", name="TODO-0001")\n'),
+        )
+        for name, code in cases:
+            with self.subTest(case=name):
+                res = svc.validate(
+                    ValidationRequest(
+                        source=_src(code, SourceLanguage.PYTHON, "/b/apps/my_app/my_app/use.py"),
+                        app_name="my_app",
+                        rel_path="my_app/use.py",
+                    )
+                )
+                api007 = [f for f in res.findings if f.rule_id == "FR-API-007"]
+                self.assertEqual(api007, [], f"Unexpected FR-API-007 for {name}: {api007}")
 
     def test_category_fixture_file(self) -> None:
         from tests.diagnostics.rules._fixture_loader import load_category_fixture, run_fixture_case

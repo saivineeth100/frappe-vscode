@@ -137,8 +137,8 @@ A shadowed `frappe`, arbitrary object property or unrelated literal does not bec
 
 | Canonical ID | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|---|
-| `FR-DT-001` | `python-reference` | PYTHON | all | any | any | — |
-| `FR-DT-001` | `javascript-reference` | JAVASCRIPT | all | any | any | — |
+| `FR-DT-001` | `python-reference` | PYTHON | not-test | any | any | — |
+| `FR-DT-001` | `javascript-reference` | JAVASCRIPT | not-test | any | any | — |
 | `FR-DT-001` | `hook-key` | HOOKS | all | hooks-file | any | — |
 | `FR-DT-001` | `fixture-doctype` | HOOKS | all | hooks-file | any | — |
 
@@ -286,8 +286,8 @@ Valid document member, known method, ordinary runtime/onload key and arbitrary n
 
 | Canonical ID | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|---|
-| `FR-DT-002` | `python-reference` | PYTHON | all | any | any | — |
-| `FR-DT-002` | `javascript-reference` | JAVASCRIPT | all | any | any | — |
+| `FR-DT-002` | `python-reference` | PYTHON | not-test | any | any | — |
+| `FR-DT-002` | `javascript-reference` | JAVASCRIPT | not-test | any | any | — |
 | `FR-DT-002` | `expression-reference` | EMBEDDED_JS | all | eligible-embedded-unit | any | — |
 | `FR-DT-002` | `fixture-filter` | HOOKS | all | hooks-file | any | — |
 

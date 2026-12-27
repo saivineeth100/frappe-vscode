@@ -156,6 +156,10 @@ DEFAULT_REGISTRY_FLAGS: dict[str, Any] = {
     "deprecate_cur_frm": True,
 }
 
+# Core internal SQL tables in frappe/database/mariadb/framework_mariadb.sql
+# that have no DocType JSON definition. Version deltas may add/remove entries.
+BASELINE_BUILTIN_TABLES: frozenset[str] = frozenset({"Series", "Sessions", "Singles"})
+
 RUNTIME_DOC_ATTRS = frozenset({"doctype", "flags", "meta"})
 FILTER_OPERATORS = (
     "=", "!=", "<", ">", "<=", ">=", "like", "not like", "in", "not in",

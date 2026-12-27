@@ -161,7 +161,7 @@ Further reading: [Users and Permissions guide](https://docs.frappe.io/framework/
 <a id="fr-sec-009"></a>
 ## Session identity switching review (FR-SEC-009)
 
-**Severity:** Information · **Default:** On
+**Severity:** Information · **Default:** Opt-in
 
 ### Why this appears
 
@@ -178,7 +178,7 @@ Further reading: [v15 set_user implementation](https://github.com/frappe/frappe/
 <a id="fr-sec-010"></a>
 ## Filesystem access review (FR-SEC-010)
 
-**Severity:** Information · **Default:** On
+**Severity:** Information · **Default:** Opt-in
 
 ### Why this appears
 
