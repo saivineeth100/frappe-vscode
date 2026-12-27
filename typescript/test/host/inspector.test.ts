@@ -64,6 +64,7 @@ test('SLA-4 zero retainContextWhenHidden: true anywhere in typescript/src and ap
     const srcRoot = path.resolve(process.cwd(), 'typescript', 'src');
     const offenders: string[] = [];
 
+    const frappeAppsOffenders: string[] = [];
     const walk = (dir: string) => {
         for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
             const full = path.join(dir, entry.name);
@@ -74,11 +75,19 @@ test('SLA-4 zero retainContextWhenHidden: true anywhere in typescript/src and ap
                 if (/retainContextWhenHidden\s*:\s*true/.test(content)) {
                     offenders.push(path.relative(srcRoot, full));
                 }
+                if (content.includes('frappe_apps')) {
+                    frappeAppsOffenders.push(path.relative(srcRoot, full));
+                }
             }
         }
     };
     walk(srcRoot);
     assert.deepEqual(offenders, [], `Found forbidden retainContextWhenHidden: true in ${offenders.join(', ')}`);
+    assert.deepEqual(
+        frappeAppsOffenders,
+        [],
+        `Found retired frappe_apps references in typescript/src/: ${frappeAppsOffenders.join(', ')}`,
+    );
     assert.equal(
         fs.existsSync(path.join(srcRoot, 'views', 'apps_webview.ts')),
         false,

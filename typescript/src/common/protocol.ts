@@ -52,6 +52,9 @@ export interface McpReadyDto {
     mode?: string;
     toolCount?: number;
     resourceCount?: number;
+    benchRoot?: string;
+    apps?: Array<{ name: string; version?: string | null }>;
+    version?: string;
 }
 
 export function isGenerationCurrent(expectedGeneration: number, currentGeneration: number): boolean {
@@ -67,7 +70,16 @@ export function validatePagedResponse<T = unknown>(raw: unknown): PagedResponse<
         throw new Error('Malformed paged response: expected object with items array');
     }
     const items = raw.items as T[];
-    const total = typeof raw.total === 'number' && Number.isFinite(raw.total) ? raw.total : items.length;
+    const countsTotal =
+        isPlainRecord(raw.counts) && typeof raw.counts.total === 'number' && Number.isFinite(raw.counts.total)
+            ? raw.counts.total
+            : undefined;
+    const total =
+        countsTotal !== undefined
+            ? countsTotal
+            : typeof raw.total === 'number' && Number.isFinite(raw.total)
+              ? raw.total
+              : items.length;
     const nextCursor = typeof raw.nextCursor === 'string' && raw.nextCursor.length > 0 ? raw.nextCursor : null;
     return { items, total, nextCursor };
 }
@@ -140,6 +152,20 @@ export function validateMcpReadyPayload(raw: unknown): McpReadyDto | undefined {
     } catch {
         return undefined;
     }
+    let apps: Array<{ name: string; version?: string | null }> | undefined;
+    if (Array.isArray(raw.apps)) {
+        apps = [];
+        for (const entry of raw.apps) {
+            if (typeof entry === 'string' && entry.trim().length > 0) {
+                apps.push({ name: entry.trim() });
+            } else if (isPlainRecord(entry) && typeof entry.name === 'string' && entry.name.trim().length > 0) {
+                apps.push({
+                    name: entry.name.trim(),
+                    ...(typeof entry.version === 'string' || entry.version === null ? { version: entry.version } : {}),
+                });
+            }
+        }
+    }
     return {
         url: raw.url,
         token: raw.token,
@@ -147,6 +173,11 @@ export function validateMcpReadyPayload(raw: unknown): McpReadyDto | undefined {
         ...(typeof raw.mode === 'string' ? { mode: raw.mode } : {}),
         ...(typeof raw.toolCount === 'number' ? { toolCount: raw.toolCount } : {}),
         ...(typeof raw.resourceCount === 'number' ? { resourceCount: raw.resourceCount } : {}),
+        ...(typeof raw.benchRoot === 'string' && raw.benchRoot.trim().length > 0
+            ? { benchRoot: raw.benchRoot.trim() }
+            : {}),
+        ...(apps ? { apps } : {}),
+        ...(typeof raw.version === 'string' && raw.version.trim().length > 0 ? { version: raw.version.trim() } : {}),
     };
 }
 

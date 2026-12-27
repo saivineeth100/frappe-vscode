@@ -22,4 +22,4 @@ The site is `frappe-vscode.localhost`; its initial administrator password is
 `frappe-vscode.benchPath` points the extension at the container Bench. This is
 needed because the extension source and Bench deliberately have separate roots.
 
-For full build, debugging, packaging, publishing, and dependency maintenance instructions, see [docs/dev.md](../docs/dev.md).
+For full build, debugging, packaging, publishing, and dependency maintenance instructions, see [developer-docs/dev.md](../developer-docs/dev.md).

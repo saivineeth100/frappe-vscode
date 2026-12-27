@@ -99,16 +99,26 @@ export async function newPatchCommand(
         return;
     }
 
-    const plan = (await client.sendRequest('frappe/scaffolds/prepare', {
-        kind: 'new_patch',
-        params: {
-            app: app.name,
-            version: versionDir.trim(),
-            name: patchName.trim(),
-            phase: phasePick.phase,
-        },
-    })) as ScaffoldPlanDto;
-    await applyPlan(plan);
+    if (!client.isRunning()) {
+        void vscode.window.showWarningMessage('Frappe language server is not running.');
+        return;
+    }
+    try {
+        const plan = (await client.sendRequest('frappe/scaffolds/prepare', {
+            kind: 'new_patch',
+            params: {
+                app: app.name,
+                version: versionDir.trim(),
+                name: patchName.trim(),
+                phase: phasePick.phase,
+            },
+        })) as ScaffoldPlanDto;
+        await applyPlan(plan);
+    } catch (err) {
+        void vscode.window.showErrorMessage(
+            `Failed to prepare patch scaffold: ${err instanceof Error ? err.message : String(err)}`,
+        );
+    }
 }
 
 /**
@@ -152,7 +162,7 @@ export async function newWhitelistedApiCommand(
     }
 
     const client = getClient();
-    if (!client) {
+    if (!client?.isRunning()) {
         void vscode.window.showWarningMessage('Frappe language server is not ready yet.');
         return;
     }
@@ -186,18 +196,28 @@ export async function newWhitelistedApiCommand(
         return;
     }
 
-    const plan = (await client.sendRequest('frappe/scaffolds/prepare', {
-        kind: 'whitelisted_api',
-        params: {
-            app: app.name,
-            module: 'api',
-            // eslint-disable-next-line @typescript-eslint/naming-convention
-            function_name: fnName.trim(),
-            // eslint-disable-next-line @typescript-eslint/naming-convention
-            allow_guest: accessPick.allowGuest,
-        },
-    })) as ScaffoldPlanDto;
-    await applyPlan(plan);
+    if (!client.isRunning()) {
+        void vscode.window.showWarningMessage('Frappe language server is not running.');
+        return;
+    }
+    try {
+        const plan = (await client.sendRequest('frappe/scaffolds/prepare', {
+            kind: 'whitelisted_api',
+            params: {
+                app: app.name,
+                module: 'api',
+                // eslint-disable-next-line @typescript-eslint/naming-convention
+                function_name: fnName.trim(),
+                // eslint-disable-next-line @typescript-eslint/naming-convention
+                allow_guest: accessPick.allowGuest,
+            },
+        })) as ScaffoldPlanDto;
+        await applyPlan(plan);
+    } catch (err) {
+        void vscode.window.showErrorMessage(
+            `Failed to prepare whitelisted API scaffold: ${err instanceof Error ? err.message : String(err)}`,
+        );
+    }
 }
 
 export async function generateFixturesSnippetCommand(
@@ -251,18 +271,28 @@ export async function generateFixturesSnippetCommand(
         prompt: 'Module filter for Custom Field / Property Setter (optional)',
         placeHolder: 'e.g. Customizations',
     });
+    if (moduleFilter === undefined) {
+        return;
+    }
 
     const client = getClient?.();
-    if (client && applyPlan) {
-        const plan = (await client.sendRequest('frappe/scaffolds/prepare', {
-            kind: 'fixtures_snippet',
-            params: {
-                doctypes: selected.map((s) => s.doctype),
-                module: moduleFilter?.trim() || undefined,
-            },
-        })) as ScaffoldPlanDto;
-        await applyPlan(plan);
-        return;
+    if (client?.isRunning() && applyPlan) {
+        try {
+            const plan = (await client.sendRequest('frappe/scaffolds/prepare', {
+                kind: 'fixtures_snippet',
+                params: {
+                    doctypes: selected.map((s) => s.doctype),
+                    module: moduleFilter.trim() || undefined,
+                },
+            })) as ScaffoldPlanDto;
+            await applyPlan(plan);
+            return;
+        } catch (err) {
+            void vscode.window.showErrorMessage(
+                `Failed to prepare fixtures snippet: ${err instanceof Error ? err.message : String(err)}`,
+            );
+            return;
+        }
     }
 
     const snippet = buildFixturesSnippet(

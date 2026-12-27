@@ -44,6 +44,7 @@ import {
     buildModeToggleArgv,
     inspectSiteEffectiveModes,
     probeEnvironmentHealth,
+    readBenchWebserverPort,
     validateSiteName,
 } from '../commands/site_commands';
 import { registerCommand, type HostSessionSnapshot } from '../common';
@@ -81,7 +82,6 @@ function launchBenchTerminal(name: string, cwd: string, executable: string, args
     const term = vscode.window.createTerminal({
         name,
         cwd,
-        hideFromUser: true,
         isTransient: true,
     });
     term.show();
@@ -322,7 +322,9 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
             );
             const managed = gateway.listManagedProcessGroups();
             const hasOwnedServer = managed.some((g) => g.operation === 'start' && g.status !== 'stopped');
-            const externalServerDetected = !hasOwnedServer && !signal.aborted ? await probeLocalPort(8000, 250) : false;
+            const webserverPort = readBenchWebserverPort(benchRoot, 8000);
+            const externalServerDetected =
+                !hasOwnedServer && !signal.aborted ? await probeLocalPort(webserverPort, 250) : false;
             return {
                 viewState: 'ready',
                 benchRoot,
@@ -332,6 +334,7 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
                 developerMode: modes?.developerMode.value,
                 maintenanceMode: modes?.maintenanceMode.value,
                 externalServerDetected,
+                webserverPort,
                 processes: managed.map((g) => ({
                     id: g.id,
                     operation: g.operation,
@@ -573,7 +576,10 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
                 void vscode.window.showWarningMessage('Open a Frappe bench workspace first.');
                 return;
             }
-            const running = gateway.listManagedProcessGroups().filter((g) => g.benchRoot === benchRoot);
+            const resolvedBenchRoot = path.resolve(benchRoot);
+            const running = gateway
+                .listManagedProcessGroups()
+                .filter((g) => path.resolve(g.benchRoot) === resolvedBenchRoot);
             const serverRunning = running.filter((g) => g.operation !== 'watch');
             const picked = await vscode.window.showQuickPick(
                 [
@@ -624,6 +630,7 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
                     return;
                 }
             }
+            const webserverPort = readBenchWebserverPort(benchRoot, 8000);
             const startRes = await gateway.startProcessGroup(
                 {
                     hostId,
@@ -646,7 +653,7 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
                             resolve('exited');
                             return;
                         }
-                        const sock = net.createConnection({ host: '127.0.0.1', port: 8000 });
+                        const sock = net.createConnection({ host: '127.0.0.1', port: webserverPort });
                         sock.setTimeout(500);
                         sock.once('connect', () => {
                             sock.destroy();
@@ -676,11 +683,11 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
                     );
                 } else if (probeOutcome === 'ready') {
                     void vscode.window.showInformationMessage(
-                        `Bench dev server started and listening on port 8000 (PID ${startRes.pid ?? 'unknown'}).`,
+                        `Bench dev server started and listening on port ${webserverPort} (PID ${startRes.pid ?? 'unknown'}).`,
                     );
                 } else {
                     void vscode.window.showInformationMessage(
-                        `Bench dev server process launched (PID ${startRes.pid ?? 'unknown'}); port 8000 is still initializing.`,
+                        `Bench dev server process launched (PID ${startRes.pid ?? 'unknown'}); port ${webserverPort} is still initializing.`,
                     );
                 }
             } else {
@@ -930,6 +937,36 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
                     void vscode.window.showErrorMessage(`Backup verification failed: ${verified.reason}`);
                     return;
                 }
+                let verifiedPublicPath: string | undefined;
+                if (pickedArt.artifact.publicFilesPath) {
+                    const pubCheck = await verifyBackupArtifactAsync(
+                        benchRoot,
+                        sourceSite,
+                        pickedArt.artifact.publicFilesPath,
+                    );
+                    if (!pubCheck.ok || !pubCheck.canonicalPath) {
+                        void vscode.window.showErrorMessage(
+                            `Public files archive verification failed: ${pubCheck.reason}`,
+                        );
+                        return;
+                    }
+                    verifiedPublicPath = pubCheck.canonicalPath;
+                }
+                let verifiedPrivatePath: string | undefined;
+                if (pickedArt.artifact.privateFilesPath) {
+                    const privCheck = await verifyBackupArtifactAsync(
+                        benchRoot,
+                        sourceSite,
+                        pickedArt.artifact.privateFilesPath,
+                    );
+                    if (!privCheck.ok || !privCheck.canonicalPath) {
+                        void vscode.window.showErrorMessage(
+                            `Private files archive verification failed: ${privCheck.reason}`,
+                        );
+                        return;
+                    }
+                    verifiedPrivatePath = privCheck.canonicalPath;
+                }
                 const targetSite =
                     picked.action === 'clone'
                         ? await vscode.window.showQuickPick(
@@ -967,8 +1004,8 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
                     buildRestoreArgv({
                         targetSite,
                         dbBackupPath: verified.canonicalPath,
-                        publicFilesPath: pickedArt.artifact.publicFilesPath,
-                        privateFilesPath: pickedArt.artifact.privateFilesPath,
+                        publicFilesPath: verifiedPublicPath,
+                        privateFilesPath: verifiedPrivatePath,
                     }),
                     targetSite,
                     `Restore verified backup (${verified.sha256?.slice(0, 12)}…) into "${targetSite}"`,

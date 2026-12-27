@@ -35,20 +35,20 @@ from ._helpers import (
     sorted_fields,
 )
 
-_IMPORT_TIME_CALLEES = frozenset(
-    {
-        "frappe.get_doc",
-        "frappe.get_all",
-        "frappe.get_list",
-        "frappe.get_single",
-        "frappe.get_value",
-        "frappe.get_cached_doc",
-        "frappe.db.get_value",
-        "frappe.db.get_single_value",
-        "frappe.db.sql",
-        "frappe.db.exists",
-    }
-)
+class ImportTimeCallee(StrEnum):
+    GET_DOC = "frappe.get_doc"
+    GET_ALL = "frappe.get_all"
+    GET_LIST = "frappe.get_list"
+    GET_SINGLE = "frappe.get_single"
+    GET_VALUE = "frappe.get_value"
+    GET_CACHED_DOC = "frappe.get_cached_doc"
+    DB_GET_VALUE = "frappe.db.get_value"
+    DB_GET_SINGLE_VALUE = "frappe.db.get_single_value"
+    DB_SQL = "frappe.db.sql"
+    DB_EXISTS = "frappe.db.exists"
+
+
+_IMPORT_TIME_CALLEES = frozenset(ImportTimeCallee)
 
 
 class RawCacheMethod(StrEnum):
@@ -422,7 +422,6 @@ def _detect_mutating_cached_doc(ctx: ValidationContext, branch: RuleBranch) -> B
     evidence = []
 
     # Collect per-scope cached doc variable bindings and subsequent attribute assignments on them.
-    scope_stack: list[tuple[object, set[str]]] = [(tree, set())]
     cached_vars_by_scope: dict[int, set[str]] = {id(tree): set()}
     ordered_stmts: list[tuple[int, object]] = []
 
@@ -445,8 +444,11 @@ def _detect_mutating_cached_doc(ctx: ValidationContext, branch: RuleBranch) -> B
             continue
         lhs = ch[0].get_code().strip()
         rhs = ch[2].get_code().strip()
-        if lhs.isidentifier() and rhs.startswith("frappe.get_cached_doc("):
-            cached_vars_by_scope[scope_id].add(lhs)
+        if lhs.isidentifier():
+            if rhs.startswith("frappe.get_cached_doc("):
+                cached_vars_by_scope[scope_id].add(lhs)
+            else:
+                cached_vars_by_scope.get(scope_id, set()).discard(lhs)
             continue
         if "." in lhs:
             root_var = lhs.split(".", 1)[0]

@@ -66,6 +66,7 @@ export interface NotebookCellConfirmationContext {
 export interface NotebookCellExecutionDeps {
     isWorkspaceTrusted(): boolean;
     confirmTier2(context: NotebookCellConfirmationContext): Promise<boolean>;
+    isContextUnchanged?(request: NotebookCellExecutionRequest): boolean;
     runCell(
         request: NotebookCellExecutionRequest,
         signal: AbortSignal,
@@ -131,6 +132,24 @@ export async function executeNotebookCellWithConfirmation(
             output: 'Execution cancelled by user.',
             omittedBytes: 0,
             reason: 'User cancelled Tier-2 notebook cell confirmation.',
+        };
+    }
+
+    // Post-confirmation re-verification of Workspace Trust and active bench/site binding.
+    if (!deps.isWorkspaceTrusted()) {
+        return {
+            status: 'rejected',
+            output: '',
+            omittedBytes: 0,
+            reason: 'Workspace became untrusted before cell launch; execution aborted.',
+        };
+    }
+    if (deps.isContextUnchanged && !deps.isContextUnchanged(request)) {
+        return {
+            status: 'rejected',
+            output: '',
+            omittedBytes: 0,
+            reason: 'Active Frappe bench or site changed during confirmation; execution aborted.',
         };
     }
 

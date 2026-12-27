@@ -48,28 +48,46 @@ def read_bounded_line(stream: Any, max_bytes: int = MAX_STDIO_LINE_BYTES) -> tup
     Returns ``(line_or_None_on_EOF, exceeded_limit)``.
     """
     buf_stream = getattr(stream, "buffer", None)
-    target = buf_stream if buf_stream is not None else stream
-    raw = target.readline(max_bytes + 1)
-    if not raw:
-        return None, False
-    if isinstance(raw, (bytes, bytearray)):
+    if buf_stream is not None:
+        raw = buf_stream.readline(max_bytes + 1)
+        if not raw:
+            return None, False
         if len(raw) > max_bytes:
             if not raw.endswith(b"\n"):
                 while True:
-                    tail = target.readline(_READ_CHUNK_BYTES)
+                    tail = buf_stream.readline(_READ_CHUNK_BYTES)
                     if not tail or tail.endswith(b"\n"):
                         break
             return "", True
         return raw.decode("utf-8", errors="replace"), False
 
-    if len(raw.encode("utf-8")) > max_bytes:
-        if not raw.endswith("\n"):
-            while True:
-                tail = target.readline(_READ_CHUNK_BYTES)
-                if not tail or tail.endswith("\n"):
-                    break
-        return "", True
-    return raw, False
+    # Pure text-stream fallback: read in bounded char chunks so multi-byte UTF-8 cannot read 4x max_bytes at once.
+    parts: list[str] = []
+    acc_bytes = 0
+    chunk_chars = min(_READ_CHUNK_BYTES, max(1, max_bytes // 4))
+    while True:
+        chunk = stream.readline(chunk_chars)
+        if not chunk:
+            if not parts:
+                return None, False
+            return "".join(parts), False
+        if isinstance(chunk, (bytes, bytearray)):
+            chunk_bytes = len(chunk)
+            chunk_str = chunk.decode("utf-8", errors="replace")
+        else:
+            chunk_str = chunk
+            chunk_bytes = len(chunk_str.encode("utf-8"))
+        acc_bytes += chunk_bytes
+        if acc_bytes > max_bytes:
+            if not chunk_str.endswith("\n"):
+                while True:
+                    tail = stream.readline(_READ_CHUNK_BYTES)
+                    if not tail or (tail.endswith(b"\n") if isinstance(tail, (bytes, bytearray)) else tail.endswith("\n")):
+                        break
+            return "", True
+        parts.append(chunk_str)
+        if chunk_str.endswith("\n"):
+            return "".join(parts), False
 
 
 def _load_diagnostics_settings(path_str: str | None) -> tuple[HostDiagnosticConfig, PolicyStatus]:

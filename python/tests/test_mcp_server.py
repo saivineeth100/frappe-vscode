@@ -400,9 +400,12 @@ class TestMcpServerAndBenchBridge(unittest.TestCase):
                         stdout="Ran 4 tests in 0.42s\n\nOK\n",
                         stderr="",
                     )
+                from frappe_engine.bench_bridge import _JSON_SENTINEL
+
                 return types.SimpleNamespace(
                     returncode=0,
-                    stdout=json.dumps(
+                    stdout=_JSON_SENTINEL
+                    + json.dumps(
                         {
                             "custom_fields": [{"fieldname": "custom_live", "fieldtype": "Data"}],
                             "property_setters": [],

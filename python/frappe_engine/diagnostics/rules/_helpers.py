@@ -240,19 +240,22 @@ def js_string_literal_value(node: Any) -> str | None:
     return None
 
 
+class JsFunctionNodeType(StrEnum):
+    FUNCTION_DECLARATION = "function_declaration"
+    FUNCTION_EXPRESSION = "function_expression"
+    FUNCTION = "function"
+    ARROW_FUNCTION = "arrow_function"
+    METHOD_DEFINITION = "method_definition"
+
+
+_JS_FUNCTION_NODE_TYPES = frozenset(JsFunctionNodeType)
+
+
 def iter_js_calls(tree: Any, smap: SourceMap) -> Iterator[JSCallInfo]:
     """Walk a Tree-sitter JS CST yielding every call_expression with enclosing function state."""
     if tree is None or getattr(tree, "root_node", None) is None:
         return
-    fn_types = frozenset(
-        {
-            "function_declaration",
-            "function_expression",
-            "function",
-            "arrow_function",
-            "method_definition",
-        }
-    )
+    fn_types = _JS_FUNCTION_NODE_TYPES
     stack: list[tuple[Any, bool]] = [(tree.root_node, False)]
     while stack:
         node, in_fn = stack.pop()

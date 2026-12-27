@@ -125,9 +125,24 @@ class _CandidateOverlayLookup:
         self._candidate_texts = dict(candidate_texts)
         self._shadow_doctypes: dict[str, Any] = {}
         self._shadow_patches: dict[str, tuple[Any, ...]] = {}
+        self._shadow_hooks: list[tuple[str, Any]] = []
+        self._shadow_hook_files: set[str] = set()
+        self._shadow_symbols: dict[str, Any] = {}
+        self._shadow_py_modules: set[str] = set()
         self._parse_candidate_semantics()
 
+    def _call_scoped(self, fn_name: str, arg: Any, app_scope: tuple[str, ...] | None, **extra: Any) -> Any:
+        from ..queries import SemanticQueryService  # pylint: disable=import-outside-toplevel
+
+        fn = getattr(self._base, fn_name)
+        if isinstance(self._base, SemanticQueryService):
+            return fn(arg, app_order=app_scope, **extra)
+        if app_scope is not None:
+            return fn(arg, app_scope=app_scope, **extra)
+        return fn(arg, **extra)
+
     def _parse_candidate_semantics(self) -> None:
+        import ast as _ast
         import json as _json
         import os as _os
 
@@ -155,6 +170,89 @@ class _CandidateOverlayLookup:
                     for idx, entry in enumerate(parsed.entries)
                 )
                 self._shadow_patches[app_name] = rows
+            elif base_name == "hooks.py":
+                parts = [p for p in norm.split("/") if p]
+                app_name = parts[-2] if len(parts) >= 2 else ""
+                from ..bench_graph import _extract_hook_rows  # pylint: disable=import-outside-toplevel
+                from ..hooks_evaluator import evaluate_hooks_text  # pylint: disable=import-outside-toplevel
+
+                values, opaque = evaluate_hooks_text(text, app_name, path, include_all=True)
+                hook_rows = _extract_hook_rows(
+                    path,
+                    {
+                        "hook_values": values,
+                        "opaque_hooks": [{"hook_name": o.hook_name, "line": o.line} for o in opaque],
+                        "text": text,
+                    },
+                )
+                self._shadow_hook_files.add(_os.path.normcase(_os.path.realpath(path)))
+                for row in hook_rows:
+                    self._shadow_hooks.append((app_name, row))
+            elif base_name.endswith(".py"):
+                from ..storage.sqlite_store import SymbolRow  # pylint: disable=import-outside-toplevel
+
+                parts = [p for p in norm.split("/") if p]
+                mod_name = ""
+                if "apps" in parts:
+                    apps_idx = len(parts) - 1 - parts[::-1].index("apps")
+                    if apps_idx + 2 < len(parts):
+                        rel_parts = list(parts[apps_idx + 2 :])
+                        if rel_parts[-1] == "__init__.py":
+                            rel_parts = rel_parts[:-1]
+                        else:
+                            rel_parts[-1] = rel_parts[-1][:-3]
+                        mod_name = ".".join(rel_parts)
+                if not mod_name:
+                    mod_name = base_name[:-3]
+                self._shadow_py_modules.add(mod_name)
+                try:
+                    tree = _ast.parse(text)
+                except SyntaxError:
+                    continue
+                ordinal = 0
+                for node in tree.body:
+                    if isinstance(node, (_ast.FunctionDef, _ast.AsyncFunctionDef)):
+                        is_wl = False
+                        allow_guest = False
+                        for dec in node.decorator_list:
+                            dec_src = _ast.unparse(dec) if hasattr(_ast, "unparse") else ""
+                            if "whitelist" in dec_src:
+                                is_wl = True
+                                if "allow_guest=True" in dec_src.replace(" ", ""):
+                                    allow_guest = True
+                        dotted = f"{mod_name}.{node.name}" if mod_name else node.name
+                        self._shadow_symbols[dotted] = SymbolRow(
+                            file_path=path,
+                            ordinal=ordinal,
+                            module_name=mod_name,
+                            dotted_path=dotted,
+                            qualname=node.name,
+                            owner_class=None,
+                            kind="function",
+                            line=int(node.lineno),
+                            end_line=int(getattr(node, "end_lineno", node.lineno) or node.lineno),
+                            signature=None,
+                            is_whitelisted=is_wl,
+                            allow_guest=allow_guest,
+                        )
+                        ordinal += 1
+                    elif isinstance(node, _ast.ClassDef):
+                        dotted = f"{mod_name}.{node.name}" if mod_name else node.name
+                        self._shadow_symbols[dotted] = SymbolRow(
+                            file_path=path,
+                            ordinal=ordinal,
+                            module_name=mod_name,
+                            dotted_path=dotted,
+                            qualname=node.name,
+                            owner_class=None,
+                            kind="class",
+                            line=int(node.lineno),
+                            end_line=int(getattr(node, "end_lineno", node.lineno) or node.lineno),
+                            signature=None,
+                            is_whitelisted=False,
+                            allow_guest=False,
+                        )
+                        ordinal += 1
             elif base_name.endswith(".json"):
                 try:
                     data = _json.loads(text)
@@ -167,12 +265,9 @@ class _CandidateOverlayLookup:
                     dt_name = data["name"]
                     app_id = ""
                     if self._base is not None and hasattr(self._base, "get_doctype"):
-                        try:
-                            existing = self._base.get_doctype(dt_name)
-                            if existing is not None and getattr(existing, "value", None) is not None:
-                                app_id = str(getattr(existing.value, "app_id", "") or "")
-                        except Exception:  # pylint: disable=broad-except
-                            app_id = ""
+                        existing = self._base.get_doctype(dt_name)
+                        if existing is not None and getattr(existing, "value", None) is not None:
+                            app_id = str(getattr(existing.value, "app_id", "") or "")
                     dt_row = DocTypeRow(
                         file_path=path,
                         doctype_name=dt_name,
@@ -229,10 +324,7 @@ class _CandidateOverlayLookup:
                 return QueryResult(QueryCoverage.ABSENT, None)
             return QueryResult(QueryCoverage.PRESENT, dt_row)
         if self._base is not None and hasattr(self._base, "get_doctype"):
-            try:
-                return self._base.get_doctype(doctype, app_scope=app_scope)
-            except TypeError:
-                return self._base.get_doctype(doctype)
+            return self._call_scoped("get_doctype", doctype, app_scope)
         return QueryResult(QueryCoverage.UNKNOWN, None)
 
     def get_effective_schema(self, doctype: str, *, app_scope: tuple[str, ...] | None = None) -> Any:
@@ -244,11 +336,52 @@ class _CandidateOverlayLookup:
                 return QueryResult(QueryCoverage.ABSENT, None)
             return QueryResult(QueryCoverage.PRESENT, eff)
         if self._base is not None and hasattr(self._base, "get_effective_schema"):
-            try:
-                return self._base.get_effective_schema(doctype, app_scope=app_scope)
-            except TypeError:
-                return self._base.get_effective_schema(doctype)
+            return self._call_scoped("get_effective_schema", doctype, app_scope)
         return QueryResult(QueryCoverage.UNKNOWN, None)
+
+    def get_symbol(self, dotted_path: str) -> Any:
+        from ..queries import QueryCoverage, QueryResult  # pylint: disable=import-outside-toplevel
+
+        if dotted_path in self._shadow_symbols:
+            return QueryResult(QueryCoverage.PRESENT, self._shadow_symbols[dotted_path])
+        mod_path, _, _ = dotted_path.rpartition(".")
+        if mod_path and mod_path in self._shadow_py_modules:
+            return QueryResult(QueryCoverage.ABSENT, None)
+        if self._base is not None and hasattr(self._base, "get_symbol"):
+            return self._base.get_symbol(dotted_path)
+        return QueryResult(QueryCoverage.UNKNOWN, None)
+
+    def get_hooks(
+        self,
+        hook_name: str,
+        *,
+        doctype_key: str | None = None,
+        app_scope: tuple[str, ...] | None = None,
+    ) -> Any:
+        import os as _os
+        from ..queries import QueryCoverage, QueryResult  # pylint: disable=import-outside-toplevel
+
+        rows: list[Any] = []
+        if self._base is not None and hasattr(self._base, "get_hooks"):
+            base_res = self._call_scoped("get_hooks", hook_name, app_scope, doctype_key=doctype_key)
+            if getattr(base_res, "value", None):
+                for r in base_res.value:
+                    fp = _os.path.normcase(_os.path.realpath(getattr(r, "file_path", "") or ""))
+                    if fp not in self._shadow_hook_files:
+                        rows.append(r)
+        for app_id, row in self._shadow_hooks:
+            if row.hook_name != hook_name:
+                continue
+            if doctype_key is not None and row.doctype_key != doctype_key:
+                continue
+            if app_scope is not None and app_id and app_id not in app_scope:
+                continue
+            rows.append(row)
+        if rows:
+            return QueryResult(QueryCoverage.PRESENT, tuple(rows))
+        if self._shadow_hook_files:
+            return QueryResult(QueryCoverage.ABSENT, ())
+        return QueryResult(QueryCoverage.UNKNOWN, ())
 
     def get_patches(self, app_name: str | None = None) -> Any:
         from ..queries import QueryCoverage, QueryResult  # pylint: disable=import-outside-toplevel

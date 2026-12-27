@@ -195,7 +195,7 @@ Use the shared verification, performance, packaging and diagnostic integration c
 
 ### Bounded source records
 
-**Input:** Use LSP and MCP integration contracts pathological 65,537-byte record, 97 coverage branches and large Unicode field plus partial issues.
+**Input:** Use LSP and MCP integration contracts pathological 65,537-byte record, 99 coverage branches and large Unicode field plus partial issues.
 
 **Expected:** Reuse whole-record projection cap 65,536 bytes for per-source envelope as candidate CI limit; no split fields; explicit returned/omitted counts; if required evidence omitted terminal exit 2 even if neutral analysis complete. No transport cap change.
 

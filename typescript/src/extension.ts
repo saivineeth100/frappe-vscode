@@ -117,6 +117,8 @@ let webviewRegistry: WebviewRegistry | undefined;
 let treeViewHelper: TreeViewHelper | undefined;
 let mcpProvider: FrappeMcpProvider | undefined;
 let semanticTokensManager: FrappeSemanticTokensManager | undefined;
+let activeTestController: FrappeTestController | undefined;
+let activeLogStreamer: FrappeLogStreamer | undefined;
 let activeBenchRoot: string | undefined;
 let activeInterpreterPath: string | undefined;
 let activeBenchApps: SkillAppVersion[] = [];
@@ -138,6 +140,8 @@ async function stopCurrentClient(): Promise<void> {
     await setBenchContextKey(false);
     mcpProvider?.clearAll();
     semanticTokensManager?.attachClient(undefined);
+    activeTestController?.setBenchContext(undefined, undefined);
+    activeLogStreamer?.setBenchRoot(undefined, undefined);
     activeBenchRoot = undefined;
     activeBenchApps = [];
     defaultBenchSite = undefined;
@@ -268,9 +272,24 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         };
     };
 
+    let editorConfigRevision = 0;
+
     const configureEditor = (client = lsClient, site = getActiveSite()) => {
         if (client?.isRunning()) {
-            void client.sendNotification('frappe/configureEditor', readEditorContext(site));
+            const revision = ++editorConfigRevision;
+            void client
+                .sendRequest<Record<string, unknown>>('frappe/configureEditor', {
+                    ...readEditorContext(site),
+                    revision,
+                })
+                .then((ack) => {
+                    if (ack && typeof ack === 'object' && ack.status && ack.status !== 'accepted') {
+                        traceLog(`frappe/configureEditor revision ${revision} status: ${String(ack.status)}`);
+                    }
+                })
+                .catch((err) => {
+                    traceError(`frappe/configureEditor request failed: ${err}`);
+                });
         }
     };
 
@@ -280,12 +299,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         effectGateway,
         () => activeInterpreterPath,
     );
+    activeTestController = testController;
     const graphPanel = new DocTypeGraphPanel(
         treeViewHelper,
         (dirPath, exts) => openFrappeDirFile(dirPath, exts, getAuthorizedRoots(activeBenchRoot)),
         webviewRegistry,
     );
     const logStreamer = new FrappeLogStreamer(treeViewHelper);
+    activeLogStreamer = logStreamer;
 
     const benchFeature = registerBenchFeature({
         serverId,
@@ -537,6 +558,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                                         const storedSite = context.workspaceState.get<string>(activeSiteStateKey);
                                         if (storedSite && availableBenchSites.includes(storedSite)) {
                                             sessionManager.selectSite(activeSessionId, storedSite);
+                                            configureEditor(client, storedSite);
                                         }
                                     }
                                     treeViewHelper?.handleBenchDetected(payload);
@@ -611,6 +633,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                 traceLog('Language server started; waiting for Frappe app indexing...');
                 treeViewHelper?.setIndexingPending();
             } else {
+                if (activeSessionId && sessionManager) {
+                    await sessionManager.releaseSession(activeSessionId);
+                    activeSessionId = undefined;
+                }
+                activeBenchRoot = undefined;
+                activeTestController?.setBenchContext(undefined, undefined);
+                activeLogStreamer?.setBenchRoot(undefined, undefined);
                 treeViewHelper?.attachClient(undefined);
                 semanticTokensManager?.attachClient(undefined);
                 treeViewHelper?.setError('Language server failed to start. Check Output for details.');
@@ -628,20 +657,30 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     };
 
     context.subscriptions.push(
-        pythonProvider.onDidChangeInterpreter(async () => runServer()),
-        onDidChangeConfiguration(async (e: vscode.ConfigurationChangeEvent) => {
-            if (
-                e.affectsConfiguration(`${serverId}.lsp`) ||
-                e.affectsConfiguration(`${serverId}.diagnostics`) ||
-                e.affectsConfiguration(`${serverId}.inlayHints`)
-            ) {
-                configureEditor();
-            }
-            if (e.affectsConfiguration(`${serverId}.semanticHighlighting`)) {
-                semanticTokensManager?.handleConfigurationChanged();
-            }
-            if (checkIfConfigurationChanged(e, serverId, TOOL_CONFIG.trackedSettings)) {
+        pythonProvider.onDidChangeInterpreter(async () => {
+            try {
                 await runServer();
+            } catch (err) {
+                traceError(`Failed to restart Frappe server after interpreter change: ${err}`);
+            }
+        }),
+        onDidChangeConfiguration(async (e: vscode.ConfigurationChangeEvent) => {
+            try {
+                if (
+                    e.affectsConfiguration(`${serverId}.lsp`) ||
+                    e.affectsConfiguration(`${serverId}.diagnostics`) ||
+                    e.affectsConfiguration(`${serverId}.inlayHints`)
+                ) {
+                    configureEditor();
+                }
+                if (e.affectsConfiguration(`${serverId}.semanticHighlighting`)) {
+                    semanticTokensManager?.handleConfigurationChanged();
+                }
+                if (checkIfConfigurationChanged(e, serverId, TOOL_CONFIG.trackedSettings)) {
+                    await runServer();
+                }
+            } catch (err) {
+                traceError(`Failed to apply Frappe configuration change: ${err}`);
             }
         }),
         registerLanguageStatusItem(serverId, serverName, `${serverId}.showLogs`),
@@ -696,14 +735,18 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         if (disposed) {
             return;
         }
-        const interpreter = getInterpreterFromSetting(serverId);
-        if (interpreter === undefined || interpreter.length === 0) {
-            await pythonProvider.initializePython(context.subscriptions);
-            if (!disposed && !serverRunStarted) {
+        try {
+            const interpreter = getInterpreterFromSetting(serverId);
+            if (interpreter === undefined || interpreter.length === 0) {
+                await pythonProvider.initializePython(context.subscriptions);
+                if (!disposed && !serverRunStarted) {
+                    await runServer();
+                }
+            } else {
                 await runServer();
             }
-        } else {
-            await runServer();
+        } catch (err) {
+            traceError(`Frappe extension startup failed: ${err}`);
         }
     });
 }

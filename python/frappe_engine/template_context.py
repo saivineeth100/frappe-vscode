@@ -22,7 +22,7 @@ from lsprotocol import types as lsp
 from .bench_graph import FrappeEngine
 from .registry import LAYOUT_FIELD_TYPES
 from .schema_merger import SchemaMerger
-from .security import safe_read_text
+from .security import SensitivePathError, assert_path_allowed, safe_read_text
 from .spans import SourceMap
 
 # Qualified Frappe Jinja safe namespace (NOT the full Python API surface)
@@ -270,18 +270,21 @@ class JinjaTemplateContextService:
                     rel_tpl = inc_m.group(2).lstrip("/")
                     for app_name, app_root in snap.discovery.app_paths.items():
                         cand = os.path.join(app_root, app_name, rel_tpl)
-                        if os.path.isfile(cand):
-                            real_cand = os.path.realpath(cand)
-                            if real_cand in seen:
+                        try:
+                            resolved_cand = assert_path_allowed(cand, roots)
+                        except (OSError, ValueError, SensitivePathError):
+                            continue
+                        if os.path.isfile(resolved_cand):
+                            if resolved_cand in seen:
                                 break
                             try:
-                                inc_src = safe_read_text(cand, roots)
-                            except Exception:
+                                inc_src = safe_read_text(resolved_cand, roots)
+                            except (OSError, ValueError, SensitivePathError):
                                 break
                             macros.update(
                                 self._collect_static_macros(
                                     inc_src,
-                                    cand,
+                                    resolved_cand,
                                     roots,
                                     depth=depth + 1,
                                     visited=seen,

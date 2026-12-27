@@ -625,17 +625,38 @@ def _plan_typescript_interface(engine: FrappeEngine, params: dict[str, Any]) -> 
     ops: list[ScaffoldFileOp] = []
     out_path = params.get("output_path")
     if isinstance(out_path, str) and out_path.strip():
-        if os.path.exists(out_path):
+        from .security import assert_path_allowed  # pylint: disable=import-outside-toplevel
+
+        roots = engine.allowed_roots()
+        candidate = os.path.abspath(out_path.strip())
+        try:
+            # Verify containment via the target's nearest existing ancestor to defeat symlink escapes.
+            parent_probe = os.path.dirname(candidate)
+            while parent_probe and not os.path.exists(parent_probe):
+                next_parent = os.path.dirname(parent_probe)
+                if next_parent == parent_probe:
+                    break
+                parent_probe = next_parent
+            assert_path_allowed(parent_probe, roots)
+            assert_path_allowed(candidate, roots)
+        except Exception:
             return ScaffoldPlan(
                 ScaffoldKind.TYPESCRIPT_INTERFACE,
                 False,
-                error=f"Target .d.ts file already exists (refusing blind overwrite): {out_path}",
+                error=f"Refusing target .d.ts path outside authorized workspace roots: {out_path}",
+                preview_text=dts_text,
+            )
+        if os.path.exists(candidate):
+            return ScaffoldPlan(
+                ScaffoldKind.TYPESCRIPT_INTERFACE,
+                False,
+                error=f"Target .d.ts file already exists (refusing blind overwrite): {candidate}",
                 preview_text=dts_text,
             )
         ops.append(
             ScaffoldFileOp(
                 op_kind=ScaffoldOpKind.CREATE,
-                file_path=out_path,
+                file_path=candidate,
                 new_text=dts_text,
                 description=f"Write TypeScript interface for {root_eff.name}",
             )

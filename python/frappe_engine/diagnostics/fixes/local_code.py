@@ -148,24 +148,82 @@ def _plan_add_fixture_filter(ctx: FixContext) -> ActionPlan | None:
     return None
 
 
+def _scan_js_call_args(text: str, open_paren: int) -> tuple[int, list[str]] | None:
+    """Find matching ')' for JS call starting at open_paren and split top-level arguments."""
+    if open_paren < 0 or open_paren >= len(text) or text[open_paren] != "(":
+        return None
+    depth_paren = 0
+    depth_brack = 0
+    depth_brace = 0
+    quote: str | None = None
+    i = open_paren + 1
+    arg_start = i
+    args: list[str] = []
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if quote is not None:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "/":
+            nl = text.find("\n", i + 2)
+            if nl == -1:
+                return None
+            i = nl + 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "*":
+            end_c = text.find("*/", i + 2)
+            if end_c == -1:
+                return None
+            i = end_c + 2
+            continue
+        if ch in ("'", '"', "`"):
+            quote = ch
+            i += 1
+            continue
+        if ch == "(":
+            depth_paren += 1
+        elif ch == ")":
+            if depth_paren == 0 and depth_brack == 0 and depth_brace == 0:
+                args.append(text[arg_start:i].strip())
+                return i, args
+            depth_paren -= 1
+        elif ch == "[":
+            depth_brack += 1
+        elif ch == "]":
+            depth_brack -= 1
+        elif ch == "{":
+            depth_brace += 1
+        elif ch == "}":
+            depth_brace -= 1
+        elif ch == "," and depth_paren == 0 and depth_brack == 0 and depth_brace == 0:
+            args.append(text[arg_start:i].strip())
+            arg_start = i + 1
+        i += 1
+    return None
+
+
 def _plan_use_includes(ctx: FixContext) -> ActionPlan | None:
     """frappe.fix.use-includes (FR-QL-002): in_list(arr, item) -> arr.includes(item)."""
     span = ctx.finding.primary_span
     text = ctx.source.text
-    raw = text[span.start : span.end]
-    if raw.rstrip().endswith(")"):
-        target_span = span
-        full_call = raw.strip()
-    else:
-        end_paren = text.find(")", span.end)
-        if end_paren == -1:
-            return None
-        target_span = SourceSpan(span.start, end_paren + 1)
-        full_call = text[target_span.start : target_span.end].strip()
-    m = re.match(r"in_list\s*\(\s*([^,]+?)\s*,\s*([^)]+?)\s*\)$", full_call)
-    if not m:
+    m_head = re.match(r"in_list\s*\(", text[span.start :])
+    if not m_head:
         return None
-    arr_expr, item_expr = m.group(1), m.group(2)
+    open_paren = span.start + m_head.end() - 1
+    scanned = _scan_js_call_args(text, open_paren)
+    if scanned is None:
+        return None
+    close_paren, args = scanned
+    if len(args) != 2 or not args[0] or not args[1]:
+        return None
+    arr_expr, item_expr = args[0], args[1]
+    target_span = SourceSpan(span.start, close_paren + 1)
     return make_single_file_edit_plan(
         action_id="frappe.fix.use-includes",
         title="Convert in_list() to .includes()",
@@ -273,7 +331,7 @@ def _plan_use_local_proxy(ctx: FixContext) -> ActionPlan | None:
     if not target:
         return None
     span = ctx.finding.primary_span
-    snippet = ctx.source.text[span.start : span.end].strip()
+    snippet = re.sub(r"\s+", " ", ctx.source.text[span.start : span.end]).strip()
     return make_single_file_edit_plan(
         action_id="frappe.fix.use-local-proxy",
         title=f"Replace LocalProxy overwrite of `{target}` with safe placeholder",

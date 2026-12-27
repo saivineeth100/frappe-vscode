@@ -107,10 +107,36 @@ def compute_execution_chain(engine: FrappeEngine, doctype: str) -> dict[str, Any
         if os.path.isfile(cand):
             controller_path = cand
 
+    workflows = list(dt_hooks.get("workflow", ()))
+    snap = engine.get_snapshot()
+    for fpath, (app_name, fkind) in snap.customization_files.items():
+        if fkind != "fixture_json":
+            continue
+        raw = snap.file_payloads.get(fpath, {}).get("records")
+        recs = raw if isinstance(raw, list) else ([raw] if isinstance(raw, dict) else [])
+        for rec in recs:
+            if (
+                isinstance(rec, dict)
+                and rec.get("doctype") == "Workflow"
+                and rec.get("document_type") == doctype
+            ):
+                wf_name = str(rec.get("workflow_name") or rec.get("name") or "").strip()
+                if wf_name:
+                    workflows.append(
+                        {
+                            "app": app_name,
+                            "target": wf_name,
+                            "file": fpath,
+                            "line": 1,
+                        }
+                    )
+
     return {
         "doctype": doctype,
         "base_controller": controller_path,
         "override_doctype_class": list(dt_hooks.get("override_doctype_class", ())),
+        "extend_doctype_class": list(dt_hooks.get("extend_doctype_class", ())),
+        "workflow": workflows,
         "doc_events": list(dt_hooks.get("doc_events", ())),
         "client_scripts": [
             *dt_hooks.get("doctype_js", ()),
@@ -138,7 +164,7 @@ def build_bounded_relationship_graph(
     merger = SchemaMerger(engine)
     eff = merger.get_effective_doctype(root_doctype, include_behavior=False)
     if eff is None:
-        return {"root": root_doctype, "nodes": [], "edges": [], "truncated": False}
+        return {"root": root_doctype, "nodes": [], "edges": [], "incoming": [], "truncated": False}
 
     nodes: dict[str, dict[str, Any]] = {
         eff.name: {
@@ -150,6 +176,7 @@ def build_bounded_relationship_graph(
         }
     }
     edges: list[dict[str, Any]] = []
+    incoming: list[dict[str, Any]] = []
     truncated = False
 
     # Outgoing Link / Table / Table MultiSelect / Dynamic Link edges
@@ -184,10 +211,48 @@ def build_bounded_relationship_graph(
             }
         )
 
+    # Incoming Link / Table / Table MultiSelect edges from other indexed DocTypes
+    snap = engine.get_snapshot()
+    for other_name in sorted(snap.doctypes.keys()):
+        if other_name == eff.name:
+            continue
+        other_dt = snap.doctypes[other_name]
+        for fname, fobj in other_dt.fields.items():
+            if fobj.fieldtype not in ("Link", "Table", "Table MultiSelect"):
+                continue
+            if (fobj.options or "") != eff.name:
+                continue
+            if len(edges) + len(incoming) >= max_edges:
+                truncated = True
+                break
+            if other_name not in nodes:
+                if len(nodes) >= max_nodes:
+                    truncated = True
+                else:
+                    nodes[other_name] = {
+                        "id": other_name,
+                        "app": other_dt.app_name,
+                        "module": other_dt.module,
+                        "istable": bool(other_dt.istable),
+                        "issingle": bool(other_dt.issingle),
+                    }
+            incoming.append(
+                {
+                    "from": other_name,
+                    "to": eff.name,
+                    "fieldname": fname,
+                    "fieldtype": fobj.fieldtype,
+                    "direction": "incoming",
+                }
+            )
+        if len(edges) + len(incoming) >= max_edges:
+            break
+
     return {
         "root": eff.name,
         "nodes": list(nodes.values()),
         "edges": edges,
+        "incoming": incoming,
         "truncated": truncated,
     }
 

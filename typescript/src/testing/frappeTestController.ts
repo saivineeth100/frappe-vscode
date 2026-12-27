@@ -1,7 +1,7 @@
 import * as fs from 'fs-extra';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { buildDebugpyConfig } from '../commands/debug_commands';
+import { buildDebugpyConfig, probeDebugpyImportable } from '../commands/debug_commands';
 import { EffectGateway } from '../commands/effects';
 import { loadAllPaginatedItems } from '../explorer/frappeExplorerCore';
 import { TreeViewHelper } from '../tree_view_helper';
@@ -15,14 +15,13 @@ import {
     pruneStaleTestIds,
 } from './frappeTestCore';
 
-const MAX_TEST_FILES_PER_APP = 500;
-
 interface TestNodeMeta {
     kind: 'file' | 'class' | 'method' | 'case';
     appName: string;
     moduleDotted: string;
     className?: string;
     methodName?: string;
+    caseName?: string;
     totalModuleMethods?: number;
 }
 
@@ -52,6 +51,8 @@ export class FrappeTestController implements vscode.Disposable {
     private lastFailedItems: vscode.TestItem[] = [];
     private activeSite?: string;
     private benchRoot?: string;
+    private discoverInFlight = false;
+    private discoverPending = false;
 
     constructor(
         private readonly treeViewHelper: TreeViewHelper,
@@ -140,32 +141,38 @@ export class FrappeTestController implements vscode.Disposable {
     }
 
     public async discoverAllTests(): Promise<void> {
+        if (this.discoverInFlight) {
+            this.discoverPending = true;
+            return;
+        }
+        this.discoverInFlight = true;
+        try {
+            do {
+                this.discoverPending = false;
+                await this.runDiscoverPass();
+            } while (this.discoverPending);
+        } finally {
+            this.discoverInFlight = false;
+        }
+    }
+
+    private async runDiscoverPass(): Promise<void> {
         const apps = await this.getIndexedApps();
         if (apps.length === 0) {
             return;
         }
-        const customApps = apps.filter((a) => !['frappe', 'erpnext', 'hrms'].includes(a.name));
-        const scanApps = customApps.length > 0 ? customApps : apps;
 
         const existingIds: string[] = [];
         this.controller.items.forEach((item) => existingIds.push(item.id));
         const discoveredIds = new Set<string>();
-        const truncatedApps: string[] = [];
 
-        for (const app of scanApps) {
+        for (const app of apps) {
             const pkgDir = path.join(app.path, app.name);
             if (!(await fs.pathExists(pkgDir))) {
                 continue;
             }
             const pattern = new vscode.RelativePattern(pkgDir, '**/test_*.py');
-            const files = await vscode.workspace.findFiles(
-                pattern,
-                '**/{node_modules,.git,__pycache__,env}/**',
-                MAX_TEST_FILES_PER_APP,
-            );
-            if (files.length >= MAX_TEST_FILES_PER_APP) {
-                truncatedApps.push(app.name);
-            }
+            const files = await vscode.workspace.findFiles(pattern, '**/{node_modules,.git,__pycache__,env}/**');
             for (const uri of files) {
                 const kept = await this.refreshFile(uri, apps);
                 if (kept) {
@@ -177,12 +184,6 @@ export class FrappeTestController implements vscode.Disposable {
         // Prune stale file leaves that no longer exist or no longer define tests.
         for (const staleId of pruneStaleTestIds(existingIds, discoveredIds)) {
             this.controller.items.delete(staleId);
-        }
-
-        if (truncatedApps.length > 0) {
-            void vscode.window.showWarningMessage(
-                `Frappe Test discovery reached the ${MAX_TEST_FILES_PER_APP}-file cap for app(s): ${truncatedApps.join(', ')}. Coverage may be incomplete; open a test file directly to load its tests.`,
-            );
         }
     }
 
@@ -261,6 +262,7 @@ export class FrappeTestController implements vscode.Disposable {
                             moduleDotted: info.moduleDotted,
                             className: cls.name,
                             methodName: method.name,
+                            caseName: paramCase,
                             totalModuleMethods,
                         });
                         methodItem.children.add(caseItem);
@@ -296,12 +298,29 @@ export class FrappeTestController implements vscode.Disposable {
         if (token.isCancellationRequested) {
             return;
         }
+        if (!vscode.workspace.isTrusted) {
+            void vscode.window.showWarningMessage(
+                'Workspace is untrusted; probing interpreters or launching debugpy is disabled.',
+            );
+            return;
+        }
         const site = this.getActiveSite() || this.activeSite;
         const pythonPath = this.getActiveInterpreterPath() ?? '';
         if (!this.benchRoot || !site || !pythonPath) {
             void vscode.window.showWarningMessage(
                 'Bench root, active site, and verified Python interpreter are required to debug Frappe tests.',
             );
+            return;
+        }
+        const probe = await probeDebugpyImportable(pythonPath);
+        if (!probe.importable) {
+            void vscode.window.showWarningMessage(
+                probe.error ??
+                    `debugpy is not available in "${pythonPath}". Install it manually before debugging tests.`,
+            );
+            return;
+        }
+        if (token.isCancellationRequested || !vscode.workspace.isTrusted) {
             return;
         }
         const targets: vscode.TestItem[] = [];
@@ -363,8 +382,9 @@ export class FrappeTestController implements vscode.Disposable {
 
     private async runTests(request: vscode.TestRunRequest, token: vscode.CancellationToken): Promise<void> {
         const run = this.controller.createTestRun(request);
+        const initialBenchRoot = this.benchRoot;
         const site = this.getActiveSite() || this.activeSite;
-        if (!this.benchRoot || !site) {
+        if (!initialBenchRoot || !site) {
             run.appendOutput('Frappe bench root or active site is not configured.\r\n');
             void vscode.window.showWarningMessage(
                 'Select an active Frappe site from the Status Bar before running tests.',
@@ -373,7 +393,7 @@ export class FrappeTestController implements vscode.Disposable {
             return;
         }
 
-        const benchExe = await resolveBenchExecutable(this.benchRoot);
+        const benchExe = await resolveBenchExecutable(initialBenchRoot);
         if (!benchExe) {
             run.appendOutput('Could not resolve bench executable.\r\n');
             run.end();
@@ -416,6 +436,7 @@ export class FrappeTestController implements vscode.Disposable {
                 appName: meta.appName,
                 moduleDotted: meta.moduleDotted,
                 methodName: meta.methodName,
+                caseName: meta.caseName,
             });
         }
 
@@ -437,7 +458,7 @@ export class FrappeTestController implements vscode.Disposable {
                     modal: true,
                     detail: [
                         `Host: ${vscode.env.remoteName || 'local'}`,
-                        `Bench: ${this.benchRoot}`,
+                        `Bench: ${initialBenchRoot}`,
                         `Site: ${site}`,
                         '',
                         ...previewLines,
@@ -450,11 +471,27 @@ export class FrappeTestController implements vscode.Disposable {
                 run.end();
                 return;
             }
+            const currentSiteAfterConfirm = this.getActiveSite() || this.activeSite;
+            if (this.benchRoot !== initialBenchRoot || currentSiteAfterConfirm !== site) {
+                run.appendOutput('Active Frappe bench or site changed during confirmation; aborting test run.\r\n');
+                void vscode.window.showWarningMessage(
+                    'Active Frappe bench or site changed during confirmation; test run aborted.',
+                );
+                run.end();
+                return;
+            }
             batchPreConfirmed = true;
         }
 
         for (const inv of invocations) {
             if (token.isCancellationRequested) {
+                break;
+            }
+            const currentSiteLoop = this.getActiveSite() || this.activeSite;
+            if (this.benchRoot !== initialBenchRoot || currentSiteLoop !== site) {
+                run.appendOutput(
+                    'Active Frappe bench or site changed mid-run; stopping remaining test invocations.\r\n',
+                );
                 break;
             }
             const args = ['--site', site, 'run-tests', '--app', inv.appName, '--module', inv.moduleDotted];

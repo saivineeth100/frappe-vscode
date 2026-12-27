@@ -6,6 +6,7 @@ import {
     executeConfirmedEndpointHttp,
     MAX_PEEK_ROWS,
     MAX_REQUEST_BODY_BYTES,
+    parseSafeHttpOrigin,
     renderSiteWorkbenchHtml,
     SingleUseTicketStore,
     WORKBENCH_ALLOWED_MESSAGES,
@@ -32,7 +33,7 @@ export function resolveSiteOrigin(benchRoot?: string, site?: string): string {
             try {
                 const parsed = JSON.parse(fs.readFileSync(commonCfgPath, 'utf8')) as Record<string, unknown>;
                 if (typeof parsed.webserver_port === 'number' && Number.isFinite(parsed.webserver_port)) {
-                    port = parsed.webserver_port;
+                    port = Math.trunc(parsed.webserver_port);
                 }
             } catch {
                 // Ignore malformed config; fall back to default port.
@@ -43,8 +44,11 @@ export function resolveSiteOrigin(benchRoot?: string, site?: string): string {
             if (fs.existsSync(siteCfgPath)) {
                 try {
                     const parsed = JSON.parse(fs.readFileSync(siteCfgPath, 'utf8')) as Record<string, unknown>;
-                    if (typeof parsed.host_name === 'string' && /^https?:\/\/[^/\s]+/i.test(parsed.host_name.trim())) {
-                        return parsed.host_name.trim().replace(/\/+$/, '');
+                    if (typeof parsed.host_name === 'string') {
+                        const safeOrigin = parseSafeHttpOrigin(parsed.host_name);
+                        if (safeOrigin) {
+                            return safeOrigin;
+                        }
                     }
                 } catch {
                     // Ignore malformed config.
@@ -64,6 +68,7 @@ export class SiteWorkbenchPanel implements vscode.Disposable {
     private static readonly viewId = 'frappe.siteWorkbench';
     private panel: vscode.WebviewPanel | undefined;
     private session: WebviewSession | undefined;
+    private activeHttpController: AbortController | undefined;
     private readonly deps: SiteWorkbenchDeps;
     private readonly tickets = new SingleUseTicketStore();
 
@@ -104,10 +109,18 @@ export class SiteWorkbenchPanel implements vscode.Disposable {
             );
             session.registerDisposable(
                 panel.webview.onDidReceiveMessage((raw) => {
-                    void session.handleBoundedMessage(raw, (msg) => this.handleMessage(session, msg));
+                    void session
+                        .handleBoundedMessage(raw, (msg) => this.handleMessage(session, msg))
+                        .catch((err) => {
+                            void vscode.window.showErrorMessage(
+                                `Site Workbench action failed: ${err instanceof Error ? err.message : String(err)}`,
+                            );
+                        });
                 }),
             );
             panel.onDidDispose(() => {
+                this.activeHttpController?.abort();
+                this.activeHttpController = undefined;
                 this.deps.webviewRegistry.unregister(SiteWorkbenchPanel.viewId);
                 session.dispose();
                 this.panel = undefined;
@@ -132,15 +145,16 @@ export class SiteWorkbenchPanel implements vscode.Disposable {
         validated: { type: string; payload?: unknown },
     ): Promise<void> {
         const { type, payload } = validated;
+        // Switching tabs is purely visual and must not bump generation or abort an in-flight confirmed HTTP request.
+        if (type === 'switchMode') {
+            return;
+        }
+
         const data = (typeof payload === 'object' && payload !== null ? payload : {}) as Record<string, unknown>;
         const gen = session.nextGeneration();
         const client = this.deps.getClient();
         const site = this.deps.getActiveSite() ?? '';
         const benchRoot = this.deps.getActiveBenchRoot() ?? '';
-
-        if (type === 'switchMode') {
-            return;
-        }
 
         if (!client || !client.isRunning()) {
             session.postProjection(gen, {
@@ -151,10 +165,17 @@ export class SiteWorkbenchPanel implements vscode.Disposable {
         }
 
         if (type === 'runPeek') {
+            if (!vscode.workspace.isTrusted) {
+                session.postProjection(gen, {
+                    type: 'peekResult',
+                    data: { ok: false, error: 'Workspace is untrusted; live record peeking is blocked.' },
+                });
+                return;
+            }
             const doctype = String(data.doctype ?? '').trim();
             const fields = Array.isArray(data.fields) ? data.fields.map((f) => String(f)) : ['name', 'modified'];
-            const limit = Math.max(1, Math.min(MAX_PEEK_ROWS, Number(data.limit ?? 20) || 20));
-            const start = Math.max(0, Number(data.start ?? 0) || 0);
+            const limit = Math.max(1, Math.min(MAX_PEEK_ROWS, Math.trunc(Number(data.limit ?? 20)) || 20));
+            const start = Math.max(0, Math.trunc(Number(data.start ?? 0)) || 0);
             const choice = await vscode.window.showWarningMessage(
                 `Read up to ${limit} live "${doctype}" record(s) from site "${site || '(unset)'}"?`,
                 {
@@ -169,10 +190,20 @@ export class SiteWorkbenchPanel implements vscode.Disposable {
                 },
                 'Fetch Rows',
             );
+            if (session.isDisposed || session.currentGeneration !== gen) {
+                return;
+            }
             if (choice !== 'Fetch Rows') {
                 session.postProjection(gen, {
                     type: 'peekResult',
                     data: { ok: false, cancelled: true, error: 'Record peek cancelled by user.' },
+                });
+                return;
+            }
+            if (!vscode.workspace.isTrusted) {
+                session.postProjection(gen, {
+                    type: 'peekResult',
+                    data: { ok: false, error: 'Workspace is untrusted; live record peeking is blocked.' },
                 });
                 return;
             }
@@ -183,20 +214,41 @@ export class SiteWorkbenchPanel implements vscode.Disposable {
                 });
                 return;
             }
-            const res = await client.sendRequest('frappe/live/peekRecords', {
-                site,
-                doctype,
-                fields,
-                limit,
-                start,
-                execute: true,
-                userConfirmed: true,
-            });
-            session.postProjection(gen, { type: 'peekResult', data: res });
+            if (!client.isRunning()) {
+                session.postProjection(gen, {
+                    type: 'peekResult',
+                    data: { ok: false, error: 'Frappe language server stopped before peek execution.' },
+                });
+                return;
+            }
+            try {
+                const res = await client.sendRequest('frappe/live/peekRecords', {
+                    site,
+                    doctype,
+                    fields,
+                    limit,
+                    start,
+                    execute: true,
+                    userConfirmed: true,
+                });
+                session.postProjection(gen, { type: 'peekResult', data: res });
+            } catch (err) {
+                session.postProjection(gen, {
+                    type: 'peekResult',
+                    data: { ok: false, error: err instanceof Error ? err.message : String(err) },
+                });
+            }
             return;
         }
 
         if (type === 'runCompare') {
+            if (!vscode.workspace.isTrusted) {
+                session.postProjection(gen, {
+                    type: 'compareResult',
+                    data: { ok: false, error: 'Workspace is untrusted; live metadata comparison is blocked.' },
+                });
+                return;
+            }
             const doctype = String(data.doctype ?? '').trim();
             const choice = await vscode.window.showWarningMessage(
                 `Query live metadata for "${doctype}" on site "${site || '(unset)'}"?`,
@@ -211,10 +263,20 @@ export class SiteWorkbenchPanel implements vscode.Disposable {
                 },
                 'Compare Metadata',
             );
+            if (session.isDisposed || session.currentGeneration !== gen) {
+                return;
+            }
             if (choice !== 'Compare Metadata') {
                 session.postProjection(gen, {
                     type: 'compareResult',
                     data: { ok: false, cancelled: true, error: 'Metadata comparison cancelled by user.' },
+                });
+                return;
+            }
+            if (!vscode.workspace.isTrusted) {
+                session.postProjection(gen, {
+                    type: 'compareResult',
+                    data: { ok: false, error: 'Workspace is untrusted; live metadata comparison is blocked.' },
                 });
                 return;
             }
@@ -225,13 +287,27 @@ export class SiteWorkbenchPanel implements vscode.Disposable {
                 });
                 return;
             }
-            const res = await client.sendRequest('frappe/live/compareMetadata', {
-                site,
-                doctype,
-                execute: true,
-                userConfirmed: true,
-            });
-            session.postProjection(gen, { type: 'compareResult', data: res });
+            if (!client.isRunning()) {
+                session.postProjection(gen, {
+                    type: 'compareResult',
+                    data: { ok: false, error: 'Frappe language server stopped before metadata comparison.' },
+                });
+                return;
+            }
+            try {
+                const res = await client.sendRequest('frappe/live/compareMetadata', {
+                    site,
+                    doctype,
+                    execute: true,
+                    userConfirmed: true,
+                });
+                session.postProjection(gen, { type: 'compareResult', data: res });
+            } catch (err) {
+                session.postProjection(gen, {
+                    type: 'compareResult',
+                    data: { ok: false, error: err instanceof Error ? err.message : String(err) },
+                });
+            }
             return;
         }
 
@@ -255,24 +331,35 @@ export class SiteWorkbenchPanel implements vscode.Disposable {
                 return;
             }
 
-            const prepared = (await client.sendRequest('frappe/live/prepareEndpoint', {
-                origin,
-                site,
-                principal: 'active-session',
-                dottedEndpoint,
-                verb,
-            })) as Record<string, unknown>;
+            try {
+                const prepared = (await client.sendRequest('frappe/live/prepareEndpoint', {
+                    origin,
+                    site,
+                    principal: 'active-session',
+                    dottedEndpoint,
+                    verb,
+                })) as Record<string, unknown>;
 
-            if (prepared?.ok && typeof prepared.confirmation_id === 'string' && typeof prepared.url === 'string') {
-                this.tickets.issue(prepared.confirmation_id, {
-                    url: prepared.url,
-                    method: String(prepared.method ?? verb),
-                    site: String(prepared.site ?? site),
-                    dottedEndpoint: String(prepared.dotted_endpoint ?? dottedEndpoint),
-                    body,
+                if (session.isDisposed || session.currentGeneration !== gen) {
+                    return;
+                }
+                if (prepared?.ok && typeof prepared.confirmation_id === 'string' && typeof prepared.url === 'string') {
+                    this.tickets.issue(prepared.confirmation_id, {
+                        url: prepared.url,
+                        method: String(prepared.method ?? verb),
+                        site: String(prepared.site ?? site),
+                        dottedEndpoint: String(prepared.dotted_endpoint ?? dottedEndpoint),
+                        body,
+                    });
+                }
+                session.postProjection(gen, { type: 'endpointPrepared', data: prepared, body });
+            } catch (err) {
+                session.postProjection(gen, {
+                    type: 'endpointPrepared',
+                    data: { ok: false, error: err instanceof Error ? err.message : String(err) },
+                    body: '',
                 });
             }
-            session.postProjection(gen, { type: 'endpointPrepared', data: prepared, body });
             return;
         }
 
@@ -314,6 +401,9 @@ export class SiteWorkbenchPanel implements vscode.Disposable {
                 },
                 'Send Request',
             );
+            if (session.isDisposed || session.currentGeneration !== gen) {
+                return;
+            }
             if (choice !== 'Send Request') {
                 session.postProjection(gen, {
                     type: 'endpointResponse',
@@ -322,7 +412,14 @@ export class SiteWorkbenchPanel implements vscode.Disposable {
                 return;
             }
 
-            // Re-verify active site AFTER modal confirmation to prevent cross-site drift.
+            // Re-verify trust and active site AFTER modal confirmation to prevent drift.
+            if (!vscode.workspace.isTrusted) {
+                session.postProjection(gen, {
+                    type: 'endpointResponse',
+                    data: { ok: false, error: 'Workspace is untrusted; live HTTP requests are blocked.' },
+                });
+                return;
+            }
             if ((this.deps.getActiveSite() ?? '') !== reqSite) {
                 session.postProjection(gen, {
                     type: 'endpointResponse',
@@ -354,19 +451,44 @@ export class SiteWorkbenchPanel implements vscode.Disposable {
                 headers.Authorization = authHeader;
             }
 
-            const signal = session.createReadSignal();
-            const response = await executeConfirmedEndpointHttp({
-                url,
-                method,
-                headers,
-                body: method === 'POST' ? body : undefined,
-                signal,
-            });
-            session.postProjection(gen, { type: 'endpointResponse', data: response });
+            // Use a dedicated controller for confirmed HTTP requests so tab switches do not abort an in-flight POST.
+            this.activeHttpController?.abort();
+            const httpController = new AbortController();
+            this.activeHttpController = httpController;
+            try {
+                const response = await executeConfirmedEndpointHttp({
+                    url,
+                    method,
+                    headers,
+                    body: method === 'POST' ? body : undefined,
+                    signal: httpController.signal,
+                });
+                session.postProjection(gen, { type: 'endpointResponse', data: response });
+            } catch (err) {
+                session.postProjection(gen, {
+                    type: 'endpointResponse',
+                    data: {
+                        ok: false,
+                        businessOk: false,
+                        redirectBlocked: false,
+                        truncated: false,
+                        byteLength: 0,
+                        redactedResponseHeaders: {},
+                        bodyPreview: '',
+                        error: err instanceof Error ? err.message : String(err),
+                    },
+                });
+            } finally {
+                if (this.activeHttpController === httpController) {
+                    this.activeHttpController = undefined;
+                }
+            }
         }
     }
 
     public dispose(): void {
+        this.activeHttpController?.abort();
+        this.activeHttpController = undefined;
         this.panel?.dispose();
         this.session?.dispose();
     }

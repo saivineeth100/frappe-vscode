@@ -300,7 +300,7 @@ For example, it may be a call expression start, a decorator or function start, t
 
 For multiline constructs, a comment on the final line does not suppress an anchor on the first line unless a separate matching branch actually anchors on the final line. Matching never uses arbitrary span overlap, indentation, ranges or cross-file propagation. A first-line standalone comment targets the second line, not a start-of-file advisory at offset zero.
 
-For canonical suppression, consider the subject start and the explicit anchors of every supporting record for the same finding key. A canonical directive at any accepted anchor removes all support for that group, not another occurrence with the same rule ID. For upstream suppression, check the evidence's own branch anchor and exact assigned selector set. Every selector in a branch's nonempty set must match; the current 58 assignments each have one selector.
+For canonical suppression, consider the subject start and the explicit anchors of every supporting record for the same finding key. A canonical directive at any accepted anchor removes all support for that group, not another occurrence with the same rule ID. For upstream suppression, check the evidence's own branch anchor and exact assigned selector set. Every selector in a branch's nonempty set must match; the current 50 assignments each have one selector.
 
 Bare `nosemgrep` covers all upstream selectors only. See the complete [rule applicability and upstream selectors](#8-rule-applicability-and-upstream-selectors).
 

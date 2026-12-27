@@ -1,6 +1,7 @@
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { validateSiteName } from './site_commands';
 
 /**
  * F075 Site Backup, Restore & Clone core logic.
@@ -62,7 +63,11 @@ export function buildRestoreArgv(options: {
 }
 
 export function listSiteBackupArtifacts(benchRoot: string, siteName: string): BackupArtifactEntry[] {
-    const backupsDir = path.resolve(benchRoot, 'sites', siteName.trim(), 'private', 'backups');
+    const siteCheck = validateSiteName(benchRoot, siteName);
+    if (!siteCheck.ok || !siteCheck.canonicalSitePath) {
+        return [];
+    }
+    const backupsDir = path.resolve(siteCheck.canonicalSitePath, 'private', 'backups');
     if (!fs.existsSync(backupsDir)) {
         return [];
     }
@@ -128,7 +133,11 @@ export function checkBackupDiskSpace(
     siteName: string,
     requiredBytes = 64 * 1024 * 1024,
 ): BackupDiskSpaceCheck {
-    const backupsDir = path.resolve(benchRoot, 'sites', siteName.trim(), 'private', 'backups');
+    const siteCheck = validateSiteName(benchRoot, siteName);
+    if (!siteCheck.ok || !siteCheck.canonicalSitePath) {
+        return { ok: false, requiredBytes, reason: siteCheck.reason ?? 'Invalid site name.' };
+    }
+    const backupsDir = path.resolve(siteCheck.canonicalSitePath, 'private', 'backups');
     const probeTarget = fs.existsSync(backupsDir)
         ? backupsDir
         : fs.existsSync(path.resolve(benchRoot, 'sites'))
@@ -184,7 +193,11 @@ function resolveContainedBackupArtifact(
     siteName: string,
     artifactPath: string,
 ): { ok: true; canonicalPath: string; sizeBytes: number } | { ok: false; reason: string } {
-    const backupsDir = path.resolve(benchRoot, 'sites', siteName.trim(), 'private', 'backups');
+    const siteCheck = validateSiteName(benchRoot, siteName);
+    if (!siteCheck.ok || !siteCheck.canonicalSitePath) {
+        return { ok: false, reason: siteCheck.reason ?? 'Invalid site name.' };
+    }
+    const backupsDir = path.resolve(siteCheck.canonicalSitePath, 'private', 'backups');
     let realBackupsDir: string;
     try {
         realBackupsDir = fs.realpathSync(backupsDir);

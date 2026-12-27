@@ -335,3 +335,15 @@ Standard `textDocument/*` sync and language features (open, change, save, close,
 | `frappe/semanticTokens` | `bench_handlers.py` | Return Frappe semantic token spans for DocTypes, fields, whitelisted APIs, hooks, and deprecations |
 | `frappe/sqlPreview` | `editor_handlers.py` | Static SQL query preview for `frappe.qb` / ORM expressions (never executes SQL) |
 | `frappe/translations/lookup` | `editor_handlers.py` | Search indexed app translation CSV catalogues and validate placeholder parity (`F079`) |
+
+### Server-to-client `frappe/*` LSP notifications (7 total)
+
+| Notification | Emitter module | Payload & lifecycle semantics |
+|---|---|---|
+| `frappe/parser_progress` | `frappe_parser.py` | Incremental bench indexing progress (`{stage, processed, total, message}`) emitted while Phase 1/2 indexing runs |
+| `frappe/metadata_ready` | `frappe_parser.py` | Phase 1 metadata readiness (`{appCount, docTypeCount, reportCount, mode}`) published once DocTypes, Reports, and Patches are queryable via `frappe/get_data` |
+| `frappe/parser_initialized` | `frappe_parser.py` / `lsp_server.py` / `bench_handlers.py` | Full Phase 2 source-index completion (`{appCount, docTypeCount, ...}`) enabling full cross-file diagnostics and semantic tokens |
+| `frappe/benchDetected` | `frappe_parser.py` | Workspace discovery metadata (`{isBenchWorkspace, benchPath, mode, defaultSite, availableSites, apps}`) driving status bar site switcher and bench context keys |
+| `frappe/mcpReady` | `lsp_server.py` | Embedded localhost Streamable HTTP MCP server readiness (`{url, mode, benchRoot, apps, version}`) registered with `FrappeMcpProvider` |
+| `frappe/mcpLog` | `lsp_server.py` | Bounded redacted MCP tool telemetry (`{tool, durationMs, payloadBytes, truncated, error}`) written to the `Frappe AI / MCP` output channel |
+| `frappe/editorContextChanged` | `lsp_server.py` | Effective active site and enabled app list (`{site, apps, source}`) emitted after accepted `frappe/configureEditor` or site changes |

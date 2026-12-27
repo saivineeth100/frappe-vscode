@@ -241,18 +241,11 @@ class BenchBridge:
         parsed: dict[str, Any] | None = None
         for ln in reversed(stdout_lines):
             if ln.startswith(_JSON_SENTINEL):
-                parsed = json.loads(ln[len(_JSON_SENTINEL) :])
+                cand = json.loads(ln[len(_JSON_SENTINEL) :])
+                if not isinstance(cand, dict):
+                    raise ValueError("Live customization query produced non-object JSON output.")
+                parsed = cand
                 break
-        if parsed is None:
-            for ln in reversed(stdout_lines):
-                if ln.startswith("{"):
-                    try:
-                        cand = json.loads(ln)
-                        if isinstance(cand, dict):
-                            parsed = cand
-                            break
-                    except ValueError:
-                        continue
         if parsed is None:
             raise ValueError("Live customization query produced no JSON output.")
 
@@ -283,7 +276,10 @@ class BenchBridge:
         if limit < 1 or limit > 100:
             raise BenchBridgeValidationError("Record peek limit must be between 1 and 100.")
         safe_start = max(0, int(start))
-        safe_fields = [f.strip() for f in fields if isinstance(f, str) and f.strip() and re.match(r"^[a-zA-Z0-9_]+$", f.strip())]
+        requested_fields = [f.strip() for f in fields if isinstance(f, str) and f.strip()]
+        safe_fields = [f for f in requested_fields if re.match(r"^[a-zA-Z0-9_]+$", f)]
+        if requested_fields and not safe_fields:
+            raise BenchBridgeValidationError("All requested peek fields are invalid; expected alphanumeric/underscore fieldnames.")
         if not safe_fields:
             safe_fields = ["name", "modified"]
 
@@ -311,7 +307,6 @@ class BenchBridge:
             raise RuntimeError(f"Live record peek failed (exit {proc.returncode}): {err_tail}")
 
         stdout_lines = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip()]
-        parsed: dict[str, Any] | None = None
         for ln in reversed(stdout_lines):
             if ln.startswith(_JSON_SENTINEL):
                 raw_json = ln[len(_JSON_SENTINEL) :]
@@ -320,6 +315,8 @@ class BenchBridge:
                 if truncated:
                     return {"rows": [], "truncated": True, "byte_length": len(raw_bytes), "start": safe_start}
                 parsed = json.loads(raw_json)
+                if not isinstance(parsed, dict):
+                    raise ValueError("Live record peek produced non-object JSON output.")
                 return {
                     "rows": list(parsed.get("rows") or [])[:100],
                     "truncated": False,

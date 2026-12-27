@@ -68,6 +68,40 @@ export function validateGitBranch(branch: string): { ok: boolean; reason?: strin
     return { ok: true };
 }
 
+const SAFE_APP_SLUG_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*(?:\/[A-Za-z0-9][A-Za-z0-9._-]*)?$/;
+const SAFE_SCP_GIT_RE = /^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+:[A-Za-z0-9._/-]+(?:\.git)?$/;
+const UNSAFE_REPO_META_RE = /[\s;|&`$<>\\'"\0\r\n]/;
+
+function isSafeRepoUrlOrSlug(raw: string): boolean {
+    if (!raw || raw.startsWith('-') || UNSAFE_REPO_META_RE.test(raw)) {
+        return false;
+    }
+    const lower = raw.toLowerCase();
+    if (lower.includes('ext::') || lower.startsWith('file:')) {
+        return false;
+    }
+    if (SAFE_APP_SLUG_RE.test(raw) && !raw.includes('..')) {
+        return true;
+    }
+    if (SAFE_SCP_GIT_RE.test(raw) && !raw.includes('..')) {
+        return true;
+    }
+    try {
+        const parsed = new URL(raw);
+        if (
+            parsed.protocol !== 'https:' &&
+            parsed.protocol !== 'http:' &&
+            parsed.protocol !== 'ssh:' &&
+            parsed.protocol !== 'git:'
+        ) {
+            return false;
+        }
+        return Boolean(parsed.hostname);
+    } catch {
+        return false;
+    }
+}
+
 export function validateGetAppArgs(
     repoUrl: string,
     branch?: string,
@@ -75,6 +109,12 @@ export function validateGetAppArgs(
     const cleanUrl = repoUrl.trim();
     if (!cleanUrl) {
         return { ok: false, reason: 'Repository URL or app slug must not be empty.' };
+    }
+    if (!isSafeRepoUrlOrSlug(cleanUrl)) {
+        return {
+            ok: false,
+            reason: `Unsafe or unsupported repository URL/slug "${cleanUrl}". Use an app slug, https://, ssh://, git://, or git@host:org/repo.git (no leading "-", ext::, or file://).`,
+        };
     }
     const cleanBranch = branch?.trim();
     if (cleanBranch) {
@@ -131,6 +171,7 @@ export function formatNewAppSummary(meta: NewAppWizardMetadata, targetPath: stri
 }
 
 import { runTier0Probe } from './effects';
+import { validateSiteName } from './site_commands';
 
 export interface RepoAppEntry {
     readonly name: string;
@@ -217,9 +258,13 @@ export function inspectBenchAppInventory(benchRoot: string, site?: string): Benc
     let siteInstalledKnown = false;
 
     if (site && site.trim()) {
-        const siteAppsFile = path.join(resolvedBench, 'sites', site.trim(), 'apps.txt');
+        const siteCheck = validateSiteName(resolvedBench, site);
+        const siteAppsFile =
+            siteCheck.ok && siteCheck.canonicalSitePath
+                ? path.join(siteCheck.canonicalSitePath, 'apps.txt')
+                : undefined;
         try {
-            if (fs.existsSync(siteAppsFile)) {
+            if (siteAppsFile && fs.existsSync(siteAppsFile)) {
                 const lines = fs
                     .readFileSync(siteAppsFile, 'utf8')
                     .split(/\r?\n/)

@@ -144,6 +144,7 @@ class ReportInfo:
     dir_path: str
     json_path: str = ""
     is_standard: bool = False
+    ref_doctype: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -579,7 +580,9 @@ class MergedHooks:
 
     doc_events: dict[str, dict[str, list[HookEntry]]] = field(default_factory=dict)
     override_doctype_class: dict[str, OverrideChain] = field(default_factory=dict)
+    extend_doctype_class: dict[str, list[HookEntry]] = field(default_factory=dict)
     override_whitelisted_methods: dict[str, OverrideChain] = field(default_factory=dict)
+    workflow: dict[str, list[HookEntry]] = field(default_factory=dict)
     doctype_js: dict[str, list[HookEntry]] = field(default_factory=dict)
     doctype_list_js: dict[str, list[HookEntry]] = field(default_factory=dict)
     doctype_tree_js: dict[str, list[HookEntry]] = field(default_factory=dict)

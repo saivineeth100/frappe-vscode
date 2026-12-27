@@ -305,27 +305,26 @@ class TestPlan10bHardening(unittest.TestCase):
             self.assertEqual(len(res["placeholderMismatches"]), 1)
 
     def test_as_payload_dict_unwraps_real_pygls_namedtuple_object(self) -> None:
+        import lsp_server
         from frappe_lsp._params import as_payload_dict
-        from lsp_common import ToolServer, ToolServerConfig
         from pygls.lsp.server import LanguageServer
 
-        # 1. ToolServer preserves hyphenated rule IDs and dotted site names on frappe/* methods
-        ts = ToolServer(ToolServerConfig(tool_module="frappe", tool_display="Frappe"))
-        custom_msg = ts.server.protocol.structure_message(
+        # 1. Live LSP_SERVER preserves hyphenated rule IDs and dotted site names on frappe/* methods
+        custom_msg = lsp_server.LSP_SERVER.protocol.structure_message(
             {
                 "jsonrpc": "2.0",
                 "id": 1,
                 "method": "frappe/configureEditor",
                 "params": {
                     "site": "demo.local",
-                    "disabledBySite": {"demo.local": ["erpnext"]},
+                    "disabledBySite": [{"site": "demo.local", "apps": ["erpnext"]}],
                     "diagnostics": {"enabled": True, "rules": {"FR-SEC-001": "error"}},
                 },
             }
         )
         custom_plain = as_payload_dict(custom_msg.params)
         self.assertEqual(custom_plain["site"], "demo.local")
-        self.assertEqual(custom_plain["disabledBySite"]["demo.local"], ["erpnext"])
+        self.assertEqual(custom_plain["disabledBySite"], [{"site": "demo.local", "apps": ["erpnext"]}])
         self.assertEqual(custom_plain["diagnostics"]["rules"]["FR-SEC-001"], "error")
 
         # 2. Defensive fallback also unwraps default pygls.protocol.Object namedtuples

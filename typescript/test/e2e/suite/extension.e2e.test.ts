@@ -180,7 +180,8 @@ suite('Frappe VS Code — Real Extension Host E2E Integration Suite', () => {
         );
         assert.ok(jsonSymbols.length > 0, 'Expected Frappe DocumentSymbol outline entries on demo_item.json');
 
-        // Verify patches.txt duplicate diagnostic (FR-PT-001) and outline from live LSP server
+        // Verify patches.txt diagnostics from live LSP server:
+        // FR-PT-001 = Invalid registered patch, FR-PT-002 = Duplicate patch registration in patches.txt
         const patchesPath = path.join(benchDir, 'apps', 'demo_app', 'demo_app', 'patches.txt');
         const patchesDoc = await vscode.workspace.openTextDocument(vscode.Uri.file(patchesPath));
         await vscode.window.showTextDocument(patchesDoc);
@@ -201,7 +202,11 @@ suite('Frappe VS Code — Real Extension Host E2E Integration Suite', () => {
         );
         assert.ok(
             patchCodes.includes('FR-PT-001'),
-            `Expected FR-PT-001 duplicate patch diagnostic on patches.txt, got: ${JSON.stringify(patchCodes)}`,
+            `Expected FR-PT-001 (Invalid registered patch) on patches.txt, got: ${JSON.stringify(patchCodes)}`,
+        );
+        assert.ok(
+            patchCodes.includes('FR-PT-002'),
+            `Expected FR-PT-002 (Duplicate patch registration in patches.txt), got: ${JSON.stringify(patchCodes)}`,
         );
     });
 

@@ -185,7 +185,7 @@ lsp_server.LSP_SERVER.start_io()
                     {"method": "textDocument/didOpen", "params": {"textDocument": {
                         "uri": probe_uri, "languageId": "python", "version": 1, "text": probe,
                     }}},
-                    {"id": 81, "method": "frappe/get_data", "params": {"dataType": "app"}},
+                    {"id": 81, "method": "frappe/get_data", "params": {"dataType": "app-summary"}},
                     {"id": 82, "method": "textDocument/completion", "params": {
                         "textDocument": {"uri": probe_uri},
                         "position": {"line": 1, "character": len('frappe.get_doc("Us')},
@@ -204,7 +204,7 @@ lsp_server.LSP_SERVER.start_io()
                     self.assertNotEqual(msg.get("method"), "frappe/parser_initialized", msg)
                     if msg.get("id") in (81, 82):
                         early[msg["id"]] = msg["result"]
-                self.assertEqual(early[81][0]["Name"], "frappe")
+                self.assertEqual(early[81]["items"][0]["name"], "frappe")
                 self.assertIn("User", [item["label"] for item in early[82]["items"]])
                 release_source.touch()
 

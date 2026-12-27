@@ -170,6 +170,7 @@ export interface PlannedTestItem {
     readonly appName: string;
     readonly moduleDotted: string;
     readonly methodName?: string;
+    readonly caseName?: string;
 }
 
 export interface PlannedTestInvocation {
@@ -181,7 +182,7 @@ export interface PlannedTestInvocation {
 
 /**
  * Plan exact bench run-tests invocations without EVER silently widening a subset
- * of methods in a module to the full module.
+ * of methods or parameterized cases in a module to the full module.
  */
 export function planTestInvocations(
     targets: readonly PlannedTestItem[],
@@ -199,16 +200,34 @@ export function planTestInvocations(
     for (const [key, items] of grouped.entries()) {
         const totalInModule = totalMethodsByModule.get(key);
         const allAreNamedMethods = items.every((i) => typeof i.methodName === 'string' && i.methodName.length > 0);
-        const coversEntireModule = totalInModule !== undefined && totalInModule > 0 && items.length >= totalInModule;
+        const hasParameterizedCaseSelection = items.some(
+            (i) => typeof i.caseName === 'string' && i.caseName.length > 0,
+        );
+        const uniqueMethods = new Set(
+            items.map((i) => i.methodName).filter((m): m is string => typeof m === 'string' && m.length > 0),
+        );
+        const coversEntireModule =
+            !hasParameterizedCaseSelection &&
+            totalInModule !== undefined &&
+            totalInModule > 0 &&
+            uniqueMethods.size >= totalInModule;
 
         if (allAreNamedMethods && !coversEntireModule) {
-            // Emit exact per-method invocations so subset selection NEVER widens to full module.
+            // Emit exact per-method invocations (grouping selected cases under their owning method)
+            // so subset or parameterized case selection NEVER widens to the full module.
+            const byMethod = new Map<string, PlannedTestItem[]>();
             for (const item of items) {
+                const methodKey = item.methodName!;
+                const list = byMethod.get(methodKey) ?? [];
+                list.push(item);
+                byMethod.set(methodKey, list);
+            }
+            for (const [methodName, methodItems] of byMethod.entries()) {
                 invocations.push({
-                    appName: item.appName,
-                    moduleDotted: item.moduleDotted,
-                    methodName: item.methodName,
-                    items: [item],
+                    appName: methodItems[0].appName,
+                    moduleDotted: methodItems[0].moduleDotted,
+                    methodName,
+                    items: methodItems,
                 });
             }
         } else {

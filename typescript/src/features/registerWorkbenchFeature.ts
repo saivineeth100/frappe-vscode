@@ -58,11 +58,17 @@ export function registerWorkbenchFeature(deps: WorkbenchFeatureDeps): vscode.Dis
         }),
         registerCommand(
             `${serverId}.peekRecords`,
-            async (doctypeArg?: string | { entityName?: string; label?: string; doctype?: string }) => {
+            async (
+                doctypeArg?: string | { doctypeName?: string; entityName?: string; label?: string; doctype?: string },
+            ) => {
                 const raw =
                     typeof doctypeArg === 'string'
                         ? doctypeArg
-                        : doctypeArg?.doctype || doctypeArg?.entityName || doctypeArg?.label || '';
+                        : doctypeArg?.doctypeName ||
+                          doctypeArg?.doctype ||
+                          doctypeArg?.entityName ||
+                          doctypeArg?.label ||
+                          '';
                 const doctype =
                     raw.trim() ||
                     (await vscode.window.showInputBox({
@@ -77,11 +83,17 @@ export function registerWorkbenchFeature(deps: WorkbenchFeatureDeps): vscode.Dis
         ),
         registerCommand(
             `${serverId}.compareSiteMetadata`,
-            async (doctypeArg?: string | { entityName?: string; label?: string; doctype?: string }) => {
+            async (
+                doctypeArg?: string | { doctypeName?: string; entityName?: string; label?: string; doctype?: string },
+            ) => {
                 const raw =
                     typeof doctypeArg === 'string'
                         ? doctypeArg
-                        : doctypeArg?.doctype || doctypeArg?.entityName || doctypeArg?.label || '';
+                        : doctypeArg?.doctypeName ||
+                          doctypeArg?.doctype ||
+                          doctypeArg?.entityName ||
+                          doctypeArg?.label ||
+                          '';
                 const doctype =
                     raw.trim() ||
                     (await vscode.window.showInputBox({
@@ -96,11 +108,18 @@ export function registerWorkbenchFeature(deps: WorkbenchFeatureDeps): vscode.Dis
         ),
         registerCommand(
             `${serverId}.openEndpointWorkbench`,
-            async (endpointArg?: string | { endpoint?: string; method?: string; entityName?: string }) => {
+            async (
+                endpointArg?:
+                    string | { endpoint?: string; method?: string; entityName?: string; kind?: string; label?: string },
+            ) => {
                 const raw =
                     typeof endpointArg === 'string'
                         ? endpointArg
-                        : endpointArg?.endpoint || endpointArg?.method || endpointArg?.entityName || '';
+                        : endpointArg?.endpoint ||
+                          endpointArg?.method ||
+                          endpointArg?.entityName ||
+                          (endpointArg?.kind === 'endpoint' ? endpointArg.label : '') ||
+                          '';
                 const endpoint =
                     raw.trim() ||
                     (await vscode.window.showInputBox({

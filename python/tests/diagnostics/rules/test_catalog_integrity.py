@@ -17,7 +17,7 @@ from frappe_engine.models import AnalysisSource, BufferRevision, SourceLanguage,
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[4]
 RULES_DIR = REPO_ROOT / "python" / "frappe_engine" / "diagnostics" / "rules"
-GOLDEN_DIR = REPO_ROOT / "plans" / "test-inputs"
+GOLDEN_DIR = pathlib.Path(__file__).resolve().parents[1] / "fixtures" / "test-inputs"
 
 
 class TestRuleCatalogIntegrity(unittest.TestCase):
@@ -50,7 +50,7 @@ class TestRuleCatalogIntegrity(unittest.TestCase):
 
     def test_golden_fixtures_validate_without_internal_errors(self) -> None:
         if not GOLDEN_DIR.is_dir():
-            self.skipTest("plans/test-inputs not present")
+            self.skipTest("python/tests/diagnostics/fixtures/test-inputs not present")
         svc = ValidationService()
         ext_to_lang = {
             ".py": SourceLanguage.PYTHON,
@@ -85,7 +85,7 @@ class TestRuleCatalogIntegrity(unittest.TestCase):
         import json
 
         if not GOLDEN_DIR.is_dir():
-            self.skipTest("plans/test-inputs not present")
+            self.skipTest("python/tests/diagnostics/fixtures/test-inputs not present")
 
         fixture_files = sorted(GOLDEN_DIR.glob("fixture-*.json"))
         self.assertEqual(len(fixture_files), 18, f"Expected 18 golden fixture-*.json files, found {len(fixture_files)}")

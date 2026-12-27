@@ -80,7 +80,26 @@ export interface EditorFeatureDeps {
     getActiveBenchRoot?: () => string | undefined;
 }
 
-async function applyScaffoldPlanWithPreview(plan: ScaffoldPlanDto): Promise<void> {
+function isAuthorizedScaffoldTarget(targetPath: string, authRoots: readonly string[]): boolean {
+    const resolved = path.resolve(targetPath);
+    if (fs.existsSync(resolved)) {
+        return isAuthorizedWorkspacePath(resolved, authRoots).ok;
+    }
+    let ancestor = path.dirname(resolved);
+    while (ancestor && !fs.existsSync(ancestor)) {
+        const next = path.dirname(ancestor);
+        if (next === ancestor) {
+            break;
+        }
+        ancestor = next;
+    }
+    if (!ancestor || !fs.existsSync(ancestor)) {
+        return false;
+    }
+    return isAuthorizedWorkspacePath(ancestor, authRoots).ok;
+}
+
+async function applyScaffoldPlanWithPreview(plan: ScaffoldPlanDto, authRoots: readonly string[]): Promise<void> {
     if (!plan.ok) {
         void vscode.window.showWarningMessage(plan.error ?? 'Unable to prepare scaffold plan.');
         return;
@@ -92,6 +111,12 @@ async function applyScaffoldPlanWithPreview(plan: ScaffoldPlanDto): Promise<void
             needsConfirmation: plan.needs_confirmation !== false,
         };
         for (const op of plan.operations) {
+            if (!isAuthorizedScaffoldTarget(op.file_path, authRoots)) {
+                void vscode.window.showWarningMessage(
+                    `Refusing scaffold operation targeting "${op.file_path}" outside authorized workspace roots.`,
+                );
+                return;
+            }
             const targetUri = vscode.Uri.file(op.file_path);
             if (op.op_kind === 'create') {
                 if (await fs.pathExists(op.file_path)) {
@@ -131,6 +156,7 @@ async function applyScaffoldPlanWithPreview(plan: ScaffoldPlanDto): Promise<void
 export function registerEditorFeature(deps: EditorFeatureDeps): vscode.Disposable[] {
     const { serverId, treeViewHelper, logStreamer, outputChannel, runServer, getClient, getActiveBenchRoot } = deps;
     const roots = () => getAuthorizedRoots(getActiveBenchRoot?.());
+    const applyAuthorizedScaffoldPlan = (plan: ScaffoldPlanDto) => applyScaffoldPlanWithPreview(plan, roots());
 
     return [
         registerCommand(`${serverId}.showLogs`, () => {
@@ -207,17 +233,17 @@ export function registerEditorFeature(deps: EditorFeatureDeps): vscode.Disposabl
             },
         ),
         registerCommand(`${serverId}.newPatch`, () =>
-            newPatchCommand(treeViewHelper, () => getClient?.(), applyScaffoldPlanWithPreview),
+            newPatchCommand(treeViewHelper, () => getClient?.(), applyAuthorizedScaffoldPlan),
         ),
         registerCommand(`${serverId}.newWhitelistedApi`, () =>
-            newWhitelistedApiCommand(treeViewHelper, () => getClient?.(), applyScaffoldPlanWithPreview),
+            newWhitelistedApiCommand(treeViewHelper, () => getClient?.(), applyAuthorizedScaffoldPlan),
         ),
         registerCommand(`${serverId}.generateFixturesSnippet`, () =>
-            generateFixturesSnippetCommand(treeViewHelper, () => getClient?.(), applyScaffoldPlanWithPreview),
+            generateFixturesSnippetCommand(treeViewHelper, () => getClient?.(), applyAuthorizedScaffoldPlan),
         ),
         registerCommand(`${serverId}.lookupTranslations`, async () => {
             const client = getClient?.();
-            if (!client) {
+            if (!client?.isRunning()) {
                 void vscode.window.showInformationMessage('Frappe language server is not ready yet.');
                 return;
             }
@@ -232,9 +258,11 @@ export function registerEditorFeature(deps: EditorFeatureDeps): vscode.Disposabl
             if (query === undefined) {
                 return;
             }
-            const res = (await client.sendRequest('frappe/translations/lookup', {
-                sourceText: query,
-            })) as {
+            if (!client.isRunning()) {
+                void vscode.window.showWarningMessage('Frappe language server is not running.');
+                return;
+            }
+            let res: {
                 totalCatalogEntries?: number;
                 matches?: Array<{
                     locale: string;
@@ -251,6 +279,16 @@ export function registerEditorFeature(deps: EditorFeatureDeps): vscode.Disposabl
                     line: number;
                 }>;
             };
+            try {
+                res = (await client.sendRequest('frappe/translations/lookup', {
+                    sourceText: query,
+                })) as typeof res;
+            } catch (err) {
+                void vscode.window.showErrorMessage(
+                    `Translation lookup failed: ${err instanceof Error ? err.message : String(err)}`,
+                );
+                return;
+            }
             const matches = res?.matches ?? [];
             const mismatches = res?.placeholderMismatches ?? [];
             const lines = [
@@ -291,7 +329,7 @@ export function registerEditorFeature(deps: EditorFeatureDeps): vscode.Disposabl
         registerCommand(`${serverId}.previewStaticSql`, async (dialectArg?: 'mariadb' | 'postgres') => {
             const editor = vscode.window.activeTextEditor;
             const client = getClient?.();
-            if (!editor || !client) {
+            if (!editor || !client?.isRunning()) {
                 void vscode.window.showInformationMessage('Open a Python file with a Frappe language server active.');
                 return;
             }
@@ -304,11 +342,23 @@ export function registerEditorFeature(deps: EditorFeatureDeps): vscode.Disposabl
             if (!dialect) {
                 return;
             }
-            const res = (await client.sendRequest('frappe/sqlPreview', {
-                source: editor.document.getText(),
-                line: editor.selection.active.line + 1,
-                dialect,
-            })) as SqlPreviewDto;
+            if (!client.isRunning()) {
+                void vscode.window.showWarningMessage('Frappe language server is not running.');
+                return;
+            }
+            let res: SqlPreviewDto;
+            try {
+                res = (await client.sendRequest('frappe/sqlPreview', {
+                    source: editor.document.getText(),
+                    line: editor.selection.active.line + 1,
+                    dialect,
+                })) as SqlPreviewDto;
+            } catch (err) {
+                void vscode.window.showErrorMessage(
+                    `Static SQL preview failed: ${err instanceof Error ? err.message : String(err)}`,
+                );
+                return;
+            }
             const doc = await vscode.workspace.openTextDocument({
                 content: formatStaticSqlPreviewMarkdown(res),
                 language: 'markdown',
@@ -317,7 +367,7 @@ export function registerEditorFeature(deps: EditorFeatureDeps): vscode.Disposabl
         }),
         registerCommand(`${serverId}.previewRenameImpact`, async () => {
             const client = getClient?.();
-            if (!client) {
+            if (!client?.isRunning()) {
                 void vscode.window.showInformationMessage('Frappe language server is not ready yet.');
                 return;
             }
@@ -332,6 +382,9 @@ export function registerEditorFeature(deps: EditorFeatureDeps): vscode.Disposabl
                 title: 'Frappe: Preview Rename Impact (Read-Only)',
                 prompt: 'Fieldname (leave blank to preview DocType rename)',
             });
+            if (fieldname === undefined) {
+                return;
+            }
             const proposedName = await vscode.window.showInputBox({
                 title: 'Frappe: Preview Rename Impact (Read-Only)',
                 prompt: fieldname
@@ -341,12 +394,24 @@ export function registerEditorFeature(deps: EditorFeatureDeps): vscode.Disposabl
             if (!proposedName) {
                 return;
             }
-            const res = (await client.sendRequest('frappe/renameImpact', {
-                targetKind: fieldname ? 'field' : 'doctype',
-                ownerDoctype,
-                fieldname: fieldname || null,
-                proposedName,
-            })) as RenameImpactDto;
+            if (!client.isRunning()) {
+                void vscode.window.showWarningMessage('Frappe language server is not running.');
+                return;
+            }
+            let res: RenameImpactDto;
+            try {
+                res = (await client.sendRequest('frappe/renameImpact', {
+                    targetKind: fieldname ? 'field' : 'doctype',
+                    ownerDoctype,
+                    fieldname: fieldname || null,
+                    proposedName,
+                })) as RenameImpactDto;
+            } catch (err) {
+                void vscode.window.showErrorMessage(
+                    `Rename impact preview failed: ${err instanceof Error ? err.message : String(err)}`,
+                );
+                return;
+            }
             const doc = await vscode.workspace.openTextDocument({
                 content: formatRenameImpactMarkdown(res),
                 language: 'markdown',
@@ -355,7 +420,7 @@ export function registerEditorFeature(deps: EditorFeatureDeps): vscode.Disposabl
         }),
         registerCommand(`${serverId}.newScheduledJob`, async () => {
             const client = getClient?.();
-            if (!client) {
+            if (!client?.isRunning()) {
                 void vscode.window.showInformationMessage('Frappe language server is not ready yet.');
                 return;
             }
@@ -392,21 +457,31 @@ export function registerEditorFeature(deps: EditorFeatureDeps): vscode.Disposabl
                     return;
                 }
             }
-            const plan = (await client.sendRequest('frappe/scaffolds/prepare', {
-                kind: 'scheduled_job',
-                params: {
-                    app,
-                    module: 'tasks',
-                    function_name: functionName,
-                    frequency,
-                    ...(cronExpression ? { cron_expression: cronExpression } : {}),
-                },
-            })) as ScaffoldPlanDto;
-            await applyScaffoldPlanWithPreview(plan);
+            if (!client.isRunning()) {
+                void vscode.window.showWarningMessage('Frappe language server is not running.');
+                return;
+            }
+            try {
+                const plan = (await client.sendRequest('frappe/scaffolds/prepare', {
+                    kind: 'scheduled_job',
+                    params: {
+                        app,
+                        module: 'tasks',
+                        function_name: functionName,
+                        frequency,
+                        ...(cronExpression ? { cron_expression: cronExpression } : {}),
+                    },
+                })) as ScaffoldPlanDto;
+                await applyAuthorizedScaffoldPlan(plan);
+            } catch (err) {
+                void vscode.window.showErrorMessage(
+                    `Failed to prepare scheduled job scaffold: ${err instanceof Error ? err.message : String(err)}`,
+                );
+            }
         }),
         registerCommand(`${serverId}.generateTypeScriptInterface`, async () => {
             const client = getClient?.();
-            if (!client) {
+            if (!client?.isRunning()) {
                 void vscode.window.showInformationMessage('Frappe language server is not ready yet.');
                 return;
             }
@@ -425,14 +500,24 @@ export function registerEditorFeature(deps: EditorFeatureDeps): vscode.Disposabl
                 return;
             }
             const trimmedPath = outputPath.trim();
-            const plan = (await client.sendRequest('frappe/scaffolds/prepare', {
-                kind: 'typescript_interface',
-                params: {
-                    doctype,
-                    ...(trimmedPath ? { output_path: trimmedPath } : {}),
-                },
-            })) as ScaffoldPlanDto;
-            await applyScaffoldPlanWithPreview(plan);
+            if (!client.isRunning()) {
+                void vscode.window.showWarningMessage('Frappe language server is not running.');
+                return;
+            }
+            try {
+                const plan = (await client.sendRequest('frappe/scaffolds/prepare', {
+                    kind: 'typescript_interface',
+                    params: {
+                        doctype,
+                        ...(trimmedPath ? { output_path: trimmedPath } : {}),
+                    },
+                })) as ScaffoldPlanDto;
+                await applyAuthorizedScaffoldPlan(plan);
+            } catch (err) {
+                void vscode.window.showErrorMessage(
+                    `Failed to generate TypeScript interface: ${err instanceof Error ? err.message : String(err)}`,
+                );
+            }
         }),
         registerCommand(`${serverId}.streamBenchLogs`, () => logStreamer.streamLogCommand()),
         registerCommand(`${serverId}.findDocType`, async () => {

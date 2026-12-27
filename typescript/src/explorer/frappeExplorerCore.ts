@@ -3,6 +3,8 @@
  * Zero VS Code runtime dependency so it can be unit-tested directly under Node.
  */
 
+import { parseSafeHttpOrigin } from '../views/site_workbench_core';
+
 export interface ExplorerFieldMeta {
     fieldname: string;
     fieldtype?: string;
@@ -234,8 +236,8 @@ export function slugifyDocType(doctype: string): string {
 }
 
 export function buildDeskUrl(req: DeskUrlRequest): DeskUrlResult {
-    const cleanOrigin = req.origin.trim().replace(/\/+$/, '');
-    if (!/^https?:\/\/[^/\s]+/i.test(cleanOrigin)) {
+    const cleanOrigin = parseSafeHttpOrigin(req.origin);
+    if (!cleanOrigin) {
         return { ok: false, reason: 'Invalid Desk site origin URL.' };
     }
     const doctype = req.doctype.trim();
@@ -295,6 +297,7 @@ export async function loadAllPaginatedItems<T = Record<string, unknown>>(
     maxPages = 32,
 ): Promise<T[]> {
     const out: T[] = [];
+    const seenCursors = new Set<string>();
     let cursor: string | undefined;
     for (let pageIdx = 0; pageIdx < maxPages; pageIdx += 1) {
         const res = await fetchPage(cursor ? { ...request, cursor } : { ...request });
@@ -302,9 +305,10 @@ export async function loadAllPaginatedItems<T = Record<string, unknown>>(
             break;
         }
         out.push(...res.items);
-        if (!res.nextCursor) {
+        if (!res.nextCursor || seenCursors.has(res.nextCursor)) {
             break;
         }
+        seenCursors.add(res.nextCursor);
         cursor = res.nextCursor;
     }
     return out;

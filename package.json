@@ -391,11 +391,13 @@
         "commands": [
             {
                 "command": "frappe-vscode.configureWorkspaceLspApps",
-                "title": "Frappe: Configure Workspace LSP Apps"
+                "category": "Frappe",
+                "title": "Configure Workspace LSP Apps"
             },
             {
                 "command": "frappe-vscode.configureSiteLspApps",
-                "title": "Frappe: Configure Active Site LSP Apps"
+                "category": "Frappe",
+                "title": "Configure Active Site LSP Apps"
             },
             {
                 "title": "Show Logs",

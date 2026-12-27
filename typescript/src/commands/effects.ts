@@ -122,15 +122,19 @@ export function validateBenchArgv(operation: BenchEffectOperation, argv: readonl
 }
 
 const SECRET_PATTERNS: ReadonlyArray<RegExp> = [
-    /(--(?:admin-password|mariadb-root-password|db-root-password|db-password|password|token|api-key|api-secret)\s*(?:=|\s+))("[^"]*"|'[^']*'|\S+)/gi,
+    /(https?:\/\/)([^\s/@?#]+)@/gi,
+    /((?:ssh|git):\/\/)([^\s/@:?#]+):([^\s/@?#]+)@/gi,
+    /(--(?:admin-password|mariadb-root-password|db-root-password|db-password|password|passwd|token|secret|api-key|api-secret|access-token|private-key)\s*(?:=|\s+))("[^"]*"|'[^']*'|\S+)/gi,
     /(Authorization\s*:\s*(?:Bearer|token)\s+)(\S+)/gi,
-    /((?:api_secret|api_key|db_password|admin_password|encryption_key|secret_key|password|cookie|set-cookie)(?:["'])?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|\S+)/gi,
+    /(\b(?:api_secret|api_key|db_password|admin_password|encryption_key|secret_key|access_token|private_key|password|passwd|secret|token|cookie|set-cookie)(?:["'])?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|\S+)/gi,
 ];
 
 export function redactSecrets(input: string): string {
     let output = input;
-    for (const pattern of SECRET_PATTERNS) {
-        output = output.replace(pattern, '$1[REDACTED]');
+    output = output.replace(SECRET_PATTERNS[0], '$1[REDACTED]@');
+    output = output.replace(SECRET_PATTERNS[1], '$1[REDACTED]@');
+    for (let i = 2; i < SECRET_PATTERNS.length; i += 1) {
+        output = output.replace(SECRET_PATTERNS[i], '$1[REDACTED]');
     }
     return output;
 }
@@ -139,6 +143,7 @@ export class RedactedOutputRing {
     private chunks: string[] = [];
     private currentBytes = 0;
     private droppedBytes = 0;
+    private pendingLine = '';
     private readonly maxBytes: number;
 
     constructor(maxBytes = MAX_OUTPUT_RING_BYTES) {
@@ -146,18 +151,19 @@ export class RedactedOutputRing {
     }
 
     public get byteLength(): number {
-        return this.currentBytes;
+        const pendingBytes = this.pendingLine ? Buffer.byteLength(redactSecrets(this.pendingLine), 'utf8') : 0;
+        return Math.min(this.maxBytes, this.currentBytes + pendingBytes);
     }
 
     public get omittedBytes(): number {
         return this.droppedBytes;
     }
 
-    public append(rawText: string): void {
-        if (!rawText) {
+    private commitRedacted(rawSegment: string): void {
+        if (!rawSegment) {
             return;
         }
-        const safe = redactSecrets(rawText);
+        const safe = redactSecrets(rawSegment);
         const buf = Buffer.from(safe, 'utf8');
         if (buf.length > this.maxBytes) {
             const slice = buf.subarray(buf.length - this.maxBytes).toString('utf8');
@@ -176,8 +182,37 @@ export class RedactedOutputRing {
         }
     }
 
+    public append(rawText: string): void {
+        if (!rawText) {
+            return;
+        }
+        const combined = this.pendingLine + rawText;
+        const lastNl = combined.lastIndexOf('\n');
+        if (lastNl >= 0) {
+            this.pendingLine = combined.slice(lastNl + 1);
+            this.commitRedacted(combined.slice(0, lastNl + 1));
+        } else {
+            this.pendingLine = combined;
+        }
+        // Bound pending line memory if no newline arrives within maxBytes.
+        if (this.pendingLine && Buffer.byteLength(this.pendingLine, 'utf8') >= this.maxBytes) {
+            const toFlush = this.pendingLine;
+            this.pendingLine = '';
+            this.commitRedacted(toFlush);
+        } else if (this.pendingLine) {
+            const pendingBytes = Buffer.byteLength(this.pendingLine, 'utf8');
+            while (this.currentBytes + pendingBytes > this.maxBytes && this.chunks.length > 0) {
+                const head = this.chunks.shift()!;
+                const headBytes = Buffer.byteLength(head, 'utf8');
+                this.currentBytes -= headBytes;
+                this.droppedBytes += headBytes;
+            }
+        }
+    }
+
     public toString(): string {
-        return this.chunks.join('');
+        const tail = this.pendingLine ? redactSecrets(this.pendingLine) : '';
+        return this.chunks.join('') + tail;
     }
 }
 
@@ -320,6 +355,15 @@ export class EffectGateway {
 
     public async executeFinite(request: EffectRequest, signal?: AbortSignal): Promise<EffectOutcome> {
         const tier = classifyEffectTier(request.operation);
+        if (signal?.aborted) {
+            return {
+                status: 'rejected',
+                tier,
+                output: '',
+                omittedBytes: 0,
+                reason: 'Operation cancelled before dispatch.',
+            };
+        }
         if (!this.hooks.isWorkspaceTrusted()) {
             return {
                 status: 'rejected',
@@ -383,6 +427,24 @@ export class EffectGateway {
                     reason: 'Operation cancelled by user before dispatch.',
                 };
             }
+            if (signal?.aborted) {
+                return {
+                    status: 'rejected',
+                    tier,
+                    output: '',
+                    omittedBytes: 0,
+                    reason: 'Operation cancelled before dispatch.',
+                };
+            }
+            if (!this.hooks.isWorkspaceTrusted()) {
+                return {
+                    status: 'rejected',
+                    tier,
+                    output: '',
+                    omittedBytes: 0,
+                    reason: 'Workspace is untrusted; bench effects are disabled.',
+                };
+            }
             // Re-check lock after confirmation prompt to prevent race.
             if (this.mutatingBenchLocks.has(benchKey)) {
                 return {
@@ -403,7 +465,11 @@ export class EffectGateway {
 
         const controller = new AbortController();
         const onExternalAbort = () => controller.abort();
-        signal?.addEventListener('abort', onExternalAbort, { once: true });
+        if (signal?.aborted) {
+            controller.abort();
+        } else {
+            signal?.addEventListener('abort', onExternalAbort, { once: true });
+        }
 
         try {
             const result = await this.executor.runFinite(request, controller.signal, (chunk) => {
@@ -498,10 +564,22 @@ export class EffectGateway {
         }
 
         const ring = new RedactedOutputRing(MAX_OUTPUT_RING_BYTES);
+        let pendingOut = '';
         const handle = this.executor.spawnProcessGroup(request, (chunk) => {
-            const safe = redactSecrets(chunk);
-            ring.append(safe);
-            options?.onOutput?.(safe);
+            ring.append(chunk);
+            if (options?.onOutput) {
+                const combined = pendingOut + chunk;
+                const lastNl = combined.lastIndexOf('\n');
+                if (lastNl >= 0) {
+                    pendingOut = combined.slice(lastNl + 1);
+                    options.onOutput(redactSecrets(combined.slice(0, lastNl + 1)));
+                } else if (combined.length >= MAX_READ_CHUNK_BYTES) {
+                    pendingOut = '';
+                    options.onOutput(redactSecrets(combined));
+                } else {
+                    pendingOut = combined;
+                }
+            }
         });
         if (!handle.isOwned) {
             return { status: 'rejected', reason: 'Refusing to track an unowned process group.' };
@@ -520,6 +598,11 @@ export class EffectGateway {
         this.activeGroupByBench.set(benchSlotKey, handle.id);
 
         handle.onExit?.(() => {
+            if (pendingOut && options?.onOutput) {
+                const tail = pendingOut;
+                pendingOut = '';
+                options.onOutput(redactSecrets(tail));
+            }
             const current = this.managedGroups.get(handle.id);
             if (current) {
                 current.state = { ...current.state, status: 'stopped' };
@@ -589,21 +672,39 @@ export function createNodeEffectExecutor(): EffectExecutor {
                     shell: false,
                     stdio: ['ignore', 'pipe', 'pipe'],
                 });
+                let killTimer: NodeJS.Timeout | undefined;
+                const clearKillTimer = () => {
+                    if (killTimer) {
+                        clearTimeout(killTimer);
+                        killTimer = undefined;
+                    }
+                };
                 const onAbort = () => {
                     try {
                         child.kill('SIGTERM');
                     } catch {
                         // Process may already have exited.
                     }
+                    killTimer = setTimeout(() => {
+                        try {
+                            if (child.exitCode === null && child.signalCode === null) {
+                                child.kill('SIGKILL');
+                            }
+                        } catch {
+                            // Process may already have exited.
+                        }
+                    }, 3000);
                 };
                 signal.addEventListener('abort', onAbort, { once: true });
                 child.stdout?.on('data', (buf: Buffer) => onChunk(buf.toString('utf8')));
                 child.stderr?.on('data', (buf: Buffer) => onChunk(buf.toString('utf8')));
                 child.on('error', (err) => {
+                    clearKillTimer();
                     signal.removeEventListener('abort', onAbort);
                     reject(err);
                 });
                 child.on('close', (exitCode, termSignal) => {
+                    clearKillTimer();
                     signal.removeEventListener('abort', onAbort);
                     resolve({ exitCode, ...(termSignal ? { signal: termSignal } : {}) });
                 });
@@ -657,19 +758,42 @@ export function createNodeEffectExecutor(): EffectExecutor {
                         return { exited: true };
                     }
                     return await new Promise<{ exited: boolean }>((resolve) => {
-                        const timer = setTimeout(() => resolve({ exited }), 4000);
+                        let sigkillTimer: NodeJS.Timeout | undefined;
+                        const sendSignal = (sig: NodeJS.Signals) => {
+                            if (detached && child.pid) {
+                                process.kill(-child.pid, sig);
+                            } else {
+                                child.kill(sig);
+                            }
+                        };
+                        const cleanupTimers = () => {
+                            clearTimeout(termTimer);
+                            if (sigkillTimer) {
+                                clearTimeout(sigkillTimer);
+                                sigkillTimer = undefined;
+                            }
+                        };
+                        const termTimer = setTimeout(() => {
+                            if (exited) {
+                                resolve({ exited: true });
+                                return;
+                            }
+                            try {
+                                sendSignal('SIGKILL');
+                            } catch {
+                                resolve({ exited: true });
+                                return;
+                            }
+                            sigkillTimer = setTimeout(() => resolve({ exited }), 1500);
+                        }, 3000);
                         child.once('close', () => {
-                            clearTimeout(timer);
+                            cleanupTimers();
                             resolve({ exited: true });
                         });
                         try {
-                            if (detached && child.pid) {
-                                process.kill(-child.pid, 'SIGTERM');
-                            } else {
-                                child.kill('SIGTERM');
-                            }
+                            sendSignal('SIGTERM');
                         } catch {
-                            clearTimeout(timer);
+                            cleanupTimers();
                             resolve({ exited: true });
                         }
                     });

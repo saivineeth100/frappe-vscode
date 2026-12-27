@@ -30,12 +30,14 @@ from .site_context import SiteContext, resolve_site_context
 from .storage.cache_store import DiagnosticCacheStore
 from .storage.invalidation import SqliteDependencyStore
 from .storage.sqlite_store import (
+    CustomizationRow,
     DocTypeRow,
     FieldRow,
     FileContribution,
     FileRow,
     HookRow,
     ParseStatus,
+    PatchRow,
     ReportRow,
     SqliteStore,
     SymbolRow,
@@ -562,8 +564,10 @@ def _payload_to_contribution(
 
     doctypes: list[DocTypeRow] = []
     fields_rows: list[FieldRow] = []
+    customizations: list[CustomizationRow] = []
     symbols: list[SymbolRow] = []
     hooks: list[HookRow] = []
+    patches: list[PatchRow] = []
     reports: list[ReportRow] = []
 
     if file_kind == "doctype_json" and payload.get("name"):
@@ -670,34 +674,299 @@ def _payload_to_contribution(
             )
             ordinal += 1
     elif file_kind == "hooks":
-        ordinal = 0
-        for key in payload.get("hooks") or ():
-            if isinstance(key, str) and key:
-                hooks.append(
-                    HookRow(
-                        file_path=file_path,
-                        ordinal=ordinal,
-                        app_id=app_name,
-                        hook_name=key,
-                        key_path=key,
-                        target=None,
-                        line=1,
-                        is_opaque=False,
-                    )
-                )
-                ordinal += 1
+        hooks.extend(_extract_hook_rows(file_path, payload))
+    elif file_kind in ("fixture_json", "custom_json"):
+        customizations.extend(_extract_customization_rows(file_path, file_kind, payload))
+    elif file_kind == "patches_txt":
+        patches.extend(_extract_patch_rows(file_path, app_name, payload))
 
     return (
         FileContribution(
             file=frow,
             doctypes=tuple(doctypes),
             fields=tuple(fields_rows),
+            customizations=tuple(customizations),
             symbols=tuple(symbols),
             hooks=tuple(hooks),
+            patches=tuple(patches),
             reports=tuple(reports),
         ),
         payload_json,
     )
+
+
+def _find_text_line(code: str, needle: str) -> int:
+    if not code or not needle:
+        return 1
+    idx = code.find(needle)
+    if idx < 0:
+        return 1
+    return code.count("\n", 0, idx) + 1
+
+
+def _norm_hook_targets(val: Any) -> list[str]:
+    if isinstance(val, str):
+        return [val] if val else []
+    if isinstance(val, (list, tuple)):
+        return [item for item in val if isinstance(item, str) and item]
+    return []
+
+
+def _extract_hook_rows(file_path: str, payload: dict[str, Any]) -> list[HookRow]:
+    rows: list[HookRow] = []
+    ordinal = 0
+    code = payload.get("text") if isinstance(payload.get("text"), str) else ""
+    hook_values = payload.get("hook_values")
+    if isinstance(hook_values, dict):
+        for hook_name, value in hook_values.items():
+            if not isinstance(hook_name, str) or not hook_name:
+                continue
+            if hook_name == "doc_events" and isinstance(value, dict):
+                for dt_key, event_map in value.items():
+                    if not isinstance(dt_key, str) or not isinstance(event_map, dict):
+                        continue
+                    for event_name, raw_targets in event_map.items():
+                        if not isinstance(event_name, str):
+                            continue
+                        for target in _norm_hook_targets(raw_targets):
+                            rows.append(
+                                HookRow(
+                                    file_path=file_path,
+                                    ordinal=ordinal,
+                                    hook_name="doc_events",
+                                    doctype_key=dt_key,
+                                    event_name=event_name,
+                                    target_path=target,
+                                    target_kind="callable",
+                                    line=_find_text_line(code, target),
+                                    is_opaque=False,
+                                )
+                            )
+                            ordinal += 1
+            elif hook_name == "scheduler_events" and isinstance(value, dict):
+                for freq, targets in value.items():
+                    if not isinstance(freq, str):
+                        continue
+                    if isinstance(targets, dict):
+                        for cron_expr, cron_targets in targets.items():
+                            for target in _norm_hook_targets(cron_targets):
+                                rows.append(
+                                    HookRow(
+                                        file_path=file_path,
+                                        ordinal=ordinal,
+                                        hook_name="scheduler_events",
+                                        doctype_key=None,
+                                        event_name=f"cron:{cron_expr}",
+                                        target_path=target,
+                                        target_kind="callable",
+                                        line=_find_text_line(code, target),
+                                        is_opaque=False,
+                                    )
+                                )
+                                ordinal += 1
+                    else:
+                        for target in _norm_hook_targets(targets):
+                            rows.append(
+                                HookRow(
+                                    file_path=file_path,
+                                    ordinal=ordinal,
+                                    hook_name="scheduler_events",
+                                    doctype_key=None,
+                                    event_name=freq,
+                                    target_path=target,
+                                    target_kind="callable",
+                                    line=_find_text_line(code, target),
+                                    is_opaque=False,
+                                )
+                            )
+                            ordinal += 1
+            elif isinstance(value, dict):
+                target_kind = "asset" if hook_name.endswith(("_js", "_css")) else "callable"
+                for dt_key, raw_targets in value.items():
+                    if not isinstance(dt_key, str):
+                        continue
+                    for target in _norm_hook_targets(raw_targets):
+                        rows.append(
+                            HookRow(
+                                file_path=file_path,
+                                ordinal=ordinal,
+                                hook_name=hook_name,
+                                doctype_key=dt_key,
+                                event_name=None,
+                                target_path=target,
+                                target_kind=target_kind,
+                                line=_find_text_line(code, target),
+                                is_opaque=False,
+                            )
+                        )
+                        ordinal += 1
+            elif isinstance(value, (list, tuple)):
+                for item in value:
+                    if isinstance(item, str) and item:
+                        rows.append(
+                            HookRow(
+                                file_path=file_path,
+                                ordinal=ordinal,
+                                hook_name=hook_name,
+                                doctype_key=None,
+                                event_name=None,
+                                target_path=item,
+                                target_kind="hook",
+                                line=_find_text_line(code, item),
+                                is_opaque=False,
+                            )
+                        )
+                        ordinal += 1
+                    elif isinstance(item, dict) and hook_name == "fixtures":
+                        dt_val = item.get("dt") or item.get("doctype")
+                        if isinstance(dt_val, str) and dt_val:
+                            rows.append(
+                                HookRow(
+                                    file_path=file_path,
+                                    ordinal=ordinal,
+                                    hook_name="fixtures",
+                                    doctype_key=dt_val,
+                                    event_name=None,
+                                    target_path=dt_val,
+                                    target_kind="fixture",
+                                    line=_find_text_line(code, dt_val),
+                                    is_opaque=False,
+                                )
+                            )
+                            ordinal += 1
+            elif isinstance(value, str) and value:
+                rows.append(
+                    HookRow(
+                        file_path=file_path,
+                        ordinal=ordinal,
+                        hook_name=hook_name,
+                        doctype_key=None,
+                        event_name=None,
+                        target_path=value,
+                        target_kind="hook",
+                        line=_find_text_line(code, value),
+                        is_opaque=False,
+                    )
+                )
+                ordinal += 1
+
+    opaque_hooks = payload.get("opaque_hooks")
+    if isinstance(opaque_hooks, list):
+        for item in opaque_hooks:
+            if not isinstance(item, dict):
+                continue
+            hname = item.get("hook_name")
+            if not isinstance(hname, str) or not hname:
+                continue
+            rows.append(
+                HookRow(
+                    file_path=file_path,
+                    ordinal=ordinal,
+                    hook_name=hname,
+                    doctype_key=None,
+                    event_name=None,
+                    target_path="",
+                    target_kind="opaque",
+                    line=int(item.get("line") or 1),
+                    is_opaque=True,
+                )
+            )
+            ordinal += 1
+    return rows
+
+
+def _extract_customization_rows(
+    file_path: str, file_kind: str, payload: dict[str, Any]
+) -> list[CustomizationRow]:
+    raw = payload.get("records")
+    rows: list[CustomizationRow] = []
+    ordinal = 0
+
+    def _add_cf(target_dt: str, rec: dict[str, Any]) -> None:
+        nonlocal ordinal
+        fname = rec.get("fieldname")
+        rows.append(
+            CustomizationRow(
+                file_path=file_path,
+                ordinal=ordinal,
+                target_doctype=target_dt,
+                record_role="custom_field",
+                fieldname=str(fname) if isinstance(fname, str) and fname else None,
+                property=None,
+                value_json=json.dumps(rec, separators=(",", ":")),
+            )
+        )
+        ordinal += 1
+
+    def _add_ps(target_dt: str, rec: dict[str, Any]) -> None:
+        nonlocal ordinal
+        fname = rec.get("field_name") or rec.get("fieldname")
+        prop = rec.get("property")
+        value_json = (
+            json.dumps(rec.get("value"), separators=(",", ":")) if "value" in rec else None
+        )
+        rows.append(
+            CustomizationRow(
+                file_path=file_path,
+                ordinal=ordinal,
+                target_doctype=target_dt,
+                record_role="property_setter",
+                fieldname=str(fname) if isinstance(fname, str) and fname else None,
+                property=str(prop) if isinstance(prop, str) and prop else None,
+                value_json=value_json,
+            )
+        )
+        ordinal += 1
+
+    if file_kind == "fixture_json":
+        records = raw if isinstance(raw, list) else ([raw] if isinstance(raw, dict) else [])
+        for rec in records:
+            if not isinstance(rec, dict):
+                continue
+            rec_dt = rec.get("doctype")
+            if rec_dt == "Custom Field" and isinstance(rec.get("dt"), str) and rec["dt"]:
+                _add_cf(rec["dt"], rec)
+            elif rec_dt == "Property Setter" and isinstance(rec.get("doc_type"), str) and rec["doc_type"]:
+                _add_ps(rec["doc_type"], rec)
+    elif file_kind == "custom_json" and isinstance(raw, dict):
+        file_dt = raw.get("doctype") if isinstance(raw.get("doctype"), str) else None
+        for cf in raw.get("custom_fields") if isinstance(raw.get("custom_fields"), list) else ():
+            if not isinstance(cf, dict):
+                continue
+            target_dt = cf.get("dt") if isinstance(cf.get("dt"), str) else file_dt
+            if target_dt:
+                _add_cf(target_dt, cf)
+        for ps in raw.get("property_setters") if isinstance(raw.get("property_setters"), list) else ():
+            if not isinstance(ps, dict):
+                continue
+            target_dt = ps.get("doc_type") if isinstance(ps.get("doc_type"), str) else file_dt
+            if target_dt:
+                _add_ps(target_dt, ps)
+    return rows
+
+
+def _extract_patch_rows(
+    file_path: str, app_name: str, payload: dict[str, Any]
+) -> list[PatchRow]:
+    text = payload.get("text")
+    if not isinstance(text, str):
+        return []
+    from .patches import parse_patches_document  # pylint: disable=import-outside-toplevel
+
+    parsed = parse_patches_document(text)
+    return [
+        PatchRow(
+            file_path=file_path,
+            ordinal=idx,
+            app_id=app_name,
+            phase=entry.phase.value,
+            execution_key=entry.execution_key,
+            module_identity=entry.module_identity,
+            line=entry.line,
+            is_inline=entry.is_inline,
+        )
+        for idx, entry in enumerate(parsed.entries)
+    ]
 
 
 class CacheStore:
@@ -767,11 +1036,11 @@ class CacheStore:
         keep_unchanged_diagnostics: bool = False,
     ) -> None:
         with self._lock:
-            for p in deleted_paths:
-                self.sqlite_store.delete_file(p)
+            with self.sqlite_store.write_transaction() as conn:
+                for p in deleted_paths:
+                    self.sqlite_store.delete_file(p, conn=conn)
 
-            if active_apps is not None:
-                with self.sqlite_store.read_transaction() as conn:
+                if active_apps is not None:
                     if active_apps:
                         placeholders = ",".join("?" for _ in active_apps)
                         stale = [
@@ -783,17 +1052,16 @@ class CacheStore:
                         ]
                     else:
                         stale = [str(r["file_path"]) for r in conn.execute("SELECT file_path FROM files")]
-                for p in stale:
-                    self.sqlite_store.delete_file(p)
+                    for p in stale:
+                        self.sqlite_store.delete_file(p, conn=conn)
 
-            if not upserts:
-                return
+                if not upserts:
+                    return
 
-            prev_diags: dict[str, tuple[str, int, int | None]] = {}
-            if keep_unchanged_diagnostics:
-                upsert_paths = [entry[0] for entry in upserts]
-                payload_by_path = {entry[0]: entry[5] for entry in upserts}
-                with self.sqlite_store.read_transaction() as conn:
+                prev_diags: dict[str, tuple[str, int, int | None]] = {}
+                if keep_unchanged_diagnostics:
+                    upsert_paths = [entry[0] for entry in upserts]
+                    payload_by_path = {entry[0]: entry[5] for entry in upserts}
                     for i in range(0, len(upsert_paths), 500):
                         chunk = upsert_paths[i : i + 500]
                         placeholders = ",".join("?" for _ in chunk)
@@ -809,32 +1077,31 @@ class CacheStore:
                                     prev["diagnostics_write_seq"],
                                 )
 
-            contribs: list[FileContribution] = []
-            payload_updates: list[tuple[str, str]] = []
-            diag_restores: list[tuple[str, str, int, int | None, str]] = []
-            for entry in upserts:
-                file_path, app_name, file_kind, mtime_ns, file_size, payload_json = entry[:6]
-                dev = entry[6] if len(entry) >= 8 else None
-                ino = entry[7] if len(entry) >= 8 else None
-                contrib, raw_payload = _payload_to_contribution(
-                    file_path,
-                    app_name,
-                    file_kind,
-                    mtime_ns,
-                    file_size,
-                    payload_json,
-                    dev=dev,
-                    ino=ino,
-                )
-                contribs.append(contrib)
-                prev_diag = prev_diags.get(file_path)
-                if prev_diag is not None:
-                    diag_restores.append((raw_payload, prev_diag[0], prev_diag[1], prev_diag[2], file_path))
-                else:
-                    payload_updates.append((raw_payload, file_path))
+                contribs: list[FileContribution] = []
+                payload_updates: list[tuple[str, str]] = []
+                diag_restores: list[tuple[str, str, int, int | None, str]] = []
+                for entry in upserts:
+                    file_path, app_name, file_kind, mtime_ns, file_size, payload_json = entry[:6]
+                    dev = entry[6] if len(entry) >= 8 else None
+                    ino = entry[7] if len(entry) >= 8 else None
+                    contrib, raw_payload = _payload_to_contribution(
+                        file_path,
+                        app_name,
+                        file_kind,
+                        mtime_ns,
+                        file_size,
+                        payload_json,
+                        dev=dev,
+                        ino=ino,
+                    )
+                    contribs.append(contrib)
+                    prev_diag = prev_diags.get(file_path)
+                    if prev_diag is not None:
+                        diag_restores.append((raw_payload, prev_diag[0], prev_diag[1], prev_diag[2], file_path))
+                    else:
+                        payload_updates.append((raw_payload, file_path))
 
-            self.sqlite_store.upsert_file_contributions_batch(contribs)
-            with self.sqlite_store.write_transaction() as conn:
+                self.sqlite_store.upsert_file_contributions_batch(contribs, conn=conn)
                 if payload_updates:
                     conn.executemany(
                         "UPDATE files SET payload_json = ? WHERE file_path = ?",
@@ -942,6 +1209,7 @@ def _parse_report_json(
     name = raw.get("report_name")
     if not isinstance(name, str) or not name.strip():
         return None
+    ref_doctype = raw.get("ref_doctype")
     return ReportInfo(
         name=name,
         report_type=raw.get("report_type"),
@@ -950,6 +1218,7 @@ def _parse_report_json(
         dir_path=dir_path,
         json_path=json_path,
         is_standard=raw.get("is_standard", "No") == "Yes",
+        ref_doctype=ref_doctype if isinstance(ref_doctype, str) and ref_doctype.strip() else None,
     )
 
 
@@ -1434,6 +1703,7 @@ class FrappeEngine:
                 )), source_index_ready=False)
                 site_context, _ = self._resolve_site_context(discovery)
                 editor_metadata = self._make_site_snapshot(metadata, site_context)
+                self._visible_snapshot = metadata
                 metadata_ready_cb(metadata, editor_metadata, site_context)
                 metadata_elapsed = time.perf_counter() - started
 

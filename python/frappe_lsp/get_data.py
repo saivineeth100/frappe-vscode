@@ -164,8 +164,6 @@ def execute_get_data(
     engine: Any,
     cursor_store: PaginatedDataCursorStore,
     params: Any,
-    *,
-    legacy_apps_getter: Any = None,
 ) -> Any:
     """Execute paginated ``frappe/get_data`` request using SQLite FTS5 for search."""
     import os
@@ -177,9 +175,6 @@ def execute_get_data(
     snap = engine.get_snapshot()
     generation = int(snap.dto_revision + snap.hooks_revision + snap.customization_revision)
     coverage = "complete" if snap.source_index_ready else "metadata"
-
-    if data_type == "app" and callable(legacy_apps_getter):
-        return legacy_apps_getter()
 
     cursor = _get("cursor")
     parent = _get("parent")
@@ -357,21 +352,34 @@ def execute_get_data(
                 entity_kind_enum = EntitySearchKind(filter_kind) if filter_kind else None
                 fts_hits = sqlite_store.search_fts(filt, entity_kind=entity_kind_enum, limit=200)
                 search_engine = "fts5"
-                seen_keys: set[tuple[str, str]] = set()
+                seen_keys: set[tuple[str, str, str]] = set()
                 for hit in fts_hits:
                     kind = str(hit.get("entity_kind") or "doctype").lower()
                     if kind not in valid_kinds:
                         kind = "doctype"
                     if filter_kind and kind != filter_kind:
                         continue
-                    name = str(hit.get("display_name") or hit.get("entity_key") or "")
-                    if not name or (kind, name) in seen_keys:
+                    ek = str(hit.get("entity_key") or "")
+                    name = str(hit.get("display_name") or ek or "")
+                    owner_dt = ""
+                    if kind == "field" and "." in ek:
+                        owner_dt, _, fn = ek.partition(".")
+                        name = fn or name
+                    dedup_key = (kind, owner_dt, name)
+                    if not name or dedup_key in seen_keys:
                         continue
-                    seen_keys.add((kind, name))
+                    seen_keys.add(dedup_key)
                     dt_meta = snap.doctypes.get(name) if kind == "doctype" else None
                     rep_meta = snap.reports.get(name) if kind == "report" and isinstance(getattr(snap, "reports", None), dict) else None
                     file_path = str(hit.get("file_path") or "")
-                    line_no = int(hit.get("line") or 1) if hit.get("line") else 1
+                    line_no = int(hit.get("line") or 0) if hit.get("line") else 0
+                    if line_no <= 0 and kind in ("symbol", "endpoint") and ek:
+                        mod_path, _, sym_name = ek.rpartition(".")
+                        mod_node = snap.python_modules.get(mod_path)
+                        if mod_node is not None and sym_name in mod_node.symbols:
+                            line_no = int(mod_node.symbols[sym_name].line or 1)
+                    if line_no <= 0:
+                        line_no = 1
                     entry: dict[str, Any] = {
                         "kind": kind,
                         "name": name,
@@ -406,17 +414,15 @@ def execute_get_data(
                         "filePath": file_path or (dt_meta.json_path if dt_meta else ""),
                         "line": line_no,
                     }
-                    if kind == "field":
-                        ek = str(hit.get("entity_key") or "")
-                        if "." in ek:
-                            owner_dt, _, fn = ek.partition(".")
-                            entry["doctype"] = owner_dt
-                            entry["name"] = fn or name
+                    if kind == "field" and owner_dt:
+                        entry["doctype"] = owner_dt
                     items.append(entry)
             except Exception:
                 items = []
+                search_engine = "metadata"
 
         if not items:
+            search_engine = "metadata"
             if not filter_kind or filter_kind == "doctype":
                 items.extend(
                     {

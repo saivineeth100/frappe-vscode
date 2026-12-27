@@ -120,10 +120,11 @@ def collect_markdown_files(repo_root: pathlib.Path) -> list[pathlib.Path]:
             "SECURITY.md",
             "SUPPORT.md",
             "AGENTS.md",
+            ".devcontainer/README.md",
         )
         if (repo_root / name).is_file()
     ]
-    for sub in ("docs", "developer-docs", "implementation-plans", "skills"):
+    for sub in ("docs", "developer-docs", "skills"):
         sub_dir = repo_root / sub
         if sub_dir.is_dir():
             roots.extend(sorted(sub_dir.rglob("*.md")))
@@ -144,6 +145,29 @@ def collect_registered_lsp_routes(repo_root: pathlib.Path) -> set[str]:
         for match in re.finditer(r'\.feature\(\s*["\'](frappe/[A-Za-z0-9_/-]+)["\']', text):
             routes.add(match.group(1))
     return routes
+
+
+def collect_emitted_lsp_notifications(repo_root: pathlib.Path) -> set[str]:
+    """Return all server-to-client ``frappe/*`` LSP notifications emitted by Python server modules."""
+    notifications: set[str] = set()
+    candidates = [
+        repo_root / "python" / "lsp_server.py",
+        repo_root / "python" / "frappe_vscode" / "frappe_parser.py",
+    ]
+    lsp_pkg = repo_root / "python" / "frappe_lsp"
+    if lsp_pkg.is_dir():
+        candidates.extend(sorted(lsp_pkg.glob("*.py")))
+    notify_re = re.compile(
+        r'protocol\.notify\s*(?:\(\s*|,\s*)["\'](frappe/[A-Za-z0-9_/-]+)["\']',
+        re.DOTALL,
+    )
+    for path in candidates:
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        for match in notify_re.finditer(text):
+            notifications.add(match.group(1))
+    return notifications
 
 
 def verify_links_and_anchors(repo_root: pathlib.Path) -> list[str]:
@@ -197,7 +221,7 @@ def _ensure_python_paths(repo_root: pathlib.Path) -> None:
 
 
 def verify_docs_parity(repo_root: pathlib.Path) -> list[str]:
-    """Run all Plan 10 / 10b documentation parity and integrity checks."""
+    """Run all Plan 10 / 10b / 10c documentation parity and integrity checks."""
     errors: list[str] = []
     repo_root = repo_root.resolve()
     _ensure_python_paths(repo_root)
@@ -228,14 +252,20 @@ def verify_docs_parity(repo_root: pathlib.Path) -> list[str]:
         encoding="utf-8", errors="ignore"
     )
 
-    # 3. package.json contributions parity (commands, titles, settings & scopes, views, notebooks, tokens)
+    # 3. package.json contributions parity (commands, titles, duplicates, menus/when, settings & scopes, views, notebooks, tokens)
     pkg: dict[str, Any] = json.loads((repo_root / "package.json").read_text(encoding="utf-8"))
     contributes: dict[str, Any] = pkg.get("contributes", {})
 
+    seen_cmd_ids: set[str] = set()
     for cmd in contributes.get("commands", []):
         cmd_id = str(cmd["command"])
+        if cmd_id in seen_cmd_ids:
+            errors.append(f"Duplicate contributed command ID in package.json: {cmd_id}")
+        seen_cmd_ids.add(cmd_id)
         cat = str(cmd.get("category") or "").strip()
         raw_title = str(cmd.get("title") or "").strip()
+        if raw_title.startswith("Frappe: "):
+            errors.append(f"Command title should use category='Frappe' instead of prefix: {cmd_id} ({raw_title})")
         full_title = f"{cat}: {raw_title}" if cat else raw_title
         if cmd_id not in docs_corpus:
             errors.append(f"Command missing from docs/: {cmd_id}")
@@ -243,6 +273,25 @@ def verify_docs_parity(repo_root: pathlib.Path) -> list[str]:
             errors.append(f"Command missing from developer-docs/: {cmd_id}")
         if full_title and full_title not in reference_doc:
             errors.append(f"Command title mismatch or missing in docs/reference.md: {cmd_id} ({full_title})")
+
+    # Validate contributes.menus command references and when clauses
+    for menu_name, entries in (contributes.get("menus", {}) or {}).items():
+        if not isinstance(entries, list):
+            errors.append(f"package.json menus.{menu_name} is not a list")
+            continue
+        for idx, entry in enumerate(entries):
+            if not isinstance(entry, dict):
+                errors.append(f"package.json menus.{menu_name}[{idx}] is not an object")
+                continue
+            menu_cmd = str(entry.get("command") or "").strip()
+            if menu_cmd and menu_cmd.startswith("frappe-vscode.") and menu_cmd not in seen_cmd_ids:
+                errors.append(f"package.json menus.{menu_name} references undeclared command: {menu_cmd}")
+            if "when" in entry:
+                when_val = entry.get("when")
+                if not isinstance(when_val, str) or not when_val.strip():
+                    errors.append(f"package.json menus.{menu_name}[{idx}] has empty/non-string when clause")
+                elif "frappe_apps" in when_val:
+                    errors.append(f"package.json menus.{menu_name}[{idx}] references retired view frappe_apps")
 
     for setting, schema in (contributes.get("configuration", {}).get("properties", {}) or {}).items():
         if setting not in docs_corpus:
@@ -297,10 +346,13 @@ def verify_docs_parity(repo_root: pathlib.Path) -> list[str]:
                 if prefix not in devdocs_corpus:
                     errors.append(f"Snippet prefix missing from developer-docs/: {prefix} ({sp.name})")
 
-    # 3c. Registered custom frappe/* LSP methods parity
+    # 3c. Registered custom frappe/* LSP methods & emitted notifications parity
     for route in sorted(collect_registered_lsp_routes(repo_root)):
         if route not in protocols_doc:
             errors.append(f"Registered LSP route missing from developer-docs/protocols.md: {route}")
+    for notif in sorted(collect_emitted_lsp_notifications(repo_root)):
+        if notif not in protocols_doc:
+            errors.append(f"Emitted LSP notification missing from developer-docs/protocols.md: {notif}")
 
     # 4. MCP tools, resources, prompts parity
     from mcp_protocol import McpProtocolRouter
@@ -350,6 +402,7 @@ def verify_docs_parity(repo_root: pathlib.Path) -> list[str]:
 
     arch_doc = (repo_root / "developer-docs/diagnostics/architecture.md").read_text(encoding="utf-8")
     ver_doc = (repo_root / "developer-docs/verification-and-release.md").read_text(encoding="utf-8")
+    changelog_doc = (repo_root / "CHANGELOG.md").read_text(encoding="utf-8")
     if f"{len(all_branches)} detection branches" not in arch_doc:
         errors.append(
             f"developer-docs/diagnostics/architecture.md missing exact branch count ({len(all_branches)} detection branches)"
@@ -358,6 +411,8 @@ def verify_docs_parity(repo_root: pathlib.Path) -> list[str]:
         errors.append(
             "developer-docs/verification-and-release.md missing exact branch/selector counts"
         )
+    if f"{len(all_branches)} branches" not in changelog_doc or f"{len(unique_selectors)} unique" not in changelog_doc:
+        errors.append("CHANGELOG.md missing exact branch/selector counts (99 branches, 50 unique)")
 
     docs_rules = "\n".join(
         p.read_text(encoding="utf-8", errors="ignore")
@@ -386,13 +441,29 @@ def verify_docs_parity(repo_root: pathlib.Path) -> list[str]:
         if fid not in dev_qa:
             errors.append(f"Quick action ID missing from developer-docs/diagnostics/quick-actions.md: {fid}")
 
-    # 6. Zero legacy FRAPPE_* codes, zero ghost requirements/ paths, zero stale 127-branch / 50-58 selector claims
+    # 6. Zero legacy FRAPPE_* codes, zero ghost requirements/ paths, zero stale branch/selector/allocation claims
+    stale_counts_re = re.compile(
+        r"\b(?:"
+        r"(?:127|97)\s+(?:detection\s+|coverage\s+)?branches"
+        r"|97\s+total"
+        r"|92\s+(?:ordinary|configurable)"
+        r"|9\s+(?:unique\s+)?(?:upstream\s+)?(?:Semgrep\s+)?selector(?:\s+assignments|s)?"
+        r"|50/58"
+        r"|58\s+(?:selector|assignments?)"
+        r"|741\s+allocations"
+        r")\b"
+    )
     for p in (
-        [repo_root / "README.md"]
+        [
+            repo_root / "README.md",
+            repo_root / "CHANGELOG.md",
+        ]
         + sorted((repo_root / "docs").rglob("*.md"))
         + sorted((repo_root / "developer-docs").rglob("*.md"))
         + sorted((repo_root / "skills").rglob("*.md"))
     ):
+        if not p.is_file():
+            continue
         txt = p.read_text(encoding="utf-8", errors="ignore")
         rel = p.relative_to(repo_root).as_posix()
         for match in re.finditer(r"\bFRAPPE_[A-Z0-9_]+\b", txt):
@@ -401,11 +472,12 @@ def verify_docs_parity(repo_root: pathlib.Path) -> list[str]:
                 errors.append(f"Legacy FRAPPE_* code in {rel}: {token}")
         for match in re.finditer(r"(?<![A-Za-z0-9_-])requirements/[A-Za-z0-9._/-]+", txt):
             errors.append(f"Ghost requirements/ path in {rel}: {match.group(0)}")
-        if re.search(r"\b127\s+(?:detection\s+|coverage\s+)?branches\b|\b50/58\b|\b58\s+selector\b", txt):
-            errors.append(f"Stale branch/selector count in {rel}")
+        stale_match = stale_counts_re.search(txt)
+        if stale_match:
+            errors.append(f"Stale branch/selector/allocation count in {rel}: {stale_match.group(0)!r}")
 
     # 7. CHANGELOG parity with package.json version & zero stale Planned roadmap
-    changelog = (repo_root / "CHANGELOG.md").read_text(encoding="utf-8")
+    changelog = changelog_doc
     pkg_version = str(pkg.get("version") or "").strip()
     if f"## [{pkg_version}]" not in changelog:
         errors.append(f"CHANGELOG.md missing section for package.json version [{pkg_version}]")

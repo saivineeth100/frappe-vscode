@@ -17,6 +17,7 @@ export class DocTypeGraphPanel implements vscode.Disposable {
     private panel?: vscode.WebviewPanel;
     private session?: WebviewSession;
     private currentDocType?: string;
+    private showSeq = 0;
 
     constructor(
         private readonly treeViewHelper: TreeViewHelper,
@@ -61,7 +62,22 @@ export class DocTypeGraphPanel implements vscode.Disposable {
     }
 
     public async show(doctype: string): Promise<void> {
-        const graph = await this.treeViewHelper.getDocTypeGraph(doctype);
+        const reqSeq = ++this.showSeq;
+        let graph: Awaited<ReturnType<TreeViewHelper['getDocTypeGraph']>>;
+        try {
+            graph = await this.treeViewHelper.getDocTypeGraph(doctype);
+        } catch (err) {
+            if (reqSeq !== this.showSeq) {
+                return;
+            }
+            void vscode.window.showWarningMessage(
+                `Could not load relationship graph for DocType "${doctype}": ${err instanceof Error ? err.message : String(err)}`,
+            );
+            return;
+        }
+        if (reqSeq !== this.showSeq) {
+            return;
+        }
         if (!graph) {
             void vscode.window.showWarningMessage(`Could not load relationship graph for DocType "${doctype}".`);
             return;
@@ -84,6 +100,7 @@ export class DocTypeGraphPanel implements vscode.Disposable {
                 this.webviewRegistry?.register(session);
             } catch (err) {
                 panel.dispose();
+                session.dispose();
                 void vscode.window.showWarningMessage(err instanceof Error ? err.message : String(err));
                 return;
             }
@@ -100,36 +117,42 @@ export class DocTypeGraphPanel implements vscode.Disposable {
             );
             session.registerDisposable(
                 panel.webview.onDidReceiveMessage(async (raw: unknown) => {
-                    await session.handleBoundedMessage(raw, async (validated) => {
-                        if (
-                            validated.generation !== undefined &&
-                            validated.generation !== session.currentGeneration &&
-                            validated.type !== 'ready'
-                        ) {
-                            return;
-                        }
-                        const payload =
-                            typeof validated.payload === 'object' && validated.payload !== null
-                                ? (validated.payload as Record<string, unknown>)
-                                : {};
-                        if (validated.type === 'ready' && this.currentDocType) {
-                            await this.postCurrentGraph(session, this.currentDocType);
-                            return;
-                        }
-                        if (validated.type === 'center' && typeof payload.doctype === 'string' && payload.doctype) {
-                            await this.show(payload.doctype);
-                            return;
-                        }
-                        if (validated.type === 'openPath' && typeof payload.token === 'string') {
-                            const target = session.resolveNavigationToken(payload.token);
-                            if (target) {
-                                const exts = Array.isArray(payload.extensions)
-                                    ? payload.extensions.filter((e): e is string => typeof e === 'string')
-                                    : ['.py', '.js', '.json'];
-                                await this.onOpenPath(target.filePath, exts);
+                    try {
+                        await session.handleBoundedMessage(raw, async (validated) => {
+                            if (
+                                validated.generation !== undefined &&
+                                validated.generation !== session.currentGeneration &&
+                                validated.type !== 'ready'
+                            ) {
+                                return;
                             }
-                        }
-                    });
+                            const payload =
+                                typeof validated.payload === 'object' && validated.payload !== null
+                                    ? (validated.payload as Record<string, unknown>)
+                                    : {};
+                            if (validated.type === 'ready' && this.currentDocType) {
+                                await this.postCurrentGraph(session, this.currentDocType);
+                                return;
+                            }
+                            if (validated.type === 'center' && typeof payload.doctype === 'string' && payload.doctype) {
+                                await this.show(payload.doctype);
+                                return;
+                            }
+                            if (validated.type === 'openPath' && typeof payload.token === 'string') {
+                                const target = session.resolveNavigationToken(payload.token);
+                                if (target) {
+                                    const exts = Array.isArray(payload.extensions)
+                                        ? payload.extensions.filter((e): e is string => typeof e === 'string')
+                                        : ['.py', '.js', '.json'];
+                                    await this.onOpenPath(target.filePath, exts);
+                                }
+                            }
+                        });
+                    } catch (err) {
+                        void vscode.window.showWarningMessage(
+                            `DocType Graph action failed: ${err instanceof Error ? err.message : String(err)}`,
+                        );
+                    }
                 }),
             );
 
@@ -425,12 +448,17 @@ export class DocTypeGraphPanel implements vscode.Disposable {
     const filteredIn = showIncoming ? (graphData.incoming || []).filter((x) => matchesFilters(x, x.source_doctype)) : [];
     const filteredOut = showOutgoing ? (graphData.outgoing || []).filter((x) => matchesFilters(x, x.target_doctype)) : [];
 
-    if (counts.truncated || filteredIn.length > 100 || filteredOut.length > 100) {
+    const svgCap = 18;
+    const listCap = 100;
+    const svgTruncated = filteredIn.length > svgCap || filteredOut.length > svgCap;
+    const listTruncated = filteredIn.length > listCap || filteredOut.length > listCap;
+    if (counts.truncated || svgTruncated || listTruncated) {
       partialBanner.hidden = false;
       partialBanner.textContent = 'Partial graph view (bounded to ' + (counts.maxNodes || ${MAX_GRAPH_NODES}) +
-        ' nodes / ' + (counts.maxEdges || ${MAX_GRAPH_EDGES}) + ' edges): showing ' +
-        Math.min(filteredIn.length, 100) + '/' + (counts.totalIncoming ?? filteredIn.length) + ' incoming, ' +
-        Math.min(filteredOut.length, 100) + '/' + (counts.totalOutgoing ?? filteredOut.length) + ' outgoing.';
+        ' nodes / ' + (counts.maxEdges || ${MAX_GRAPH_EDGES}) + ' edges): SVG shows ' +
+        Math.min(filteredIn.length, svgCap) + '/' + (counts.totalIncoming ?? filteredIn.length) + ' incoming, ' +
+        Math.min(filteredOut.length, svgCap) + '/' + (counts.totalOutgoing ?? filteredOut.length) + ' outgoing' +
+        (listTruncated ? ' (List view capped at ' + listCap + ' per direction).' : ' (switch to List view for up to ' + listCap + ' per direction).');
     } else {
       partialBanner.hidden = true;
     }

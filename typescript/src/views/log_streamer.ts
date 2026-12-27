@@ -26,6 +26,7 @@ export class FrappeLogStreamer implements vscode.Disposable {
     private readonly activeTerminals = new Set<vscode.Terminal>();
     private readonly streamRegistry = new LogStreamRegistry();
     private readonly linkProviderDisposable: vscode.Disposable;
+    private streamSeq = 0;
     private benchRoot?: string;
     private activeSite?: string;
 
@@ -192,7 +193,7 @@ export class FrappeLogStreamer implements vscode.Disposable {
             correlationFilter = input.trim() || undefined;
         }
 
-        const streamId = `${picked.filePath}:${Date.now()}`;
+        const streamId = `${picked.filePath}:${Date.now()}:${++this.streamSeq}`;
         const ring = new BoundedLogRing();
         const writeEmitter = new vscode.EventEmitter<string>();
         let offset = 0;
@@ -216,8 +217,29 @@ export class FrappeLogStreamer implements vscode.Disposable {
             }
         };
 
+        const cleanup = () => {
+            if (closed) {
+                return;
+            }
+            closed = true;
+            watcher?.close();
+            watcher = undefined;
+            if (pollTimer) {
+                clearInterval(pollTimer);
+                pollTimer = undefined;
+            }
+            writeEmitter.dispose();
+        };
+
         const readChunk = () => {
             if (closed) {
+                return;
+            }
+            if (!isAllowedBenchLogFile(picked.filePath, benchRoot, site)) {
+                writeEmitter.fire(
+                    'Stream stopped: log file is no longer inside an authorized bench log directory.\r\n',
+                );
+                this.streamRegistry.close(streamId);
                 return;
             }
             try {
@@ -248,20 +270,6 @@ export class FrappeLogStreamer implements vscode.Disposable {
             }
         };
 
-        const cleanup = () => {
-            if (closed) {
-                return;
-            }
-            closed = true;
-            watcher?.close();
-            watcher = undefined;
-            if (pollTimer) {
-                clearInterval(pollTimer);
-                pollTimer = undefined;
-            }
-            writeEmitter.dispose();
-        };
-
         if (!this.streamRegistry.register(streamId, cleanup)) {
             cleanup();
             void vscode.window.showWarningMessage(`Maximum ${MAX_LOG_STREAMS} concurrent log streams reached.`);
@@ -275,6 +283,13 @@ export class FrappeLogStreamer implements vscode.Disposable {
                     `Streaming ${picked.filePath} (read-only · secret-redacted · 64 KiB chunks · 1 MiB ring)\r\n\r\n`,
                 );
                 try {
+                    if (!isAllowedBenchLogFile(picked.filePath, benchRoot, site)) {
+                        writeEmitter.fire(
+                            'Unable to stream log file: path is outside authorized bench logs/ directory.\r\n',
+                        );
+                        this.streamRegistry.close(streamId);
+                        return;
+                    }
                     const stat = fs.statSync(picked.filePath);
                     offset = Math.max(0, stat.size - INITIAL_TAIL_BYTES);
                     if (offset > 0) {
@@ -286,9 +301,15 @@ export class FrappeLogStreamer implements vscode.Disposable {
                     }
                     readChunk();
                     watcher = fs.watch(picked.filePath, () => readChunk());
+                    watcher.on('error', () => {
+                        // Fall back cleanly to pollTimer if fs.watch encounters rotation/unlink errors.
+                        watcher?.close();
+                        watcher = undefined;
+                    });
                     pollTimer = setInterval(readChunk, 1000);
                 } catch (err) {
                     writeEmitter.fire(`Unable to read log file: ${String(err)}\r\n`);
+                    this.streamRegistry.close(streamId);
                 }
             },
             close: () => {

@@ -64,24 +64,30 @@ class StandardAppMetaVar(StrEnum):
     REQUIRED_APPS = "required_apps"
 
 
+class CallableTargetHook(StrEnum):
+    DOC_EVENTS = "doc_events"
+    SCHEDULER_EVENTS = "scheduler_events"
+    OVERRIDE_DOCTYPE_CLASS = "override_doctype_class"
+    EXTEND_DOCTYPE_CLASS = "extend_doctype_class"
+    OVERRIDE_WHITELISTED_METHODS = "override_whitelisted_methods"
+    PERMISSION_QUERY_CONDITIONS = "permission_query_conditions"
+    HAS_PERMISSION = "has_permission"
+    UPDATE_WEBSITE_CONTEXT = "update_website_context"
+    GET_WEBSITE_USER_HOME_PAGE = "get_website_user_home_page"
+
+
+class AssetHook(StrEnum):
+    APP_INCLUDE_JS = "app_include_js"
+    APP_INCLUDE_CSS = "app_include_css"
+    WEB_INCLUDE_JS = "web_include_js"
+    WEB_INCLUDE_CSS = "web_include_css"
+    DOCTYPE_JS = "doctype_js"
+
+
 _LIFECYCLE_TYPOS = frozenset(LifecycleTypoName)
 _APP_META_VARS = frozenset(StandardAppMetaVar)
-_CALLABLE_TARGET_HOOKS = frozenset(
-    {
-        "doc_events",
-        "scheduler_events",
-        "override_doctype_class",
-        "extend_doctype_class",
-        "override_whitelisted_methods",
-        "permission_query_conditions",
-        "has_permission",
-        "update_website_context",
-        "get_website_user_home_page",
-    }
-)
-_ASSET_HOOKS = frozenset(
-    {"app_include_js", "app_include_css", "web_include_js", "web_include_css", "doctype_js"}
-)
+_CALLABLE_TARGET_HOOKS = frozenset(CallableTargetHook)
+_ASSET_HOOKS = frozenset(AssetHook)
 
 
 def _iter_strings(val: Any) -> Iterator[str]:

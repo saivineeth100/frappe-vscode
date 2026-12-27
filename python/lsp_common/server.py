@@ -121,8 +121,11 @@ class ToolServer:
                 converter = default_converter()
 
                 def _preserve_custom_params(obj: dict[str, Any], cls: type) -> Any:
-                    if isinstance(obj, dict) and str(obj.get("method") or "").startswith("frappe/"):
-                        return cls(**obj)
+                    if isinstance(obj, dict):
+                        if "params" not in obj:
+                            obj = {**obj, "params": None}
+                        if str(obj.get("method") or "").startswith("frappe/"):
+                            return cls(**obj)
                     return _params_field_structure_hook(obj, cls)
 
                 converter.register_structure_hook(JsonRPCRequestMessage, _preserve_custom_params)

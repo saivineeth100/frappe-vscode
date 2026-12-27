@@ -699,11 +699,19 @@ class SqliteStore:
         """Atomically replace one file's metadata, normalized rows, and FTS5 entries."""
         self.upsert_file_contributions_batch((contrib,))
 
-    def upsert_file_contributions_batch(self, contribs: Sequence[FileContribution]) -> None:
+    def upsert_file_contributions_batch(
+        self,
+        contribs: Sequence[FileContribution],
+        *,
+        conn: sqlite3.Connection | None = None,
+    ) -> None:
         """Atomically upsert a batch of file contributions using bulk ``executemany`` per table."""
         if not contribs:
             return
-        with self.write_transaction() as conn:
+        from contextlib import nullcontext  # pylint: disable=import-outside-toplevel
+
+        tx_ctx = nullcontext(conn) if conn is not None else self.write_transaction()
+        with tx_ctx as conn:
             # 1. Check which file paths already exist in one chunked query.
             existing_map: dict[str, tuple[str, int]] = {}
             paths = [c.file.file_path for c in contribs]
@@ -1079,9 +1087,12 @@ class SqliteStore:
 
             self._bump_index_revision(conn)
 
-    def delete_file(self, file_path: str) -> None:
+    def delete_file(self, file_path: str, *, conn: sqlite3.Connection | None = None) -> None:
         """Atomically remove a file and all its normalized/FTS/dependency rows."""
-        with self.write_transaction() as conn:
+        from contextlib import nullcontext  # pylint: disable=import-outside-toplevel
+
+        tx_ctx = nullcontext(conn) if conn is not None else self.write_transaction()
+        with tx_ctx as conn:
             existing = conn.execute(
                 "SELECT diagnostics_size FROM files WHERE file_path = ?",
                 (file_path,),

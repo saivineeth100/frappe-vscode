@@ -18,6 +18,7 @@ import {
     ExplorerTreeNode,
     loadAllPaginatedItems,
 } from '../explorer/frappeExplorerCore';
+import { resolveBenchExecutable } from '../testing/frappeTestController';
 import { FrappeLanguageClient, TreeViewHelper } from '../tree_view_helper';
 import { DocTypeGraphPanel } from '../views/doctype_graph_webview';
 import {
@@ -26,6 +27,7 @@ import {
     renderDocTypeInspectorHtml,
 } from '../views/doctype_inspector_html';
 import { resolveSiteOrigin } from '../views/site_workbench';
+import { parseSafeHttpOrigin } from '../views/site_workbench_core';
 import {
     createWebviewPanelOptions,
     isAuthorizedWorkspacePath,
@@ -61,15 +63,16 @@ function extractDocTypeArg(arg?: string | Partial<ExplorerTreeNode>): string | u
 }
 
 function isApprovedDeskOrigin(candidateOrigin: string, resolvedSiteOrigin: string): boolean {
+    const safeCandidate = parseSafeHttpOrigin(candidateOrigin);
+    if (!safeCandidate) {
+        return false;
+    }
+    const safeExpected = parseSafeHttpOrigin(resolvedSiteOrigin);
+    if (safeExpected && safeCandidate === safeExpected) {
+        return true;
+    }
     try {
-        const parsed = new URL(candidateOrigin);
-        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-            return false;
-        }
-        const expected = new URL(resolvedSiteOrigin);
-        if (parsed.origin === expected.origin) {
-            return true;
-        }
+        const parsed = new URL(safeCandidate);
         const h = parsed.hostname.toLowerCase();
         return (
             h === 'localhost' || h === '127.0.0.1' || h === '[::1]' || h.endsWith('.localhost') || h.endsWith('.local')
@@ -116,6 +119,12 @@ export function registerInspectorFeature(deps: InspectorFeatureDeps): vscode.Dis
             explorerProvider.loadMoreSearchResults();
         }),
         registerCommand(`${serverId}.debugFrappe`, async () => {
+            if (!vscode.workspace.isTrusted) {
+                void vscode.window.showWarningMessage(
+                    'Workspace is untrusted; probing interpreters or launching debugpy is disabled.',
+                );
+                return;
+            }
             const benchRoot = getActiveBenchRoot?.() ?? '';
             const site = getActiveSite?.() ?? '';
             const pythonPath = getActiveInterpreterPath?.() ?? '';
@@ -166,6 +175,9 @@ export function registerInspectorFeature(deps: InspectorFeatureDeps): vscode.Dis
                     title: 'Frappe Test Module Dotted Path (optional)',
                     prompt: 'e.g. my_app.selling.doctype.sales_invoice.test_sales_invoice',
                 });
+                if (moduleDotted === undefined) {
+                    return;
+                }
             }
 
             const built = buildDebugpyConfig({
@@ -200,8 +212,14 @@ export function registerInspectorFeature(deps: InspectorFeatureDeps): vscode.Dis
             }
 
             if (modePick.action === 'start') {
+                if (!vscode.workspace.isTrusted) {
+                    void vscode.window.showWarningMessage(
+                        'Workspace is untrusted; probing interpreters or launching debugpy is disabled.',
+                    );
+                    return;
+                }
                 if (built.config.request === 'launch') {
-                    const probe = probeDebugpyImportable(built.config.python ?? '');
+                    const probe = await probeDebugpyImportable(built.config.python ?? '');
                     if (!probe.importable) {
                         void vscode.window.showWarningMessage(
                             probe.error ??
@@ -229,8 +247,25 @@ export function registerInspectorFeature(deps: InspectorFeatureDeps): vscode.Dis
                 void vscode.window.showWarningMessage('Open a workspace folder before saving .vscode/launch.json.');
                 return;
             }
-            const launchPath = path.join(wsFolder.uri.fsPath, '.vscode', 'launch.json');
+            const launchPath = path.resolve(wsFolder.uri.fsPath, '.vscode', 'launch.json');
+            const launchParentCheck = isAuthorizedWorkspacePath(wsFolder.uri.fsPath, authRoots());
+            if (!launchParentCheck.ok) {
+                void vscode.window.showWarningMessage(
+                    launchParentCheck.reason ?? 'Refusing to write .vscode/launch.json outside authorized workspace.',
+                );
+                return;
+            }
             const fileExists = fs.existsSync(launchPath);
+            if (fileExists) {
+                const launchFileCheck = isAuthorizedWorkspacePath(launchPath, authRoots());
+                if (!launchFileCheck.ok) {
+                    void vscode.window.showWarningMessage(
+                        launchFileCheck.reason ??
+                            'Refusing to overwrite symlinked .vscode/launch.json outside workspace.',
+                    );
+                    return;
+                }
+            }
             const existing = fileExists ? fs.readFileSync(launchPath, 'utf8') : undefined;
             const merged = mergeLaunchConfigAdditively(existing, built.config);
             if (!merged.ok || !merged.updatedText) {
@@ -281,11 +316,14 @@ export function registerInspectorFeature(deps: InspectorFeatureDeps): vscode.Dis
                 ],
                 { title: 'Frappe Explorer: Search Category', placeHolder: 'Select category filter' },
             );
-            explorerProvider.setSearchFilter(query, catPick?.value ?? 'all');
+            if (!catPick) {
+                return;
+            }
+            explorerProvider.setSearchFilter(query, catPick.value);
         }),
         registerCommand(`${serverId}.openDocTypeInspector`, async (doctypeArg?: string | Partial<ExplorerTreeNode>) => {
             const client = getClient?.();
-            if (!client) {
+            if (!client?.isRunning()) {
                 void vscode.window.showInformationMessage('Frappe language server is not ready yet.');
                 return;
             }
@@ -298,9 +336,23 @@ export function registerInspectorFeature(deps: InspectorFeatureDeps): vscode.Dis
             if (!doctype) {
                 return;
             }
-            const payload = (await client.sendRequest('frappe/doctypeInspector', {
-                doctype,
-            })) as DocTypeInspectorPayload | null;
+            if (!client.isRunning()) {
+                void vscode.window.showWarningMessage(
+                    'Frappe language server stopped before loading DocType Inspector.',
+                );
+                return;
+            }
+            let payload: DocTypeInspectorPayload | null;
+            try {
+                payload = (await client.sendRequest('frappe/doctypeInspector', {
+                    doctype,
+                })) as DocTypeInspectorPayload | null;
+            } catch (err) {
+                void vscode.window.showErrorMessage(
+                    `Failed to load DocType Inspector: ${err instanceof Error ? err.message : String(err)}`,
+                );
+                return;
+            }
             if (!payload) {
                 void vscode.window.showWarningMessage(`DocType "${doctype}" not found in workspace index.`);
                 return;
@@ -340,6 +392,7 @@ export function registerInspectorFeature(deps: InspectorFeatureDeps): vscode.Dis
                 webviewRegistry.register(session);
             } catch (err) {
                 panel.dispose();
+                session.dispose();
                 void vscode.window.showWarningMessage(err instanceof Error ? err.message : String(err));
                 return;
             }
@@ -357,40 +410,50 @@ export function registerInspectorFeature(deps: InspectorFeatureDeps): vscode.Dis
             );
             session.registerDisposable(
                 panel.webview.onDidReceiveMessage(async (raw: unknown) => {
-                    await session.handleBoundedMessage(raw, async (validated) => {
-                        const data = (
-                            typeof validated.payload === 'object' && validated.payload !== null ? validated.payload : {}
-                        ) as Record<string, unknown>;
-                        if (validated.type === 'compareSiteMetadata') {
-                            const dt = typeof data.doctype === 'string' ? data.doctype : payload.doctype;
-                            await vscode.commands.executeCommand(`${serverId}.compareSiteMetadata`, dt);
-                        } else if (validated.type === 'showDocTypeGraph') {
-                            const dt = typeof data.doctype === 'string' ? data.doctype : payload.doctype;
-                            await graphPanel.show(dt);
-                        } else if (validated.type === 'openInDesk') {
-                            const dt = typeof data.doctype === 'string' ? data.doctype : payload.doctype;
-                            await vscode.commands.executeCommand(`${serverId}.openInDesk`, dt);
-                        } else if (validated.type === 'revealTests') {
-                            await vscode.commands.executeCommand('workbench.view.testing.focus');
-                        } else if (validated.type === 'openFile') {
-                            let candidatePath: string | undefined;
-                            if (typeof data.token === 'string') {
-                                candidatePath = session.resolveNavigationToken(data.token)?.filePath;
-                            }
-                            if (!candidatePath) {
-                                return;
-                            }
-                            const check = isAuthorizedWorkspacePath(candidatePath, authRoots());
-                            if (!check.ok || !check.canonicalPath) {
-                                void vscode.window.showWarningMessage(
-                                    check.reason ?? 'Refusing to open file outside authorized workspace.',
+                    try {
+                        await session.handleBoundedMessage(raw, async (validated) => {
+                            const data = (
+                                typeof validated.payload === 'object' && validated.payload !== null
+                                    ? validated.payload
+                                    : {}
+                            ) as Record<string, unknown>;
+                            if (validated.type === 'compareSiteMetadata') {
+                                const dt = typeof data.doctype === 'string' ? data.doctype : payload.doctype;
+                                await vscode.commands.executeCommand(`${serverId}.compareSiteMetadata`, dt);
+                            } else if (validated.type === 'showDocTypeGraph') {
+                                const dt = typeof data.doctype === 'string' ? data.doctype : payload.doctype;
+                                await graphPanel.show(dt);
+                            } else if (validated.type === 'openInDesk') {
+                                const dt = typeof data.doctype === 'string' ? data.doctype : payload.doctype;
+                                await vscode.commands.executeCommand(`${serverId}.openInDesk`, dt);
+                            } else if (validated.type === 'revealTests') {
+                                await vscode.commands.executeCommand('workbench.view.testing.focus');
+                            } else if (validated.type === 'openFile') {
+                                let candidatePath: string | undefined;
+                                if (typeof data.token === 'string') {
+                                    candidatePath = session.resolveNavigationToken(data.token)?.filePath;
+                                }
+                                if (!candidatePath) {
+                                    return;
+                                }
+                                const check = isAuthorizedWorkspacePath(candidatePath, authRoots());
+                                if (!check.ok || !check.canonicalPath) {
+                                    void vscode.window.showWarningMessage(
+                                        check.reason ?? 'Refusing to open file outside authorized workspace.',
+                                    );
+                                    return;
+                                }
+                                const doc = await vscode.workspace.openTextDocument(
+                                    vscode.Uri.file(check.canonicalPath),
                                 );
-                                return;
+                                await vscode.window.showTextDocument(doc, { preview: true });
                             }
-                            const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(check.canonicalPath));
-                            await vscode.window.showTextDocument(doc, { preview: true });
-                        }
-                    });
+                        });
+                    } catch (err) {
+                        void vscode.window.showWarningMessage(
+                            `DocType Inspector action failed: ${err instanceof Error ? err.message : String(err)}`,
+                        );
+                    }
                 }),
             );
             panel.onDidDispose(() => {
@@ -401,7 +464,7 @@ export function registerInspectorFeature(deps: InspectorFeatureDeps): vscode.Dis
         }),
         registerCommand(`${serverId}.openReportDetail`, async (pathArg?: string | Partial<ExplorerTreeNode>) => {
             const client = getClient?.();
-            if (!client) {
+            if (!client?.isRunning()) {
                 void vscode.window.showInformationMessage('Frappe language server is not ready yet.');
                 return;
             }
@@ -416,7 +479,14 @@ export function registerInspectorFeature(deps: InspectorFeatureDeps): vscode.Dis
                 const slug = path.basename(jsonPath);
                 jsonPath = path.join(jsonPath, `${slug}.json`);
             }
-            const detail = (await client.sendRequest('frappe/reportDetail', { jsonPath })) as {
+            const reportPathCheck = isAuthorizedWorkspacePath(jsonPath, authRoots());
+            if (!reportPathCheck.ok || !reportPathCheck.canonicalPath) {
+                void vscode.window.showWarningMessage(
+                    reportPathCheck.reason ?? 'Refusing to inspect report outside authorized workspace.',
+                );
+                return;
+            }
+            let detail: {
                 name?: string;
                 report_type?: string;
                 ref_doctype?: string;
@@ -427,6 +497,16 @@ export function registerInspectorFeature(deps: InspectorFeatureDeps): vscode.Dis
                 sql_path?: string | null;
                 filters?: Array<{ fieldname?: string; label?: string; fieldtype?: string; options?: string }>;
             } | null;
+            try {
+                detail = (await client.sendRequest('frappe/reportDetail', {
+                    jsonPath: reportPathCheck.canonicalPath,
+                })) as typeof detail;
+            } catch (err) {
+                void vscode.window.showErrorMessage(
+                    `Failed to inspect report source: ${err instanceof Error ? err.message : String(err)}`,
+                );
+                return;
+            }
             if (!detail) {
                 void vscode.window.showWarningMessage(
                     'Unable to inspect report source (outside authorized workspace or invalid JSON).',
@@ -565,12 +645,13 @@ export function registerInspectorFeature(deps: InspectorFeatureDeps): vscode.Dis
                 );
                 return;
             }
+            const benchExe = (await resolveBenchExecutable(benchRoot)) ?? 'bench';
             const outcome = await gateway.executeFinite({
                 hostId: vscode.env.remoteName || 'local',
                 benchRoot,
                 site,
                 operation: 'execute',
-                executable: 'bench',
+                executable: benchExe,
                 argv: ['--site', site, 'execute', callable],
                 summary: `Execute callable "${callable}" on active site "${site}"`,
             });

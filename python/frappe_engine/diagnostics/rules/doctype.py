@@ -63,7 +63,12 @@ _SINGLE_WRITE_CALLEES = frozenset(SingleWriteCallee)
 _REGULAR_WRITE_CALLEES = frozenset(RegularOnlyWriteCallee)
 _SUBMIT_EVENTS = frozenset(SubmitEventName)
 _STANDARD_FIELDS = frozenset(BASE_DOC_FIELDS) | frozenset(CHILD_DOC_FIELDS)
-_JS_TABLE_CALLEES = frozenset({"frm.add_child", "frm.clear_table"})
+class JsTableCallee(StrEnum):
+    ADD_CHILD = "frm.add_child"
+    CLEAR_TABLE = "frm.clear_table"
+
+
+_JS_TABLE_CALLEES = frozenset(JsTableCallee)
 
 
 class TableFieldType(StrEnum):

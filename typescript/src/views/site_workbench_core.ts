@@ -28,9 +28,30 @@ export const WORKBENCH_ALLOWED_MESSAGES: ReadonlySet<string> = new Set<string>([
     'sendEndpoint',
 ]);
 
-const VERIFIED_METHOD_URL_RE =
-    /^https?:\/\/[^/\s]+\/api\/method\/[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+$/i;
+const VERIFIED_METHOD_PATH_RE = /^\/api\/method\/[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+$/;
 const SENSITIVE_HEADER_KEYS = new Set(['authorization', 'cookie', 'set-cookie', 'x-api-key', 'x-frappe-csrf-token']);
+
+export function parseSafeHttpOrigin(rawOrigin: string): string | undefined {
+    const trimmed = rawOrigin.trim().replace(/\/+$/, '');
+    if (!trimmed || /[\s\\?#]/.test(trimmed)) {
+        return undefined;
+    }
+    try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+            return undefined;
+        }
+        if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+            return undefined;
+        }
+        if (parsed.pathname !== '/' && parsed.pathname !== '') {
+            return undefined;
+        }
+        return parsed.origin;
+    } catch {
+        return undefined;
+    }
+}
 
 export interface TicketPayloadFingerprint {
     readonly url: string;
@@ -104,7 +125,22 @@ export interface ConfirmedEndpointHttpResponse {
 }
 
 export function isVerifiedMethodUrl(rawUrl: string): boolean {
-    return VERIFIED_METHOD_URL_RE.test(rawUrl.trim());
+    const trimmed = rawUrl.trim();
+    if (!trimmed || /[\s\\?#]/.test(trimmed)) {
+        return false;
+    }
+    try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+            return false;
+        }
+        if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+            return false;
+        }
+        return VERIFIED_METHOD_PATH_RE.test(parsed.pathname);
+    } catch {
+        return false;
+    }
 }
 
 export async function executeConfirmedEndpointHttp(
@@ -178,105 +214,129 @@ export async function executeConfirmedEndpointHttp(
             resolve(resp);
         };
 
-        const req = transport.request(
-            parsed,
-            {
-                method,
-                headers: outgoingHeaders,
-                timeout: request.timeoutMs ?? 15_000,
-            },
-            (res) => {
-                const status = res.statusCode ?? 0;
-                const redactedHeaders: Record<string, string> = {};
-                for (const [key, val] of Object.entries(res.headers)) {
-                    const lower = key.toLowerCase();
-                    if (SENSITIVE_HEADER_KEYS.has(lower)) {
-                        redactedHeaders[lower] = '<redacted>';
-                    } else if (Array.isArray(val)) {
-                        redactedHeaders[lower] = redactSecrets(val.join(', '));
-                    } else if (val !== undefined) {
-                        redactedHeaders[lower] = redactSecrets(String(val));
-                    }
-                }
-
-                // Never follow 3xx redirects automatically (prevents credential leakage).
-                if (status >= 300 && status < 400) {
-                    res.resume();
-                    finish({
-                        ok: true,
-                        httpStatus: status,
-                        businessOk: false,
-                        redirectBlocked: true,
-                        truncated: false,
-                        byteLength: 0,
-                        redactedResponseHeaders: redactedHeaders,
-                        bodyPreview: `Redirect blocked (HTTP ${status}); authenticated redirects are never followed automatically.`,
-                    });
-                    return;
-                }
-
-                const chunks: Buffer[] = [];
-                let totalBytes = 0;
-                let truncated = false;
-
-                res.on('data', (chunk: Buffer | string) => {
-                    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, 'utf8');
-                    if (totalBytes + buf.length > MAX_LIVE_RESPONSE_BYTES) {
-                        const remaining = MAX_LIVE_RESPONSE_BYTES - totalBytes;
-                        if (remaining > 0) {
-                            chunks.push(buf.subarray(0, remaining));
-                            totalBytes += remaining;
+        let req: http.ClientRequest;
+        try {
+            req = transport.request(
+                parsed,
+                {
+                    method,
+                    headers: outgoingHeaders,
+                    timeout: request.timeoutMs ?? 15_000,
+                },
+                (res) => {
+                    const status = res.statusCode ?? 0;
+                    const redactedHeaders: Record<string, string> = {};
+                    for (const [key, val] of Object.entries(res.headers)) {
+                        const lower = key.toLowerCase();
+                        if (SENSITIVE_HEADER_KEYS.has(lower)) {
+                            redactedHeaders[lower] = '<redacted>';
+                        } else if (Array.isArray(val)) {
+                            redactedHeaders[lower] = redactSecrets(val.join(', '));
+                        } else if (val !== undefined) {
+                            redactedHeaders[lower] = redactSecrets(String(val));
                         }
-                        truncated = true;
-                        res.destroy();
+                    }
+
+                    // Never follow 3xx redirects automatically (prevents credential leakage).
+                    if (status >= 300 && status < 400) {
+                        res.resume();
+                        finish({
+                            ok: true,
+                            httpStatus: status,
+                            businessOk: false,
+                            redirectBlocked: true,
+                            truncated: false,
+                            byteLength: 0,
+                            redactedResponseHeaders: redactedHeaders,
+                            bodyPreview: `Redirect blocked (HTTP ${status}); authenticated redirects are never followed automatically.`,
+                        });
                         return;
                     }
-                    chunks.push(buf);
-                    totalBytes += buf.length;
-                });
 
-                const finalize = () => {
-                    const rawText = Buffer.concat(chunks).toString('utf8');
-                    const redactedBody = redactSecrets(rawText);
-                    const businessOk =
-                        status >= 200 && status < 300 && !rawText.includes('"exc"') && !rawText.includes('"exc_type"');
-                    finish({
-                        ok: true,
-                        httpStatus: status,
-                        businessOk,
-                        redirectBlocked: false,
-                        truncated,
-                        byteLength: totalBytes,
-                        redactedResponseHeaders: redactedHeaders,
-                        bodyPreview: redactedBody,
-                    });
-                };
+                    const chunks: Buffer[] = [];
+                    let totalBytes = 0;
+                    let truncated = false;
 
-                res.on('end', finalize);
-                res.on('close', () => {
-                    if (truncated) {
-                        finalize();
-                    }
-                });
-                res.on('error', (err) => {
-                    if (truncated) {
-                        finalize();
-                        return;
-                    }
-                    finish({
-                        ok: false,
-                        httpStatus: status,
-                        businessOk: false,
-                        redirectBlocked: false,
-                        truncated,
-                        byteLength: totalBytes,
-                        redactedResponseHeaders: redactedHeaders,
-                        bodyPreview: '',
-                        error: redactSecrets(err.message),
+                    res.on('data', (chunk: Buffer | string) => {
+                        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, 'utf8');
+                        if (totalBytes + buf.length > MAX_LIVE_RESPONSE_BYTES) {
+                            const remaining = MAX_LIVE_RESPONSE_BYTES - totalBytes;
+                            if (remaining > 0) {
+                                chunks.push(buf.subarray(0, remaining));
+                                totalBytes += remaining;
+                            }
+                            truncated = true;
+                            res.destroy();
+                            return;
+                        }
+                        chunks.push(buf);
+                        totalBytes += buf.length;
                     });
-                });
-            },
-        );
+
+                    const finalize = () => {
+                        const rawText = Buffer.concat(chunks).toString('utf8');
+                        const redactedBody = redactSecrets(rawText);
+                        let hasFrappeExc = false;
+                        try {
+                            const parsedBody: unknown = JSON.parse(rawText);
+                            if (parsedBody && typeof parsedBody === 'object' && !Array.isArray(parsedBody)) {
+                                const rec = parsedBody as Record<string, unknown>;
+                                hasFrappeExc = Boolean(rec.exc || rec.exc_type);
+                            }
+                        } catch {
+                            hasFrappeExc = false;
+                        }
+                        const businessOk = status >= 200 && status < 300 && !hasFrappeExc;
+                        finish({
+                            ok: true,
+                            httpStatus: status,
+                            businessOk,
+                            redirectBlocked: false,
+                            truncated,
+                            byteLength: totalBytes,
+                            redactedResponseHeaders: redactedHeaders,
+                            bodyPreview: redactedBody,
+                        });
+                    };
+
+                    res.on('end', finalize);
+                    res.on('close', () => {
+                        if (truncated) {
+                            finalize();
+                        }
+                    });
+                    res.on('error', (err) => {
+                        if (truncated) {
+                            finalize();
+                            return;
+                        }
+                        finish({
+                            ok: false,
+                            httpStatus: status,
+                            businessOk: false,
+                            redirectBlocked: false,
+                            truncated,
+                            byteLength: totalBytes,
+                            redactedResponseHeaders: redactedHeaders,
+                            bodyPreview: '',
+                            error: redactSecrets(err.message),
+                        });
+                    });
+                },
+            );
+        } catch (err) {
+            finish({
+                ok: false,
+                businessOk: false,
+                redirectBlocked: false,
+                truncated: false,
+                byteLength: 0,
+                redactedResponseHeaders: {},
+                bodyPreview: '',
+                error: redactSecrets(err instanceof Error ? err.message : String(err)),
+            });
+            return;
+        }
 
         const onAbort = () => {
             req.destroy(new Error('HTTP workbench request cancelled.'));
@@ -424,6 +484,7 @@ export function renderSiteWorkbenchHtml(state: SiteWorkbenchInitialState, cspSou
     const vscode = acquireVsCodeApi();
     let preparedTicket = null;
     let peekStart = 0;
+    let pendingPeekStart = null;
     const saved = vscode.getState() || {};
     // Explicit command mode always takes precedence over stale persisted tab state.
     const initialMode = ${JSON.stringify(mode)} || saved.activeMode || 'peek';
@@ -469,18 +530,19 @@ export function renderSiteWorkbenchHtml(state: SiteWorkbenchInitialState, cspSou
       const doctype = (document.getElementById('peek-doctype')?.value || '').trim();
       const fieldsRaw = (document.getElementById('peek-fields')?.value || '').trim();
       const fields = fieldsRaw ? fieldsRaw.split(',').map((s) => s.trim()).filter(Boolean) : ['name', 'modified'];
-      const limit = Number(document.getElementById('peek-limit')?.value || '20');
-      peekStart = Math.max(0, startOffset);
-      vscode.postMessage({ type: 'runPeek', payload: { doctype, fields, limit, start: peekStart } });
+      const limit = Math.trunc(Number(document.getElementById('peek-limit')?.value || '20')) || 20;
+      const requestedStart = Math.max(0, Math.trunc(Number(startOffset) || 0));
+      pendingPeekStart = requestedStart;
+      vscode.postMessage({ type: 'runPeek', payload: { doctype, fields, limit, start: requestedStart } });
     }
 
     document.getElementById('btn-peek')?.addEventListener('click', () => triggerPeek(0));
     document.getElementById('btn-peek-prev')?.addEventListener('click', () => {
-      const limit = Number(document.getElementById('peek-limit')?.value || '20');
+      const limit = Math.trunc(Number(document.getElementById('peek-limit')?.value || '20')) || 20;
       triggerPeek(Math.max(0, peekStart - limit));
     });
     document.getElementById('btn-peek-next')?.addEventListener('click', () => {
-      const limit = Number(document.getElementById('peek-limit')?.value || '20');
+      const limit = Math.trunc(Number(document.getElementById('peek-limit')?.value || '20')) || 20;
       triggerPeek(peekStart + limit);
     });
 
@@ -511,7 +573,7 @@ export function renderSiteWorkbenchHtml(state: SiteWorkbenchInitialState, cspSou
       if (!host) return;
       host.replaceChildren();
       const rows = Array.isArray(data?.rows) ? data.rows : [];
-      const limit = Number(document.getElementById('peek-limit')?.value || '20');
+      const limit = Math.trunc(Number(document.getElementById('peek-limit')?.value || '20')) || 20;
       const prevBtn = document.getElementById('btn-peek-prev');
       const nextBtn = document.getElementById('btn-peek-next');
       if (prevBtn) prevBtn.disabled = peekStart <= 0;
@@ -590,6 +652,14 @@ export function renderSiteWorkbenchHtml(state: SiteWorkbenchInitialState, cspSou
     window.addEventListener('message', (event) => {
       const msg = event.data || {};
       if (msg.type === 'peekResult') {
+        if (msg.data?.ok !== false && !msg.data?.cancelled) {
+          if (typeof msg.data?.start === 'number' && Number.isFinite(msg.data.start)) {
+            peekStart = Math.max(0, Math.trunc(msg.data.start));
+          } else if (pendingPeekStart !== null) {
+            peekStart = pendingPeekStart;
+          }
+        }
+        pendingPeekStart = null;
         renderPeekTable(msg.data);
         const out = document.getElementById('out-peek');
         if (out) out.textContent = JSON.stringify(msg.data, null, 2);

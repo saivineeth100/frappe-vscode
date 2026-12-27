@@ -141,7 +141,77 @@ def _plan_scope_realtime_event(ctx: FixContext) -> ActionPlan | None:
     )
 
 
-def _find_enclosing_whitelist_line(text: str, smap, start_offset: int) -> int | None:
+def _find_matching_python_paren(text: str, open_idx: int, limit: int | None = None) -> int:
+    """Find matching ')' for '(' at open_idx, ignoring Python strings and '#' comments."""
+    end = len(text) if limit is None else min(len(text), limit)
+    if open_idx < 0 or open_idx >= end or text[open_idx] != "(":
+        return -1
+    depth = 0
+    i = open_idx
+    quote: str | None = None
+    while i < end:
+        ch = text[i]
+        if quote is not None:
+            if ch == "\\":
+                i += 2
+                continue
+            if text.startswith(quote, i):
+                i += len(quote)
+                quote = None
+                continue
+            i += 1
+            continue
+        if ch == "#":
+            nl = text.find("\n", i, end)
+            if nl == -1:
+                return -1
+            i = nl + 1
+            continue
+        if ch in ("'", '"'):
+            if text[i : i + 3] in ("'''", '"""'):
+                quote = text[i : i + 3]
+                i += 3
+            else:
+                quote = ch
+                i += 1
+            continue
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
+
+
+def _strip_python_comment_and_strings(line: str) -> str:
+    """Return code characters outside strings/comments for rough line-level paren balancing."""
+    out: list[str] = []
+    i = 0
+    quote: str | None = None
+    while i < len(line):
+        ch = line[i]
+        if quote is not None:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch == "#":
+            break
+        if ch in ("'", '"'):
+            quote = ch
+            i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _find_enclosing_whitelist_line(text: str, smap: Any, start_offset: int) -> int | None:
     """Walk backwards strictly through the target function's own decorator stack for @frappe.whitelist."""
     fn_line_0, _ = smap.to_position(start_offset)
     line_idx = fn_line_0 - 1
@@ -158,7 +228,8 @@ def _find_enclosing_whitelist_line(text: str, smap, start_offset: int) -> int | 
         if not stripped or stripped.startswith("#"):
             line_idx -= 1
             continue
-        paren_depth += stripped.count(")") - stripped.count("(")
+        code_only = _strip_python_comment_and_strings(stripped)
+        paren_depth += code_only.count(")") - code_only.count("(")
         if stripped.startswith("@"):
             if re.match(r"^@frappe\.whitelist(?:\s|\(|$)", stripped):
                 return line_idx
@@ -179,12 +250,26 @@ def _plan_use_test_whitelist(ctx: FixContext) -> ActionPlan | None:
     if whitelist_line_0 is None:
         return None
     dec_start = smap.from_position(whitelist_line_0, 0)
-    # Remove through the closing parenthesis if multi-line decorator, else through newline.
-    line_end = (
+    first_line_end = (
         smap.from_position(whitelist_line_0 + 1, 0)
         if whitelist_line_0 + 1 < smap.line_count
         else len(text)
     )
+    marker_pos = text.find("@frappe.whitelist", dec_start, first_line_end)
+    delete_end = first_line_end
+    if marker_pos != -1:
+        idx = marker_pos + len("@frappe.whitelist")
+        while idx < first_line_end and text[idx] in " \t":
+            idx += 1
+        if idx < first_line_end and text[idx] == "(":
+            close_idx = _find_matching_python_paren(text, idx, ctx.finding.primary_span.start)
+            if close_idx != -1:
+                end_line_0, _ = smap.to_position(close_idx)
+                delete_end = (
+                    smap.from_position(end_line_0 + 1, 0)
+                    if end_line_0 + 1 < smap.line_count
+                    else len(text)
+                )
     return make_single_file_edit_plan(
         action_id="frappe.fix.use-test-whitelist",
         title="Remove @frappe.whitelist() from test function",
@@ -193,7 +278,7 @@ def _plan_use_test_whitelist(ctx: FixContext) -> ActionPlan | None:
         file_path=ctx.file_path,
         version=ctx.editor_version,
         smap=smap,
-        span=SourceSpan(dec_start, line_end),
+        span=SourceSpan(dec_start, delete_end),
         new_text="",
         needs_confirmation=True,
     )
@@ -267,12 +352,15 @@ def _plan_restrict_http_methods(ctx: FixContext) -> ActionPlan | None:
         return None
     abs_marker = dec_start + marker_pos
     after_marker = abs_marker + len("@frappe.whitelist")
+    paren_pos = after_marker
+    while paren_pos < dec_end and text[paren_pos] in " \t":
+        paren_pos += 1
 
-    if after_marker < len(text) and text[after_marker] == "(":
-        close_idx = text.find(")", after_marker, ctx.finding.primary_span.start)
+    if paren_pos < len(text) and text[paren_pos] == "(":
+        close_idx = _find_matching_python_paren(text, paren_pos, ctx.finding.primary_span.start)
         if close_idx == -1:
             return None
-        inside = text[after_marker + 1 : close_idx].strip()
+        inside = text[paren_pos + 1 : close_idx].strip()
         prefix = ", " if inside else ""
         insert_span = SourceSpan(close_idx, close_idx)
         new_text = f"{prefix}methods=['POST']"

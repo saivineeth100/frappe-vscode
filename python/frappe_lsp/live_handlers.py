@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import asdict
+import subprocess
 from typing import Any, Callable
 
 from ._params import as_payload_dict
@@ -65,16 +66,23 @@ def _extract_workspace_artifacts(engine: Any, doctype: str) -> dict[str, list[st
     reports = sorted(
         rep.name
         for rep in getattr(snap, "reports", {}).values()
-        if getattr(rep, "ref_doctype", None) == doctype or getattr(rep, "name", "")
-        and (getattr(rep, "ref_doctype", None) == doctype)
+        if getattr(rep, "ref_doctype", None) == doctype
     )
-    hooks = getattr(snap, "hooks", None)
+    hooks = getattr(snap, "merged_hooks", None)
+    if hooks is None:
+        hooks = getattr(snap, "hooks", None)
     client_scripts: list[str] = []
     if hooks is not None:
         raw_js = getattr(hooks, "doctype_js", {}) or {}
         if isinstance(raw_js, dict) and doctype in raw_js:
             vals = raw_js[doctype]
-            client_scripts = [str(v) for v in (vals if isinstance(vals, (list, tuple)) else [vals])]
+            items = vals if isinstance(vals, (list, tuple)) else [vals]
+            for item in items:
+                target = getattr(item, "target", None)
+                if isinstance(target, str) and target:
+                    client_scripts.append(target)
+                elif isinstance(item, str) and item:
+                    client_scripts.append(item)
     return {
         "client_scripts": sorted(set(client_scripts)),
         "server_scripts": [],
@@ -137,6 +145,8 @@ def handle_peek_records(
             limit=plan.limit,
             start=start,
         )
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "plan": asdict(plan), "rows": [], "executed": False, "error": "Live record peek timed out."}
     except (BenchBridgeDisabledError, BenchBridgeValidationError, RuntimeError, ValueError, FileNotFoundError) as exc:
         return {"ok": False, "plan": asdict(plan), "rows": [], "executed": False, "error": str(exc)}
 
@@ -149,6 +159,30 @@ def handle_peek_records(
         "byte_length": result["byte_length"],
         "start": result.get("start", start),
     }
+
+
+def _normalize_property_setter_value(prop: str, raw_val: Any) -> Any:
+    """Normalize Frappe Property Setter string values for boolean/int DocField properties."""
+    if prop in ("reqd", "hidden", "read_only", "unique", "in_list_view", "in_standard_filter"):
+        if isinstance(raw_val, bool):
+            return raw_val
+        if isinstance(raw_val, (int, float)):
+            return bool(raw_val)
+        if isinstance(raw_val, str):
+            low = raw_val.strip().lower()
+            if low in ("1", "true", "yes"):
+                return True
+            if low in ("0", "false", "no", ""):
+                return False
+        return bool(raw_val)
+    if prop in ("permlevel", "length"):
+        if raw_val is None or raw_val == "":
+            return None if prop == "length" else 0
+        try:
+            return int(raw_val)
+        except (TypeError, ValueError):
+            return raw_val
+    return raw_val
 
 
 def _apply_live_customizations_to_fields(
@@ -184,7 +218,7 @@ def _apply_live_customizations_to_fields(
         fname = str(ps.get("field_name") or "").strip()
         prop = str(ps.get("property") or "").strip()
         if fname and prop and fname in by_name:
-            by_name[fname][prop] = ps.get("value")
+            by_name[fname][prop] = _normalize_property_setter_value(prop, ps.get("value"))
 
     return live_fields
 
@@ -219,6 +253,8 @@ def handle_compare_metadata(
         active_bridge = bridge or BenchBridge(engine, allow_bench_execution=effective_allow)
         try:
             customs = active_bridge.inspect_live_customizations(site, doctype)
+        except subprocess.TimeoutExpired:
+            return {"ok": False, "doctype": doctype, "site": site, "error": "Live metadata comparison timed out."}
         except (BenchBridgeDisabledError, BenchBridgeValidationError, RuntimeError, ValueError, FileNotFoundError) as exc:
             return {"ok": False, "doctype": doctype, "site": site, "error": str(exc)}
         live_fields = _apply_live_customizations_to_fields(
@@ -277,12 +313,14 @@ def _resolve_whitelisted_override(engine: Any, dotted_endpoint: str) -> list[str
     """Return any `override_whitelisted_methods` targets configured in workspace hooks for `dotted_endpoint`."""
     if engine is None or not dotted_endpoint:
         return []
-    try:
+    snap = engine.get_snapshot() if hasattr(engine, "get_snapshot") else None
+    hooks = getattr(snap, "merged_hooks", None) if snap is not None else None
+    if hooks is None:
+        if not hasattr(engine, "get_registry"):
+            return []
         from frappe_engine.hooks_evaluator import evaluate_bench_hooks
 
         hooks = evaluate_bench_hooks(engine)
-    except Exception:
-        return []
     chain = hooks.override_whitelisted_methods.get(dotted_endpoint)
     if chain is None:
         return []

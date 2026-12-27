@@ -55,7 +55,6 @@ def register_bench_handlers(
             frappe_parser.engine,
             cursor_store,
             params,
-            legacy_apps_getter=lambda: list(frappe_parser.FrappeApps.values()),
         )
 
     @lsp_server.feature("frappe/filesChanged")
@@ -117,7 +116,10 @@ def register_bench_handlers(
     async def reindex_bench(_params: Any = None) -> dict[str, bool]:
         """Replace the SQLite cache from disk and acknowledge when it is ready."""
         while (active := get_parser_task()) and not active.done():
-            await asyncio.shield(active)
+            try:
+                await asyncio.shield(active)
+            except Exception:  # pylint: disable=broad-except
+                break
         location = tool_server.global_settings.get("benchLocation")
         if not location and not get_workspace_roots():
             return {"ok": False}
@@ -159,10 +161,11 @@ def register_bench_handlers(
         if isinstance(inlay_enabled, bool):
             tool_server.global_settings["inlayHints.enabled"] = inlay_enabled
         revision = payload.get("revision", 0)
+        valid_revision = revision if isinstance(revision, int) and not isinstance(revision, bool) else 0
         ack = diagnostics_controller.update_host_config(
             diag_cfg if isinstance(diag_cfg, dict) else None,
             site_name=site,
-            revision=revision if isinstance(revision, int) else 0,
+            revision=valid_revision,
             host_issues=diag_issues if isinstance(diag_issues, list) else None,
         )
         if on_host_config_updated is not None:

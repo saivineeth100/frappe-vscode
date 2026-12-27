@@ -114,6 +114,7 @@ class LspDiagnosticsController:
         self._policy_status: PolicyStatus = PolicyStatus.VALID
         self._policy_issues: tuple[PolicyIssue, ...] = ()
         self._policy_generation: int = 0
+        self._last_host_revision: int = -1
         self._site_name: str | None = None
 
         # Open document lifecycle & publication state
@@ -195,6 +196,16 @@ class LspDiagnosticsController:
     ) -> dict[str, Any]:
         """Decode and apply the 5 diagnostic settings; clears problems if disabled."""
         with self._lock:
+            if isinstance(revision, int) and not isinstance(revision, bool) and revision > 0:
+                if revision < self._last_host_revision:
+                    return {
+                        "revision": revision,
+                        "currentRevision": self._last_host_revision,
+                        "policyGeneration": self._policy_generation,
+                        "status": "stale",
+                        "issues": [],
+                    }
+                self._last_host_revision = revision
             self._site_name = site_name
             self._policy_generation += 1
             self._generation += 1
@@ -344,7 +355,8 @@ class LspDiagnosticsController:
                     and version < prev_ver
                 ):
                     return self._stale_result(fs_path, lang, "live_editor", text)
-                self._open_docs[uri] = (doc_inst, version)
+                effective_ver = version if version is not None else prev_ver
+                self._open_docs[uri] = (doc_inst, effective_ver)
             host_cfg = self._host_config
             pol_status = self._policy_status
             pol_issues = self._policy_issues
@@ -656,7 +668,22 @@ class LspDiagnosticsController:
                 return None
             ss = item.get("subject_span")
             ps = item.get("primary_span")
-            if not (isinstance(ss, list) and len(ss) == 2 and isinstance(ps, list) and len(ps) == 2):
+            def _parse_span(raw_span: Any) -> SourceSpan | None:
+                if not isinstance(raw_span, (list, tuple)) or len(raw_span) != 2:
+                    return None
+                s0, s1 = raw_span
+                if (
+                    isinstance(s0, bool)
+                    or isinstance(s1, bool)
+                    or not isinstance(s0, int)
+                    or not isinstance(s1, int)
+                ):
+                    return None
+                return SourceSpan(s0, s1)
+
+            subj_span = _parse_span(ss)
+            prim_span = _parse_span(ps)
+            if subj_span is None or prim_span is None:
                 return None
             sev_raw = str(item.get("severity") or "warning")
             try:
@@ -664,43 +691,58 @@ class LspDiagnosticsController:
             except ValueError:
                 sev = DiagnosticSeverity.WARNING
             rule_id = str(item.get("rule_id") or "")
-            subj_span = SourceSpan(int(ss[0]), int(ss[1]))
-            prim_span = SourceSpan(int(ps[0]), int(ps[1]))
             disc = str(item.get("discriminator") or "")
 
             ev_list: list[Evidence] = []
-            for raw_ev in item.get("evidence") or ():
+            raw_ev_items = item.get("evidence")
+            if raw_ev_items is not None and not isinstance(raw_ev_items, list):
+                return None
+            for raw_ev in raw_ev_items or ():
                 if not isinstance(raw_ev, dict):
-                    continue
+                    return None
                 ev_fields: list[EvidenceField] = []
-                for rf in raw_ev.get("fields") or ():
+                raw_fields = raw_ev.get("fields")
+                if raw_fields is not None and not isinstance(raw_fields, list):
+                    return None
+                for rf in raw_fields or ():
                     if not isinstance(rf, dict) or not isinstance(rf.get("name"), str):
-                        continue
+                        return None
                     val = rf.get("value")
                     if isinstance(val, dict) and val.get("__span__"):
-                        val = SourceSpan(int(val["start"]), int(val["end"]))
+                        vs = val.get("start")
+                        ve = val.get("end")
+                        if (
+                            isinstance(vs, bool)
+                            or isinstance(ve, bool)
+                            or not isinstance(vs, int)
+                            or not isinstance(ve, int)
+                        ):
+                            return None
+                        val = SourceSpan(vs, ve)
                     elif isinstance(val, list):
                         val = tuple(str(x) for x in val)
                     ev_fields.append(EvidenceField(name=rf["name"], value=val))
                 ev_fields.sort(key=lambda ef: ef.name)
                 try:
-                    ev_kind = SubjectKind(str(raw_ev.get("kind") or SubjectKind.EXPRESSION.value))
+                    ev_kind = SubjectKind(str(raw_ev.get("kind") or SubjectKind.SYNTAX_REGION.value))
                 except ValueError:
-                    ev_kind = SubjectKind.EXPRESSION
+                    ev_kind = SubjectKind.SYNTAX_REGION
                 try:
                     ev_origin = ProofOrigin(str(raw_ev.get("proof_origin") or ProofOrigin.NATIVE.value))
                 except ValueError:
                     ev_origin = ProofOrigin.NATIVE
-                e_ss = raw_ev.get("subject_span") or ss
-                e_ps = raw_ev.get("primary_span") or ps
-                e_sup = raw_ev.get("suppression_span") or ps
+                e_ss = _parse_span(raw_ev.get("subject_span") if "subject_span" in raw_ev else ss)
+                e_ps = _parse_span(raw_ev.get("primary_span") if "primary_span" in raw_ev else ps)
+                e_sup = _parse_span(raw_ev.get("suppression_span") if "suppression_span" in raw_ev else ps)
+                if e_ss is None or e_ps is None or e_sup is None:
+                    return None
                 ev_list.append(
                     Evidence(
                         branch=BranchRef(rule_id=rule_id, branch=str(raw_ev.get("branch") or "cached")),
                         kind=ev_kind,
-                        subject_span=SourceSpan(int(e_ss[0]), int(e_ss[1])),
-                        primary_span=SourceSpan(int(e_ps[0]), int(e_ps[1])),
-                        suppression_span=SourceSpan(int(e_sup[0]), int(e_sup[1])),
+                        subject_span=e_ss,
+                        primary_span=e_ps,
+                        suppression_span=e_sup,
                         discriminator=str(raw_ev.get("discriminator") or disc),
                         proof_origin=ev_origin,
                         fields=tuple(ev_fields),
@@ -710,7 +752,7 @@ class LspDiagnosticsController:
                 ev_list.append(
                     Evidence(
                         branch=BranchRef(rule_id=rule_id, branch="cached"),
-                        kind=SubjectKind.EXPRESSION,
+                        kind=SubjectKind.SYNTAX_REGION,
                         subject_span=subj_span,
                         primary_span=prim_span,
                         suppression_span=prim_span,

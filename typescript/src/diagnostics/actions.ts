@@ -4,6 +4,17 @@ import * as vscode from 'vscode';
 import { LanguageClient } from 'vscode-languageclient/node';
 import { traceError } from '../common';
 import type { EffectGateway } from '../commands/effects';
+import { validateSiteName } from '../commands/site_commands';
+import { getAuthorizedRoots } from '../features/registerEditorFeature';
+import { resolveBenchExecutable } from '../testing/frappeTestController';
+import { isAuthorizedWorkspacePath } from '../views/webview_session';
+
+const UNSAFE_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const SAFE_APP_NAME_RE = /^[a-z][a-z0-9_]{0,63}$/;
+
+export function isSafePolicyKey(key: string): boolean {
+    return Boolean(key) && !UNSAFE_OBJECT_KEYS.has(key);
+}
 
 export interface DiagnosticActionPayload {
     action_id?: string;
@@ -36,7 +47,7 @@ async function applyPolicyChangeAction(
     payload: DiagnosticActionPayload,
 ): Promise<boolean> {
     const ruleId = payload.rule_id ?? payload.ruleId;
-    if (!ruleId) {
+    if (!ruleId || !isSafePolicyKey(ruleId)) {
         return false;
     }
     const config = vscode.workspace.getConfiguration(serverId);
@@ -54,6 +65,7 @@ async function applyPolicyChangeAction(
     const appName = payload.app;
     if (
         appName &&
+        isSafePolicyKey(appName) &&
         (actionId === 'frappe.fix.suppress-file' ||
             actionId === 'frappe.fix.suppress-app' ||
             actionId === 'frappe.fix.set-app-rule-severity' ||
@@ -62,10 +74,14 @@ async function applyPolicyChangeAction(
         const overrides = {
             ...(config.get<Record<string, Record<string, unknown>>>('diagnostics.appOverrides') ?? {}),
         };
-        const appEntry: Record<string, unknown> = { ...(overrides[appName] ?? {}) };
-        const appRules: Record<string, unknown> = {
-            ...((appEntry.rules as Record<string, unknown> | undefined) ?? {}),
-        };
+        const existingAppEntry = Object.prototype.hasOwnProperty.call(overrides, appName)
+            ? overrides[appName]
+            : undefined;
+        const appEntry: Record<string, unknown> = { ...(existingAppEntry ?? {}) };
+        const existingAppRules = Object.prototype.hasOwnProperty.call(appEntry, 'rules')
+            ? (appEntry.rules as Record<string, unknown> | undefined)
+            : undefined;
+        const appRules: Record<string, unknown> = { ...(existingAppRules ?? {}) };
 
         if (actionId === 'frappe.fix.suppress-app') {
             appRules[ruleId] = { enabled: false };
@@ -76,7 +92,9 @@ async function applyPolicyChangeAction(
             if (!pattern) {
                 return false;
             }
-            const existing = (appRules[ruleId] as Record<string, unknown> | undefined) ?? {};
+            const existing = Object.prototype.hasOwnProperty.call(appRules, ruleId)
+                ? ((appRules[ruleId] as Record<string, unknown> | undefined) ?? {})
+                : {};
             const exclude = Array.isArray(existing.exclude) ? [...(existing.exclude as string[])] : [];
             if (!exclude.includes(pattern)) {
                 exclude.push(pattern);
@@ -86,7 +104,9 @@ async function applyPolicyChangeAction(
             overrides[appName] = appEntry;
         } else if (actionId === 'frappe.fix.set-app-rule-severity') {
             const severity = payload.severity ?? 'info';
-            const existing = (appRules[ruleId] as Record<string, unknown> | undefined) ?? {};
+            const existing = Object.prototype.hasOwnProperty.call(appRules, ruleId)
+                ? ((appRules[ruleId] as Record<string, unknown> | undefined) ?? {})
+                : {};
             appRules[ruleId] = { ...existing, severity };
             appEntry.rules = appRules;
             overrides[appName] = appEntry;
@@ -130,11 +150,12 @@ export function registerDiagnosticsFeature(deps: DiagnosticsFeatureDeps): vscode
 
             if (actionId.includes('open-app-config')) {
                 const benchRoot = getActiveBenchRoot?.();
-                const appName = payload.app;
-                if (benchRoot && appName) {
-                    const cfgPath = path.join(benchRoot, 'apps', appName, 'frappe-diagnostics.json');
-                    if (fs.existsSync(cfgPath)) {
-                        const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(cfgPath));
+                const appName = payload.app?.trim();
+                if (benchRoot && appName && SAFE_APP_NAME_RE.test(appName)) {
+                    const cfgPath = path.resolve(benchRoot, 'apps', appName, 'frappe-diagnostics.json');
+                    const check = isAuthorizedWorkspacePath(cfgPath, getAuthorizedRoots(benchRoot));
+                    if (check.ok && check.canonicalPath && fs.existsSync(check.canonicalPath)) {
+                        const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(check.canonicalPath));
                         await vscode.window.showTextDocument(doc);
                         return;
                     }
@@ -151,23 +172,33 @@ export function registerDiagnosticsFeature(deps: DiagnosticsFeatureDeps): vscode
 
             if (actionId.includes('install-app') && payload.app && payload.site) {
                 const benchRoot = getActiveBenchRoot?.();
+                const appName = payload.app.trim();
+                const siteName = payload.site.trim();
+                if (!SAFE_APP_NAME_RE.test(appName)) {
+                    vscode.window.showWarningMessage(`Refusing install-app for invalid app name "${payload.app}".`);
+                    return;
+                }
                 if (gateway && benchRoot) {
+                    const siteCheck = validateSiteName(benchRoot, siteName);
+                    if (!siteCheck.ok) {
+                        vscode.window.showWarningMessage(siteCheck.reason ?? `Invalid Frappe site "${siteName}".`);
+                        return;
+                    }
+                    const benchExe = (await resolveBenchExecutable(benchRoot)) ?? 'bench';
                     const res = await gateway.executeFinite({
-                        hostId: 'local',
+                        hostId: vscode.env.remoteName || 'local',
                         benchRoot,
-                        site: payload.site,
+                        site: siteName,
                         operation: 'install-app',
-                        executable: 'bench',
-                        argv: ['--site', payload.site, 'install-app', payload.app],
-                        summary: `Install app '${payload.app}' on site '${payload.site}'`,
+                        executable: benchExe,
+                        argv: ['--site', siteName, 'install-app', appName],
+                        summary: `Install app '${appName}' on site '${siteName}'`,
                     });
                     if (res.status === 'succeeded') {
-                        vscode.window.showInformationMessage(
-                            `Installed app '${payload.app}' on site '${payload.site}'.`,
-                        );
+                        vscode.window.showInformationMessage(`Installed app '${appName}' on site '${siteName}'.`);
                     } else if (res.status !== 'rejected') {
                         vscode.window.showErrorMessage(
-                            `Failed to install '${payload.app}' on '${payload.site}': ${res.reason || res.output || res.status}`,
+                            `Failed to install '${appName}' on '${siteName}': ${res.reason || res.output || res.status}`,
                         );
                     }
                     return;

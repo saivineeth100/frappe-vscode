@@ -42,6 +42,7 @@ export interface BenchDashboardState {
     readonly developerMode?: boolean;
     readonly maintenanceMode?: boolean;
     readonly externalServerDetected?: boolean;
+    readonly webserverPort?: number;
     readonly processes: readonly DashboardProcessRow[];
     readonly apps: readonly DashboardAppRow[];
     readonly healthChecks: readonly DashboardHealthRow[];
@@ -98,9 +99,10 @@ export function renderBenchDashboardHtml(state: BenchDashboardState, security: {
                   </tr>`,
     );
     if (state.externalServerDetected && !state.processes.some((p) => p.operation === 'start' && p.owned !== false)) {
+        const webPort = state.webserverPort ?? 8000;
         allProcessRows.push(`
                   <tr>
-                      <td>web (port 8000)</td>
+                      <td>web (port ${escapeHtml(String(webPort))})</td>
                       <td><span class="badge badge-unknown">External (unowned)</span></td>
                       <td>listening</td>
                       <td>—</td>

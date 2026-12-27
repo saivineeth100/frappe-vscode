@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 from typing import Any
 
 from ..dependency_tracking import (
@@ -17,8 +18,15 @@ from ..dependency_tracking import (
     ObservationState,
     record_observation,
 )
+from ..models import OverrideChain
 from ..queries import EffectiveSchemaRecord, QueryCoverage, QueryResult
 from ..schema_merger import SchemaMerger
+from ..security import (
+    FileTooLargeError,
+    SensitivePathError,
+    SourceDecodeError,
+    assert_path_allowed,
+)
 from ..storage.sqlite_store import DocTypeRow, FieldRow, HookRow, PatchRow, SymbolRow
 
 
@@ -67,17 +75,15 @@ class EngineLookupAdapter:
         """Check whether *file_path* exists within authorized workspace roots."""
         if not file_path:
             return False
+        snap = self._engine.get_snapshot()
+        norm = os.path.normcase(os.path.realpath(file_path))
+        if norm in snap.file_payloads or norm in snap.file_index:
+            return True
+        allowed = self._engine.allowed_roots()
         try:
-            snap = self._engine.get_snapshot()
-            norm = os.path.normcase(os.path.realpath(file_path))
-            if norm in snap.file_payloads or norm in snap.file_index:
-                return True
-            allowed = self._engine.get_allowed_roots()
-            from ..security import assert_path_allowed  # pylint: disable=import-outside-toplevel
-
             resolved = assert_path_allowed(file_path, allowed)
             return os.path.isfile(resolved)
-        except Exception:  # pylint: disable=broad-except
+        except (OSError, ValueError, SensitivePathError):
             return False
 
     def get_file_text(self, file_path: str) -> str | None:
@@ -87,7 +93,7 @@ class EngineLookupAdapter:
         try:
             text, _origin = self._engine.get_text(file_path)
             return text
-        except Exception:  # pylint: disable=broad-except
+        except (OSError, ValueError, SensitivePathError, FileTooLargeError, SourceDecodeError):
             return None
 
     def get_doctype(
@@ -248,11 +254,11 @@ class EngineLookupAdapter:
         qs = getattr(self._engine, "query_service", None)
         if qs is not None:
             try:
-                qres = qs.get_hooks(hook_name, doctype_key=doctype_key, app_scope=app_scope)
+                qres = qs.get_hooks(hook_name, doctype_key=doctype_key, app_order=app_scope)
                 if qres.coverage is QueryCoverage.PRESENT and qres.value:
                     self._observe(DependencyKind.HOOK, hook_name, QueryCoverage.PRESENT, partition=partition)
                     return qres
-            except Exception:  # pylint: disable=broad-except
+            except sqlite3.Error:
                 pass
 
         # Fallback: extract HookRows from evaluated MergedHooks on snapshot.
@@ -286,9 +292,15 @@ class EngineLookupAdapter:
             if isinstance(source_map, dict):
                 keys = [doctype_key] if doctype_key is not None else list(source_map.keys())
                 for dt_key in keys:
-                    entries = source_map.get(dt_key, ())
-                    if not isinstance(entries, (list, tuple)):
-                        entries = (entries,)
+                    raw_entries = source_map.get(dt_key)
+                    if raw_entries is None:
+                        continue
+                    if isinstance(raw_entries, OverrideChain):
+                        entries = raw_entries.entries
+                    elif isinstance(raw_entries, (list, tuple)):
+                        entries = raw_entries
+                    else:
+                        entries = (raw_entries,)
                     for entry in entries:
                         if app_scope is not None and getattr(entry, "app_name", None) not in app_scope:
                             continue
@@ -329,7 +341,7 @@ class EngineLookupAdapter:
         elif os.path.isfile(patches_txt):
             try:
                 text, _ = self._engine.get_text(patches_txt)
-            except Exception:  # pylint: disable=broad-except
+            except (OSError, ValueError, SensitivePathError, FileTooLargeError, SourceDecodeError):
                 text = None
         if text is not None:
             from ..patches import parse_patches_document

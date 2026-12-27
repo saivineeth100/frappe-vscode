@@ -38,15 +38,23 @@ export class BenchDashboardPanel implements vscode.Disposable {
             vscode.ViewColumn.Active,
             createWebviewPanelOptions(),
         );
-        this.panel = panel;
-
         const session = new WebviewSession({
             viewId: 'frappeBenchDashboard',
             allowedMessageTypes: ['action', 'refresh'],
             postMessage: (msg) => panel.webview.postMessage(msg),
         });
+        try {
+            this.registry.register(session);
+        } catch (err) {
+            panel.dispose();
+            session.dispose();
+            this.panel = undefined;
+            this.session = undefined;
+            void vscode.window.showWarningMessage(err instanceof Error ? err.message : String(err));
+            return;
+        }
+        this.panel = panel;
         this.session = session;
-        this.registry.register(session);
 
         session.registerDisposable(
             panel.onDidChangeViewState((event) => {
@@ -59,34 +67,38 @@ export class BenchDashboardPanel implements vscode.Disposable {
 
         session.registerDisposable(
             panel.webview.onDidReceiveMessage(async (raw: unknown) => {
-                const validated = session.validateIncoming(raw);
-                if (!validated.ok || !validated.message) {
-                    return;
-                }
-                if (
-                    validated.message.generation !== undefined &&
-                    validated.message.generation !== session.currentGeneration
-                ) {
-                    return;
-                }
-                if (validated.message.type === 'refresh') {
-                    await this.refresh();
-                    return;
-                }
-                if (
-                    validated.message.type === 'action' &&
-                    typeof validated.message.payload === 'object' &&
-                    validated.message.payload !== null
-                ) {
-                    const p = validated.message.payload as { action?: unknown; arg?: unknown };
-                    if (typeof p.action === 'string') {
-                        if (p.action === 'refresh') {
+                try {
+                    await session.handleBoundedMessage(raw, async (validated) => {
+                        if (validated.generation !== undefined && validated.generation !== session.currentGeneration) {
+                            return;
+                        }
+                        if (validated.type === 'refresh') {
                             await this.refresh();
                             return;
                         }
-                        await this.delegate.handleAction(p.action, typeof p.arg === 'string' ? p.arg : undefined);
-                        await this.refresh();
-                    }
+                        if (
+                            validated.type === 'action' &&
+                            typeof validated.payload === 'object' &&
+                            validated.payload !== null
+                        ) {
+                            const p = validated.payload as { action?: unknown; arg?: unknown };
+                            if (typeof p.action === 'string') {
+                                if (p.action === 'refresh') {
+                                    await this.refresh();
+                                    return;
+                                }
+                                await this.delegate.handleAction(
+                                    p.action,
+                                    typeof p.arg === 'string' ? p.arg : undefined,
+                                );
+                                await this.refresh();
+                            }
+                        }
+                    });
+                } catch (err) {
+                    void vscode.window.showErrorMessage(
+                        `Bench Dashboard action failed: ${err instanceof Error ? err.message : String(err)}`,
+                    );
                 }
             }),
         );
@@ -130,7 +142,6 @@ export class BenchDashboardPanel implements vscode.Disposable {
             const nextState: BenchDashboardState = { ...loaded, generation: gen };
             const freshSecurity = createWebviewCsp(this.panel.webview);
             this.panel.webview.html = renderBenchDashboardHtml(nextState, freshSecurity);
-            this.session.postProjection(gen, { type: 'projection', generation: gen, payload: nextState });
         } catch (error) {
             if (signal.aborted || !this.panel || !this.session || this.session.currentGeneration !== gen) {
                 return;

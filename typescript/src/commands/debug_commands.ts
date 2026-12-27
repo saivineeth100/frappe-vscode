@@ -1,5 +1,6 @@
 import * as cp from 'node:child_process';
 import * as net from 'node:net';
+import { readBenchWebserverPort } from './site_commands';
 
 /**
  * Pure One-Click debugpy configuration builder, additive launch.json merger,
@@ -43,18 +44,35 @@ export interface DebugpyProbeResult {
     readonly error?: string;
 }
 
-export function probeDebugpyImportable(
+export type DebugpyExecResult = { status: number | null; stderr?: string; error?: Error };
+export type DebugpyExecFn = (file: string, args: readonly string[]) => DebugpyExecResult | Promise<DebugpyExecResult>;
+
+function defaultAsyncExec(file: string, args: readonly string[]): Promise<DebugpyExecResult> {
+    return new Promise((resolve) => {
+        cp.execFile(file, args, { encoding: 'utf8', timeout: 5000 }, (error, _stdout, stderr) => {
+            if (error) {
+                const exitCode = typeof error.code === 'number' ? error.code : null;
+                if (exitCode !== null) {
+                    resolve({ status: exitCode, stderr });
+                } else {
+                    resolve({ status: null, stderr, error });
+                }
+                return;
+            }
+            resolve({ status: 0, stderr });
+        });
+    });
+}
+
+export async function probeDebugpyImportable(
     pythonPath: string,
-    execFn: (file: string, args: readonly string[]) => { status: number | null; stderr?: string; error?: Error } = (
-        file,
-        args,
-    ) => cp.spawnSync(file, args, { encoding: 'utf8', timeout: 5000, shell: false }),
-): DebugpyProbeResult {
+    execFn: DebugpyExecFn = defaultAsyncExec,
+): Promise<DebugpyProbeResult> {
     if (!pythonPath.trim()) {
         return { importable: false, error: 'Python interpreter path is empty.' };
     }
     try {
-        const res = execFn(pythonPath, ['-c', 'import debugpy']);
+        const res = await execFn(pythonPath, ['-c', 'import debugpy']);
         if (res.error) {
             return { importable: false, error: res.error.message };
         }
@@ -126,7 +144,8 @@ export function buildDebugpyConfig(req: DebugpyConfigRequest): {
 
     const args: string[] = ['--site', req.site];
     if (req.targetKind === 'web') {
-        args.push('serve', '--port', '8000', '--noreload');
+        const webPort = readBenchWebserverPort(req.benchRoot, 8000);
+        args.push('serve', '--port', String(webPort), '--noreload');
     } else if (req.targetKind === 'worker') {
         args.push('worker');
     } else if (req.targetKind === 'test') {

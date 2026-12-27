@@ -70,19 +70,82 @@ def _detect_unavailable_api(ctx: ValidationContext, branch: RuleBranch) -> Branc
                     )
                 )
         # Also check removed hooks / doc_events / scheduler_events when validating hooks.py
-        if ctx.request.rel_path and ctx.request.rel_path.replace("\\", "/").endswith("/hooks.py"):
+        rel_norm = (ctx.request.rel_path or "").replace("\\", "/")
+        if rel_norm == "hooks.py" or rel_norm.endswith("/hooks.py"):
             hk_res = ctx.fact(Capability.HOOKS)
             if hk_res.value is not None:
+                import ast as _ast
+
                 removed_hooks = getattr(reg, "removed_hooks", {})
                 removed_doc_events = getattr(reg, "removed_doc_events", {})
                 removed_sched = getattr(reg, "removed_scheduler_events", {})
                 text = ctx.source.text
+
+                # Build exact AST spans for top-level hook assignments and their string keys
+                assign_spans: dict[str, Any] = {}
+                key_spans: dict[tuple[str, str], Any] = {}
+                try:
+                    mod_ast = _ast.parse(text)
+                    for stmt in mod_ast.body:
+                        if isinstance(stmt, _ast.Assign):
+                            for tgt in stmt.targets:
+                                if isinstance(tgt, _ast.Name):
+                                    assign_spans.setdefault(
+                                        tgt.id,
+                                        line_col_span(
+                                            smap,
+                                            tgt.lineno,
+                                            tgt.col_offset,
+                                            getattr(tgt, "end_lineno", tgt.lineno) or tgt.lineno,
+                                            getattr(tgt, "end_col_offset", tgt.col_offset + len(tgt.id))
+                                            or (tgt.col_offset + len(tgt.id)),
+                                        ),
+                                    )
+                                    if isinstance(stmt.value, _ast.Dict):
+                                        for k_node, v_node in zip(stmt.value.keys, stmt.value.values):
+                                            if isinstance(k_node, _ast.Constant) and isinstance(k_node.value, str):
+                                                key_spans.setdefault(
+                                                    (tgt.id, k_node.value),
+                                                    line_col_span(
+                                                        smap,
+                                                        k_node.lineno,
+                                                        k_node.col_offset,
+                                                        getattr(k_node, "end_lineno", k_node.lineno) or k_node.lineno,
+                                                        getattr(k_node, "end_col_offset", k_node.col_offset + len(k_node.value) + 2)
+                                                        or (k_node.col_offset + len(k_node.value) + 2),
+                                                    ),
+                                                )
+                                            if isinstance(v_node, _ast.Dict):
+                                                for nested_k in v_node.keys:
+                                                    if isinstance(nested_k, _ast.Constant) and isinstance(nested_k.value, str):
+                                                        key_spans.setdefault(
+                                                            (tgt.id, nested_k.value),
+                                                            line_col_span(
+                                                                smap,
+                                                                nested_k.lineno,
+                                                                nested_k.col_offset,
+                                                                getattr(nested_k, "end_lineno", nested_k.lineno) or nested_k.lineno,
+                                                                getattr(nested_k, "end_col_offset", nested_k.col_offset + len(nested_k.value) + 2)
+                                                                or (nested_k.col_offset + len(nested_k.value) + 2),
+                                                            ),
+                                                        )
+                except SyntaxError:
+                    pass
+
+                def _hook_span(hook_key: str, sub_key: str | None = None):
+                    if sub_key is not None and (hook_key, sub_key) in key_spans:
+                        return key_spans[(hook_key, sub_key)]
+                    if sub_key is None and hook_key in assign_spans:
+                        return assign_spans[hook_key]
+                    needle = sub_key if sub_key is not None else hook_key
+                    pos = text.find(needle)
+                    return smap.span(max(0, pos), max(0, pos) + len(needle)) if pos >= 0 else line_col_span(smap, 1, 0, 1, 1)
+
                 for hname, hval in hk_res.value.values.items():
                     if hname in removed_hooks:
                         candidates += 1
                         info = removed_hooks[hname]
-                        pos = text.find(hname)
-                        span = smap.span(max(0, pos), max(0, pos) + len(hname)) if pos >= 0 else line_col_span(smap, 1, 0, 1, 1)
+                        span = _hook_span(hname)
                         evidence.append(
                             make_evidence(
                                 "FR-API-001",
@@ -105,8 +168,7 @@ def _detect_unavailable_api(ctx: ValidationContext, branch: RuleBranch) -> Branc
                                     if ev_name in removed_doc_events:
                                         candidates += 1
                                         info = removed_doc_events[ev_name]
-                                        pos = text.find(ev_name)
-                                        span = smap.span(max(0, pos), max(0, pos) + len(ev_name)) if pos >= 0 else line_col_span(smap, 1, 0, 1, 1)
+                                        span = _hook_span("doc_events", ev_name)
                                         evidence.append(
                                             make_evidence(
                                                 "FR-API-001",
@@ -127,8 +189,7 @@ def _detect_unavailable_api(ctx: ValidationContext, branch: RuleBranch) -> Branc
                             if freq in removed_sched:
                                 candidates += 1
                                 info = removed_sched[freq]
-                                pos = text.find(freq)
-                                span = smap.span(max(0, pos), max(0, pos) + len(freq)) if pos >= 0 else line_col_span(smap, 1, 0, 1, 1)
+                                span = _hook_span("scheduler_events", freq)
                                 evidence.append(
                                     make_evidence(
                                         "FR-API-001",

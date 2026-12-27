@@ -17,7 +17,7 @@
 
 Only the LSP diagnostic controller (`C11`) can admit eligible accepted disk results for persistence; MCP (`C14`) may read eligible slots but cannot enqueue writes, and CI (`C27`) has no diagnostic persistence write authority.
 
-No live records, HTTP bodies, notebook output or logs belong in this index. See [shared engineering contracts](../implementation-plans/contracts/shared-engineering.md#3-lean-sqlite-storage--indexing-contract-c05), [diagnostic architecture](diagnostics/architecture.md#lean-semantic-index), and [validation and caching](diagnostics/validation.md#retention-and-maintenance-lifecycle).
+No live records, HTTP bodies, notebook output or logs belong in this index. See [diagnostic architecture](diagnostics/architecture.md#lean-semantic-index) and [validation and caching](diagnostics/validation.md#retention-and-maintenance-lifecycle).
 
 ```mermaid
 flowchart TB
@@ -304,16 +304,16 @@ Reuse the existing canonical `files.file_path` primary key and `meta` identity; 
 |---|---|---|
 | `meta(key)` | `schema_version` (`7`), `owner_tag`, `parser_version`, `registry_version`, `store_epoch`, `index_seq`, `coverage_state`, `diagnostics_total_bytes`, `diagnostics_next_write_seq`, `diagnostics_index_epoch`, `diagnostics_index_revision`. | C05; authoritative committed token, not stat hint. |
 | `apps(app_id)` | `name`, `root_path`, `kind`, `version`, `discovered_order`. | Discovered app metadata and precedence order. |
-| `files(file_path)` | `app_id`, `kind`, `rel_path`, `dev`, `ino`, `mtime_ns`, `size_bytes`, `content_digest`, `parse_status`, `payload_json`, `diagnostics_json`, `diagnostics_size`, `diagnostics_write_seq`. Index `idx_files_diag_seq` on `(diagnostics_write_seq, file_path)` for LRU pruning. | Warm-start `(dev, ino, mtime_ns, size_bytes)` stat fast-path + single bounded diagnostic slot per file. |
-| `doctypes(file_path, doctype_name)` | `app_id`, `module`, `issingle`, `istable`, `is_submittable`, `is_virtual`, `payload_json`. | Base DocType definitions with owner provenance. |
-| `fields(file_path, doctype_name, field_ordinal)` | `fieldname`, `fieldtype`, `label`, `options`, `reqd`, `fetch_from`, `meta_json`. | Ordered DocType fields preserving layout vs. data roles. |
-| `customizations(file_path, ordinal)` | `target_doctype`, `record_role`, `fieldname`, `property`, `value_json`. | Ordered Custom Field and Property Setter records. |
-| `symbols(file_path, ordinal)` | `module_name`, `dotted_path`, `qualname`, `owner_class`, `kind`, `line`, `end_line`, `signature`, `is_whitelisted`, `allow_guest`, `meta_json`. | Canonical Python functions, classes, methods, and whitelisted endpoints. |
-| `hooks(file_path, ordinal)` | `hook_name`, `doctype_key`, `event_name`, `target_path`, `target_kind`, `line`, `is_opaque`. | Raw `hooks.py` registrations evaluated on demand for the active scope. |
-| `patches(file_path, ordinal)` | `app_id`, `phase`, `execution_key`, `module_identity`, `line`, `is_inline`. | Ordered `patches.txt` entries preserving `[pre_model_sync]` / `[post_model_sync]`. |
-| `references_and_relations(file_path, ordinal)` | `source_entity`, `target_kind`, `target_key`, `role`, `certainty`, `span_start`, `span_end`. | Cross-file semantic references and schema relationship edges. |
-| `dependencies(observer_path, dep_kind, dep_key, dep_partition)` | `dep_signature` (JSON metadata with `state`, `signature`, `stability`, `partition`). | Typed 6-kind reverse dependency invalidation graph (`SqliteDependencyStore`). |
-| `reports(file_path, report_name)` | `app_id`, `module`, `report_type`, `ref_doctype`, `is_standard`, `payload_json`. | Indexed Frappe report definitions. |
+| `files(file_path)` | `app_id`, `kind`, `rel_path`, `dev`, `ino`, `mtime_ns`, `size_bytes`, `content_digest`, `parse_status`, `payload_json`, `diagnostics_json`, `diagnostics_size`, `diagnostics_write_seq`. Indexes: `idx_files_app(app_id, kind)` and `idx_files_diag_seq(diagnostics_write_seq, file_path)` for LRU pruning. | Warm-start `(dev, ino, mtime_ns, size_bytes)` stat fast-path + single bounded diagnostic slot per file. |
+| `doctypes(file_path, doctype_name)` | `app_id`, `module`, `issingle`, `istable`, `is_submittable`, `is_virtual`, `payload_json`. Index: `idx_doctypes_name(doctype_name COLLATE NOCASE)`. | Base DocType definitions with owner provenance. |
+| `fields(file_path, doctype_name, field_ordinal)` | `fieldname`, `fieldtype`, `label`, `options`, `reqd`, `fetch_from`, `meta_json`. Index: `idx_fields_dt_name(doctype_name, fieldname)`. | Ordered DocType fields preserving layout vs. data roles. |
+| `customizations(file_path, ordinal)` | `target_doctype`, `record_role`, `fieldname`, `property`, `value_json`. Index: `idx_custom_target(target_doctype, record_role)`. | Ordered Custom Field and Property Setter records. |
+| `symbols(file_path, ordinal)` | `module_name`, `dotted_path`, `qualname`, `owner_class`, `kind`, `line`, `end_line`, `signature`, `is_whitelisted`, `allow_guest`, `meta_json`. Indexes: `idx_symbols_dotted(dotted_path)`, `idx_symbols_module(module_name)`, `idx_symbols_wl(is_whitelisted, dotted_path)`. | Canonical Python functions, classes, methods, and whitelisted endpoints. |
+| `hooks(file_path, ordinal)` | `hook_name`, `doctype_key`, `event_name`, `target_path`, `target_kind`, `line`, `is_opaque`. Index: `idx_hooks_name(hook_name, doctype_key)`. | Raw `hooks.py` registrations evaluated on demand for the active scope. |
+| `patches(file_path, ordinal)` | `app_id`, `phase`, `execution_key`, `module_identity`, `line`, `is_inline`. Index: `idx_patches_app(app_id, phase)`. | Ordered `patches.txt` entries preserving `[pre_model_sync]` / `[post_model_sync]`. |
+| `references_and_relations(file_path, ordinal)` | `source_entity`, `target_kind`, `target_key`, `role`, `certainty`, `span_start`, `span_end`. Indexes: `idx_refs_target(target_kind, target_key)`, `idx_refs_source(source_entity)`. | Cross-file semantic references and schema relationship edges. |
+| `dependencies(observer_path, dep_kind, dep_key, dep_partition)` | `dep_signature` (JSON metadata with `state`, `signature`, `stability`, `partition`). Index: `idx_deps_reverse(dep_kind, dep_key)`. | Typed 6-kind reverse dependency invalidation graph (`SqliteDependencyStore`). |
+| `reports(file_path, report_name)` | `app_id`, `module`, `report_type`, `ref_doctype`, `is_standard`, `payload_json`. Index: `idx_reports_name(report_name COLLATE NOCASE)`. | Indexed Frappe report definitions. |
 | `search_fts` (FTS5 virtual table) | `entity_kind UNINDEXED`, `entity_key`, `display_name`, `secondary_text`, `file_path UNINDEXED`, `app_id UNINDEXED`, `tokenize='unicode61'`. | Full-text and prefix search replacing retired in-memory `TextIndex`/`NameIndex` mirrors. |
 | `search_fts_map(file_path, fts_rowid)` | Maps each indexed `file_path` to its `search_fts` rowids for atomic per-file delete/replace. | Transactional FTS5 cleanup on file edit or removal. |
 

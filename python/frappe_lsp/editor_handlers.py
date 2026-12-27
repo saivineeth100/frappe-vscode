@@ -54,7 +54,7 @@ def handle_translations_lookup(engine: Any, params: Any) -> dict[str, Any]:
                 )
             )
 
-    matched = list(lookup_translation_entries(entries, query)) if query else list(entries[:200])
+    matched = list(lookup_translation_entries(entries, query))[:200] if query else list(entries[:200])
     mismatches = []
     for entry in matched:
         check = validate_translation_placeholders(entry.source_text, entry.translated_text)
@@ -81,7 +81,7 @@ def handle_translations_lookup(engine: Any, params: Any) -> dict[str, Any]:
         "totalCatalogEntries": len(entries),
         "matches": [
             {**asdict(e), "locale": e.language}
-            for e in matched[:200]
+            for e in matched
         ],
         "placeholderMismatches": mismatches,
     }
@@ -222,7 +222,11 @@ def register_editor_handlers(
 
         payload = as_payload_dict(params)
         source = str(payload.get("source") or "")
-        line = int(payload.get("line") or 1)
+        raw_line = payload.get("line", 1)
+        try:
+            line = max(1, int(raw_line)) if not isinstance(raw_line, bool) else 1
+        except (TypeError, ValueError):
+            line = 1
         dialect = str(payload.get("dialect") or SqlDialect.MARIADB.value)
         result = await asyncio.to_thread(preview_static_sql, source, line=line, dialect=dialect)
         return result.to_dict()

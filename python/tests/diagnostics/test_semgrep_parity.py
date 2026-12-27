@@ -21,7 +21,7 @@ from frappe_lsp.diagnostic_mapping import classify_language, classify_source_rol
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 UPSTREAM_ROOT = pathlib.Path(__file__).resolve().parent / "fixtures" / "upstream"
-UPSTREAM_MANIFEST = REPO_ROOT / "plans" / "tracking" / "upstream-fixture-manifest.csv"
+UPSTREAM_MANIFEST = pathlib.Path(__file__).resolve().parent / "fixtures" / "upstream-fixture-manifest.csv"
 
 _RULEID_RE = re.compile(r"(?:#|//)\s*ruleid:\s*([A-Za-z0-9_.-]+)")
 _OK_RE = re.compile(r"(?:#|//)\s*ok:\s*([A-Za-z0-9_.-]+)")

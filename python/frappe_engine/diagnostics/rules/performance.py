@@ -22,21 +22,24 @@ from ._helpers import (
     sorted_fields,
 )
 
-_N_PLUS_ONE_CALLEES = frozenset(
-    {
-        "frappe.get_doc",
-        "frappe.get_value",
-        "frappe.get_all",
-        "frappe.get_list",
-        "frappe.db.get_value",
-        "frappe.db.get_values",
-        "frappe.db.get_single_value",
-        "frappe.db.exists",
-        "frappe.db.count",
-        "frappe.db.sql",
-        "frappe.db.set_value",
-    }
-)
+from enum import StrEnum
+
+
+class NPlusOneCallee(StrEnum):
+    GET_DOC = "frappe.get_doc"
+    GET_VALUE = "frappe.get_value"
+    GET_ALL = "frappe.get_all"
+    GET_LIST = "frappe.get_list"
+    DB_GET_VALUE = "frappe.db.get_value"
+    DB_GET_VALUES = "frappe.db.get_values"
+    DB_GET_SINGLE_VALUE = "frappe.db.get_single_value"
+    DB_EXISTS = "frappe.db.exists"
+    DB_COUNT = "frappe.db.count"
+    DB_SQL = "frappe.db.sql"
+    DB_SET_VALUE = "frappe.db.set_value"
+
+
+_N_PLUS_ONE_CALLEES = frozenset(NPlusOneCallee)
 
 
 def _detect_n_plus_one(ctx: ValidationContext, branch: RuleBranch) -> BranchOutcome:

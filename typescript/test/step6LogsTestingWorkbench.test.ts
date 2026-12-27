@@ -89,10 +89,10 @@ test('Step 6: debugpy multi-target selectors, import probe, and TCP port availab
         'TestInv.test_b',
     ]);
 
-    const okProbe = probeDebugpyImportable('/bench/env/bin/python', () => ({ status: 0 }));
+    const okProbe = await probeDebugpyImportable('/bench/env/bin/python', () => ({ status: 0 }));
     assert.equal(okProbe.importable, true);
 
-    const missingProbe = probeDebugpyImportable('/bench/env/bin/python', () => ({
+    const missingProbe = await probeDebugpyImportable('/bench/env/bin/python', () => ({
         status: 1,
         stderr: 'No module named debugpy',
     }));

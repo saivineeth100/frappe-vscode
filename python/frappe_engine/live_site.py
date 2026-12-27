@@ -13,17 +13,33 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
+import json
 import re
 import secrets
 from typing import Any, Mapping, Sequence
+from urllib.parse import urlparse
 
 MAX_PEEK_ROWS = 100
 MAX_LIVE_RESPONSE_BYTES = 1024 * 1024  # 1 MiB (SLA-6)
 
 _DOTTED_METHOD_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+$")
-_ORIGIN_RE = re.compile(r"^https?://[^/\s]+$", re.IGNORECASE)
+_ORIGIN_RE = re.compile(r"^https?://[^/\s\\?#@]+$", re.IGNORECASE)
 _SENSITIVE_HEADER_KEYS = frozenset({"authorization", "cookie", "set-cookie", "x-api-key", "x-frappe-csrf-token"})
 _ALLOWED_VERBS = frozenset({"GET", "POST"})
+
+
+def _is_valid_http_origin(raw_origin: str) -> bool:
+    clean = raw_origin.strip().rstrip("/")
+    if not clean or not _ORIGIN_RE.match(clean):
+        return False
+    parsed = urlparse(clean)
+    if parsed.scheme.lower() not in ("http", "https"):
+        return False
+    if not parsed.hostname or parsed.username is not None or parsed.password is not None:
+        return False
+    if parsed.path not in ("", "/") or parsed.params or parsed.query or parsed.fragment:
+        return False
+    return True
 
 
 class DiffKind(StrEnum):
@@ -204,7 +220,7 @@ def prepare_endpoint_http_request(
 ) -> PreparedEndpointRequest:
     """Validate and prepare a single-use confirmed HTTP workbench request (F080)."""
     clean_origin = origin.strip().rstrip("/")
-    if not _ORIGIN_RE.match(clean_origin):
+    if not _is_valid_http_origin(clean_origin):
         return PreparedEndpointRequest(ok=False, error="Invalid site origin URL.")
     if not site.strip():
         return PreparedEndpointRequest(ok=False, error="Active site is required.")
@@ -248,7 +264,15 @@ def classify_endpoint_response(
     truncated = len(raw_body) > MAX_LIVE_RESPONSE_BYTES
     clipped = raw_body[:MAX_LIVE_RESPONSE_BYTES]
     text = clipped.decode("utf-8", errors="replace")
-    business_ok = 200 <= http_status < 300 and '"exc"' not in text and '"exc_type"' not in text
+    has_exc = False
+    if 200 <= http_status < 300:
+        try:
+            parsed = json.loads(text)
+            if isinstance(parsed, dict):
+                has_exc = bool(parsed.get("exc") or parsed.get("exc_type"))
+        except ValueError:
+            has_exc = False
+    business_ok = 200 <= http_status < 300 and not has_exc
     return {
         "http_status": http_status,
         "business_ok": business_ok,

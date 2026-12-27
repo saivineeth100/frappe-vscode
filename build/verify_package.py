@@ -32,7 +32,12 @@ def _sha256(path: pathlib.Path) -> str:
     return h.hexdigest()
 
 
-def verify_manifest(manifest_path: pathlib.Path, *, repo_root: pathlib.Path) -> list[str]:
+def verify_manifest(
+    manifest_path: pathlib.Path,
+    *,
+    repo_root: pathlib.Path,
+    require_verified: bool = False,
+) -> list[str]:
     """Validate manifest schema, paths, duplicate entries, and SHA-256 digests."""
     errors: list[str] = []
     if not manifest_path.is_file():
@@ -54,13 +59,22 @@ def verify_manifest(manifest_path: pathlib.Path, *, repo_root: pathlib.Path) -> 
     entries = list(data.get("python_cells", []))
     if isinstance(data.get("grammar"), dict):
         entries.append(data["grammar"])
+    if require_verified and not entries:
+        errors.append("Manifest contains no python_cells or grammar entries.")
 
     for entry in entries:
         rel_root = str(entry.get("relative_root") or "")
         if rel_root.startswith("/") or ".." in pathlib.PurePosixPath(rel_root).parts:
             errors.append(f"Unsafe relative_root: {rel_root!r}")
             continue
-        for fobj in entry.get("files", []):
+        status = str(entry.get("status") or "").strip().lower()
+        files = entry.get("files", [])
+        if require_verified:
+            if status == "unverified" or not status:
+                errors.append(f"Unverified manifest cell in release mode: {rel_root}")
+            if not isinstance(files, list) or len(files) == 0:
+                errors.append(f"Empty files list in release mode for cell: {rel_root}")
+        for fobj in files:
             fpath = str(fobj.get("path") or "")
             if fpath.startswith("/") or ".." in pathlib.PurePosixPath(fpath).parts:
                 errors.append(f"Unsafe file path: {fpath!r}")
@@ -87,8 +101,8 @@ def verify_manifest(manifest_path: pathlib.Path, *, repo_root: pathlib.Path) -> 
     return errors
 
 
-def verify_vsix(vsix_path: pathlib.Path) -> list[str]:
-    """Inspect a packaged .vsix ZIP archive for required and forbidden paths."""
+def verify_vsix(vsix_path: pathlib.Path, *, require_verified: bool = False) -> list[str]:
+    """Inspect a packaged .vsix ZIP archive for required, native manifest, and forbidden paths."""
     errors: list[str] = []
     if not vsix_path.is_file():
         return [f"Missing VSIX archive: {vsix_path}"]
@@ -117,6 +131,41 @@ def verify_vsix(vsix_path: pathlib.Path) -> list[str]:
             for forbidden in FORBIDDEN_VSIX_PREFIXES:
                 if name.startswith(forbidden):
                     errors.append(f"VSIX contains forbidden entry: {name}")
+
+        if "extension/bundled/native/manifest.json" in names:
+            try:
+                manifest_data: dict[str, Any] = json.loads(
+                    zf.read("extension/bundled/native/manifest.json").decode("utf-8")
+                )
+            except (OSError, ValueError, KeyError) as exc:
+                errors.append(f"VSIX contains invalid native manifest JSON: {exc}")
+                return errors
+
+            entries = list(manifest_data.get("python_cells", []))
+            if isinstance(manifest_data.get("grammar"), dict):
+                entries.append(manifest_data["grammar"])
+            for entry in entries:
+                rel_root = str(entry.get("relative_root") or "").strip("/")
+                status = str(entry.get("status") or "").strip().lower()
+                files = entry.get("files", [])
+                if require_verified:
+                    if status == "unverified" or not status:
+                        errors.append(f"VSIX manifest cell is unverified in release mode: {rel_root}")
+                    if not isinstance(files, list) or len(files) == 0:
+                        errors.append(f"VSIX manifest cell has empty files list in release mode: {rel_root}")
+                for fobj in files:
+                    fpath = str(fobj.get("path") or "").lstrip("/")
+                    expected_sha = str(fobj.get("sha256") or "").strip()
+                    zip_member = f"extension/{rel_root}/{fpath}"
+                    if zip_member not in names:
+                        errors.append(f"VSIX missing manifest-listed native file: {zip_member}")
+                        continue
+                    if not expected_sha:
+                        errors.append(f"VSIX manifest missing sha256 for {zip_member}")
+                        continue
+                    actual_sha = hashlib.sha256(zf.read(zip_member)).hexdigest()
+                    if actual_sha != expected_sha:
+                        errors.append(f"VSIX SHA-256 mismatch for native file: {zip_member}")
     return errors
 
 
@@ -199,13 +248,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--manifest", default="bundled/native/manifest.json")
     parser.add_argument("--repo-root", default=".")
     parser.add_argument("--vsix", default=None)
+    parser.add_argument(
+        "--require-verified",
+        action="store_true",
+        help="Reject unverified manifest cells or empty native file lists (release mode)",
+    )
     args = parser.parse_args(argv)
 
     repo_root = pathlib.Path(args.repo_root).resolve()
-    errors = verify_manifest(repo_root / args.manifest, repo_root=repo_root)
+    errors = verify_manifest(
+        repo_root / args.manifest,
+        repo_root=repo_root,
+        require_verified=args.require_verified,
+    )
     errors.extend(verify_command_reachability(repo_root))
     if args.vsix:
-        errors.extend(verify_vsix(pathlib.Path(args.vsix).resolve()))
+        errors.extend(verify_vsix(pathlib.Path(args.vsix).resolve(), require_verified=args.require_verified))
 
     if errors:
         for err in errors:

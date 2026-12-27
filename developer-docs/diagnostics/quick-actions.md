@@ -1000,7 +1000,7 @@ Translate one verified raw message, title or actual form button label.
 
 ## Shared policy and guidance providers
 
-These eight providers operate on canonical findings, not on arbitrary editor selections. Seven ordinary providers have 92 configurable branch allocations each; review-finding has those 92 plus five mandatory `FR-SYS-001` syntax branches (97 total for review-finding; 741 allocations across all eight shared providers). Mandatory syntax is review-only. The source-level core advisory can use ordinary providers only when their own guards succeed; access-denial/service issues are not findings.
+These eight providers operate on canonical findings, not on arbitrary editor selections. Seven ordinary providers have 94 configurable branch allocations each; review-finding has those 94 plus five mandatory `FR-SYS-001` syntax branches (99 total for review-finding; 757 allocations across all eight shared providers). Mandatory syntax is review-only. The source-level core advisory can use ordinary providers only when their own guards succeed; access-denial/service issues are not findings.
 
 ## Suppress-occurrence
 
@@ -1128,17 +1128,18 @@ The only approved combined fix command is `frappe-vscode.fixAllDiagnostics`, inv
 
 At most 100 findings, 256 replacements, one existing active buffer and 2 MiB aggregate (subject to stricter existing bounds). Over-budget requests are rejected rather than silently truncated. Identical complete edits can be deduplicated. All members of a conflicting connected component are skipped; there is no severity-based winner. The remaining combined candidate must pass complete prospective proof, including affected consumers; an unsuccessful combined check rejects the plan rather than applying a serial subset.
 
-Preview selected/eligible/skipped counts, reasons, diff and impact; require explicit confirmation and a fresh recheck. Apply in one undo unit without autosave. No eligible remaining edit means no application.
+When prospective proof returns `PROVEN` (`planner.py`), the combined `WorkspaceEdit` is applied directly in one undo unit without autosave (`actions.ts`); when proof returns `INCONCLUSIVE`, `EXCEEDS_BOUNDS`, or `TIMED_OUT`, `needsConfirmation: true` is attached so VS Code opens Refactor Preview for explicit confirmation before applying. No eligible remaining edit means no application.
 
 ```mermaid
 flowchart TD
     A[Explicit active-document command] --> B[Certified variants only]
     B --> C[Deduplicate identical edits]
     C --> D[Skip entire conflicting components]
-    D --> E{Combined proposed edits pass all checks?}
-    E -->|No| F[Reject combined plan]
-    E -->|Yes| G[Preview and confirm]
-    G --> H[Fresh guarded edit in one undo unit]
+    D --> E{Combined prospective proof outcome?}
+    E -->|REJECTED / regression| F[Reject combined plan]
+    E -->|PROVEN| H[Apply guarded edit in one undo unit]
+    E -->|INCONCLUSIVE / EXCEEDS_BOUNDS / TIMED_OUT| G[Preview and confirm via ChangeAnnotation]
+    G --> H
 ```
 
 ## Policy effects and saving

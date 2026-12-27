@@ -1,6 +1,6 @@
 # Frappe VS Code — Agent Coding Instructions
 
-All coding agents working in this repository MUST follow these rules alongside the detailed implementation roadmap in [implementation-plans/IMPLEMENTATION-PLAN.md](implementation-plans/IMPLEMENTATION-PLAN.md), [implementation-plans/AGENTS.md](implementation-plans/AGENTS.md), and [implementation-plans/contracts/shared-engineering.md](implementation-plans/contracts/shared-engineering.md).
+All coding agents working in this repository MUST follow these rules alongside the contributor architecture and contracts in [developer-docs/architecture.md](developer-docs/architecture.md), [developer-docs/source-index.md](developer-docs/source-index.md), and [developer-docs/dev.md](developer-docs/dev.md).
 
 ## Non-Negotiable Engineering Principles
 

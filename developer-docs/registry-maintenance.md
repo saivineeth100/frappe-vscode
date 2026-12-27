@@ -38,7 +38,7 @@ One rule ID per function even if same common helper is shared; no per-rule parse
 
 Verify method signatures, argument roles, availability, hook invocation, query and receiver semantics against pinned source and runtime evidence. Use the canonical rule, branch, evidence and provider identities: 74 rules enabled by default, including mandatory FR-SYS-001, and 12 opt-in. All 85 ordinary rules are configurable; mandatory syntax cannot be disabled or suppressed.
 
-Keep 86 rules, 97 branches, 55 quick-action providers, and 9 unique upstream Semgrep selectors. Do not select actions from message strings. See [configuration](diagnostics/configuration.md), [quick actions](diagnostics/quick-actions.md) and [testing](diagnostics/testing.md).
+Keep 86 rules, 99 branches, 55 quick-action providers, and 50 unique upstream Semgrep selectors. Do not select actions from message strings. See [configuration](diagnostics/configuration.md), [quick actions](diagnostics/quick-actions.md) and [testing](diagnostics/testing.md).
 
 Registry, parser, projection and build identity participate in cache validity and observation signatures. Retain exact semantic fields and provenance; remove fields only after independent consumer-equivalence tests. Registry changes invalidate affected results and cannot reuse stale proofs. See [source index](source-index.md).
 

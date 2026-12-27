@@ -175,9 +175,13 @@ class TestSharedFactProviders(unittest.TestCase):
         self.assertEqual(j_cm.value, ())
 
     def test_golden_fixtures_parse_cleanly_through_shared_fact_providers(self) -> None:
-        fixtures_dir = REPO_ROOT / "plans" / "test-inputs"
+        fixtures_dir = pathlib.Path(__file__).resolve().parent / "fixtures" / "test-inputs"
         fixture_files = sorted(fixtures_dir.glob("fixture-*.json"))
-        self.assertGreater(len(fixture_files), 0, "Expected read-only golden fixtures in plans/test-inputs/")
+        self.assertGreater(
+            len(fixture_files),
+            0,
+            "Expected read-only golden fixtures in python/tests/diagnostics/fixtures/test-inputs/",
+        )
         for fpath in fixture_files:
             text = fpath.read_text(encoding="utf-8")
             src = _make_source(text, SourceLanguage.JSON, canonical_path=str(fpath))

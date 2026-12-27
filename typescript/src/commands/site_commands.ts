@@ -174,13 +174,33 @@ function resolveMode(
 }
 
 /**
+ * Read `webserver_port` from `sites/common_site_config.json` (defaulting to 8000).
+ */
+export function readBenchWebserverPort(benchRoot?: string, fallbackPort = 8000): number {
+    if (!benchRoot) {
+        return fallbackPort;
+    }
+    const commonCfg = readJsonRecordSafe(path.resolve(benchRoot, 'sites', 'common_site_config.json'));
+    const raw = commonCfg?.webserver_port;
+    const parsed = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number.parseInt(raw, 10) : NaN;
+    if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 65535) {
+        return parsed;
+    }
+    return fallbackPort;
+}
+
+/**
  * F002: Reads only allowlisted non-secret keys from `site_config.json` and `common_site_config.json`.
  * Never reads or forwards `db_password`, `encryption_key`, or arbitrary nested secrets.
  */
 export function inspectSiteEffectiveModes(benchRoot: string, siteName: string): SiteEffectiveModes {
     const sitesDir = path.resolve(benchRoot, 'sites');
     const commonCfg = readJsonRecordSafe(path.join(sitesDir, 'common_site_config.json'));
-    const siteCfg = readJsonRecordSafe(path.join(sitesDir, siteName, 'site_config.json'));
+    const siteCheck = validateSiteName(benchRoot, siteName);
+    const siteCfg =
+        siteCheck.ok && siteCheck.canonicalSitePath
+            ? readJsonRecordSafe(path.join(siteCheck.canonicalSitePath, 'site_config.json'))
+            : undefined;
 
     const rawDbType = siteCfg?.db_type ?? commonCfg?.db_type;
     const rawHostName = siteCfg?.host_name ?? commonCfg?.host_name;

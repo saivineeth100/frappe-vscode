@@ -154,6 +154,7 @@ class LspCodeActionProvider:
         action_id = data.get("action_id")
         rule_id = data.get("rule_id")
         discriminator = data.get("discriminator")
+        subject_span_raw = data.get("subject_span")
         expected_version = data.get("document_version")
         if not isinstance(uri, str) or not isinstance(action_id, str):
             return action
@@ -168,7 +169,12 @@ class LspCodeActionProvider:
             (
                 f
                 for f in state.result.findings
-                if f.rule_id == rule_id and f.key.discriminator == discriminator
+                if f.rule_id == rule_id
+                and f.key.discriminator == discriminator
+                and (
+                    not (isinstance(subject_span_raw, list) and len(subject_span_raw) == 2)
+                    or (f.subject_span.start == subject_span_raw[0] and f.subject_span.end == subject_span_raw[1])
+                )
             ),
             None,
         )
@@ -237,16 +243,38 @@ class LspCodeActionProvider:
         state: PublishedDocumentState,
         lsp_diag: lsp.Diagnostic,
     ) -> DiagnosticFinding | None:
+        from frappe_engine.spans import SourceMapError  # pylint: disable=import-outside-toplevel
+
         code_str = str(lsp_diag.code)
         data = lsp_diag.data if isinstance(lsp_diag.data, dict) else {}
         disc = data.get("discriminator")
+        smap = SourceMap(state.source.text)
+
+        def _range_matches(f: DiagnosticFinding) -> bool:
+            try:
+                sl, sc = smap.to_position(f.primary_span.start)
+                el, ec = smap.to_position(f.primary_span.end)
+            except SourceMapError:
+                return False
+            return (
+                lsp_diag.range.start.line == sl
+                and lsp_diag.range.start.character == sc
+                and lsp_diag.range.end.line == el
+                and lsp_diag.range.end.character == ec
+            )
+
         if isinstance(disc, str):
-            for f in state.result.findings:
-                if f.rule_id == code_str and f.key.discriminator == disc:
+            exact = [f for f in state.result.findings if f.rule_id == code_str and f.key.discriminator == disc]
+            if len(exact) == 1:
+                return exact[0]
+            for f in exact:
+                if _range_matches(f):
                     return f
-        # Fallback match by rule_id + LSP range equality
-        for f, pub_diag in zip(state.result.findings, state.lsp_diagnostics):
-            if f.rule_id == code_str and pub_diag.range == lsp_diag.range:
+            if exact:
+                return exact[0]
+        # Match directly against each finding's computed primary_span range (immune to skipped findings)
+        for f in state.result.findings:
+            if f.rule_id == code_str and _range_matches(f):
                 return f
         return None
 
@@ -270,6 +298,7 @@ class LspCodeActionProvider:
                 "action_id": plan.action_id,
                 "rule_id": finding.rule_id,
                 "discriminator": finding.key.discriminator,
+                "subject_span": [finding.subject_span.start, finding.subject_span.end],
                 "document_version": state.document_version,
                 "risk": plan.risk.value,
                 "needs_confirmation": plan.needs_confirmation,

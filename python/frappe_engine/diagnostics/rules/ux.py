@@ -34,8 +34,14 @@ class PyUxCallee(StrEnum):
     MSGPRINT = "frappe.msgprint"
 
 
+class JsUxCallee(StrEnum):
+    THROW = "frappe.throw"
+    MSGPRINT = "frappe.msgprint"
+    SHOW_ALERT = "frappe.show_alert"
+
+
 _PY_UX_CALLEES = frozenset(PyUxCallee)
-_JS_UX_CALLEES = frozenset({"frappe.throw", "frappe.msgprint", "frappe.show_alert"})
+_JS_UX_CALLEES = frozenset(JsUxCallee)
 
 
 def _detect_untranslated_ux_message(ctx: ValidationContext, branch: RuleBranch) -> BranchOutcome:

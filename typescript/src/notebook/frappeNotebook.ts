@@ -63,15 +63,48 @@ export interface FrappeNotebookControllerDeps {
 }
 
 export function resolveBenchPython(benchRoot: string, configuredInterpreter?: string): string | undefined {
+    if (!benchRoot) {
+        return undefined;
+    }
+    const envDir = path.resolve(benchRoot, 'env');
+    let realEnvDir: string;
+    try {
+        realEnvDir = fs.realpathSync(envDir);
+    } catch {
+        return undefined;
+    }
+    const isInsideBenchEnv = (candidate: string): string | undefined => {
+        if (!candidate || !fs.existsSync(candidate)) {
+            return undefined;
+        }
+        try {
+            const realCandidate = fs.realpathSync(candidate);
+            const rel = path.relative(realEnvDir, realCandidate);
+            if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
+                return realCandidate;
+            }
+            // Symlinked venv interpreter (e.g. bench/env/bin/python -> /usr/bin/python3):
+            // verify the symlink path itself lives directly inside <bench>/env/.
+            const resolvedCand = path.resolve(candidate);
+            const relLink = path.relative(envDir, resolvedCand);
+            if (relLink && !relLink.startsWith('..') && !path.isAbsolute(relLink)) {
+                return resolvedCand;
+            }
+        } catch {
+            return undefined;
+        }
+        return undefined;
+    };
+
     const candidates = [
-        ...(benchRoot
-            ? [path.join(benchRoot, 'env', 'bin', 'python'), path.join(benchRoot, 'env', 'Scripts', 'python.exe')]
-            : []),
+        path.join(envDir, 'bin', 'python'),
+        path.join(envDir, 'Scripts', 'python.exe'),
         ...(configuredInterpreter ? [configuredInterpreter] : []),
     ];
     for (const candidate of candidates) {
-        if (candidate && fs.existsSync(candidate)) {
-            return candidate;
+        const verified = isInsideBenchEnv(candidate);
+        if (verified) {
+            return verified;
         }
     }
     return undefined;
@@ -106,12 +139,28 @@ function runIsolatedBenchCell(
         child.stdout?.on('data', append);
         child.stderr?.on('data', append);
 
+        let killTimer: NodeJS.Timeout | undefined;
+        const clearKillTimer = () => {
+            if (killTimer) {
+                clearTimeout(killTimer);
+                killTimer = undefined;
+            }
+        };
         const onAbort = () => {
             try {
                 child.kill('SIGTERM');
             } catch {
                 // Ignore already exited child.
             }
+            killTimer = setTimeout(() => {
+                try {
+                    if (child.exitCode === null && child.signalCode === null) {
+                        child.kill('SIGKILL');
+                    }
+                } catch {
+                    // Ignore already exited child.
+                }
+            }, 3000);
         };
         if (signal.aborted) {
             onAbort();
@@ -120,15 +169,20 @@ function runIsolatedBenchCell(
         }
 
         child.on('error', (err) => {
+            clearKillTimer();
             signal.removeEventListener('abort', onAbort);
             resolve({ exitCode: null, output: err.message });
         });
 
         child.on('close', (code) => {
+            clearKillTimer();
             signal.removeEventListener('abort', onAbort);
             resolve({ exitCode: code, output: combined });
         });
 
+        child.stdin?.on('error', () => {
+            // Ignore EPIPE when child exits or is killed before consuming full stdin.
+        });
         child.stdin?.end(source, 'utf8');
     });
 }
@@ -178,7 +232,11 @@ export class FrappeNotebookController implements vscode.Disposable {
     }
 
     private async executeCells(cells: vscode.NotebookCell[]): Promise<void> {
+        let queueAborted = false;
         for (const cell of cells) {
+            if (queueAborted) {
+                break;
+            }
             const execution = this.controller.createNotebookCellExecution(cell);
             execution.executionOrder = ++this.executionOrder;
             execution.start(Date.now());
@@ -192,13 +250,22 @@ export class FrappeNotebookController implements vscode.Disposable {
                 continue;
             }
 
+            if (!vscode.workspace.isTrusted) {
+                const untrustedItem = vscode.NotebookCellOutputItem.stderr(
+                    'Workspace is untrusted; live Frappe notebook execution is disabled.',
+                );
+                await execution.replaceOutput([new vscode.NotebookCellOutput([untrustedItem])]);
+                execution.end(false, Date.now());
+                break;
+            }
+
             const hostId = vscode.env.remoteName || 'local';
             const benchRoot = this.deps.getActiveBenchRoot() ?? '';
             const site = this.deps.getActiveSite() ?? '';
             const pythonExe = resolveBenchPython(benchRoot, this.deps.getActiveInterpreterPath());
             if (!pythonExe) {
                 const errItem = vscode.NotebookCellOutputItem.stderr(
-                    'No verified Frappe bench virtual environment Python found (refusing ambient python3 fallback). Select a bench Python interpreter first.',
+                    'No verified Frappe bench virtual environment Python found under <bench>/env/ (refusing ambient or external interpreter fallback).',
                 );
                 await execution.replaceOutput([new vscode.NotebookCellOutput([errItem])]);
                 execution.end(false, Date.now());
@@ -237,6 +304,9 @@ export class FrappeNotebookController implements vscode.Disposable {
                     {
                         isWorkspaceTrusted: () => vscode.workspace.isTrusted,
                         confirmTier2: (ctx) => this.confirmCell(ctx),
+                        isContextUnchanged: (req) =>
+                            (this.deps.getActiveBenchRoot() ?? '') === req.benchRoot &&
+                            (this.deps.getActiveSite() ?? '') === req.site,
                         runCell: (req, sig) =>
                             runIsolatedBenchCell(pythonExe, req.benchRoot, req.site, req.source, sig),
                     },
@@ -257,6 +327,9 @@ export class FrappeNotebookController implements vscode.Disposable {
                         : vscode.NotebookCellOutputItem.stderr(`${outputText}${footer}`);
                 await execution.replaceOutput([new vscode.NotebookCellOutput([item])]);
                 execution.end(result.status === 'succeeded', Date.now());
+                if (result.status === 'cancelled' || execution.token.isCancellationRequested) {
+                    queueAborted = true;
+                }
             } finally {
                 cancelSub.dispose();
                 this.isExecutingCell = false;

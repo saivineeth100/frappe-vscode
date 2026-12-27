@@ -92,7 +92,7 @@ An observed A → B → A transition is not the original revision merely because
 
 ## Results and coverage
 
-A status describes analysis, not the correctness of the application. `complete` may contain errors, and `partial` may have zero findings. Each of the 97 branches retains explicit coverage and any surviving evidence. A rule disabled by policy or proven nonapplicable is different from an applicable rule that could not be evaluated.
+A status describes analysis, not the correctness of the application. `complete` may contain errors, and `partial` may have zero findings. Each of the 99 branches retains explicit coverage and any surviving evidence. A rule disabled by policy or proven nonapplicable is different from an applicable rule that could not be evaluated.
 
 | Status | Meaning | Publication or persistence |
 |---|---|---|

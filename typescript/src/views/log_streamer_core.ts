@@ -65,15 +65,57 @@ export function parseTracebackLinks(line: string): ParsedTracebackSpan[] {
     return spans;
 }
 
+function isContainedInAnyRoot(candidatePath: string, roots: readonly string[]): string | undefined {
+    let realCandidate: string;
+    try {
+        realCandidate = fs.realpathSync(candidatePath);
+    } catch {
+        return undefined;
+    }
+    for (const root of roots) {
+        if (!root) {
+            continue;
+        }
+        let realRoot: string;
+        try {
+            realRoot = fs.realpathSync(root);
+        } catch {
+            continue;
+        }
+        const rel = path.relative(realRoot, realCandidate);
+        if (rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))) {
+            return realCandidate;
+        }
+    }
+    return undefined;
+}
+
 export function mapTracebackPathToLocal(
     rawPath: string,
     benchRoot?: string,
     appPaths?: ReadonlyArray<{ name: string; path: string }>,
 ): string | undefined {
     const normalized = rawPath.replace(/\\/g, '/');
+    const authorizedRoots: string[] = [];
+    if (benchRoot) {
+        authorizedRoots.push(benchRoot);
+    }
+    if (appPaths) {
+        for (const app of appPaths) {
+            if (app.path) {
+                authorizedRoots.push(app.path);
+            }
+        }
+    }
+    if (authorizedRoots.length === 0) {
+        return undefined;
+    }
 
     if (fs.existsSync(rawPath)) {
-        return rawPath;
+        const contained = isContainedInAnyRoot(rawPath, authorizedRoots);
+        if (contained) {
+            return contained;
+        }
     }
 
     // Match .../apps/<app>/<rest> from container or WSL paths
@@ -89,15 +131,17 @@ export function mapTracebackPathToLocal(
                 const matchedApp = appPaths.find((a) => a.name === appName);
                 if (matchedApp) {
                     const candidate = path.join(matchedApp.path, ...relInsideApp.split('/'));
-                    if (fs.existsSync(candidate)) {
-                        return candidate;
+                    const contained = isContainedInAnyRoot(candidate, authorizedRoots);
+                    if (contained) {
+                        return contained;
                     }
                 }
             }
             if (benchRoot) {
                 const candidate = path.join(benchRoot, 'apps', appName, ...relInsideApp.split('/'));
-                if (fs.existsSync(candidate)) {
-                    return candidate;
+                const contained = isContainedInAnyRoot(candidate, authorizedRoots);
+                if (contained) {
+                    return contained;
                 }
             }
         }
@@ -105,8 +149,9 @@ export function mapTracebackPathToLocal(
 
     if (benchRoot && !path.isAbsolute(rawPath)) {
         const candidate = path.join(benchRoot, ...normalized.split('/'));
-        if (fs.existsSync(candidate)) {
-            return candidate;
+        const contained = isContainedInAnyRoot(candidate, authorizedRoots);
+        if (contained) {
+            return contained;
         }
     }
 
@@ -123,6 +168,7 @@ export const LOG_RING_BYTES = 1024 * 1024;
 
 // Ordered patterns replacing ONLY the value span (preserving key names even when key === value).
 const AUTH_SCHEME_RE = /\b(authorization\s*[:=]\s*(?:bearer|token|basic)\s+)([^\r\n]+)/gi;
+const JSON_COOKIE_RE = /(["'](?:set-cookie|cookie)["']\s*:\s*)(?:"[^"]*"|'[^']*'|[^\s,}\]]+)/gi;
 const COOKIE_HEADER_RE = /\b((?:set-cookie|cookie)\s*:\s*)([^\r\n]+)/gi;
 const KV_SECRET_RE =
     /\b([a-z0-9_]*(?:password|passwd|api_secret|api_key|secret_key|private_key|secret|token|authorization)(?:["'])?\s*[:=]\s*)(?!(?:bearer|token|basic)\s+<redacted>)(?:"[^"]*"|'[^']*'|[^\s,'"&]+)/gi;
@@ -142,6 +188,7 @@ export interface StructuredLogEntry {
 export function redactLogLine(line: string): string {
     return line
         .replace(AUTH_SCHEME_RE, '$1<redacted>')
+        .replace(JSON_COOKIE_RE, '$1"<redacted>"')
         .replace(COOKIE_HEADER_RE, '$1<redacted>')
         .replace(KV_SECRET_RE, '$1<redacted>');
 }
@@ -286,6 +333,7 @@ export class BoundedLogRing {
     private totalBytes = 0;
     private cursorOffset = 0;
     private nextSeq = 1;
+    private pendingLine = '';
 
     private readonly maxBytes: number;
 
@@ -301,13 +349,38 @@ export class BoundedLogRing {
         return this.totalBytes;
     }
 
+    private emitRedactedLine(processName: string, rawLine: string): void {
+        if (!rawLine) {
+            return;
+        }
+        const redacted = redactLogLine(rawLine);
+        this.pushEntry({
+            process: processName,
+            severity: classifyLogSeverity(redacted),
+            text: redacted,
+            isStaticAsset: STATIC_ASSET_RE.test(redacted),
+        });
+    }
+
+    public flushPending(processName: string): void {
+        if (!this.pendingLine) {
+            return;
+        }
+        const tail = this.pendingLine;
+        this.pendingLine = '';
+        this.emitRedactedLine(processName, tail);
+    }
+
     /**
      * Append a bounded UTF-8 chunk (<= 64 KiB) to the ring, redacting secrets before buffering.
+     * Buffers incomplete trailing lines across chunk boundaries so secrets split across 64 KiB
+     * reads are redacted intact before entering the ring.
      * Advances `byteCursor` strictly by bytes consumed (never silently dropping trailing bytes).
      * Returns the exact number of UTF-8 bytes consumed from *chunk*.
      */
     public appendChunk(processName: string, chunk: string, fileSizeBytes: number): number {
         if (fileSizeBytes < this.cursorOffset) {
+            this.flushPending(processName);
             this.pushEntry({
                 process: processName,
                 severity: 'WARNING',
@@ -319,17 +392,23 @@ export class BoundedLogRing {
         }
         const rawBuf = Buffer.from(chunk, 'utf8');
         const sliced = sliceUtf8Safe(rawBuf, LOG_CHUNK_BYTES);
-        for (const rawLine of sliced.text.split(/\r?\n/)) {
-            if (!rawLine) {
-                continue;
+        const combined = this.pendingLine + sliced.text;
+        const lines = combined.split(/\r?\n/);
+        const endsWithNewline = combined.endsWith('\n') || combined.endsWith('\r');
+        const trailing = endsWithNewline ? '' : (lines.pop() ?? '');
+        for (const rawLine of lines) {
+            this.emitRedactedLine(processName, rawLine);
+        }
+        if (trailing) {
+            if (Buffer.byteLength(trailing, 'utf8') >= LOG_CHUNK_BYTES) {
+                // Bound memory for pathological single lines without newlines.
+                this.pendingLine = '';
+                this.emitRedactedLine(processName, trailing);
+            } else {
+                this.pendingLine = trailing;
             }
-            const redacted = redactLogLine(rawLine);
-            this.pushEntry({
-                process: processName,
-                severity: classifyLogSeverity(redacted),
-                text: redacted,
-                isStaticAsset: STATIC_ASSET_RE.test(redacted),
-            });
+        } else {
+            this.pendingLine = '';
         }
         if (sliced.truncated) {
             this.cursorOffset = Math.min(fileSizeBytes, this.cursorOffset + sliced.bytesConsumed);
@@ -341,6 +420,7 @@ export class BoundedLogRing {
 
     public pushGapMarker(processName: string, message: string, opts?: { resetCursor?: boolean }): void {
         if (opts?.resetCursor) {
+            this.flushPending(processName);
             this.cursorOffset = 0;
         }
         this.pushEntry({

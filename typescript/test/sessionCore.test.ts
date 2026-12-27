@@ -174,7 +174,7 @@ test('ProtocolClient validates DTOs and rejects stale generations and cancelled 
 
     // Valid request at current generation succeeds
     const ok = await client.request(
-        'frappe/getData',
+        'frappe/get_data',
         { page: 1 },
         {
             expectedGeneration: 1,
@@ -184,9 +184,17 @@ test('ProtocolClient validates DTOs and rejects stale generations and cancelled 
     assert.equal(ok.status, 'ok');
     assert.equal(ok.data.items.length, 1);
 
+    const pagedFromCounts = validatePagedResponse({
+        items: [{ name: 'User' }],
+        counts: { total: 42, returned: 1, remaining: 41 },
+        nextCursor: 'c2',
+    });
+    assert.equal(pagedFromCounts.total, 42);
+    assert.equal(pagedFromCounts.nextCursor, 'c2');
+
     // Generation bump mid-flight discards stale response
     const pending = client.request(
-        'frappe/getData',
+        'frappe/get_data',
         { page: 2 },
         {
             expectedGeneration: 1,
@@ -200,7 +208,7 @@ test('ProtocolClient validates DTOs and rejects stale generations and cancelled 
     // Explicit AbortSignal cancels request
     const ac = new AbortController();
     const abortedPromise = client.request(
-        'frappe/getData',
+        'frappe/get_data',
         { page: 3 },
         {
             expectedGeneration: 2,
@@ -236,8 +244,14 @@ test('ProtocolClient validates DTOs and rejects stale generations and cancelled 
         url: 'http://127.0.0.1:8765/mcp',
         token: 'secret-token',
         port: 8765,
+        benchRoot: '/benches/bench-a',
+        apps: [{ name: 'frappe', version: '15.0.0' }, { name: 'erpnext' }],
+        version: '0.1.0',
     });
     assert.equal(mcpPayload?.port, 8765);
+    assert.equal(mcpPayload?.benchRoot, '/benches/bench-a');
+    assert.deepEqual(mcpPayload?.apps, [{ name: 'frappe', version: '15.0.0' }, { name: 'erpnext' }]);
+    assert.equal(mcpPayload?.version, '0.1.0');
     assert.equal(validateMcpReadyPayload({ url: 'http://example.com' }), undefined);
 
     // Type-check SessionDescriptor export

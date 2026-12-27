@@ -95,7 +95,7 @@ class TestStep1EndToEndIntegration(unittest.TestCase):
                 "editorContext": {
                     "site": "test.local",
                     "disabledApps": [],
-                    "disabledAppsBySite": {},
+                    "disabledBySite": [],
                     "diagnostics": {"enabled": True},
                 },
                 "settings": [],

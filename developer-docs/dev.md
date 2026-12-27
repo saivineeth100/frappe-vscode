@@ -377,7 +377,6 @@ GitHub Actions (`.github/workflows/ci.yml`) runs on every push and pull request 
 
 ## Related documentation
 
-- [Implementation plans](../implementation-plans/IMPLEMENTATION-PLAN.md)
 - [Diagnostics reference](diagnostics/README.md)
 - [Diagnostics testing, performance and packaging](diagnostics/testing.md) (verification and release gates)
 - [Publishing](publish.md)

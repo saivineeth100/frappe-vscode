@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.11', '3.14']
+        python-version: ['3.11', '3.12', '3.13', '3.14']
 
     steps:
       - name: Validate release tag format
@@ -187,16 +187,23 @@ jobs:
 
       - name: Package & verify platform VSIX (${{ matrix.target }})
         run: |
+          # Note: cross-compiled non-Linux wheels are verified for archive presence & SHA-256 here;
+          # runtime binary load on macOS/Windows/arm64 remains unprobed until executed on native runners.
           VSIX_NAME="frappe-vscode-${{ matrix.target }}.vsix"
           npx vsce package --target "${{ matrix.target }}" -o "${VSIX_NAME}"
-          python build/verify_package.py --vsix "${VSIX_NAME}"
+          python build/verify_package.py --vsix "${VSIX_NAME}" --require-verified
           VSIX_FILES="$(npx vsce ls)"
           for required in \
             "^dist/extension\.js$" \
             "^skills/" \
             "^python/mcp_server\.py$" \
             "^bundled/libs/parso/" \
-            "^bundled/native/manifest\.json$"; do
+            "^bundled/native/manifest\.json$" \
+            "^bundled/native/${{ matrix.target }}/cp311/.*\.(so|pyd)$" \
+            "^bundled/native/${{ matrix.target }}/cp312/.*\.(so|pyd)$" \
+            "^bundled/native/${{ matrix.target }}/cp313/.*\.(so|pyd)$" \
+            "^bundled/native/${{ matrix.target }}/cp314/.*\.(so|pyd)$" \
+            "^bundled/native/${{ matrix.target }}/grammar/.*\.(so|pyd)$"; do
             echo "${VSIX_FILES}" | grep -Eq "${required}" || {
               echo "::error::VSIX listing missing required entry matching ${required}"
               exit 1
@@ -245,7 +252,7 @@ jobs:
         run: npm ci
 
       - name: Download all platform VSIX artifacts
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v7
         with:
           pattern: frappe-vscode-vsix-*
           path: dist-vsix
