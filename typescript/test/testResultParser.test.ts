@@ -149,6 +149,13 @@ test('attributeTestOutcomes never auto-passes on exit 0 with 0 tests or unattrib
     const missingXml = detectRunnerNotice("xmlrunner not found. Please install it to use XML output.");
     assert.equal(missingXml?.kind, RunnerNoticeKind.XmlRunnerMissing);
 
+    const missingDep = detectRunnerNotice(
+        "  File \"test_actions.py\", line 6, in <module>\n    import responses\nModuleNotFoundError: No module named 'responses'\n",
+    );
+    assert.equal(missingDep?.kind, RunnerNoticeKind.MissingDependency);
+    assert.match(missingDep?.message ?? '', /responses/);
+    assert.match(missingDep?.message ?? '', /bench setup requirements --dev/);
+
     const zero = parseBenchTestOutput('Ran 0 tests in 0.001s\n\nOK\n', FrappeMajorVersion.V15);
     const zeroAttr = attributeTestOutcomes(
         [{ id: 'm1', moduleDotted: 'a.test_x', className: 'TestX', runtimeName: 'test_one' }],

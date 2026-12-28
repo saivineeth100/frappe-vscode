@@ -23,7 +23,12 @@ import {
     TestNodeKind,
     TestTreeLayout,
 } from './frappeTestCore';
-import { checkSiteAllowTests, SiteAllowTestsState } from './siteTestGate';
+import {
+    checkSiteAllowTests,
+    collectAppDevDependencies,
+    findMissingPythonPackages,
+    SiteAllowTestsState,
+} from './siteTestGate';
 import {
     attributeTestOutcomes,
     detectRunnerNotice,
@@ -113,7 +118,9 @@ export class FrappeTestController implements vscode.Disposable {
     private readonly metaByItem = new WeakMap<vscode.TestItem, TestNodeMeta>();
     private readonly discoveredFiles = new Map<string, DiscoveredFileRecord>();
     private readonly modulesByApp = new Map<string, Map<string, string>>();
+    private readonly appPathByName = new Map<string, string>();
     private readonly xmlrunnerCache = new Map<string, boolean>();
+    private readonly devDepsSatisfiedCache = new Set<string>();
     private readonly disposables: vscode.Disposable[] = [];
     private activeSite?: string;
     private benchRoot?: string;
@@ -290,6 +297,7 @@ export class FrappeTestController implements vscode.Disposable {
 
     private async loadAppModules(apps: ReadonlyArray<{ name: string; path: string }>): Promise<void> {
         for (const app of apps) {
+            this.appPathByName.set(app.name, app.path);
             const modulesPath = path.join(app.path, app.name, 'modules.txt');
             try {
                 const raw = await fs.readFile(modulesPath, 'utf8');
@@ -703,6 +711,110 @@ export class FrappeTestController implements vscode.Disposable {
         return true;
     }
 
+    private collectInvocationAppNames(invocations: readonly PlannedInvocation[]): string[] {
+        const names = new Set<string>();
+        for (const inv of invocations) {
+            if (inv.selector.kind !== RunSelectorKind.All) {
+                names.add(inv.selector.app);
+            }
+        }
+        if (this.appPathByName.has('frappe')) {
+            names.add('frappe');
+        }
+        return Array.from(names);
+    }
+
+    private async ensureTestDevRequirementsApproved(
+        benchRoot: string,
+        site: string,
+        benchExe: string,
+        invocations: readonly PlannedInvocation[],
+        token: vscode.CancellationToken,
+        run?: vscode.TestRun,
+    ): Promise<boolean> {
+        const pythonPath = this.getActiveInterpreterPath() ?? '';
+        if (!pythonPath) {
+            return true;
+        }
+        const appNames = this.collectInvocationAppNames(invocations);
+        const uncheckedApps = appNames.filter((app) => !this.devDepsSatisfiedCache.has(`${pythonPath}::${app}`));
+        if (uncheckedApps.length === 0) {
+            return true;
+        }
+
+        const appPaths = uncheckedApps
+            .map((app) => this.appPathByName.get(app))
+            .filter((p): p is string => typeof p === 'string' && p.length > 0);
+        const requiredPkgs = await collectAppDevDependencies(appPaths);
+        const missing = await findMissingPythonPackages(pythonPath, requiredPkgs);
+
+        if (missing.length === 0) {
+            for (const app of uncheckedApps) {
+                this.devDepsSatisfiedCache.add(`${pythonPath}::${app}`);
+            }
+            return true;
+        }
+
+        const approved = await requestThemedApproval(
+            {
+                title: `Install Missing Dev Test Requirements (${missing.length})?`,
+                confirmLabel: 'Install Dev Requirements & Continue',
+                confirmIcon: 'shield',
+                cancelLabel: 'Cancel',
+                summary:
+                    'Required Frappe dev/test packages declared in pyproject.toml / dev-requirements.txt are missing from this bench Python environment.',
+                contextFacts: [
+                    { label: 'Host', value: vscode.env.remoteName || 'local' },
+                    { label: 'Site', value: site },
+                    { label: 'Bench', value: benchRoot },
+                    { label: 'Missing', value: `${missing.length} package(s)` },
+                ],
+                commandPreview: `${benchExe} setup requirements --dev`,
+                previewSectionTitle: `Missing Dev Packages (${missing.length})`,
+                previewItems: missing.map((pkg) => ({ label: pkg })),
+            },
+            token,
+        );
+        if (!approved || token.isCancellationRequested) {
+            return false;
+        }
+
+        const abortController = new AbortController();
+        const cancelSub = token.onCancellationRequested(() => abortController.abort());
+        run?.appendOutput(`$ ${benchExe} setup requirements --dev\r\n`);
+        try {
+            const outcome = await this.gateway.executeFinite(
+                {
+                    hostId: vscode.env.remoteName || 'local',
+                    benchRoot,
+                    site,
+                    operation: 'setup-requirements',
+                    executable: benchExe,
+                    argv: ['setup', 'requirements', '--dev'],
+                    alreadyConfirmed: true,
+                    summary: `Install Frappe dev test requirements (${missing.join(', ')})`,
+                },
+                abortController.signal,
+                (chunk) => run?.appendOutput(chunk.replace(/\r?\n/g, '\r\n')),
+            );
+            if (outcome.status !== 'succeeded') {
+                void vscode.window.showWarningMessage(
+                    outcome.reason ?? 'Failed to install Frappe dev requirements (`bench setup requirements --dev`).',
+                );
+                return false;
+            }
+        } finally {
+            cancelSub.dispose();
+        }
+
+        // Refresh interpreter caches so newly installed xmlrunner & dev packages are picked up immediately.
+        this.xmlrunnerCache.delete(pythonPath);
+        for (const app of uncheckedApps) {
+            this.devDepsSatisfiedCache.add(`${pythonPath}::${app}`);
+        }
+        return true;
+    }
+
     private async requestTestRunApproval(
         benchRoot: string,
         site: string,
@@ -944,6 +1056,18 @@ export class FrappeTestController implements vscode.Disposable {
         }
 
         const invocations = plan.invocations;
+        if (benchExe) {
+            const depsReady = await this.ensureTestDevRequirementsApproved(
+                this.benchRoot,
+                site,
+                benchExe,
+                invocations,
+                token,
+            );
+            if (!depsReady || token.isCancellationRequested) {
+                return;
+            }
+        }
         const approved = await requestThemedApproval(
             {
                 title: `Debug Frappe Tests on "${site}"`,
@@ -1051,6 +1175,20 @@ export class FrappeTestController implements vscode.Disposable {
 
         const allowReady = await this.ensureAllowTestsApproved(initialBenchRoot, site, benchExe, token);
         if (!allowReady || token.isCancellationRequested) {
+            run.appendOutput('Frappe test run cancelled before dispatch.\r\n');
+            run.end();
+            return;
+        }
+
+        const depsReady = await this.ensureTestDevRequirementsApproved(
+            initialBenchRoot,
+            site,
+            benchExe,
+            plan.invocations,
+            token,
+            run,
+        );
+        if (!depsReady || token.isCancellationRequested) {
             run.appendOutput('Frappe test run cancelled before dispatch.\r\n');
             run.end();
             return;
@@ -1167,6 +1305,13 @@ export class FrappeTestController implements vscode.Disposable {
 
             const notice = detectRunnerNotice(outcome.output);
             if (notice?.kind === RunnerNoticeKind.TestingDisabled) {
+                for (const item of vsItems) {
+                    run.errored(item, new vscode.TestMessage(notice.message));
+                }
+                return;
+            }
+            if (notice?.kind === RunnerNoticeKind.MissingDependency) {
+                run.appendOutput(`\r\n[error] ${notice.message}\r\n`);
                 for (const item of vsItems) {
                     run.errored(item, new vscode.TestMessage(notice.message));
                 }

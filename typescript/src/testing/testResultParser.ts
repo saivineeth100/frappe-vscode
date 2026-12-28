@@ -21,6 +21,7 @@ export type TestOutcomeStatus = (typeof TestOutcomeStatus)[keyof typeof TestOutc
 export const RunnerNoticeKind = {
     TestingDisabled: 'testing_disabled',
     XmlRunnerMissing: 'xmlrunner_missing',
+    MissingDependency: 'missing_dependency',
     ZeroTestsRan: 'zero_tests_ran',
 } as const;
 export type RunnerNoticeKind = (typeof RunnerNoticeKind)[keyof typeof RunnerNoticeKind];
@@ -28,6 +29,7 @@ export type RunnerNoticeKind = (typeof RunnerNoticeKind)[keyof typeof RunnerNoti
 export interface RunnerNotice {
     readonly kind: RunnerNoticeKind;
     readonly message: string;
+    readonly missingModule?: string;
 }
 
 export interface ParsedLeafOutcome {
@@ -90,6 +92,15 @@ export function detectRunnerNotice(output: string): RunnerNotice | undefined {
             kind: RunnerNoticeKind.XmlRunnerMissing,
             message:
                 'xmlrunner (unittest-xml-reporting) is not installed; falling back to --verbose text parsing. Run `bench setup requirements --dev` for JUnit XML durations.',
+        };
+    }
+    const missingModMatch = clean.match(/ModuleNotFoundError:\s+No module named\s+['"]([^'"]+)['"]/);
+    if (missingModMatch) {
+        const mod = missingModMatch[1];
+        return {
+            kind: RunnerNoticeKind.MissingDependency,
+            missingModule: mod,
+            message: `Missing Python test dependency "${mod}". Run \`bench setup requirements --dev\` to install Frappe dev test dependencies.`,
         };
     }
     if (/\bRan\s+0\s+tests?\b|No test modules matched\./i.test(clean)) {

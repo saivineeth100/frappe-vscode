@@ -44,6 +44,7 @@ export type BenchEffectOperation =
     | 'use'
     | 'execute'
     | 'run-tests'
+    | 'setup-requirements'
     | 'enable-scheduler'
     | 'disable-scheduler'
     | 'trigger-scheduler-event';
@@ -81,6 +82,7 @@ const TIER_2_OPERATIONS: ReadonlySet<BenchEffectOperation> = new Set<BenchEffect
     'use',
     'execute',
     'run-tests',
+    'setup-requirements',
     'enable-scheduler',
     'disable-scheduler',
     'trigger-scheduler-event',
