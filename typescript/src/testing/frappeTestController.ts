@@ -1317,121 +1317,137 @@ export class FrappeTestController implements vscode.Disposable {
 
     private async runTests(request: vscode.TestRunRequest, token: vscode.CancellationToken): Promise<void> {
         const run = this.controller.createTestRun(request);
-        const initialBenchRoot = this.benchRoot;
-        const site = this.getActiveSite() || this.activeSite;
-        if (!initialBenchRoot || !site) {
-            run.appendOutput('Frappe bench root or active site is not configured.\r\n');
-            void vscode.window.showWarningMessage(
-                'Select an active Frappe site from the Status Bar before running tests.',
-            );
-            run.end();
-            return;
+        const combinedCts = new vscode.CancellationTokenSource();
+        const onCancel = () => combinedCts.cancel();
+        if (token.isCancellationRequested || run.token.isCancellationRequested) {
+            combinedCts.cancel();
         }
+        const tokenSub = token.onCancellationRequested(onCancel);
+        const runTokenSub = run.token.onCancellationRequested(onCancel);
+        const effectiveToken = combinedCts.token;
 
-        const benchExe = await resolveBenchExecutable(initialBenchRoot);
-        if (!benchExe) {
-            run.appendOutput('Could not resolve bench executable.\r\n');
-            run.end();
-            return;
-        }
-
-        const { roots, itemById } = this.snapshotTree();
-        const includeIds = request.include?.map((i) => i.id);
-        const excludeIds = new Set(request.exclude?.map((i) => i.id) ?? []);
-        const plan = planTestRun(roots, includeIds, excludeIds, this.frappeMajorVersion);
-
-        for (const rej of plan.rejected) {
-            const item = itemById.get(rej.nodeId);
-            if (item) {
-                run.errored(item, new vscode.TestMessage(rej.reason));
-            }
-        }
-        if (plan.invocations.length === 0) {
-            run.end();
-            return;
-        }
-
-        let dialog: ApprovalDialogHandle | undefined;
-        const getDialog = (): ApprovalDialogHandle => {
-            if (!dialog || dialog.isDisposed) {
-                dialog = openApprovalDialog(`Run Frappe Tests on "${site}"`);
-            }
-            return dialog;
-        };
-
-        let approved = false;
         try {
-            const allowReady = await this.ensureAllowTestsApproved(
-                initialBenchRoot,
-                site,
-                benchExe,
-                token,
-                getDialog,
-            );
-            if (!allowReady || token.isCancellationRequested) {
-                run.appendOutput('Frappe test run cancelled before dispatch.\r\n');
-                run.end();
-                return;
-            }
-
-            const depsReady = await this.ensureTestDevRequirementsApproved(
-                initialBenchRoot,
-                site,
-                benchExe,
-                plan.invocations,
-                token,
-                getDialog,
-                run,
-            );
-            if (!depsReady || token.isCancellationRequested) {
-                run.appendOutput('Frappe test run cancelled before dispatch.\r\n');
-                run.end();
-                return;
-            }
-
-            approved = await this.requestTestRunApproval(
-                initialBenchRoot,
-                site,
-                benchExe,
-                plan.invocations,
-                token,
-                getDialog,
-            );
-        } finally {
-            dialog?.close();
-        }
-        if (!approved || token.isCancellationRequested) {
-            run.appendOutput('Frappe test run cancelled by user.\r\n');
-            run.end();
-            return;
-        }
-
-        const currentSiteAfterConfirm = this.getActiveSite() || this.activeSite;
-        if (this.benchRoot !== initialBenchRoot || currentSiteAfterConfirm !== site) {
-            run.appendOutput('Active Frappe bench or site changed during approval; aborting test run.\r\n');
-            void vscode.window.showWarningMessage(
-                'Active Frappe bench or site changed during approval; test run aborted.',
-            );
-            run.end();
-            return;
-        }
-
-        const useJunit = shouldUseJUnitXml(this.frappeMajorVersion) && (await this.isXmlRunnerAvailable());
-        for (const inv of plan.invocations) {
-            if (token.isCancellationRequested) {
-                break;
-            }
-            const currentSiteLoop = this.getActiveSite() || this.activeSite;
-            if (this.benchRoot !== initialBenchRoot || currentSiteLoop !== site) {
-                run.appendOutput(
-                    'Active Frappe bench or site changed mid-run; stopping remaining test invocations.\r\n',
+            const initialBenchRoot = this.benchRoot;
+            const site = this.getActiveSite() || this.activeSite;
+            if (!initialBenchRoot || !site) {
+                run.appendOutput('Frappe bench root or active site is not configured.\r\n');
+                void vscode.window.showWarningMessage(
+                    'Select an active Frappe site from the Status Bar before running tests.',
                 );
-                break;
+                return;
             }
-            await this.executeSingleInvocation(run, inv, itemById, initialBenchRoot, site, benchExe, useJunit, token);
-        }
 
-        run.end();
+            const benchExe = await resolveBenchExecutable(initialBenchRoot);
+            if (!benchExe) {
+                run.appendOutput('Could not resolve bench executable.\r\n');
+                return;
+            }
+
+            const { roots, itemById } = this.snapshotTree();
+            const includeIds = request.include?.map((i) => i.id);
+            const excludeIds = new Set(request.exclude?.map((i) => i.id) ?? []);
+            const plan = planTestRun(roots, includeIds, excludeIds, this.frappeMajorVersion);
+
+            for (const rej of plan.rejected) {
+                const item = itemById.get(rej.nodeId);
+                if (item) {
+                    run.errored(item, new vscode.TestMessage(rej.reason));
+                }
+            }
+            if (plan.invocations.length === 0) {
+                return;
+            }
+
+            let dialog: ApprovalDialogHandle | undefined;
+            const getDialog = (): ApprovalDialogHandle => {
+                if (!dialog || dialog.isDisposed) {
+                    dialog = openApprovalDialog(`Run Frappe Tests on "${site}"`);
+                }
+                return dialog;
+            };
+
+            let approved = false;
+            try {
+                const allowReady = await this.ensureAllowTestsApproved(
+                    initialBenchRoot,
+                    site,
+                    benchExe,
+                    effectiveToken,
+                    getDialog,
+                );
+                if (!allowReady || effectiveToken.isCancellationRequested) {
+                    run.appendOutput('Frappe test run cancelled before dispatch.\r\n');
+                    return;
+                }
+
+                const depsReady = await this.ensureTestDevRequirementsApproved(
+                    initialBenchRoot,
+                    site,
+                    benchExe,
+                    plan.invocations,
+                    effectiveToken,
+                    getDialog,
+                    run,
+                );
+                if (!depsReady || effectiveToken.isCancellationRequested) {
+                    run.appendOutput('Frappe test run cancelled before dispatch.\r\n');
+                    return;
+                }
+
+                approved = await this.requestTestRunApproval(
+                    initialBenchRoot,
+                    site,
+                    benchExe,
+                    plan.invocations,
+                    effectiveToken,
+                    getDialog,
+                );
+            } finally {
+                dialog?.close();
+            }
+            if (!approved || effectiveToken.isCancellationRequested) {
+                run.appendOutput('Frappe test run cancelled by user.\r\n');
+                return;
+            }
+
+            const currentSiteAfterConfirm = this.getActiveSite() || this.activeSite;
+            if (this.benchRoot !== initialBenchRoot || currentSiteAfterConfirm !== site) {
+                run.appendOutput('Active Frappe bench or site changed during approval; aborting test run.\r\n');
+                void vscode.window.showWarningMessage(
+                    'Active Frappe bench or site changed during approval; test run aborted.',
+                );
+                return;
+            }
+
+            const useJunit = shouldUseJUnitXml(this.frappeMajorVersion) && (await this.isXmlRunnerAvailable());
+            for (const inv of plan.invocations) {
+                if (effectiveToken.isCancellationRequested) {
+                    break;
+                }
+                const currentSiteLoop = this.getActiveSite() || this.activeSite;
+                if (this.benchRoot !== initialBenchRoot || currentSiteLoop !== site) {
+                    run.appendOutput(
+                        'Active Frappe bench or site changed mid-run; stopping remaining test invocations.\r\n',
+                    );
+                    break;
+                }
+                await this.executeSingleInvocation(
+                    run,
+                    inv,
+                    itemById,
+                    initialBenchRoot,
+                    site,
+                    benchExe,
+                    useJunit,
+                    effectiveToken,
+                );
+            }
+        } finally {
+            tokenSub.dispose();
+            runTokenSub.dispose();
+            combinedCts.dispose();
+            run.end();
+        }
     }
 
     private flushLiveUiUpdates(
@@ -1539,6 +1555,9 @@ export class FrappeTestController implements vscode.Disposable {
         run.appendOutput(`$ ${benchExe} ${args.join(' ')}\r\n`);
 
         const abortController = new AbortController();
+        if (token.isCancellationRequested) {
+            abortController.abort();
+        }
         const cancelSub = token.onCancellationRequested(() => abortController.abort());
         let streamedAny = false;
 
@@ -1573,6 +1592,11 @@ export class FrappeTestController implements vscode.Disposable {
                 run.appendOutput(
                     `\r\n[output bounded at 1 MiB; ${outcome.omittedBytes} earlier byte(s) omitted]\r\n`,
                 );
+            }
+
+            if (token.isCancellationRequested) {
+                run.appendOutput('\r\nFrappe test run stopped by user.\r\n');
+                return;
             }
 
             if (outcome.status === 'rejected' || outcome.status === 'busy' || outcome.status === 'indeterminate') {

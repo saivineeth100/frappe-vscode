@@ -709,12 +709,15 @@ export function createNodeEffectExecutor(): EffectExecutor {
     return {
         runFinite(request, signal, onChunk) {
             return new Promise((resolve, reject) => {
+                const detached = process.platform !== 'win32';
                 const child = cp.spawn(request.executable, [...request.argv], {
                     cwd: request.benchRoot,
                     env: { ...process.env, ...request.env },
                     shell: false,
+                    detached,
                     stdio: ['ignore', 'pipe', 'pipe'],
                 });
+                let closed = false;
                 let killTimer: NodeJS.Timeout | undefined;
                 const clearKillTimer = () => {
                     if (killTimer) {
@@ -722,31 +725,58 @@ export function createNodeEffectExecutor(): EffectExecutor {
                         killTimer = undefined;
                     }
                 };
-                const onAbort = () => {
+                const signalTree = (sig: NodeJS.Signals) => {
+                    if (detached && child.pid) {
+                        try {
+                            process.kill(-child.pid, sig);
+                            return;
+                        } catch {
+                            // Fall through to direct child signal if group already exited.
+                        }
+                    }
+                    if (process.platform === 'win32' && child.pid && sig === 'SIGKILL') {
+                        try {
+                            cp.spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
+                                shell: false,
+                                stdio: 'ignore',
+                            });
+                            return;
+                        } catch {
+                            // Fall through to direct child kill.
+                        }
+                    }
                     try {
-                        child.kill('SIGTERM');
+                        child.kill(sig);
                     } catch {
                         // Process may already have exited.
                     }
-                    killTimer = setTimeout(() => {
-                        try {
-                            if (child.exitCode === null && child.signalCode === null) {
-                                child.kill('SIGKILL');
-                            }
-                        } catch {
-                            // Process may already have exited.
-                        }
-                    }, 3000);
                 };
-                signal.addEventListener('abort', onAbort, { once: true });
+                const onAbort = () => {
+                    if (closed) {
+                        return;
+                    }
+                    signalTree('SIGTERM');
+                    killTimer = setTimeout(() => {
+                        if (!closed) {
+                            signalTree('SIGKILL');
+                        }
+                    }, 2000);
+                };
+                if (signal.aborted) {
+                    onAbort();
+                } else {
+                    signal.addEventListener('abort', onAbort, { once: true });
+                }
                 child.stdout?.on('data', (buf: Buffer) => onChunk(buf.toString('utf8')));
                 child.stderr?.on('data', (buf: Buffer) => onChunk(buf.toString('utf8')));
                 child.on('error', (err) => {
+                    closed = true;
                     clearKillTimer();
                     signal.removeEventListener('abort', onAbort);
                     reject(err);
                 });
                 child.on('close', (exitCode, termSignal) => {
+                    closed = true;
                     clearKillTimer();
                     signal.removeEventListener('abort', onAbort);
                     resolve({ exitCode, ...(termSignal ? { signal: termSignal } : {}) });

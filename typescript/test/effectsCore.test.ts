@@ -7,6 +7,7 @@ import {
     MAX_OUTPUT_RING_BYTES,
     RedactedOutputRing,
     classifyEffectTier,
+    createNodeEffectExecutor,
     redactSecrets,
     validateBenchArgv,
     type EffectExecutor,
@@ -211,3 +212,64 @@ test('EffectGateway tracks owned process groups and refuses to kill unowned proc
     assert.equal(unknownStop.status, 'rejected');
     assert.equal(stopCalled, 1);
 });
+
+test('createNodeEffectExecutor.runFinite aborts entire child process group cleanly (no orphaned child test runner)', async () => {
+    const executor = createNodeEffectExecutor();
+    const ac = new AbortController();
+    const script = [
+        "const { spawn } = require('node:child_process');",
+        "const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 4000)'], { stdio: 'inherit' });",
+        "process.stdout.write('CHILD_PID=' + child.pid + '\\n');",
+        'setTimeout(() => {}, 4000);',
+    ].join(' ');
+
+    let childPid: number | undefined;
+    let abortAt = 0;
+    let buf = '';
+
+    try {
+        await executor.runFinite(
+            {
+                hostId: 'local',
+                benchRoot: process.cwd(),
+                operation: 'run-tests',
+                executable: process.execPath,
+                argv: ['-e', script],
+            },
+            ac.signal,
+            (chunk) => {
+                buf += chunk;
+                const match = /CHILD_PID=(\d+)/.exec(buf);
+                if (match && childPid === undefined) {
+                    childPid = Number.parseInt(match[1], 10);
+                    abortAt = Date.now();
+                    ac.abort();
+                }
+            },
+        );
+
+        assert.ok(childPid && childPid > 0, 'child PID should have been captured');
+        const elapsedMs = Date.now() - abortAt;
+        assert.ok(elapsedMs < 1500, `Expected runFinite abort to terminate process tree quickly, took ${elapsedMs}ms`);
+
+        // Give OS a brief tick to reap child if needed, then verify child process is dead.
+        await new Promise((r) => setTimeout(r, 50));
+        let childStillAlive = false;
+        try {
+            process.kill(childPid, 0);
+            childStillAlive = true;
+        } catch {
+            childStillAlive = false;
+        }
+        assert.equal(childStillAlive, false, `Orphaned child process ${childPid} was still alive after abort`);
+    } finally {
+        if (childPid) {
+            try {
+                process.kill(childPid, 'SIGKILL');
+            } catch {
+                // Already dead.
+            }
+        }
+    }
+});
+
