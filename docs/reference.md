@@ -53,72 +53,72 @@ Commands marked **Tier 1** run directly against the visible active site; **Tier 
 ### Quick Menu, Navigation & Views
 | Command ID | Title | Guide |
 |---|---|---|
-| `frappe-vscode.showQuickMenu` | Frappe: Show Quick Menu | [Bench and sites](bench-and-sites.md) |
-| `frappe-vscode.findDocType` | Frappe: Find DocType | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
-| `frappe-vscode.openDocTypeInspector` | Frappe: Open DocType Inspector | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
-| `frappe-vscode.openInDesk` | Frappe: Open in Desk | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
-| `frappe-vscode.showDocTypeGraph` | Frappe: Show DocType Relationship Graph | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
-| `frappe-vscode.openReportDetail` | Frappe: Inspect Report Source | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
-| `frappe-vscode.searchExplorer` | Frappe: Search Explorer | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
-| `frappe-vscode.setExplorerCategory` | Frappe: Switch Explorer Category | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
-| `frappe-vscode.clearExplorerFilter` | Frappe: Clear Explorer Filter | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
+| `frappe-vscode.showQuickMenu` | Frappe: Extension: Show Quick Menu | [Bench and sites](bench-and-sites.md) |
+| `frappe-vscode.findDocType` | Frappe: Extension: Find DocType | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
+| `frappe-vscode.openDocTypeInspector` | Frappe: Extension: Open DocType Inspector | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
+| `frappe-vscode.openInDesk` | Frappe: Bench: Open DocType in Desk | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
+| `frappe-vscode.showDocTypeGraph` | Frappe: Extension: Show DocType Relationship Graph | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
+| `frappe-vscode.openReportDetail` | Frappe: Extension: Inspect Report Source | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
+| `frappe-vscode.searchExplorer` | Frappe: Extension: Search Explorer | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
+| `frappe-vscode.setExplorerCategory` | Frappe: Extension: Switch Explorer Category | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
+| `frappe-vscode.clearExplorerFilter` | Frappe: Extension: Clear Explorer Filter | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
 | `frappe-vscode.showBenchDashboard` | Frappe: Bench: Dashboard | [Bench and sites](bench-and-sites.md) |
-| `frappe-vscode.previewRenameImpact` | Frappe: Preview Rename Impact | [Editor intelligence](editor-intelligence.md) |
-| `frappe-vscode.previewStaticSql` | Frappe: Preview Static SQL | [Editor intelligence](editor-intelligence.md) |
-| `frappe-vscode.lookupTranslations` | Frappe: Lookup Translation Catalogue | [Editor intelligence](editor-intelligence.md) |
-| `frappe-vscode.refreshApps` | Frappe: Refresh Apps | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
-| `frappe-vscode.restart` | Frappe: Restart Language Server | [Troubleshooting](troubleshooting.md) |
-| `frappe-vscode.showLogs` | Frappe: Show Logs | [Troubleshooting](troubleshooting.md) |
+| `frappe-vscode.previewRenameImpact` | Frappe: Extension: Preview Rename Impact (Read-Only) | [Editor intelligence](editor-intelligence.md) |
+| `frappe-vscode.previewStaticSql` | Frappe: Extension: Preview Static SQL (Read-Only) | [Editor intelligence](editor-intelligence.md) |
+| `frappe-vscode.lookupTranslations` | Frappe: Extension: Lookup Translation Catalogue | [Editor intelligence](editor-intelligence.md) |
+| `frappe-vscode.refreshApps` | Frappe: Extension: Refresh Apps Explorer | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
+| `frappe-vscode.restart` | Frappe: Extension: Restart Language Server | [Troubleshooting](troubleshooting.md) |
+| `frappe-vscode.showLogs` | Frappe: Extension: Show Language Server Logs | [Troubleshooting](troubleshooting.md) |
 
 *(Explorer inline/context-menu item actions: `frappe-vscode.openDocTypeController` — Frappe: Open Python Controller; `frappe-vscode.openDocTypeClientScript` — Frappe: Open Client Script (.js); `frappe-vscode.openDocTypeSchema` — Frappe: Open JSON Schema; `frappe-vscode.copyName` — Frappe: Copy Name.)*
 
 ### Bench, Sites, Testing, Debugging & Cache
 | Command ID | Title | Safety | Guide |
 |---|---|---|---|
-| `frappe-vscode.switchSite` | Frappe: Switch Active Site | Tier 0 (editor only; `bench use` Tier 2) | [Bench and sites](bench-and-sites.md) |
+| `frappe-vscode.switchSite` | Frappe: Bench: Switch Active Site | Tier 0 (editor only; `bench use` Tier 2) | [Bench and sites](bench-and-sites.md) |
 | `frappe-vscode.manageSite` | Frappe: Bench: Manage Site | Tier 0 preview / Tier 2 mutate | [Bench and sites](bench-and-sites.md) |
 | `frappe-vscode.manageApps` | Frappe: Bench: Manage Apps & New App Wizard | Tier 0 inspect / Tier 2 mutate | [Bench and sites](bench-and-sites.md) |
 | `frappe-vscode.checkEnvironmentHealth` | Frappe: Bench: Environment Health Check | Tier 0 (read-only probes) | [Bench and sites](bench-and-sites.md) |
 | `frappe-vscode.serverControl` | Frappe: Bench: Server Control (Start / Stop / Restart) | Tier 1 (extension-owned groups) | [Bench and sites](bench-and-sites.md) |
 | `frappe-vscode.benchMaintenance` | Frappe: Bench: Maintenance, Build & Fixtures | Tier 1 / Tier 2 (per recipe) | [Bench and sites](bench-and-sites.md) |
-| `frappe-vscode.configureWorkspaceLspApps` | Frappe: Configure Workspace LSP Apps | Tier 0 | [Bench and sites](bench-and-sites.md) |
-| `frappe-vscode.configureSiteLspApps` | Frappe: Configure Active Site LSP Apps | Tier 0 | [Bench and sites](bench-and-sites.md) |
+| `frappe-vscode.configureWorkspaceLspApps` | Frappe: Extension: Configure Workspace LSP Apps | Tier 0 | [Bench and sites](bench-and-sites.md) |
+| `frappe-vscode.configureSiteLspApps` | Frappe: Extension: Configure Active Site LSP Apps | Tier 0 | [Bench and sites](bench-and-sites.md) |
 | `frappe-vscode.benchClearCache` | Frappe: Bench: Clear Cache | Tier 1 | [Bench and sites](bench-and-sites.md) |
 | `frappe-vscode.benchBuild` | Frappe: Bench: Build Assets | Tier 1 | [Bench and sites](bench-and-sites.md) |
 | `frappe-vscode.benchConsole` | Frappe: Bench: Open Console | Tier 1 | [Bench and sites](bench-and-sites.md) |
 | `frappe-vscode.benchMigrate` | Frappe: Bench: Migrate Active Site | Tier 2 (confirm) | [Bench and sites](bench-and-sites.md) |
-| `frappe-vscode.benchExecuteCallable` | Frappe: Bench Execute Callable | Tier 2 (confirm) | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
+| `frappe-vscode.benchExecuteCallable` | Frappe: Bench: Execute Callable | Tier 2 (confirm) | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
 | `frappe-vscode.debugFrappe` | Frappe: Bench: Debug Frappe (debugpy) | Tier 1 / Tier 2 | [Testing, debugging and logs](testing-debugging-and-logs.md) |
 | `frappe-vscode.runAppTests` | Frappe: Bench: Run App Tests… | Tier 2 (themed approval) | [Testing, debugging and logs](testing-debugging-and-logs.md) |
 | `frappe-vscode.groupTestsByModule` | Frappe: Tests: Group by Module | Tier 0 (Testing view toolbar) | [Testing, debugging and logs](testing-debugging-and-logs.md) |
 | `frappe-vscode.ungroupTestsByModule` | Frappe: Tests: Show Flat File List | Tier 0 (Testing view toolbar) | [Testing, debugging and logs](testing-debugging-and-logs.md) |
-| `frappe-vscode.streamBenchLogs` | Frappe: Stream Bench Logs | Tier 0 | [Testing, debugging and logs](testing-debugging-and-logs.md) |
-| `frappe-vscode.reindexBench` | Frappe: Reindex Bench Cache | Tier 0 | [Troubleshooting](troubleshooting.md) |
-| `frappe-vscode.clearDiagnosticCache` | Frappe: Clear Diagnostic Cache | Tier 0 | [Troubleshooting](troubleshooting.md) |
-| `frappe-vscode.showIndexStatistics` | Frappe: Show Index Statistics | Tier 0 | [Troubleshooting](troubleshooting.md) |
+| `frappe-vscode.streamBenchLogs` | Frappe: Bench: Stream Logs | Tier 0 | [Testing, debugging and logs](testing-debugging-and-logs.md) |
+| `frappe-vscode.reindexBench` | Frappe: Extension: Rebuild Local Index Cache | Tier 0 | [Troubleshooting](troubleshooting.md) |
+| `frappe-vscode.clearDiagnosticCache` | Frappe: Extension: Clear Diagnostic Cache | Tier 0 | [Troubleshooting](troubleshooting.md) |
+| `frappe-vscode.showIndexStatistics` | Frappe: Extension: Show Index Statistics | Tier 0 | [Troubleshooting](troubleshooting.md) |
 
 ### Diagnostics & Scaffolding
 | Command ID | Title | Guide |
 |---|---|---|
 | `frappe-vscode.applyDiagnosticAction` | Frappe: Apply Diagnostic Action | [Quick fixes](diagnostics/quick-actions.md) |
-| `frappe-vscode.fixAllDiagnostics` | Frappe: Fix All Safe Local Diagnostics | [Quick fixes](diagnostics/quick-actions.md) |
-| `frappe-vscode.validateWorkspace` | Frappe: Validate Workspace | [Diagnostics](diagnostics/README.md) |
-| `frappe-vscode.cancelWorkspaceValidation` | Frappe: Cancel Workspace Validation | [Diagnostics](diagnostics/README.md) |
-| `frappe-vscode.newPatch` | Frappe: New Patch | [Snippets and scaffolding](snippets-and-scaffolding.md) |
-| `frappe-vscode.newWhitelistedApi` | Frappe: New Whitelisted API / Background Job | [Snippets and scaffolding](snippets-and-scaffolding.md) |
-| `frappe-vscode.newScheduledJob` | Frappe: New Scheduled Job | [Snippets and scaffolding](snippets-and-scaffolding.md) |
-| `frappe-vscode.generateTypeScriptInterface` | Frappe: Generate TypeScript Interface (.d.ts) | [Snippets and scaffolding](snippets-and-scaffolding.md) |
-| `frappe-vscode.generateFixturesSnippet` | Frappe: Generate Fixture Filter Snippet | [Snippets and scaffolding](snippets-and-scaffolding.md) |
+| `frappe-vscode.fixAllDiagnostics` | Frappe: Extension: Fix All Safe Local Diagnostics | [Quick fixes](diagnostics/quick-actions.md) |
+| `frappe-vscode.validateWorkspace` | Frappe: Extension: Validate Workspace Diagnostics | [Diagnostics](diagnostics/README.md) |
+| `frappe-vscode.cancelWorkspaceValidation` | Frappe: Extension: Cancel Workspace Validation | [Diagnostics](diagnostics/README.md) |
+| `frappe-vscode.newPatch` | Frappe: Scaffold: New Patch | [Snippets and scaffolding](snippets-and-scaffolding.md) |
+| `frappe-vscode.newWhitelistedApi` | Frappe: Scaffold: New Whitelisted API / Background Job | [Snippets and scaffolding](snippets-and-scaffolding.md) |
+| `frappe-vscode.newScheduledJob` | Frappe: Scaffold: New Scheduled Job | [Snippets and scaffolding](snippets-and-scaffolding.md) |
+| `frappe-vscode.generateTypeScriptInterface` | Frappe: Scaffold: Generate TypeScript Interface (.d.ts) | [Snippets and scaffolding](snippets-and-scaffolding.md) |
+| `frappe-vscode.generateFixturesSnippet` | Frappe: Scaffold: Generate Fixture Filter Snippet | [Snippets and scaffolding](snippets-and-scaffolding.md) |
 
 ### Live-Site Workbench & AI / MCP
 | Command ID | Title | Safety | Guide |
 |---|---|---|---|
-| `frappe-vscode.newSiteNotebook` | Frappe: New Site Notebook (.frappenb) | Tier 2 on cell run | [Live-site workbench](live-site-workbench.md) |
-| `frappe-vscode.peekRecords` | Frappe: Quick Record Peeker | Tier 0 (server ACL) | [Live-site workbench](live-site-workbench.md) |
-| `frappe-vscode.compareSiteMetadata` | Frappe: Compare Site Metadata with Workspace | Tier 0 (explicit read) | [Live-site workbench](live-site-workbench.md) |
-| `frappe-vscode.openEndpointWorkbench` | Frappe: Open Endpoint HTTP Workbench | Tier 2 on Send | [Live-site workbench](live-site-workbench.md) |
-| `frappe-vscode.copyMcpConfig` | Frappe: Copy / Generate MCP Config | Tier 0 | [AI and MCP](ai.md) |
-| `frappe-vscode.syncSkills` | Frappe: Sync AI Agent Skills to Workspace | Tier 2 (preview) | [AI and MCP](ai.md) |
+| `frappe-vscode.newSiteNotebook` | Frappe: Bench: New Site Notebook (.frappenb) | Tier 2 on cell run | [Live-site workbench](live-site-workbench.md) |
+| `frappe-vscode.peekRecords` | Frappe: Bench: Quick Record Peeker | Tier 0 (server ACL) | [Live-site workbench](live-site-workbench.md) |
+| `frappe-vscode.compareSiteMetadata` | Frappe: Bench: Compare Site Metadata with Workspace | Tier 0 (explicit read) | [Live-site workbench](live-site-workbench.md) |
+| `frappe-vscode.openEndpointWorkbench` | Frappe: Bench: Open Endpoint HTTP Workbench | Tier 2 on Send | [Live-site workbench](live-site-workbench.md) |
+| `frappe-vscode.copyMcpConfig` | Frappe: Extension: Copy / Generate MCP Config | Tier 0 | [AI and MCP](ai.md) |
+| `frappe-vscode.syncSkills` | Frappe: Extension: Sync AI Agent Skills to Workspace | Tier 2 (preview) | [AI and MCP](ai.md) |
 
 ---
 

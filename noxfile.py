@@ -201,7 +201,9 @@ def _update_npm_packages(session: nox.Session) -> None:
 
 @nox.session(venv_backend="none")
 def setup(session: nox.Session) -> None:
-    """Populate bundled/libs and stage + smoke-test native tree-sitter wheels."""
+    """Install Node dependencies (locally), populate bundled/libs, and stage + smoke-test native tree-sitter wheels."""
+    if not os.environ.get("CI") or not (pathlib.Path.cwd() / "node_modules").is_dir():
+        session.run("npm", "ci", external=True)
     _install_bundle(session)
     _stage_native_bundle(session)
     _smoke_test_native_bundle(session)
