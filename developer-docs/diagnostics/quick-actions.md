@@ -1000,7 +1000,7 @@ Translate one verified raw message, title or actual form button label.
 
 ## Shared policy and guidance providers
 
-These eight providers operate on canonical findings, not on arbitrary editor selections. Seven ordinary providers have 94 configurable branch allocations each; review-finding has those 94 plus five mandatory `FR-SYS-001` syntax branches (99 total for review-finding; 757 allocations across all eight shared providers). Mandatory syntax is review-only. The source-level core advisory can use ordinary providers only when their own guards succeed; access-denial/service issues are not findings.
+These eight providers operate on canonical findings, not on arbitrary editor selections. Seven ordinary providers have 96 configurable branch allocations each; review-finding has those 96 plus five mandatory `FR-SYS-001` syntax branches (101 total for review-finding; 773 allocations across all eight shared providers). Mandatory syntax is review-only. The source-level core advisory can use ordinary providers only when their own guards succeed; access-denial/service issues are not findings.
 
 ## Suppress-occurrence
 

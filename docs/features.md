@@ -5,7 +5,7 @@
 | Capability | What you can do |
 |---|---|
 | [Editor intelligence](editor-intelligence.md) | Complete DocType, field and registry-backed API names, inspect signatures/hovers/inlays, highlight Frappe semantic tokens, preview static SQL and rename impact, and navigate definitions and references. |
-| [Diagnostics and quick actions](diagnostics/README.md) | Review 86 framework-specific rules across 14 categories, configure workspace/app/site policies and apply 55 native quick fixes. |
+| [Diagnostics and quick actions](diagnostics/README.md) | Review 87 framework-specific rules across 14 categories, configure workspace/app/site policies and apply 55 native quick fixes. |
 | [Bench and sites](bench-and-sites.md) | Select a site, toggle per-workspace/site LSP apps, manage apps/backups, inspect cache stats and run authorized Bench operations. |
 | [Explorer and Inspector](explorer-and-doctype-inspector.md) | Browse apps, effective schemas, hooks, reports and relationships. |
 | [Snippets and scaffolding](snippets-and-scaffolding.md) | Expand native VS Code Frappe snippets and preview multi-file scaffolds. |

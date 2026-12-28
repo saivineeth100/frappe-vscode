@@ -20,9 +20,9 @@ Bring DocType-aware IntelliSense, cross-app navigation, framework-specific diagn
 | Work with an AI coding assistant | Give supported clients structured access to your Frappe project context. |
 | Run common Bench tasks | Access development commands without leaving VS Code. |
 
-## 86 Frappe-aware diagnostics and quick fixes
+## 87 Frappe-aware diagnostics and quick fixes
 
-Catch framework-specific issues in Python, JavaScript, DocType JSON, hooks and patches. The diagnostic catalog covers **86 rules across 14 categories**, with configurable defaults and guided quick actions.
+Catch framework-specific issues in Python, JavaScript, DocType JSON, hooks and patches. The diagnostic catalog covers **87 rules across 14 categories**, with configurable defaults and guided quick actions.
 
 - **Correctness:** find unknown DocTypes and fields, invalid relationships, unresolved hook targets and incompatible API calls.
 - **Reliability:** review transaction boundaries, background jobs, patch registrations and repeated queries.

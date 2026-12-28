@@ -27,12 +27,12 @@ Each canonical rule is configured once; individual detection branches may apply 
 
 ## Rule categories
 
-The catalogue contains 86 rules across 14 categories. All 14 public rule guides are linked. Availability depends on the installed version.
+The catalogue contains 87 rules across 14 categories. All 14 public rule guides are linked. Availability depends on the installed version.
 
 | Category | Rules | Branches | Public reference |
 |---|---:|---:|---|
 | System | 2 | 6 | [Guide](rules/system.md) |
-| Doctype And Fields | 7 | 8 | [Guide](rules/doctype.md) |
+| Doctype And Fields | 8 | 12 | [Guide](rules/doctype.md) |
 | Hooks | 16 | 16 | [Guide](rules/hooks.md) |
 | Api | 7 | 9 | [Guide](rules/api.md) |
 | Transactions | 4 | 4 | [Guide](rules/transactions.md) |

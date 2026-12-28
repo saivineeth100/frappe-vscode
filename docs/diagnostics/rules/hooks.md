@@ -200,11 +200,11 @@ Further reading: [Hooks — CRUD Events and list of available hooks](https://doc
 
 ### Why this appears
 
-Check a scheduler event key against supported event names.
+Check a scheduler event key against supported event names, or check a `scheduler_events["cron"]` key as a valid 5-field cron expression (`minute hour day-of-month month day-of-week`).
 
 ### What to check or change
 
-If you intended the daily event, use `daily` rather than a typo such as `daliy`. Verify cron expressions and their intended schedule separately.
+If you intended the daily event, use `daily` rather than a typo such as `daliy`. For `cron` entries, use a valid 5-field cron expression (hover any cron key in `hooks.py` to see its plain-English description, field table, and next UTC run times; trigger completions inside `scheduler_events["cron"]` for common presets).
 
 Further reading: [Hooks — Scheduler Events](https://docs.frappe.io/framework/user/en/python-api/hooks).
 

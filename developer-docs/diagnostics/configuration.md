@@ -98,7 +98,7 @@ The same closed scope-policy schema is used by repository policy, workspace app 
 | Property | Accepted value |
 |---|---|
 | `enabled` | Boolean scoped gate |
-| `rules` | Object keyed by the 85 configurable canonical IDs. Each value has optional `enabled` (boolean) and `severity` (`error`, `warning`, `info`), with no other keys. |
+| `rules` | Object keyed by the 86 configurable canonical IDs. Each value has optional `enabled` (boolean) and `severity` (`error`, `warning`, `info`), with no other keys. |
 | `severityMap` | Object keyed only by `error`, `warning`, `info`; values must be one of the same strings. Each mapping is applied once in its layer. |
 | `suppressions` | Array of records with exactly `paths`, `rules`, `reason` (see [scoped suppression](#4-scoped-suppression)) |
 | `apps` | Site entry only: exact app names mapped to scope policies without nested `apps`. |
@@ -177,7 +177,7 @@ Suppression records are additive across all applicable layers. Any matching cano
 
 ## Rule defaults
 
-74 rules are enabled by default, including mandatory syntax; 12 ordinary rules are opt-in. The canonical default severity and configurability are documented with each rule, not repeated here. See the [diagnostic reference](README.md). The mandatory syntax diagnostic `FR-SYS-001` is always an error for eligible supported sources; ordinary policy cannot disable or suppress it.
+73 rules are enabled by default, including mandatory syntax; 14 ordinary rules are opt-in. The canonical default severity and configurability are documented with each rule, not repeated here. See the [diagnostic reference](README.md). The mandatory syntax diagnostic `FR-SYS-001` is always an error for eligible supported sources; ordinary policy cannot disable or suppress it.
 
 <a id="4-scoped-suppression"></a>
 ## Scoped suppression
@@ -457,7 +457,7 @@ The occurrence action uses exact safe comment placement and prospective syntax/p
 
 ## V15-informed policy examples
 
-74 enabled by default (including mandatory FR-SYS-001); 12 opt-in. One canonical severity per rule. All 85 ordinary rules remain configurable. No additional profile settings key. These examples are alternative manual configurations, never applied automatically. Existing inheritance, trusted snapshot, scope gates and suppression remain unchanged. The team preset does not restore disproven predicates; security review is not a vulnerability verdict. Unknown version or unavailable proof remains partial.
+73 enabled by default (including mandatory FR-SYS-001); 14 opt-in. One canonical severity per rule. All 86 ordinary rules remain configurable. No additional profile settings key. These examples are alternative manual configurations, never applied automatically. Existing inheritance, trusted snapshot, scope gates and suppression remain unchanged. The team preset does not restore disproven predicates; security review is not a vulnerability verdict. Unknown version or unavailable proof remains partial.
 
 Opt-in IDs: `FR-SYS-002`, `FR-HK-010`, `FR-HK-015`, `FR-HK-016`, `FR-PT-003`, `FR-QL-001`, `FR-QL-003`, `FR-QL-004`, `FR-QL-005`, `FR-QL-006`, `FR-SEC-014`, `FR-TR-002`.
 

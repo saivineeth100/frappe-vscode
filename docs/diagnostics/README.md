@@ -125,4 +125,4 @@ Some optional coding conventions are off by default. A finding does not prove an
 | [FR-UX-001](rules/ux.md#fr-ux-001) | Untranslated user-facing message | Warning | On |
 | [FR-UX-002](rules/ux.md#fr-ux-002) | Untranslated custom button label | Warning | On |
 
-74 rules are on by default, including mandatory syntax; 12 are opt-in. [Change diagnostic settings](configuration.md).
+73 rules are on by default, including mandatory syntax; 14 are opt-in. [Change diagnostic settings](configuration.md).
