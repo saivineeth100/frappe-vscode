@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from enum import StrEnum
+
 from ..context import ValidationContext
 from ..facts import Capability
 from ..facts.json import JsonObject, JsonString
@@ -30,7 +32,14 @@ UNKNOWN_MODULE_SCHEMA = EvidenceSchema(
     ),
 )
 
-_TARGET_META_TYPES = frozenset({"DocType", "Report"})
+class ModuleTargetMetaType(StrEnum):
+    """Frappe JSON metadata types carrying a canonical ``module`` field."""
+
+    DOCTYPE = "DocType"
+    REPORT = "Report"
+
+
+_TARGET_META_TYPES = frozenset(ModuleTargetMetaType)
 
 
 def _extract_json_module_field(root: JsonObject) -> tuple[str | None, str | None, int]:

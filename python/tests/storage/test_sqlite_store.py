@@ -195,7 +195,7 @@ class TestSqliteStore(unittest.TestCase):
 
         store = SqliteStore(self.db_path)
         try:
-            self.assertEqual(store.schema_version, 7)
+            self.assertEqual(store.schema_version, 8)
         finally:
             store.close()
 

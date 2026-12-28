@@ -173,6 +173,67 @@ class TestQueriesV8(unittest.TestCase):
         self.assertEqual(impact.counts_by_role, {RefRole.API_CALL.value: 1})
         self.assertEqual((impact.items[0].line, impact.items[0].col), (12, 4))
 
+    def test_get_data_separates_scheduler_jobs_and_groups_by_schedule(self) -> None:
+        from types import SimpleNamespace
+        from frappe_lsp.get_data import PaginatedDataCursorStore, execute_get_data
+
+        hooks_path = "/bench/apps/demo/demo/hooks.py"
+        self.store.upsert_file_contribution(
+            FileContribution(
+                file=_frow(hooks_path, "demo", "hooks"),
+                hooks=(
+                    HookRow(hooks_path, 0, "scheduler_events", None, "daily", "demo.tasks.daily_job", "callable", 10),
+                    HookRow(hooks_path, 1, "scheduler_events", None, "cron:0/5 * * * *", "demo.tasks.five_a", "callable", 15),
+                    HookRow(hooks_path, 2, "scheduler_events", None, "cron:0/5 * * * *", "demo.tasks.five_b", "callable", 16),
+                    HookRow(hooks_path, 3, "doc_events", "Customer", "validate", "demo.events.val", "callable", 25),
+                ),
+            )
+        )
+        fake_snap = SimpleNamespace(
+            dto_revision=1,
+            hooks_revision=1,
+            customization_revision=1,
+            source_index_ready=True,
+            discovery=SimpleNamespace(app_order=("demo",), app_paths={}, app_versions={}),
+            doctypes={},
+            reports={},
+            apps={},
+            app_kinds={"demo": "custom"},
+            traced_hooks={},
+            file_index={},
+            file_payloads={
+                hooks_path: {
+                    "hook_values": {
+                        "scheduler_events": {"daily": ["demo.tasks.daily_job"]},
+                        "doc_events": {"Customer": {"validate": ["demo.events.val"]}},
+                    }
+                }
+            },
+        )
+        fake_engine = SimpleNamespace(
+            query_service=self.qsvc,
+            sqlite_store=self.store,
+            get_snapshot=lambda: fake_snap,
+        )
+        cstore = PaginatedDataCursorStore()
+
+        # scheduler_events MUST NOT appear inside hooks:<app>
+        hooks_page = execute_get_data(fake_engine, cstore, {"dataType": "children", "parent": "hooks:demo"})
+        self.assertNotIn("scheduler_events", {i["name"] for i in hooks_page["items"]})
+
+        # scheduler_all:<app> groups by frequency and cron
+        groups_page = execute_get_data(fake_engine, cstore, {"dataType": "children", "parent": "scheduler_all:demo"})
+        names = [i["name"] for i in groups_page["items"]]
+        self.assertEqual(names[0], "daily")
+        self.assertEqual(groups_page["items"][1]["jobCount"], 2)
+
+        # Leaf jobs have short label + full target
+        leaf_page = execute_get_data(
+            fake_engine, cstore, {"dataType": "children", "parent": groups_page["items"][1]["parentKey"]}
+        )
+        self.assertEqual([i["name"] for i in leaf_page["items"]], ["five_a", "five_b"])
+        self.assertEqual(leaf_page["items"][0]["target"], "demo.tasks.five_a")
+
 
 if __name__ == "__main__":
     unittest.main()

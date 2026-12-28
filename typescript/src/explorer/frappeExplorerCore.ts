@@ -44,6 +44,7 @@ export type ExplorerItemKind =
     | 'app'
     | 'module'
     | 'hooks_group'
+    | 'scheduler_group'
     | 'commands_group'
     | 'command'
     | 'doctype'
@@ -59,14 +60,7 @@ export type ExplorerItemKind =
 export type ExplorerBrowseCategory = 'all' | 'doctype' | 'report' | 'hook';
 
 export type ExplorerSearchCategory =
-    | 'all'
-    | 'doctype'
-    | 'field'
-    | 'symbol'
-    | 'endpoint'
-    | 'hook'
-    | 'report'
-    | 'command';
+    'all' | 'doctype' | 'field' | 'symbol' | 'endpoint' | 'hook' | 'report' | 'command';
 
 export interface ExplorerTreeNode {
     id: string;
@@ -79,6 +73,7 @@ export interface ExplorerTreeNode {
     moduleName?: string;
     doctypeName?: string;
     hookName?: string;
+    targetCallable?: string;
     fieldtype?: string;
     reqd?: boolean;
     isCustom?: boolean;
@@ -88,6 +83,7 @@ export interface ExplorerTreeNode {
     jsonPath?: string;
     filePath?: string;
     line?: number;
+    commandId?: string;
     commandSpec?: Record<string, unknown>;
     issingle?: boolean;
     istable?: boolean;
@@ -578,6 +574,42 @@ export function mapPaginatedItemsToTreeNodes(
                 appName: app,
                 hasChildren: hookCount > 0,
             });
+        } else if (kind === 'scheduler_group') {
+            const jobCount = Number(raw.jobCount ?? 0);
+            const cronExpr = typeof raw.cronExpr === 'string' ? raw.cronExpr : '';
+            const cronValid = typeof raw.cronValid === 'boolean' ? raw.cronValid : undefined;
+            const cronError = typeof raw.cronError === 'string' ? raw.cronError : '';
+            const parentKey = typeof raw.parentKey === 'string' ? raw.parentKey : '';
+            const nextRuns = Array.isArray(raw.nextRunsUtc)
+                ? raw.nextRunsUtc.filter((s): s is string => typeof s === 'string')
+                : [];
+            const descParts: string[] = [];
+            if (cronValid === false) {
+                descParts.push('Invalid cron');
+            }
+            if (cronExpr) {
+                descParts.push(cronExpr);
+            }
+            descParts.push(pluralize(jobCount, 'job', 'jobs'));
+            const tipLines = [
+                name,
+                cronExpr ? `Cron: ${cronExpr}` : undefined,
+                cronError ? `Error: ${cronError}` : undefined,
+                nextRuns.length > 0 ? `Next runs (UTC):\n${nextRuns.map((r) => `  • ${r}`).join('\n')}` : undefined,
+            ].filter(Boolean);
+            nodes.push({
+                id: `scheduler_group:${parentKey}`,
+                kind: 'scheduler_group',
+                label: name,
+                description: descParts.join(' · '),
+                tooltip: tipLines.join('\n'),
+                appName: app,
+                detailKind: cronValid === false ? 'invalid_cron' : cronExpr ? 'cron' : 'frequency',
+                parentKey,
+                filePath,
+                line: line ?? 1,
+                hasChildren: jobCount > 0,
+            });
         } else if (kind === 'commands_group') {
             const cmdCount = Number(raw.commandCount ?? 0);
             nodes.push({
@@ -626,6 +658,7 @@ export function mapPaginatedItemsToTreeNodes(
                 is_exported: isExported,
                 uses_site_context: Boolean(raw.usesSiteContext),
             };
+            const commandId = `${origin}:${app}:${name}:${filePath ?? ''}:${line ?? 1}`;
             nodes.push({
                 id: `command:${app}/${origin}/${name}/${filePath ?? ''}:${line ?? 1}`,
                 kind: 'command',
@@ -636,6 +669,7 @@ export function mapPaginatedItemsToTreeNodes(
                 appKind: origin === 'installed' ? 'installed' : 'custom',
                 filePath,
                 line: line ?? 1,
+                commandId,
                 commandSpec,
                 hasChildren: false,
             });
@@ -715,24 +749,39 @@ export function mapPaginatedItemsToTreeNodes(
                       : detailKind === 'opaque'
                         ? 'Dynamic'
                         : undefined;
+            const cronExpr = typeof raw.cronExpr === 'string' ? raw.cronExpr : '';
             const cronDesc = typeof raw.cronDescription === 'string' ? raw.cronDescription : '';
             const cronValid = typeof raw.cronValid === 'boolean' ? raw.cronValid : undefined;
             const cronError = typeof raw.cronError === 'string' ? raw.cronError : '';
-            const cronBadge =
-                cronValid === false ? 'Invalid cron' : cronDesc ? cronDesc : undefined;
-            const descParts = [badge, cronBadge, target].filter(Boolean);
+            const nextRuns = Array.isArray(raw.nextRunsUtc)
+                ? raw.nextRunsUtc.filter((s): s is string => typeof s === 'string')
+                : [];
+            const isScheduler = hookName === 'scheduler_events';
+            const descParts = isScheduler
+                ? [cronValid === false ? 'Invalid cron' : undefined, target].filter(Boolean)
+                : [badge, cronValid === false ? 'Invalid cron' : cronDesc || undefined, target].filter(Boolean);
             const loc = filePath ? `${filePath}:${line ?? 1}` : '';
+            const tipLines = isScheduler
+                ? [
+                      target || name,
+                      cronDesc ? `Schedule: ${cronDesc}${cronExpr ? ` (${cronExpr})` : ''}` : undefined,
+                      cronError ? `Error: ${cronError}` : undefined,
+                      nextRuns.length > 0
+                          ? `Next runs (UTC):\n${nextRuns.map((r) => `  • ${r}`).join('\n')}`
+                          : undefined,
+                      loc || undefined,
+                  ]
+                : [name, cronDesc || undefined, cronError ? `Error: ${cronError}` : undefined, target, loc];
             nodes.push({
                 id: `hook_entry:${app}/${hookName}/${filePath ?? ''}:${line ?? 1}/${name}/${target}`,
                 kind: 'hook_entry',
                 label: name,
                 description: descParts.length > 0 ? descParts.join(' · ') : undefined,
-                tooltip: [name, cronDesc || undefined, cronError ? `Error: ${cronError}` : undefined, target, loc]
-                    .filter(Boolean)
-                    .join('\n'),
+                tooltip: tipLines.filter(Boolean).join('\n'),
                 appName: app,
                 appKind: entryKind,
                 hookName,
+                targetCallable: isScheduler && target ? target : undefined,
                 detailKind: cronValid === false ? 'invalid_cron' : detailKind,
                 filePath,
                 line: line ?? 1,

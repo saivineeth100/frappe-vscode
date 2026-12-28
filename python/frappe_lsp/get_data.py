@@ -539,7 +539,10 @@ def execute_get_data(
         parent_str = str(parent or "").strip()
         if parent_str.startswith("hooks:"):
             app_part = parent_str[len("hooks:") :]
-            items = _format_hook_summary_items(snap, app_part, filt_lower)
+            items = [
+                h for h in _format_hook_summary_items(snap, app_part, filt_lower)
+                if h.get("name") != "scheduler_events"
+            ]
         elif parent_str.startswith("commands:"):
             app_part = parent_str[len("commands:") :]
             qsvc = getattr(engine, "query_service", None)
@@ -574,37 +577,144 @@ def execute_get_data(
                         }
                     )
             items = cmd_items
+        elif parent_str.startswith("scheduler_all:"):
+            app_part = parent_str[len("scheduler_all:") :]
+            qsvc = getattr(engine, "query_service", None)
+            if qsvc is not None and hasattr(qsvc, "get_scheduler_jobs"):
+                jobs_res = qsvc.get_scheduler_jobs(app_id=app_part)
+                grouped: dict[str, list[Any]] = {}
+                for job in jobs_res.value or ():
+                    raw_key = f"cron:{job.cron_expr}" if job.cron_expr is not None else job.frequency
+                    if (
+                        filt_lower
+                        and filt_lower not in raw_key.lower()
+                        and filt_lower not in job.target_path.lower()
+                        and filt_lower not in (job.cron_description or "").lower()
+                    ):
+                        continue
+                    grouped.setdefault(raw_key, []).append(job)
+
+                def _sched_sort_key(item: tuple[str, list[Any]]) -> tuple[int, str]:
+                    rk, _ = item
+                    return (1, rk.lower()) if rk.startswith("cron:") else (0, rk.lower())
+
+                items = [
+                    {
+                        "kind": "scheduler_group",
+                        "name": (
+                            (grp_jobs[0].cron_description or grp_jobs[0].cron_expr or raw_key[5:])
+                            if raw_key.startswith("cron:")
+                            else raw_key
+                        ),
+                        "app": app_part,
+                        "parentKey": f"scheduler:{app_part}/{raw_key}",
+                        "cronExpr": grp_jobs[0].cron_expr or "",
+                        "cronValid": grp_jobs[0].cron_valid,
+                        "cronError": grp_jobs[0].cron_error or "",
+                        "nextRunsUtc": list(grp_jobs[0].next_runs_utc),
+                        "jobCount": len(grp_jobs),
+                        "filePath": grp_jobs[0].file_path,
+                        "line": grp_jobs[0].line,
+                    }
+                    for raw_key, grp_jobs in sorted(grouped.items(), key=_sched_sort_key)
+                ]
+            else:
+                items = []
+        elif parent_str.startswith("scheduler:"):
+            rest = parent_str[len("scheduler:") :]
+            app_part, _, sched_key = rest.partition("/")
+            qsvc = getattr(engine, "query_service", None)
+            jobs: list[Any] = []
+            if qsvc is not None and hasattr(qsvc, "get_scheduler_jobs"):
+                jobs_res = qsvc.get_scheduler_jobs(app_id=app_part)
+                jobs = list(jobs_res.value or ())
+            leaf_items: list[dict[str, Any]] = []
+            for job in jobs:
+                raw_key = f"cron:{job.cron_expr}" if job.cron_expr is not None else job.frequency
+                if raw_key != sched_key:
+                    continue
+                target_val = job.target_path
+                short_name = target_val.rsplit(".", 1)[-1] if target_val else raw_key
+                if filt_lower and filt_lower not in short_name.lower() and filt_lower not in target_val.lower():
+                    continue
+                leaf_items.append(
+                    {
+                        "kind": "hook_entry",
+                        "hookName": "scheduler_events",
+                        "name": short_name,
+                        "target": target_val,
+                        "app": job.app_id,
+                        "detailKind": "invalid_cron" if job.cron_valid is False else "registration",
+                        "filePath": job.file_path,
+                        "line": job.line,
+                        "cronExpr": job.cron_expr or "",
+                        "cronDescription": job.cron_description or "",
+                        "cronValid": job.cron_valid,
+                        "cronError": job.cron_error or "",
+                        "nextRunsUtc": list(job.next_runs_utc),
+                    }
+                )
+            items = leaf_items
         elif parent_str.startswith("hook:"):
             rest = parent_str[len("hook:") :]
             app_part, _, hook_name = rest.partition("/")
-            bucket = _collect_hooks_for_app(snap, app_part).get(hook_name)
-            raw_entries = bucket["entries"] if bucket else []
-            cron_map: dict[tuple[str, str], Any] = {}
             if hook_name == "scheduler_events":
                 qsvc = getattr(engine, "query_service", None)
                 if qsvc is not None and hasattr(qsvc, "get_scheduler_jobs"):
                     jobs_res = qsvc.get_scheduler_jobs(app_id=app_part)
+                    grouped: dict[str, list[Any]] = {}
                     for job in jobs_res.value or ():
-                        cron_map[(job.target_path, job.cron_expr or job.frequency)] = job
-                        cron_map.setdefault((job.target_path, ""), job)
-            enriched: list[dict[str, Any]] = []
-            for entry in raw_entries:
-                if filt_lower and filt_lower not in entry["name"].lower() and filt_lower not in entry.get("target", "").lower():
-                    continue
-                if hook_name == "scheduler_events":
-                    target_val = str(entry.get("target") or "")
-                    ev_name = str(entry.get("name") or "")
-                    cron_key = ev_name[5:] if ev_name.startswith("cron:") else ev_name
-                    job = cron_map.get((target_val, cron_key)) or cron_map.get((target_val, ""))
-                    if job is not None and job.cron_expr is not None:
-                        entry = {
-                            **entry,
-                            "cronValid": bool(job.cron_valid),
-                            "cronDescription": job.cron_description or "",
-                            "cronError": job.cron_error or "",
-                        }
-                enriched.append(entry)
-            items = enriched
+                        raw_key = f"cron:{job.cron_expr}" if job.cron_expr is not None else job.frequency
+                        if filt_lower and filt_lower not in raw_key.lower() and filt_lower not in job.target_path.lower() and filt_lower not in (job.cron_description or "").lower():
+                            continue
+                        grouped.setdefault(raw_key, []).append(job)
+                    if grouped:
+                        def _sched_sort_key(item: tuple[str, list[Any]]) -> tuple[int, str]:
+                            rk, _ = item
+                            return (1, rk.lower()) if rk.startswith("cron:") else (0, rk.lower())
+
+                        items = [
+                            {
+                                "kind": "scheduler_group",
+                                "name": (
+                                    (grp_jobs[0].cron_description or grp_jobs[0].cron_expr or raw_key[5:])
+                                    if raw_key.startswith("cron:")
+                                    else raw_key
+                                ),
+                                "app": app_part,
+                                "parentKey": f"scheduler:{app_part}/{raw_key}",
+                                "cronExpr": grp_jobs[0].cron_expr or "",
+                                "cronValid": grp_jobs[0].cron_valid,
+                                "cronError": grp_jobs[0].cron_error or "",
+                                "nextRunsUtc": list(grp_jobs[0].next_runs_utc),
+                                "jobCount": len(grp_jobs),
+                                "filePath": grp_jobs[0].file_path,
+                                "line": grp_jobs[0].line,
+                            }
+                            for raw_key, grp_jobs in sorted(grouped.items(), key=_sched_sort_key)
+                        ]
+                    else:
+                        items = []
+                else:
+                    bucket = _collect_hooks_for_app(snap, app_part).get(hook_name)
+                    raw_entries = bucket["entries"] if bucket else []
+                    items = [
+                        entry
+                        for entry in raw_entries
+                        if not filt_lower
+                        or filt_lower in entry["name"].lower()
+                        or filt_lower in entry.get("target", "").lower()
+                    ]
+            else:
+                bucket = _collect_hooks_for_app(snap, app_part).get(hook_name)
+                raw_entries = bucket["entries"] if bucket else []
+                items = [
+                    entry
+                    for entry in raw_entries
+                    if not filt_lower
+                    or filt_lower in entry["name"].lower()
+                    or filt_lower in entry.get("target", "").lower()
+                ]
         elif parent_str.startswith("module:"):
             # parent = "module:<app>/<module>"
             rest = parent_str[len("module:") :]
@@ -763,7 +873,8 @@ def execute_get_data(
                 ]
                 hooks_group_items: list[dict[str, Any]] = []
                 if browse_category == "all":
-                    hook_count = len(_collect_hooks_for_app(snap, app_part))
+                    app_hooks_map = _collect_hooks_for_app(snap, app_part)
+                    hook_count = sum(1 for k in app_hooks_map if k != "scheduler_events")
                     if hook_count > 0 and (not filt_lower or filt_lower in "hooks"):
                         hooks_group_items.append(
                             {
@@ -774,6 +885,19 @@ def execute_get_data(
                             }
                         )
                     qsvc = getattr(engine, "query_service", None)
+                    if qsvc is not None and hasattr(qsvc, "get_scheduler_jobs"):
+                        jobs_res = qsvc.get_scheduler_jobs(app_id=app_part)
+                        job_count = len(jobs_res.value or ())
+                        if job_count > 0 and (not filt_lower or filt_lower in "scheduler jobs"):
+                            hooks_group_items.append(
+                                {
+                                    "kind": "scheduler_group",
+                                    "name": "Scheduler Jobs",
+                                    "app": app_part,
+                                    "parentKey": f"scheduler_all:{app_part}",
+                                    "jobCount": job_count,
+                                }
+                            )
                     if qsvc is not None and hasattr(qsvc, "get_commands"):
                         cmd_page = qsvc.get_commands(app_id=app_part, limit=200)
                         if cmd_page.items and (not filt_lower or filt_lower in "commands"):

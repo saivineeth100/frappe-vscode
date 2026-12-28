@@ -92,6 +92,20 @@ export interface DashboardCommandParamPreview {
     readonly kind: string;
 }
 
+export interface DashboardCommandParamDetail {
+    readonly name: string;
+    readonly kind: string;
+    readonly flags: string;
+    readonly typeLabel: string;
+    readonly required: boolean;
+    readonly defaultValue?: string;
+    readonly help?: string;
+    readonly envvar?: string;
+    readonly isFlag?: boolean;
+    readonly multiple?: boolean;
+    readonly count?: boolean;
+}
+
 export interface DashboardCommandRow {
     readonly id: string;
     readonly name: string;
@@ -108,6 +122,8 @@ export interface DashboardCommandRow {
     readonly requiredCount: number;
     readonly paramCount: number;
     readonly paramsPreview: readonly DashboardCommandParamPreview[];
+    readonly paramsDetail?: readonly DashboardCommandParamDetail[];
+    readonly usage?: string;
 }
 
 export interface BenchDashboardState {

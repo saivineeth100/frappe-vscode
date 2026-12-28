@@ -733,6 +733,26 @@ class TestMcpServerAndBenchBridge(unittest.TestCase):
                 self.assertEqual(len(perm_data["permission_query_conditions"]), 1)
                 self.assertEqual(len(perm_data["has_permission"]), 1)
                 self.assertEqual(perm_data["user_permission_link_fields"][0]["target_doctype"], "Customer")
+
+                # New v8 read-only MCP tools
+                cmd_resp = router.call_tool("list_bench_commands", {"origin": "bench_cli", "limit": 5})
+                cmd_data = json.loads(cmd_resp["content"][0]["text"])
+                self.assertGreater(cmd_data["count"], 0)
+                self.assertTrue(all(c["origin"] == "bench_cli" for c in cmd_data["commands"]))
+
+                sched_resp = router.call_tool("list_scheduler_jobs", {"limit": 10})
+                sched_data = json.loads(sched_resp["content"][0]["text"])
+                self.assertIn("jobs", sched_data)
+                self.assertIn("coverage", sched_data)
+
+                api_resp = router.call_tool(
+                    "find_api_usages",
+                    {"target_kind": "doctype", "target_key": "Sales Invoice", "limit": 10},
+                )
+                api_data = json.loads(api_resp["content"][0]["text"])
+                self.assertEqual(api_data["target_kind"], "doctype")
+                self.assertEqual(api_data["target_key"], "Sales Invoice")
+                self.assertIn("counts_by_role", api_data)
             finally:
                 engine.close()
 

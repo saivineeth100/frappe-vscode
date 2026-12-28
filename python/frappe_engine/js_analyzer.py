@@ -620,6 +620,9 @@ class JSScan:
                 if name == "frappe.require":
                     self._record_require_call(after, resolve)
                     continue
+                if name == "frappe.set_route":
+                    self._record_set_route_call(after, resolve, forms[-1])
+                    continue
                 if name and name in reg.removed_js_methods:
                     self.callees[after - 1] = (name, forms[-1])
                     last = self.tokens[min(end, len(self.tokens) - 1)]
@@ -670,6 +673,45 @@ class JSScan:
                 params = list(self.items(opening))
                 if params and (self.punct(block, "{") or self.punct(block - 1, ">")):
                     parameters[block] = {self.tokens[params[0]].value: "frm"}
+
+    def _record_set_route_call(
+        self,
+        after: int,
+        resolve: Callable[[int | None], int | None],
+        form: str | None,
+    ) -> None:
+        """Capture literal route segments passed to ``frappe.set_route(...)``."""
+        args = list(self.items(after))
+        if not args:
+            return
+        route_parts: list[str] = []
+        route_tok: _Tok | None = None
+        first = resolve(args[0])
+        if first is not None and self.punct(first, "["):
+            for item_idx in self.items(first):
+                res = resolve(item_idx)
+                if res is not None and res < len(self.tokens) and self.tokens[res].kind == "string":
+                    if self.tokens[res].value:
+                        route_parts.append(self.tokens[res].value)
+                        route_tok = route_tok or self.tokens[res]
+        else:
+            for item_idx in args:
+                res = resolve(item_idx)
+                if res is None or res >= len(self.tokens) or self.tokens[res].kind != "string":
+                    break
+                if self.tokens[res].value:
+                    route_parts.append(self.tokens[res].value)
+                    route_tok = route_tok or self.tokens[res]
+        if route_tok is not None and route_parts:
+            synthetic = _Tok(
+                JSTokenKind.STRING,
+                "/".join(route_parts),
+                route_tok.line,
+                route_tok.col,
+                route_tok.end_line,
+                route_tok.end_col,
+            )
+            self.references.append(JSReference(synthetic, "route", form))
 
     def _record_require_call(
         self,
@@ -837,10 +879,8 @@ class JSScan:
                     if route_tok is not None and route_parts:
                         joined = "/".join(route_parts)
                         synthetic = _Tok(
-                            "string",
+                            JSTokenKind.STRING,
                             joined,
-                            route_tok.start,
-                            route_tok.end,
                             route_tok.line,
                             route_tok.col,
                             route_tok.end_line,

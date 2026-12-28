@@ -284,12 +284,13 @@ async function runBenchExecuteWithDialog(opts: {
 
 async function runBenchCustomCommandWithDialog(opts: {
     rawSpec: unknown;
+    commandId?: string;
     benchRoot: string;
     site?: string;
     gateway: EffectGateway;
     outputChannel: vscode.LogOutputChannel;
 }): Promise<void> {
-    const { rawSpec, benchRoot, site, gateway, outputChannel } = opts;
+    const { rawSpec, commandId, benchRoot, site, gateway, outputChannel } = opts;
     const spec = parseClickCommandSpec(rawSpec);
     if (!spec) {
         void vscode.window.showWarningMessage('Unable to parse custom bench command metadata.');
@@ -328,6 +329,7 @@ async function runBenchCustomCommandWithDialog(opts: {
                 confirmIcon: 'play',
                 cancelLabel: 'Cancel',
                 extraAction: { id: ApprovalDialogAction.Terminal, label: 'Run in Terminal' },
+                infoActionLabel: 'View Command Info →',
                 summary: summaryText,
                 contextFacts: [
                     { label: 'Host', value: hostId },
@@ -339,6 +341,14 @@ async function runBenchCustomCommandWithDialog(opts: {
                 validationError,
             });
             if (promptRes.action === ApprovalDialogAction.Cancel) {
+                return;
+            }
+            if (promptRes.action === ApprovalDialogAction.Info) {
+                dialog.close();
+                await vscode.commands.executeCommand(
+                    'frappe-vscode.showCommandDetail',
+                    commandId ?? { commandPath: cmdLabel },
+                );
                 return;
             }
             values = promptRes.values;
@@ -1040,9 +1050,18 @@ export function registerInspectorFeature(deps: InspectorFeatureDeps): vscode.Dis
         }),
         registerCommand(
             `${serverId}.benchExecuteCallable`,
-            async (callableArg?: string, _filePath?: string, _lineNo?: number, paramsArg?: unknown) => {
+            async (callableArg?: unknown, _filePath?: string, _lineNo?: number, paramsArg?: unknown) => {
+                const extracted =
+                    typeof callableArg === 'string'
+                        ? callableArg.trim()
+                        : callableArg &&
+                            typeof callableArg === 'object' &&
+                            'targetCallable' in callableArg &&
+                            typeof (callableArg as { targetCallable?: unknown }).targetCallable === 'string'
+                          ? (callableArg as { targetCallable: string }).targetCallable.trim()
+                          : '';
                 const callable =
-                    (typeof callableArg === 'string' && callableArg.trim()) ||
+                    extracted ||
                     (await vscode.window.showInputBox({
                         title: 'Frappe: bench execute callable',
                         prompt: 'Dotted Python callable (e.g. my_app.api.ping)',
@@ -1087,8 +1106,16 @@ export function registerInspectorFeature(deps: InspectorFeatureDeps): vscode.Dis
                 (specArg as { commandSpec?: unknown }).commandSpec
                     ? (specArg as { commandSpec?: unknown }).commandSpec
                     : specArg;
+            const resolvedCommandId =
+                specArg &&
+                typeof specArg === 'object' &&
+                'commandId' in specArg &&
+                typeof (specArg as { commandId?: unknown }).commandId === 'string'
+                    ? (specArg as { commandId: string }).commandId
+                    : undefined;
             await runBenchCustomCommandWithDialog({
                 rawSpec: resolvedSpec,
+                commandId: resolvedCommandId,
                 benchRoot,
                 site: getActiveSite?.(),
                 gateway,

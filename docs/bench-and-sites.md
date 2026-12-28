@@ -26,7 +26,7 @@ Use the Bench dashboard to see your development environment, choose a site, mana
 
 ## Use the Bench dashboard
 
-The Bench dashboard (`frappe-vscode.showBenchDashboard`) is an in-editor management console that keeps everyday site, app, process, maintenance, and health workflows inside one panel (while Command Palette menus such as `Manage Site`, `Manage Apps`, `Bench Maintenance`, and `Server Control` remain available as keyboard fast paths sharing the same underlying workflow owner).
+The Bench dashboard (`frappe-vscode.showBenchDashboard`) is an in-editor management console that keeps everyday site, app, process, maintenance, command, and health workflows inside one panel (while Command Palette menus such as `Manage Site`, `Manage Apps`, `Bench Maintenance`, and `Server Control` remain available as keyboard fast paths sharing the same underlying workflow owner).
 
 - **Header:** displays the active Bench path (click to copy), an in-place **Active site** selector, a non-blocking **Refresh** control (keeps your current tab, scroll position, and unsaved form drafts intact), and the last-updated timestamp.
 - **Overview:** status cards for the Dev Server, Asset Watcher, Active Site modes (Developer Mode, Maintenance Mode, Scheduler Paused), Environment Health summary, and active-site quick actions.
@@ -34,6 +34,7 @@ The Bench dashboard (`frappe-vscode.showBenchDashboard`) is an in-editor managem
 - **Apps:** filterable app inventory showing version, Git branch/dirty status, active-site install status, per-app **Editor features** toggles, per-row Install/Uninstall/Build/Reveal actions, and inline **Get App** and single-screen 6-field **New App** forms.
 - **Processes:** manages extension-owned dev server and asset watcher process groups (`Output`, `Restart`, `Stop`) while displaying any externally started server on the configured webserver port as read-only.
 - **Maintenance:** Tier-1 and Tier-2 recipe cards (Clear Cache, Clear Website Cache, Build/Watch Assets, Migrate) plus inline **Reload Doc** and **Export Fixtures** (with `hooks.py` preview) forms.
+- **Commands:** searchable catalog of Bench CLI, installed-app, and custom-app Click commands with full parameter/flag details, source links, copyable usage, and typed execution dialogs.
 - **Health:** read-only probes for Python, Bench, Node/Yarn, database, Redis, workers, and scheduler with expandable repair hints, **Re-run probes**, and read-only **Copy extraPaths**.
 - **Recent activity:** collapsible bottom strip tracking the 20 most recent operations with status, duration, **Show output**, and contextual follow-ups (for example, installing a newly created app on the active site).
 

@@ -143,7 +143,10 @@ export class FrappeExplorerProvider implements vscode.TreeDataProvider<ExplorerT
         if (element.tooltip) {
             item.tooltip = element.tooltip;
         }
-        item.contextValue = element.kind;
+        item.contextValue =
+            element.kind === 'hook_entry' && element.hookName === 'scheduler_events' && element.targetCallable
+                ? 'scheduler_job'
+                : element.kind;
 
         if (element.kind === 'app') {
             item.iconPath = new vscode.ThemeIcon('package');
@@ -191,6 +194,14 @@ export class FrappeExplorerProvider implements vscode.TreeDataProvider<ExplorerT
                     arguments: [element.filePath, element.line ?? 1],
                 };
             }
+        } else if (element.kind === 'scheduler_group') {
+            item.iconPath = new vscode.ThemeIcon(
+                element.parentKey?.startsWith('scheduler_all:')
+                    ? 'calendar'
+                    : element.detailKind === 'invalid_cron'
+                      ? 'warning'
+                      : 'watch',
+            );
         } else if (element.kind === 'commands_group') {
             item.iconPath = new vscode.ThemeIcon('terminal');
         } else if (element.kind === 'command') {
@@ -204,11 +215,11 @@ export class FrappeExplorerProvider implements vscode.TreeDataProvider<ExplorerT
                     title: 'Open Command Definition',
                     arguments: [element.filePath, element.line ?? 1],
                 };
-            } else if (element.commandSpec) {
+            } else if (element.commandId) {
                 item.command = {
-                    command: 'frappe-vscode.runBenchCommand',
-                    title: 'Run Bench Command',
-                    arguments: [element.commandSpec],
+                    command: 'frappe-vscode.showCommandDetail',
+                    title: 'View Command Details',
+                    arguments: [element.commandId],
                 };
             }
         } else if (element.kind === 'symbol' || element.kind === 'endpoint' || element.kind === 'hook') {
@@ -362,6 +373,14 @@ export class FrappeExplorerProvider implements vscode.TreeDataProvider<ExplorerT
                 parent: `commands:${element.appName}`,
             });
             return mapPaginatedItemsToTreeNodes(cmds, { browseCategory: this._browseCategory });
+        }
+
+        if (element.kind === 'scheduler_group' && element.parentKey) {
+            const jobs = await loadAllPaginatedItems((req) => this.treeViewHelper.getPaginatedData(req), {
+                dataType: 'children',
+                parent: element.parentKey,
+            });
+            return mapPaginatedItemsToTreeNodes(jobs, { browseCategory: this._browseCategory });
         }
 
         if (element.kind === 'hook' && element.hasChildren) {

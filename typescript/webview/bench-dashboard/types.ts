@@ -46,6 +46,7 @@ export interface PersistedDashboardUiState {
     commandOriginFilter: 'all' | 'bench_cli' | 'installed' | 'custom';
     commandAppFilter: string;
     commandExportedOnly: boolean;
+    selectedCommandId?: string;
     showNewSiteForm: boolean;
     showNewAppForm: boolean;
     showGetAppForm: boolean;
@@ -120,7 +121,11 @@ export type HostToWebviewMessage =
     | {
           readonly type: 'navigate';
           readonly generation: number;
-          readonly payload: { readonly tab: DashboardTabId; readonly site?: string };
+          readonly payload: {
+              readonly tab: DashboardTabId;
+              readonly site?: string;
+              readonly commandId?: string;
+          };
       };
 
 export type ActionDispatcher = (action: DashboardAction, requestId?: string) => void;

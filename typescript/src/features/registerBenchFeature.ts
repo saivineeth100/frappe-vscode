@@ -26,12 +26,14 @@ import { ActivityRing } from '../views/bench_dashboard/activity';
 import {
     DashboardActionKind,
     DashboardDb,
+    DashboardTab,
     type DashboardAction,
     type DashboardDbType,
     type FormResultPayload,
 } from '../views/bench_dashboard/protocol';
 import type {
     DashboardCommandOrigin,
+    DashboardCommandParamDetail,
     DashboardCommandParamPreview,
     DashboardCommandRow,
     DashboardFixturesPreview,
@@ -308,7 +310,10 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
                     if (raw.kind !== 'command') {
                         continue;
                     }
-                    const name = typeof raw.commandName === 'string' && raw.commandName ? raw.commandName : String(raw.name ?? '');
+                    const name =
+                        typeof raw.commandName === 'string' && raw.commandName
+                            ? raw.commandName
+                            : String(raw.name ?? '');
                     const commandPath = typeof raw.name === 'string' && raw.name ? raw.name : name;
                     if (!commandPath) {
                         continue;
@@ -323,15 +328,71 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
                         filePath && (filePath.startsWith('/') || /^[A-Za-z]:[\\/]/.test(filePath)),
                     );
                     const rawParams = Array.isArray(raw.params) ? (raw.params as Array<Record<string, unknown>>) : [];
-                    const previews: DashboardCommandParamPreview[] = rawParams
-                        .map((p) => {
-                            const kind = typeof p.kind === 'string' ? p.kind : 'option';
-                            const primary = typeof p.primary_flag === 'string' && p.primary_flag ? p.primary_flag : undefined;
-                            const pname = typeof p.name === 'string' ? p.name : 'param';
-                            const label = kind === 'argument' ? `<${pname}>` : (primary ?? `--${pname}`);
-                            return { label, required: Boolean(p.required), kind };
-                        })
-                        .sort((a, b) => Number(b.required) - Number(a.required));
+                    const sortedRawParams = [...rawParams].sort(
+                        (a, b) => Number(Boolean(b.required)) - Number(Boolean(a.required)),
+                    );
+                    const previews: DashboardCommandParamPreview[] = sortedRawParams.map((p) => {
+                        const kind = typeof p.kind === 'string' ? p.kind : 'option';
+                        const primary =
+                            typeof p.primary_flag === 'string' && p.primary_flag ? p.primary_flag : undefined;
+                        const pname = typeof p.name === 'string' ? p.name : 'param';
+                        const label = kind === 'argument' ? `<${pname}>` : (primary ?? `--${pname}`);
+                        return { label, required: Boolean(p.required), kind };
+                    });
+                    const paramsDetail: DashboardCommandParamDetail[] = sortedRawParams.map((p) => {
+                        const kind = typeof p.kind === 'string' ? p.kind : 'option';
+                        const pname = typeof p.name === 'string' ? p.name : 'param';
+                        const decls = Array.isArray(p.param_decls)
+                            ? p.param_decls.filter((d): d is string => typeof d === 'string')
+                            : [];
+                        const flags =
+                            kind === 'argument' ? `<${pname}>` : decls.length > 0 ? decls.join(' / ') : `--${pname}`;
+                        const ts =
+                            p.type_spec && typeof p.type_spec === 'object'
+                                ? (p.type_spec as Record<string, unknown>)
+                                : undefined;
+                        const choices = Array.isArray(ts?.choices)
+                            ? ts.choices.filter((c): c is string => typeof c === 'string')
+                            : [];
+                        let typeLabel = typeof ts?.kind === 'string' ? ts.kind : 'string';
+                        if (choices.length > 0) {
+                            typeLabel = `choice(${choices.join(' | ')})`;
+                        } else if (Boolean(p.is_flag)) {
+                            typeLabel = 'flag';
+                        } else if (Boolean(p.count)) {
+                            typeLabel = 'count';
+                        }
+                        if (Boolean(p.multiple)) {
+                            typeLabel += ' (multi)';
+                        }
+                        const envList = Array.isArray(p.envvar)
+                            ? p.envvar.filter((e): e is string => typeof e === 'string')
+                            : [];
+                        return {
+                            name: pname,
+                            kind,
+                            flags,
+                            typeLabel,
+                            required: Boolean(p.required),
+                            defaultValue:
+                                typeof p.default === 'string' || typeof p.default === 'number'
+                                    ? String(p.default)
+                                    : undefined,
+                            help: typeof p.help === 'string' && p.help ? p.help : undefined,
+                            envvar: envList.length > 0 ? envList.join(', ') : undefined,
+                            isFlag: Boolean(p.is_flag),
+                            multiple: Boolean(p.multiple),
+                            count: Boolean(p.count),
+                        };
+                    });
+                    const usesSiteContext = Boolean(raw.usesSiteContext);
+                    const argUsage = paramsDetail
+                        .filter((p) => p.kind === 'argument')
+                        .map((p) => (p.required ? `<${p.name}>` : `[${p.name}]`));
+                    if (paramsDetail.some((p) => p.kind !== 'argument')) {
+                        argUsage.push('[options]');
+                    }
+                    const usage = `bench ${usesSiteContext ? '[--site <site>] ' : ''}${commandPath}${argUsage.length > 0 ? ` ${argUsage.join(' ')}` : ''}`;
                     const requiredCount = previews.filter((p) => p.required).length;
                     const id = `${origin}:${app}:${commandPath}:${filePath ?? ''}:${line}`;
                     const cmdPathArr = Array.isArray(raw.commandPath)
@@ -347,7 +408,7 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
                             help: typeof raw.help === 'string' ? raw.help : null,
                             lineno: line,
                             is_exported: raw.isExported !== false,
-                            uses_site_context: Boolean(raw.usesSiteContext),
+                            uses_site_context: usesSiteContext,
                         },
                         filePath,
                         line,
@@ -361,7 +422,7 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
                         origin,
                         kind: raw.commandKind === 'group' ? 'group' : 'command',
                         isExported: raw.isExported !== false,
-                        usesSiteContext: Boolean(raw.usesSiteContext),
+                        usesSiteContext,
                         help: typeof raw.help === 'string' && raw.help ? raw.help : undefined,
                         filePath,
                         line,
@@ -369,6 +430,8 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
                         requiredCount,
                         paramCount: previews.length,
                         paramsPreview: previews,
+                        paramsDetail,
+                        usage,
                     });
                 }
                 if (!page.nextCursor) {
@@ -638,7 +701,10 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
                             );
                             return;
                         }
-                        await vscode.commands.executeCommand(`${serverId}.runBenchCommand`, target.spec);
+                        await vscode.commands.executeCommand(`${serverId}.runBenchCommand`, {
+                            commandSpec: target.spec,
+                            commandId: action.commandId,
+                        });
                         return;
                     }
                     case DashboardActionKind.OpenCommandSource: {
@@ -745,6 +811,31 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
         saveSub,
         { dispose: () => nudgeCoalescer.dispose() },
         registerCommand(`${serverId}.showBenchDashboard`, () => dashboardPanel.show()),
+        registerCommand(`${serverId}.showCommandDetail`, async (arg?: unknown) => {
+            let commandId =
+                typeof arg === 'string'
+                    ? arg
+                    : arg &&
+                        typeof arg === 'object' &&
+                        'commandId' in arg &&
+                        typeof (arg as { commandId?: unknown }).commandId === 'string'
+                      ? (arg as { commandId: string }).commandId
+                      : undefined;
+            if (
+                !commandId &&
+                arg &&
+                typeof arg === 'object' &&
+                'commandPath' in arg &&
+                typeof (arg as { commandPath?: unknown }).commandPath === 'string'
+            ) {
+                const targetPath = (arg as { commandPath: string }).commandPath.trim();
+                const appNames = deps.getActiveBenchApps().map((a) => a.name);
+                const loaded = await loadDashboardCommands(appNames);
+                const matched = loaded.find((c) => c.commandPath === targetPath);
+                commandId = matched?.id;
+            }
+            return dashboardPanel.show({ tab: DashboardTab.Commands, ...(commandId ? { commandId } : {}) });
+        }),
         registerCommand(`${serverId}.configureWorkspaceLspApps`, () => configureLspApps(false)),
         registerCommand(`${serverId}.configureSiteLspApps`, () => configureLspApps(true)),
         registerCommand(`${serverId}.switchSite`, async () => {

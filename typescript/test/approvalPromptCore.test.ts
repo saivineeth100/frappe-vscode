@@ -245,3 +245,19 @@ test('parseApprovalFormMessage accepts terminal extraAction with validated field
     assert.equal(parseApprovalFormMessage({ type: 'terminal', values: { bad: 'x' } }, allowed), undefined);
     assert.equal(parseApprovalDialogMessage({ type: ApprovalDialogAction.Terminal }), ApprovalDialogAction.Terminal);
 });
+
+test('renderApprovalDialogHtml renders infoActionLabel link and parseApprovalFormMessage accepts info action', () => {
+    const html = renderApprovalDialogHtml(
+        {
+            title: 'bench migrate',
+            confirmLabel: 'Proceed',
+            infoActionLabel: 'View Command Info →',
+        },
+        'vscode-webview://test',
+    );
+    assert.ok(html.includes('id="btn-info"'));
+    assert.ok(html.includes('View Command Info →'));
+    assert.deepEqual(parseApprovalFormMessage({ type: 'info' }, new Set()), { action: ApprovalDialogAction.Info });
+    assert.equal(parseApprovalFormMessage({ type: 'info', extra: 1 }, new Set()), undefined);
+    assert.equal(parseApprovalDialogMessage({ type: ApprovalDialogAction.Info }), ApprovalDialogAction.Info);
+});

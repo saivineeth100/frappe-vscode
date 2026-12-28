@@ -16,6 +16,7 @@ export const ApprovalDialogAction = {
     Approve: 'approve',
     Cancel: 'cancel',
     Terminal: 'terminal',
+    Info: 'info',
 } as const;
 export type ApprovalDialogAction = (typeof ApprovalDialogAction)[keyof typeof ApprovalDialogAction];
 
@@ -71,6 +72,7 @@ export interface ThemedApprovalOptions {
     readonly confirmIcon?: string;
     readonly cancelLabel?: string;
     readonly extraAction?: ApprovalExtraAction;
+    readonly infoActionLabel?: string;
     readonly summary?: string;
     readonly contextFacts?: readonly ApprovalContextFact[];
     readonly commandPreview?: string;
@@ -116,6 +118,7 @@ const ALLOWED_ACTIONS: ReadonlySet<string> = new Set([
     ApprovalDialogAction.Approve,
     ApprovalDialogAction.Cancel,
     ApprovalDialogAction.Terminal,
+    ApprovalDialogAction.Info,
 ]);
 const DEFAULT_MAX_PREVIEW_ITEMS = 10;
 
@@ -590,10 +593,15 @@ export function renderApprovalDialogHtml(options: ThemedApprovalOptions, cspSour
     const extraActionHtml = options.extraAction
         ? `<button id="btn-terminal" type="button" class="btn-secondary">${escapeHtml(options.extraAction.label)}</button>`
         : '';
+    const infoActionHtml = options.infoActionLabel?.trim()
+        ? `<button id="btn-info" type="button" class="btn-secondary" style="padding:3px 8px;font-size:12px;margin-top:6px;">${escapeHtml(options.infoActionLabel.trim())}</button>`
+        : '';
     const factsHtml = renderFactsHtml(options.contextFacts ?? []);
     const commandHtml = renderCommandHtml(options.commandPreview);
     const inputsHtml = renderInputsHtml(options.inputs);
-    const hasForm = Boolean((options.inputs && options.inputs.length > 0) || options.extraAction);
+    const hasForm = Boolean(
+        (options.inputs && options.inputs.length > 0) || options.extraAction || options.infoActionLabel,
+    );
     const validationHtml = options.validationError?.trim()
         ? `<div class="error-banner" role="alert">${escapeHtml(options.validationError.trim())}</div>`
         : '';
@@ -606,6 +614,7 @@ export function renderApprovalDialogHtml(options: ThemedApprovalOptions, cspSour
         <div class="title-wrap">
           <h1 id="dlg-title">${title}</h1>
           ${summaryHtml}
+          ${infoActionHtml}
         </div>
       </div>
       <div class="body">
@@ -632,6 +641,7 @@ export function renderApprovalDialogHtml(options: ThemedApprovalOptions, cspSour
       const approveBtn = document.getElementById('btn-approve');
       const cancelBtn = document.getElementById('btn-cancel');
       const terminalBtn = document.getElementById('btn-terminal');
+      const infoBtn = document.getElementById('btn-info');
       const inputs = Array.from(document.querySelectorAll('.field-input, .field-checkbox'));
       let sent = false;
       function collectValues() {
@@ -654,6 +664,13 @@ export function renderApprovalDialogHtml(options: ThemedApprovalOptions, cspSour
       cancelBtn.addEventListener('click', () => decide('cancel'));
       if (terminalBtn) {
         terminalBtn.addEventListener('click', () => decide('terminal'));
+      }
+      if (infoBtn) {
+        infoBtn.addEventListener('click', () => {
+          if (sent) return;
+          sent = true;
+          vscode.postMessage({ type: 'info' });
+        });
       }
       window.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
@@ -902,6 +919,8 @@ export function parseApprovalDialogMessage(raw: unknown): ApprovalDialogAction |
             return ApprovalDialogAction.Cancel;
         case ApprovalDialogAction.Terminal:
             return ApprovalDialogAction.Terminal;
+        case ApprovalDialogAction.Info:
+            return ApprovalDialogAction.Info;
         default:
             return undefined;
     }
@@ -918,6 +937,9 @@ export function parseApprovalFormMessage(
     const keys = Object.keys(obj);
     if (obj.type === ApprovalDialogAction.Cancel) {
         return keys.length === 1 ? { action: ApprovalDialogAction.Cancel } : undefined;
+    }
+    if (obj.type === ApprovalDialogAction.Info) {
+        return keys.length === 1 ? { action: ApprovalDialogAction.Info } : undefined;
     }
     if (obj.type !== ApprovalDialogAction.Approve && obj.type !== ApprovalDialogAction.Terminal) {
         return undefined;

@@ -24,6 +24,7 @@ export interface BenchDashboardDelegate {
 export interface ShowDashboardOptions {
     readonly tab?: DashboardTabId;
     readonly site?: string;
+    readonly commandId?: string;
 }
 
 /**
@@ -51,7 +52,7 @@ export class BenchDashboardPanel implements vscode.Disposable {
     }
 
     public async show(options?: ShowDashboardOptions): Promise<void> {
-        if (options?.tab || options?.site) {
+        if (options?.tab || options?.site || options?.commandId) {
             this.pendingNavigate = options;
         }
         if (this.panel) {
@@ -217,7 +218,11 @@ export class BenchDashboardPanel implements vscode.Disposable {
             this.session.postProjection(this.session.currentGeneration, {
                 type: 'navigate',
                 generation: this.session.currentGeneration,
-                payload: { tab: nav.tab, ...(nav.site ? { site: nav.site } : {}) },
+                payload: {
+                    tab: nav.tab,
+                    ...(nav.site ? { site: nav.site } : {}),
+                    ...(nav.commandId ? { commandId: nav.commandId } : {}),
+                },
             });
         }
     }

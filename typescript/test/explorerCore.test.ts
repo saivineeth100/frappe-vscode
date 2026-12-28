@@ -369,3 +369,76 @@ test('F015 mapPaginatedItemsToTreeNodes formats app badges, custom field provena
     assert.match(fieldNode.description ?? '', /\*/);
     assert.match(fieldNode.description ?? '', /Custom · custom_app/);
 });
+
+test('mapPaginatedItemsToTreeNodes formats clean command labels, commandId, and grouped scheduler jobs', () => {
+    const browseNodes = mapPaginatedItemsToTreeNodes(
+        [
+            {
+                kind: 'command',
+                name: 'migrate',
+                commandName: 'migrate',
+                app: 'frappe',
+                origin: 'installed',
+                help: 'Run patches and sync schema.',
+                filePath: '/bench/apps/frappe/frappe/commands/site.py',
+                line: 25,
+                isExported: true,
+            },
+            {
+                kind: 'scheduler_group',
+                name: 'Every 5 minutes',
+                app: 'frappe',
+                parentKey: 'scheduler:frappe/cron:0/5 * * * *',
+                cronExpr: '0/5 * * * *',
+                cronValid: true,
+                jobCount: 4,
+                nextRunsUtc: ['2026-12-28T12:05:00+00:00'],
+            },
+            {
+                kind: 'hook_entry',
+                hookName: 'scheduler_events',
+                name: 'flush',
+                target: 'frappe.email.queue.flush',
+                app: 'frappe',
+                filePath: '/bench/apps/frappe/frappe/hooks.py',
+                line: 100,
+                cronExpr: '0/5 * * * *',
+                cronDescription: 'Every 5 minutes',
+                cronValid: true,
+                nextRunsUtc: ['2026-12-28T12:05:00+00:00'],
+            },
+        ],
+        { browseCategory: 'all', isSearch: false },
+    );
+    const [cmdNode, schedGroup, schedJob] = browseNodes;
+    // Inside app browse view, do NOT repeat "Installed · frappe"
+    assert.equal(cmdNode.description, 'Run patches and sync schema.');
+    assert.equal(cmdNode.commandId, 'installed:frappe:migrate:/bench/apps/frappe/frappe/commands/site.py:25');
+
+    assert.equal(schedGroup.kind, 'scheduler_group');
+    assert.equal(schedGroup.hasChildren, true);
+    assert.equal(schedGroup.description, '0/5 * * * * · 4 jobs');
+    assert.match(schedGroup.tooltip ?? '', /Next runs \(UTC\)/);
+
+    assert.equal(schedJob.label, 'flush');
+    assert.equal(schedJob.description, 'frappe.email.queue.flush');
+    assert.equal(schedJob.targetCallable, 'frappe.email.queue.flush');
+
+    // In search view, include origin + app badge
+    const [searchCmd] = mapPaginatedItemsToTreeNodes(
+        [
+            {
+                kind: 'command',
+                name: 'migrate',
+                commandName: 'migrate',
+                app: 'frappe',
+                origin: 'installed',
+                filePath: '/bench/apps/frappe/frappe/commands/site.py',
+                line: 25,
+                isExported: true,
+            },
+        ],
+        { browseCategory: 'all', isSearch: true },
+    );
+    assert.equal(searchCmd.description, 'Installed · frappe');
+});

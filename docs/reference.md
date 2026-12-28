@@ -89,6 +89,7 @@ Commands marked **Tier 1** run directly against the visible active site; **Tier 
 | `frappe-vscode.benchMigrate` | Frappe: Bench: Migrate Active Site | Tier 2 (confirm) | [Bench and sites](bench-and-sites.md) |
 | `frappe-vscode.benchExecuteCallable` | Frappe: Bench: Execute Callable | Tier 2 (confirm) | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
 | `frappe-vscode.runBenchCommand` | Frappe: Bench: Run Custom Command | Tier 2 (confirm) | [Bench and sites](bench-and-sites.md) |
+| `frappe-vscode.showCommandDetail` | Frappe: Bench: View Command Details | Read-only | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
 | `frappe-vscode.debugFrappe` | Frappe: Bench: Debug Frappe (debugpy) | Tier 1 / Tier 2 | [Testing, debugging and logs](testing-debugging-and-logs.md) |
 | `frappe-vscode.runAppTests` | Frappe: Bench: Run App Tests… | Tier 2 (themed approval) | [Testing, debugging and logs](testing-debugging-and-logs.md) |
 | `frappe-vscode.groupTestsByModule` | Frappe: Tests: Group by Module | Tier 0 (Testing view toolbar) | [Testing, debugging and logs](testing-debugging-and-logs.md) |

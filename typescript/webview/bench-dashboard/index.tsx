@@ -141,6 +141,7 @@ function BenchDashboardShell({ vscode }: { vscode: VsCodeWebviewApi }) {
                         ...prev,
                         activeTab: msg.payload.tab,
                         ...(msg.payload.site ? { selectedSite: msg.payload.site } : {}),
+                        ...(msg.payload.commandId !== undefined ? { selectedCommandId: msg.payload.commandId } : {}),
                     };
                     vscode.setState(next);
                     return next;

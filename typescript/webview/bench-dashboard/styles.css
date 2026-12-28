@@ -752,3 +752,162 @@ table.fb-table {
     border: 1px solid var(--fb-border);
     background: var(--fb-surface-nested);
 }
+
+/* Commands Tab & Detail View (clean Light & Dark mode surfaces) */
+.fb-cmd-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.fb-cmd-card {
+    background: var(--vscode-editor-background);
+    border: 1px solid var(--fb-border);
+    border-radius: var(--fb-radius);
+    padding: 12px 14px;
+    transition:
+        border-color 0.12s ease,
+        background-color 0.12s ease;
+}
+
+.fb-cmd-card:hover {
+    border-color: color-mix(in srgb, var(--vscode-foreground) 26%, transparent);
+    background: color-mix(in srgb, var(--vscode-foreground) 2%, var(--vscode-editor-background));
+}
+
+body.vscode-dark .fb-cmd-card {
+    background: var(--fb-surface);
+}
+
+body.vscode-dark .fb-cmd-card:hover {
+    background: var(--fb-surface-elevated);
+}
+
+.fb-cmd-name {
+    font-family: var(--vscode-editor-font-family, monospace);
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--vscode-foreground);
+    background: transparent;
+    padding: 0;
+}
+
+.fb-cmd-title {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+    font-family: var(--vscode-editor-font-family, monospace);
+    color: var(--vscode-foreground);
+}
+
+.fb-cmd-tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+    background: color-mix(in srgb, var(--vscode-foreground) 7%, transparent);
+    color: color-mix(in srgb, var(--vscode-foreground) 80%, transparent);
+    border: 1px solid color-mix(in srgb, var(--vscode-foreground) 14%, transparent);
+}
+
+.fb-cmd-tag-accent {
+    background: color-mix(in srgb, var(--fb-accent) 11%, transparent);
+    color: var(--vscode-textLink-foreground, var(--fb-accent));
+    border-color: color-mix(in srgb, var(--fb-accent) 28%, transparent);
+}
+
+.fb-cmd-tag-custom {
+    background: var(--fb-success-bg);
+    color: var(--fb-success);
+    border-color: var(--fb-success-border);
+}
+
+.fb-cmd-tag-warn {
+    background: var(--fb-danger-bg);
+    color: var(--fb-danger);
+    border-color: var(--fb-danger-border);
+}
+
+.fb-cmd-param {
+    font-family: var(--vscode-editor-font-family, monospace);
+    font-size: 11px;
+    padding: 1px 6px;
+    border-radius: var(--fb-radius-sm);
+    color: color-mix(in srgb, var(--vscode-foreground) 82%, transparent);
+    background: color-mix(in srgb, var(--vscode-foreground) 5%, transparent);
+    border: 1px solid color-mix(in srgb, var(--vscode-foreground) 12%, transparent);
+}
+
+.fb-cmd-param-req {
+    color: var(--fb-warning);
+    background: var(--fb-warning-bg);
+    border-color: var(--fb-warning-border);
+    font-weight: 600;
+}
+
+.fb-cmd-inline-code {
+    font-family: var(--vscode-editor-font-family, monospace);
+    font-size: 12px;
+    background: transparent;
+    padding: 0;
+    color: var(--vscode-foreground);
+}
+
+.fb-cmd-table-code {
+    font-family: var(--vscode-editor-font-family, monospace);
+    font-size: 12px;
+    background: transparent;
+    padding: 0;
+    color: var(--vscode-foreground);
+}
+
+.fb-cmd-usage {
+    margin: 0;
+    padding: 10px 12px;
+    border-radius: var(--fb-radius-sm);
+    background: var(--vscode-textCodeBlock-background, color-mix(in srgb, var(--vscode-foreground) 5%, transparent));
+    border: 1px solid var(--fb-border);
+    overflow-x: auto;
+    font-family: var(--vscode-editor-font-family, monospace);
+    font-size: 12px;
+}
+
+.fb-cmd-usage code {
+    background: transparent;
+    padding: 0;
+}
+
+.fb-cmd-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+}
+
+.fb-cmd-table th {
+    text-align: left;
+    padding: 8px 10px;
+    font-weight: 600;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--fb-muted);
+    border-bottom: 1px solid var(--fb-border);
+}
+
+.fb-cmd-table td {
+    padding: 9px 10px;
+    vertical-align: top;
+    border-bottom: 1px solid color-mix(in srgb, var(--vscode-foreground) 8%, transparent);
+}
+
+.fb-cmd-table tbody tr:last-child td {
+    border-bottom: none;
+}
+
+.fb-cmd-table tbody tr:hover {
+    background: color-mix(in srgb, var(--vscode-foreground) 3%, transparent);
+}

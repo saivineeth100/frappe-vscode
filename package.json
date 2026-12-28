@@ -642,13 +642,20 @@
             {
                 "title": "Bench: Execute Callable",
                 "category": "Frappe",
-                "command": "frappe-vscode.benchExecuteCallable"
+                "command": "frappe-vscode.benchExecuteCallable",
+                "icon": "$(play)"
             },
             {
                 "title": "Bench: Run Custom Command",
                 "category": "Frappe",
                 "command": "frappe-vscode.runBenchCommand",
                 "icon": "$(play)"
+            },
+            {
+                "title": "Bench: View Command Details",
+                "category": "Frappe",
+                "command": "frappe-vscode.showCommandDetail",
+                "icon": "$(info)"
             },
             {
                 "title": "Extension: Inspect Report Source",
@@ -732,6 +739,10 @@
                 },
                 {
                     "command": "frappe-vscode.runBenchCommand",
+                    "when": "false"
+                },
+                {
+                    "command": "frappe-vscode.showCommandDetail",
                     "when": "false"
                 },
                 {
@@ -939,18 +950,43 @@
                     "group": "inline@1"
                 },
                 {
-                    "command": "frappe-vscode.runBenchCommand",
+                    "command": "frappe-vscode.showCommandDetail",
                     "when": "view == frappe_explorer && viewItem == command",
                     "group": "inline@1"
                 },
                 {
-                    "command": "frappe-vscode.copyName",
+                    "command": "frappe-vscode.runBenchCommand",
                     "when": "view == frappe_explorer && viewItem == command",
                     "group": "inline@2"
                 },
                 {
+                    "command": "frappe-vscode.copyName",
+                    "when": "view == frappe_explorer && viewItem == command",
+                    "group": "inline@3"
+                },
+                {
+                    "command": "frappe-vscode.showCommandDetail",
+                    "when": "view == frappe_explorer && viewItem == command",
+                    "group": "navigation@1"
+                },
+                {
                     "command": "frappe-vscode.runBenchCommand",
                     "when": "view == frappe_explorer && viewItem == command",
+                    "group": "navigation@2"
+                },
+                {
+                    "command": "frappe-vscode.benchExecuteCallable",
+                    "when": "view == frappe_explorer && viewItem == scheduler_job",
+                    "group": "inline@1"
+                },
+                {
+                    "command": "frappe-vscode.copyName",
+                    "when": "view == frappe_explorer && viewItem == scheduler_job",
+                    "group": "inline@2"
+                },
+                {
+                    "command": "frappe-vscode.benchExecuteCallable",
+                    "when": "view == frappe_explorer && viewItem == scheduler_job",
                     "group": "navigation@1"
                 },
                 {

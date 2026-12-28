@@ -113,8 +113,9 @@ class TestStep5ExplorerSearch(unittest.TestCase):
 
     def test_app_summary_exposes_app_kind_counts_and_category_filtering(self) -> None:
         summary = execute_get_data(self.engine, self.store, {"dataType": "app-summary"})
-        self.assertEqual(len(summary["items"]), 1)
-        app_item = summary["items"][0]
+        app_items = [i for i in summary["items"] if i["kind"] == "app"]
+        self.assertEqual(len(app_items), 1)
+        app_item = app_items[0]
         self.assertEqual(app_item["name"], "demo_app")
         self.assertIn(app_item["appKind"], ("installed", "custom"))
         self.assertEqual(app_item["moduleCount"], 1)

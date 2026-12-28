@@ -1,18 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {
-    buildClickApprovalInputFields,
-    parseClickCommandSpec,
-} from '../src/commands/benchCustomCommandCore';
+import { buildClickApprovalInputFields, parseClickCommandSpec } from '../src/commands/benchCustomCommandCore';
 import { buildApprovalInputFields } from '../src/commands/benchExecuteCore';
-import {
-    matchesCommandFilter,
-    normalizeCommandSearchText,
-} from '../src/views/bench_dashboard/commandsFilter';
-import {
-    DashboardActionKind,
-    parseDashboardAction,
-} from '../src/views/bench_dashboard/protocol';
+import { matchesCommandFilter, normalizeCommandSearchText } from '../src/views/bench_dashboard/commandsFilter';
+import { DashboardActionKind, parseDashboardAction } from '../src/views/bench_dashboard/protocol';
 import type { DashboardCommandRow } from '../src/views/bench_dashboard/state';
 
 test('buildClickApprovalInputFields places mandatory arguments/options at the top', () => {
@@ -24,8 +15,21 @@ test('buildClickApprovalInputFields places mandatory arguments/options at the to
         uses_site_context: true,
         params: [
             { name: 'verbose', kind: 'option', param_decls: ['--verbose'], primary_flag: '--verbose', is_flag: true },
-            { name: 'target', kind: 'argument', param_decls: ['target'], required: true, type_spec: { kind: 'string' } },
-            { name: 'token', kind: 'option', param_decls: ['--token'], primary_flag: '--token', required: true, type_spec: { kind: 'string' } },
+            {
+                name: 'target',
+                kind: 'argument',
+                param_decls: ['target'],
+                required: true,
+                type_spec: { kind: 'string' },
+            },
+            {
+                name: 'token',
+                kind: 'option',
+                param_decls: ['--token'],
+                primary_flag: '--token',
+                required: true,
+                type_spec: { kind: 'string' },
+            },
         ],
     });
     assert.ok(spec);
