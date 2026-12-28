@@ -1,9 +1,9 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/saivineeth100/frappe-vscode/main/resources/frappe-vscode_dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/saivineeth100/frappe-vscode/main/resources/frappe-vscode.svg">
-  <img src="https://raw.githubusercontent.com/saivineeth100/frappe-vscode/main/resources/frappe-vscode.svg" alt="Frappe Framework Support for VS Code" width="140">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/saivineeth100/frappe-vscode/main/resources/frappe-vscode_dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/saivineeth100/frappe-vscode/main/resources/frappe-vscode.png">
+  <img src="https://raw.githubusercontent.com/saivineeth100/frappe-vscode/main/resources/frappe-vscode.png" alt="Frappe Framework Support for VS Code" width="140">
 </picture>
 
 # Frappe Framework Support for VS Code
@@ -59,7 +59,7 @@ Work with your custom DocTypes, Custom Fields, and standard Frappe/ERPNext schem
 
 ---
 
-### <img src="https://raw.githubusercontent.com/saivineeth100/frappe-vscode/main/resources/frappe-precision-validator.svg" alt="" width="24" align="absmiddle"> 89 Static Diagnostics & 56 Quick Fixes
+### <img src="https://raw.githubusercontent.com/saivineeth100/frappe-vscode/main/resources/frappe-precision-validator.png" alt="" width="24" align="absmiddle"> 89 Static Diagnostics & 56 Quick Fixes
 
 ![Frappe static diagnostics in the Problems panel and native Quick Fix menu](https://raw.githubusercontent.com/saivineeth100/frappe-vscode/main/docs/gif/diagnostics-quick-fixes.gif)
 

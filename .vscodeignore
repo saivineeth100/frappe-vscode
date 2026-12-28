@@ -44,4 +44,11 @@ noxfile.py
 runtime.txt
 .agents/**
 .frappe-bench/**
+.tmp/**
 _config.yml
+resources/frappe-vscode.svg
+resources/frappe-vscode_dark.svg
+resources/frappe-precision-validator.svg
+resources/frappe-vscode.png
+resources/frappe-vscode_dark.png
+resources/frappe-precision-validator.png
