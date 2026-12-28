@@ -1,0 +1,122 @@
+name: Diagnostic or quick-fix feedback
+description: Incorrect warning, missed rule, new rule idea, or unsafe/missing quick fix.
+title: '[Diagnostics] '
+labels:
+  - bug
+  - diagnostics
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Please search existing issues first. Share a minimal reproducible example, not your entire
+        project. Remove credentials, site URLs, customer data, private paths, and MCP tokens from logs
+        or screenshots. Report suspected vulnerabilities privately, not here.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What happened?
+      description: Choose the relevant behavior.
+      options:
+        - False positive
+        - False negative / missing detection
+        - Wrong severity or default (on / opt-in)
+        - New rule suggestion
+        - Incorrect or unsafe quick fix
+        - Expected quick fix unavailable
+        - Fix All issue
+        - Suppression / policy configuration issue
+        - Unclear diagnostic message or docs link
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: category
+    attributes:
+      label: Rule category
+      description: Closest category from docs/diagnostics/README.md.
+      options:
+        - APIs and callable targets (FR-API)
+        - Frappe correctness (FR-CR)
+        - DocTypes and fields (FR-DT)
+        - Fixtures (FR-FX)
+        - Hooks and controllers (FR-HK)
+        - Patches (FR-PT)
+        - Performance (FR-PF)
+        - Coding style (FR-QL)
+        - Reports (FR-RP)
+        - Security reviews (FR-SEC)
+        - Source syntax and core files (FR-SYS)
+        - Transactions and background jobs (FR-TX)
+        - Translations (FR-TR)
+        - User-facing messages (FR-UX)
+        - Not sure / new category
+    validations:
+      required: false
+  - type: input
+    id: rule
+    attributes:
+      label: Diagnostic ID / quick-fix action ID / message
+      description: Enter the FR-* rule ID or frappe.fix.* action ID if shown; otherwise describe the missing check or rule idea.
+      placeholder: e.g. FR-DT-002, frappe.fix.replace-field, or missing field check
+    validations:
+      required: true
+  - type: input
+    id: extension-version
+    attributes:
+      label: Extension version
+      description: From VS Code Extensions.
+      placeholder: e.g. 0.1.0
+    validations:
+      required: true
+  - type: input
+    id: vscode-version
+    attributes:
+      label: VS Code version
+      description: From Help > About (optional).
+      placeholder: e.g. 1.109.0
+    validations:
+      required: false
+  - type: input
+    id: framework-version
+    attributes:
+      label: Frappe / ERPNext versions
+      description: Include versions if relevant; say unknown if unavailable.
+      placeholder: e.g. Frappe 15.x, ERPNext 15.x
+    validations:
+      required: false
+  - type: dropdown
+    id: environment
+    attributes:
+      label: Workspace environment
+      description: Where does VS Code run the extension?
+      options:
+        - Local Windows
+        - Local Linux
+        - Local macOS
+        - WSL
+        - Dev Container
+        - Remote SSH
+        - Other / unknown
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal source and context
+      description: Include language, relevant schema/hook/site details, and the code needed to reproduce. Mention live vs saved file if relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected finding or correction
+      description: Explain why the behavior is incorrect or why the rule is helpful; link authoritative Frappe code/docs if available.
+    validations:
+      required: true
+  - type: textarea
+    id: policy
+    attributes:
+      label: Relevant diagnostic settings (optional)
+      description: Only share relevant sanitized overrides. Include quick-fix preview or actual edit if relevant.
+    validations:
+      required: false

@@ -1,0 +1,97 @@
+name: Bug report
+description: Something is broken, slow, or behaves unexpectedly.
+title: '[Bug] '
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Please search existing issues first. For incorrect diagnostics, rules, or quick fixes, use
+        the **Diagnostic or quick-fix feedback** template instead. Share a minimal reproducible
+        example, not your entire project. Remove credentials, site URLs, customer data, private paths,
+        and MCP tokens from logs or screenshots. Report suspected vulnerabilities privately, not here.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected feature
+      description: Choose the closest feature.
+      options:
+        - Installation / activation
+        - Suggestions / completions
+        - Hover / signature help / inlay hints
+        - Navigation / references / rename
+        - Diagnostics / rules
+        - Quick fixes / Fix All
+        - Jinja templates
+        - Snippets / scaffolding
+        - Explorer / DocType Inspector
+        - Bench / site management
+        - Live-site workbench / .frappenb
+        - Testing / debugging / logs
+        - Indexing / performance
+        - AI / MCP / Chat Skills
+        - Headless CI validation
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: extension-version
+    attributes:
+      label: Extension version
+      description: From VS Code Extensions.
+      placeholder: e.g. 0.1.0
+    validations:
+      required: true
+  - type: input
+    id: vscode-version
+    attributes:
+      label: VS Code version
+      description: From Help > About (optional).
+      placeholder: e.g. 1.109.0
+    validations:
+      required: false
+  - type: input
+    id: framework-version
+    attributes:
+      label: Frappe / ERPNext versions
+      description: Include versions if relevant; say unknown if unavailable.
+      placeholder: e.g. Frappe 15.x, ERPNext 15.x
+    validations:
+      required: false
+  - type: dropdown
+    id: environment
+    attributes:
+      label: Workspace environment
+      description: Where does VS Code run the extension?
+      options:
+        - Local Windows
+        - Local Linux
+        - Local macOS
+        - WSL
+        - Dev Container
+        - Remote SSH
+        - Other / unknown
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Smallest example, steps, and actual behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What should happen instead?
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / screenshots (optional)
+      description: Relevant sanitized output from the Frappe extension or VS Code.
+    validations:
+      required: false

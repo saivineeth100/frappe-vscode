@@ -1,0 +1,30 @@
+name: Documentation feedback
+description: Report confusing, incorrect, missing, or outdated documentation.
+title: '[Docs] '
+labels:
+  - documentation
+body:
+  - type: markdown
+    attributes:
+      value: Please include the relevant page and heading. Do not include private project information.
+  - type: input
+    id: page
+    attributes:
+      label: Page / section
+      description: Paste the URL or file path and heading.
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What needs improvement?
+      description: Describe the incorrect or unclear content.
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: Suggested improvement (optional)
+      description: What would make the page more useful?
+    validations:
+      required: false

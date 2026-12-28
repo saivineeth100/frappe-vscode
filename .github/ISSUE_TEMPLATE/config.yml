@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: User guide and troubleshooting
+    url: https://github.com/saivineeth100/frappe-vscode/blob/main/docs/index.md
+    about: Start here for installation, features, and common problems.
+  - name: Questions and community support
+    url: https://github.com/saivineeth100/frappe-vscode/discussions
+    about: Ask usage questions rather than filing a bug. Requires Discussions to be enabled.
+  - name: Security vulnerability report
+    url: https://github.com/saivineeth100/frappe-vscode/blob/main/SECURITY.md
+    about: Report suspected vulnerabilities privately instead of opening a public issue.

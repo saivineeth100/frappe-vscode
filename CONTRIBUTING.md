@@ -4,7 +4,7 @@ To work on the extension itself, start with the [contributor documentation](deve
 
 - Keep changes focused and reuse the shared services. Preserve current API contracts and canonical diagnostic identifiers; do not reintroduce retired aliases.
 - Include positive, negative, edge and regression tests and update affected guides.
-- Review the actual Git diff and include test evidence with the pull request.
+- Review the actual Git diff and include test evidence with the pull request. For diagnostic rule or quick-fix changes, use the [diagnostic rule PR template](.github/PULL_REQUEST_TEMPLATE/diagnostic-rule.md) (in GitHub, append `?template=diagnostic-rule.md` to the PR URL).
 - Use the [support guide](SUPPORT.md) and report problems with a small, sanitized reproduction.
 - Report security issues privately using [SECURITY.md](SECURITY.md).
 

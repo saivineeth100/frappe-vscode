@@ -1,0 +1,56 @@
+name: Feature request
+description: Suggest an improvement to a Frappe developer workflow.
+title: '[Feature] '
+labels:
+  - feature-request
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Search existing requests first. For proposing a new diagnostic rule or quick fix, use the
+        **Diagnostic or quick-fix feedback** template instead. Describe the developer problem rather
+        than prescribing an implementation.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Closest feature area (optional).
+      options:
+        - Suggestions / completions
+        - Hover / signature help / inlay hints
+        - Navigation / references / rename
+        - Diagnostics / rules
+        - Quick fixes / Fix All
+        - Jinja templates
+        - Snippets / scaffolding
+        - Explorer / DocType Inspector
+        - Bench / site management
+        - Live-site workbench / .frappenb
+        - Testing / debugging / logs
+        - Indexing / performance
+        - AI / MCP / Chat Skills
+        - Headless CI validation
+        - Other
+    validations:
+      required: false
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / use case
+      description: What are you trying to do and what gets in your way?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Desired experience
+      description: What should the extension help you accomplish?
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Example or alternatives (optional)
+      description: Relevant source snippet, existing workaround, or screenshot. Remove private data.
+    validations:
+      required: false
