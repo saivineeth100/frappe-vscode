@@ -1,66 +1,77 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-    ApprovalItemRole,
-    buildApprovalQuickPickModel,
-    resolveApprovalSelection,
+    ApprovalDialogAction,
+    parseApprovalDialogMessage,
+    renderApprovalDialogHtml,
 } from '../src/common/approvalPromptCore.ts';
 
-test('buildApprovalQuickPickModel constructs themed QuickPick action & context items without native modal', () => {
-    const model = buildApprovalQuickPickModel({
-        title: 'Run Frappe Tests on site1.local',
-        confirmLabel: 'Run Tests',
-        confirmIcon: 'play',
-        cancelLabel: 'Cancel',
-        summary: 'Run 2 test invocation(s)',
-        contextFacts: [
-            { label: 'Host', value: 'local' },
-            { label: 'Site', value: 'site1.local' },
-            { label: 'Bench', value: '/workspace/bench' },
-            { label: 'Frappe', value: 'v15' },
-        ],
-        commandPreview: 'bench --site site1.local --verbose run-tests --app erpnext --module erpnext.tests.test_a',
-        previewItems: [
-            { label: 'erpnext.tests.test_a::TestA', description: '--case TestA --test test_one' },
-            { label: 'erpnext.tests.test_b', description: '--module erpnext.tests.test_b' },
-        ],
-    });
+test('renderApprovalDialogHtml builds a centered VS Code-themed card with strict nonce CSP and escaped markup', () => {
+    const html = renderApprovalDialogHtml(
+        {
+            title: 'Run Frappe Tests on "site1.local" <img src=x onerror=alert(1)>',
+            confirmLabel: 'Run Tests',
+            cancelLabel: 'Cancel',
+            summary: 'frappe.tests.test_api::TestApi',
+            contextFacts: [
+                { label: 'Host', value: 'dev-container' },
+                { label: 'Site', value: 'site1.local' },
+                { label: 'Frappe', value: 'v16+' },
+                { label: 'Bench', value: '/home/frappe/bench-data' },
+            ],
+            commandPreview: 'bench --site site1.local --verbose run-tests --module frappe.tests.test_api --case TestApi',
+            previewItems: [
+                { label: 'frappe.tests.test_api::TestApi', description: '--case TestApi' },
+                { label: 'frappe.tests.test_other', description: '--module frappe.tests.test_other' },
+            ],
+        },
+        'vscode-webview://test-csp',
+    );
 
-    assert.equal(model.title, 'Run Frappe Tests on site1.local');
-    assert.match(model.placeholder, /site1\.local/);
-    assert.match(model.placeholder, /v15/);
+    // Strict nonce CSP and VS Code theme variables
+    assert.match(html, /Content-Security-Policy/);
+    assert.match(html, /script-src 'nonce-[^']+'/);
+    assert.match(html, /--vscode-editorWidget-background/);
+    assert.match(html, /--vscode-button-background/);
+    assert.match(html, /justify-content:\s*center/);
+    assert.match(html, /align-items:\s*center/);
 
-    const confirmItem = model.items.find((i) => i.role === ApprovalItemRole.Confirm);
-    const cancelItem = model.items.find((i) => i.role === ApprovalItemRole.Cancel);
-    const infoItems = model.items.filter((i) => i.role === ApprovalItemRole.Info);
+    // Escapes hostile HTML
+    assert.ok(!html.includes('<img src=x onerror=alert(1)>'), 'Raw hostile HTML must be escaped');
+    assert.ok(html.includes('&lt;img src=x onerror=alert(1)&gt;'));
 
-    assert.ok(confirmItem, 'Expected Confirm action item');
-    assert.equal(confirmItem.label, '$(play) Run Tests');
-    assert.match(confirmItem.detail ?? '', /run-tests/);
-
-    assert.ok(cancelItem, 'Expected Cancel action item');
-    assert.equal(cancelItem.label, '$(close) Cancel');
-
-    assert.equal(infoItems.length, 2);
-    assert.equal(resolveApprovalSelection(confirmItem), 'approve');
-    assert.equal(resolveApprovalSelection(cancelItem), 'cancel');
-    assert.equal(resolveApprovalSelection(infoItems[0]), 'ignore');
-    assert.equal(resolveApprovalSelection(undefined), 'cancel');
+    // Full command and metadata rendered without truncation
+    assert.ok(html.includes('dev-container'));
+    assert.ok(html.includes('/home/frappe/bench-data'));
+    assert.ok(html.includes('--module frappe.tests.test_api --case TestApi'));
+    assert.ok(html.includes('Run Tests'));
+    assert.ok(html.includes('Cancel'));
 });
 
-test('buildApprovalQuickPickModel truncates long preview lists with overflow indicator', () => {
-    const many = Array.from({ length: 15 }, (_, idx) => ({
+test('renderApprovalDialogHtml caps long preview lists with overflow counter', () => {
+    const many = Array.from({ length: 14 }, (_, idx) => ({
         label: `app.tests.test_${idx}`,
         description: `--module app.tests.test_${idx}`,
     }));
-    const model = buildApprovalQuickPickModel({
-        title: 'Confirm Test Run',
-        confirmLabel: 'Run Tests',
-        previewItems: many,
-        maxPreviewItems: 5,
-    });
+    const html = renderApprovalDialogHtml(
+        {
+            title: 'Confirm Test Run',
+            confirmLabel: 'Run Tests',
+            previewItems: many,
+            maxPreviewItems: 5,
+        },
+        'vscode-webview://test-csp',
+    );
+    assert.ok(html.includes('app.tests.test_0'));
+    assert.ok(html.includes('app.tests.test_4'));
+    assert.ok(!html.includes('app.tests.test_5'));
+    assert.match(html, /9 more/);
+});
 
-    const infoItems = model.items.filter((i) => i.role === ApprovalItemRole.Info);
-    assert.equal(infoItems.length, 6);
-    assert.match(infoItems[5].label, /10 more/);
+test('parseApprovalDialogMessage validates closed message envelope strictly', () => {
+    assert.equal(parseApprovalDialogMessage({ type: ApprovalDialogAction.Approve }), ApprovalDialogAction.Approve);
+    assert.equal(parseApprovalDialogMessage({ type: ApprovalDialogAction.Cancel }), ApprovalDialogAction.Cancel);
+    assert.equal(parseApprovalDialogMessage({ type: 'unknown' }), undefined);
+    assert.equal(parseApprovalDialogMessage({ type: 'approve', extra: 1 }), undefined);
+    assert.equal(parseApprovalDialogMessage(null), undefined);
 });

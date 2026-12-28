@@ -60,7 +60,7 @@ Open a test file (`test_*.py`) or a DocType controller with a sibling `test_<doc
    - **File:** `--app <app> --module <dotted.module>`
    - **Class:** `--app <app> --module <dotted.module> --case <ClassName>`
    - **Method(s) / Parameterized Case(s) in a class:** single `--app <app> --module <dotted.module> --case <ClassName> --test <name1> [--test <name2> …]`
-3. **Explicit VS Code-themed approval:** Before any run (or if `allow_tests` is disabled on the active site and needs `bench --site <site> set-config allow_tests true`), a theme-native VS Code QuickPick displays the Host, Site, detected Frappe version, Bench root, and planned command(s) for explicit confirmation.
+3. **Explicit VS Code-themed approval:** Before any run (or if `allow_tests` is disabled on the active site and needs `bench --site <site> set-config allow_tests true`), a centered VS Code-themed approval dialog displays the Host, Site, detected Frappe version, Bench root, and full command preview for explicit confirmation (Enter to confirm, Esc to cancel, auto-closes immediately).
 4. **Live streaming & native Rerun Failed:** Redacted stdout/stderr streams live into VS Code's **Test Results** terminal. Use VS Code's native **Rerun Failed Tests** (`testing.reRunFailTests`) or **Debug** profile (which passes Frappe-valid `--case` / `--test` selectors to `debugpy`).
 
 ## Interpret inline results and output

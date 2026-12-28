@@ -1,21 +1,18 @@
 import * as vscode from 'vscode';
+import { createWebviewPanelOptions } from '../views/webview_session';
 import {
-    ApprovalItemRole,
-    buildApprovalQuickPickModel,
-    resolveApprovalSelection,
+    ApprovalDialogAction,
+    parseApprovalDialogMessage,
+    renderApprovalDialogHtml,
     ThemedApprovalOptions,
 } from './approvalPromptCore';
 
 export type { ApprovalContextFact, ApprovalPreviewItem, ThemedApprovalOptions } from './approvalPromptCore';
 
-interface ThemedApprovalQuickPickItem extends vscode.QuickPickItem {
-    readonly role: ApprovalItemRole;
-}
-
 /**
- * Show a reusable VS Code-themed approval popup using QuickPick instead of
- * native OS modal dialogs. Respects the user's active VS Code color theme,
- * supports keyboard confirmation/escape, and closes cleanly on cancellation.
+ * Show a reusable centered VS Code-themed approval dialog rendered inside a
+ * transient Webview panel (strict nonce CSP, `retainContextWhenHidden: false`,
+ * full command/context card, Enter to confirm, Esc to cancel, auto-closes on choice).
  */
 export function requestThemedApproval(
     options: ThemedApprovalOptions,
@@ -25,29 +22,13 @@ export function requestThemedApproval(
         return Promise.resolve(false);
     }
 
-    const model = buildApprovalQuickPickModel(options);
-    const qp = vscode.window.createQuickPick<ThemedApprovalQuickPickItem>();
-    qp.title = model.title;
-    qp.placeholder = model.placeholder;
-    qp.canSelectMany = false;
-    qp.matchOnDescription = false;
-    qp.matchOnDetail = false;
-    qp.ignoreFocusOut = false;
-
-    const mappedItems: ThemedApprovalQuickPickItem[] = model.items.map((item) => ({
-        role: item.role,
-        label: item.label,
-        description: item.description,
-        detail: item.detail,
-        kind: item.role === ApprovalItemRole.Separator ? vscode.QuickPickItemKind.Separator : undefined,
-        alwaysShow: true,
-    }));
-    qp.items = mappedItems;
-
-    const confirmItem = mappedItems.find((item) => item.role === ApprovalItemRole.Confirm);
-    if (confirmItem) {
-        qp.activeItems = [confirmItem];
-    }
+    const panel = vscode.window.createWebviewPanel(
+        'frappe-vscode.approvalDialog',
+        options.title,
+        { viewColumn: vscode.ViewColumn.Active, preserveFocus: false },
+        createWebviewPanelOptions(),
+    );
+    panel.webview.html = renderApprovalDialogHtml(options, panel.webview.cspSource);
 
     return new Promise<boolean>((resolve) => {
         let settled = false;
@@ -61,37 +42,23 @@ export function requestThemedApproval(
             for (const d of disposables) {
                 d.dispose();
             }
-            qp.hide();
-            qp.dispose();
+            panel.dispose();
             resolve(approved);
         };
 
         disposables.push(
-            qp.onDidAccept(() => {
-                const chosen = qp.selectedItems[0];
-                const resolution = resolveApprovalSelection(chosen);
-                switch (resolution) {
-                    case 'approve':
-                        finish(true);
-                        return;
-                    case 'cancel':
-                        finish(false);
-                        return;
-                    case 'ignore':
-                        // Keep popup open if user clicked a read-only preview row.
-                        if (confirmItem) {
-                            qp.activeItems = [confirmItem];
-                        }
-                        return;
+            panel.webview.onDidReceiveMessage((raw) => {
+                const action = parseApprovalDialogMessage(raw);
+                if (!action) {
+                    return;
                 }
+                finish(action === ApprovalDialogAction.Approve);
             }),
-            qp.onDidHide(() => finish(false)),
+            panel.onDidDispose(() => finish(false)),
         );
 
         if (cancellation) {
             disposables.push(cancellation.onCancellationRequested(() => finish(false)));
         }
-
-        qp.show();
     });
 }
