@@ -70,6 +70,21 @@ class ReferenceReport:
     coverage_complete: bool
 
 
+def _dotted_symbol_at_offset(source: str, start: int, end: int, offset: int) -> str | None:
+    """Return the dotted Python identifier covering *offset* within ``source[start:end]``."""
+    clamped = max(start, min(offset, end))
+    left = clamped
+    while left > start and (source[left - 1].isalnum() or source[left - 1] in "_."):
+        left -= 1
+    right = clamped
+    while right < end and (source[right].isalnum() or source[right] in "_."):
+        right += 1
+    candidate = source[left:right].strip(".")
+    if not candidate or not all(part.isidentifier() for part in candidate.split(".")):
+        return None
+    return candidate
+
+
 def _location(file_path: str, line_1based: int, col_0based: int = 0) -> lsp.Location | None:
     target_uri = uris.from_fs_path(file_path)
     if not target_uri:
@@ -193,16 +208,28 @@ class NavigationService:
             .decode("utf-16-le", errors="ignore")
         )
         stripped = prefix_raw.lstrip()
-        # Never offer completions inside comments, inline execute: payloads, or finally:
-        if (
-            not stripped
-            or stripped.startswith("#")
-            or stripped.startswith("execute:")
-            or stripped.startswith("finally:")
-        ):
+        # Never offer completions inside comments or finally:
+        if not stripped or stripped.startswith("#") or stripped.startswith("finally:"):
             return None
         if "#" in prefix_raw:
             return None
+
+        # Inline execute: dotted callable completion (e.g. `execute:frappe.reload_doc`)
+        if stripped.startswith("execute:"):
+            after_exec = prefix_raw[prefix_raw.index("execute:") + len("execute:") :]
+            # Extract trailing dotted identifier immediately before the cursor
+            i = len(after_exec)
+            while i > 0 and (after_exec[i - 1].isalnum() or after_exec[i - 1] in "_."):
+                i -= 1
+            dotted_prefix = after_exec[i:]
+            if not dotted_prefix:
+                return None
+            return self.complete_dotted_path(
+                dotted_prefix,
+                position,
+                within_string=True,
+                target_kind="callable",
+            )
 
         # Phase header completion: `[pre_model_sync]` / `[post_model_sync]`
         if stripped.startswith("["):
@@ -235,6 +262,34 @@ class NavigationService:
             target_kind="module",
         )
 
+    def folding_ranges_in_patches_txt(self, source: str) -> list[lsp.FoldingRange]:
+        """Return folding ranges for ``[pre_model_sync]`` / ``[post_model_sync]`` sections."""
+        parsed = parse_patches_document(source)
+        if not parsed.sections:
+            return []
+        lines = source.splitlines()
+        total_lines = len(lines)
+        ranges: list[lsp.FoldingRange] = []
+        for idx, section in enumerate(parsed.sections):
+            start_line = max(0, section.line - 1)
+            next_start = (
+                parsed.sections[idx + 1].line - 1
+                if idx + 1 < len(parsed.sections)
+                else total_lines
+            )
+            end_line = next_start - 1
+            while end_line > start_line and end_line < total_lines and not lines[end_line].strip():
+                end_line -= 1
+            if end_line > start_line:
+                ranges.append(
+                    lsp.FoldingRange(
+                        start_line=start_line,
+                        end_line=end_line,
+                        kind=lsp.FoldingRangeKind.Region,
+                    )
+                )
+        return ranges
+
     def definition_in_patches_txt(
         self,
         source: str,
@@ -250,10 +305,24 @@ class NavigationService:
         for entry in parsed.entries:
             if not (entry.line_span.start <= offset <= entry.line_span.end):
                 continue
-            if entry.is_inline or not entry.module_identity:
+            if entry.is_inline:
+                dotted = _dotted_symbol_at_offset(source, entry.span.start, entry.span.end, offset)
+                if not dotted:
+                    return []
+                resolved = self._inspector.resolve_indexed(dotted)
+                if not (resolved and resolved.get("found")):
+                    resolved = self._inspector.resolve_symbol(dotted)
+                target_path = resolved.get("file_path") if resolved and resolved.get("found") else None
+                if not target_path:
+                    return []
+                target_line = int(resolved.get("line") or 1)
+                loc = _location(target_path, target_line, 0)
+                return [loc] if loc is not None else []
+            if not entry.module_identity:
                 return []
-            pass
             resolved = self._inspector.resolve_indexed(entry.module_identity)
+            if not (resolved and resolved.get("found")):
+                resolved = self._inspector.resolve_symbol(entry.module_identity)
             mod_path = resolved.get("file_path") if resolved and resolved.get("found") else None
             if not mod_path:
                 return []

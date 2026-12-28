@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from enum import StrEnum
+import os
 import posixpath
 from typing import Any
 
 from ..context import ValidationContext
+from ...cron import validate_cron
 from ..facts import Capability
 from ..models import (
     BranchApplicability,
@@ -432,8 +434,33 @@ def _detect_unknown_scheduler_event(ctx: ValidationContext, branch: RuleBranch) 
         return BranchOutcome(state=BranchState.EVALUATED, evaluated_candidates=0)
     known = set(ctx.registry.scheduler_events.keys()) | {"cron"}
     evidence = []
-    for freq in sched:
+    candidates = 0
+    for freq, freq_val in sched.items():
         if not isinstance(freq, str):
+            continue
+        candidates += 1
+        if freq == "cron" and isinstance(freq_val, dict):
+            for cron_expr in freq_val:
+                if not isinstance(cron_expr, str):
+                    continue
+                candidates += 1
+                cron_res = validate_cron(cron_expr)
+                if not cron_res.valid:
+                    span = _find_hook_span(smap, ctx.source.text, "cron", cron_expr)
+                    evidence.append(
+                        make_evidence(
+                            "FR-HK-011",
+                            branch.key,
+                            SubjectKind.HOOK_KEY,
+                            span,
+                            f"hk011:cron:{cron_expr}",
+                            sorted_fields(
+                                hook="scheduler_events",
+                                target=cron_expr,
+                                reason="invalid_cron_expression",
+                            ),
+                        )
+                    )
             continue
         if freq not in known:
             span = _find_hook_span(smap, ctx.source.text, "scheduler_events", freq)
@@ -447,7 +474,7 @@ def _detect_unknown_scheduler_event(ctx: ValidationContext, branch: RuleBranch) 
                     sorted_fields(hook="scheduler_events", target=freq, reason="unknown_scheduler_frequency"),
                 )
             )
-    return BranchOutcome(evidence=tuple(evidence), state=BranchState.EVALUATED, evaluated_candidates=len(sched))
+    return BranchOutcome(evidence=tuple(evidence), state=BranchState.EVALUATED, evaluated_candidates=candidates)
 
 
 def _detect_deprecated_hook_or_event(ctx: ValidationContext, branch: RuleBranch) -> BranchOutcome:
@@ -539,6 +566,34 @@ def _detect_deprecated_hook_or_event(ctx: ValidationContext, branch: RuleBranch)
     return BranchOutcome(evidence=tuple(evidence), state=BranchState.EVALUATED, evaluated_candidates=candidates)
 
 
+def _hook_asset_exists(
+    lookup: Any,
+    app_pkg_dir: str,
+    app_pkg_name: str,
+    hook_name: str,
+    stripped: str,
+) -> bool:
+    """Return True if *stripped* resolves to a file or dynamic ``www/`` route in the owning app."""
+    if hook_name == "doctype_js":
+        return bool(lookup.file_exists(posixpath.join(app_pkg_dir, stripped.lstrip("/"))))
+    if stripped.startswith("/assets/"):
+        parts = stripped[len("/assets/") :].split("/", 1)
+        if len(parts) == 2 and parts[0] == app_pkg_name:
+            return bool(lookup.file_exists(posixpath.join(app_pkg_dir, "public", parts[1])))
+        return True
+    if stripped.startswith("/"):
+        return True
+    candidates = [
+        posixpath.join(app_pkg_dir, stripped),
+        posixpath.join(app_pkg_dir, "public", stripped),
+        posixpath.join(app_pkg_dir, "www", stripped),
+    ]
+    stem, _ext = posixpath.splitext(stripped)
+    if stem and stem != stripped:
+        candidates.append(posixpath.join(app_pkg_dir, "www", f"{stem}.py"))
+    return any(lookup.file_exists(path) for path in candidates)
+
+
 def _detect_missing_hook_asset(ctx: ValidationContext, branch: RuleBranch) -> BranchOutcome:
     """FR-HK-013: Invalid or missing hook asset path in owning app."""
     hk_res = ctx.fact(Capability.HOOKS)
@@ -549,7 +604,7 @@ def _detect_missing_hook_asset(ctx: ValidationContext, branch: RuleBranch) -> Br
         return BranchOutcome(state=BranchState.UNAVAILABLE)
 
     canonical_hooks = (ctx.source.canonical_path or "").replace("\\", "/")
-    app_pkg_dir = posixpath.dirname(canonical_hooks) if posixpath.isabs(canonical_hooks) else ""
+    app_pkg_dir = posixpath.dirname(canonical_hooks) if (posixpath.isabs(canonical_hooks) or os.path.isabs(canonical_hooks)) else ""
     app_pkg_name = posixpath.basename(app_pkg_dir) if app_pkg_dir else ""
     can_check_fs = bool(app_pkg_dir and ctx.lookup is not None and hasattr(ctx.lookup, "file_exists"))
 
@@ -579,16 +634,7 @@ def _detect_missing_hook_asset(ctx: ValidationContext, branch: RuleBranch) -> Br
                 continue
             if stripped.startswith(("http://", "https://", "//")) or ".bundle." in stripped:
                 continue
-            candidate: str | None = None
-            if hook_name == "doctype_js":
-                candidate = posixpath.join(app_pkg_dir, stripped.lstrip("/"))
-            elif stripped.startswith("/assets/"):
-                parts = stripped[len("/assets/") :].split("/", 1)
-                if len(parts) == 2 and parts[0] == app_pkg_name:
-                    candidate = posixpath.join(app_pkg_dir, "public", parts[1])
-            elif not stripped.startswith("/"):
-                candidate = posixpath.join(app_pkg_dir, stripped)
-            if candidate and not ctx.lookup.file_exists(candidate):
+            if not _hook_asset_exists(ctx.lookup, app_pkg_dir, app_pkg_name, hook_name, stripped):
                 span = _find_hook_span(smap, ctx.source.text, hook_name, asset)
                 evidence.append(
                     make_evidence(
@@ -699,7 +745,16 @@ FR_HK_007 = RuleSpec("FR-HK-007", "Wrong override or mixin target", SubjectKind.
 FR_HK_008 = RuleSpec("FR-HK-008", "Conflicting app overrides across installed apps", SubjectKind.HOOK_KEY, (RuleBranch("hooks-conflicting-override", SourceDomain.HOOKS, ("HOOKS",), applicability=_HOOKS_APP, evidence_schema=GENERIC_REASON_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.WARNING), _detect_conflicting_app_overrides, lambda e: f"Multiple apps register `override_doctype_class` for '{dict((f.name, f.value) for f in e[0].fields).get('doctype')}'.")
 FR_HK_009 = RuleSpec("FR-HK-009", "override_whitelisted_methods target is not whitelisted", SubjectKind.HOOK_TARGET, (RuleBranch("hooks-override-wl", SourceDomain.HOOKS, ("HOOKS",), applicability=_HOOKS_APP, evidence_schema=GENERIC_REASON_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.ERROR), _detect_override_wl_not_whitelisted, lambda e: f"Override target `{dict((f.name, f.value) for f in e[0].fields).get('target')}` must be decorated with `@frappe.whitelist()`.")
 FR_HK_010 = RuleSpec("FR-HK-010", "Unrecognized hook name review", SubjectKind.HOOK_KEY, (RuleBranch("hooks-unrecognized-name", SourceDomain.HOOKS, ("HOOKS",), applicability=_HOOKS_APP, evidence_schema=GENERIC_REASON_SCHEMA),), RuleDefaultPolicy(False, DiagnosticSeverity.INFO), _detect_unrecognized_hook_name, lambda e: f"Unrecognized hook name '{dict((f.name, f.value) for f in e[0].fields).get('hook')}' in `hooks.py`.")
-FR_HK_011 = RuleSpec("FR-HK-011", "Unknown scheduler event frequency/cron", SubjectKind.HOOK_KEY, (RuleBranch("hooks-scheduler-freq", SourceDomain.HOOKS, ("HOOKS",), applicability=_HOOKS_APP, evidence_schema=GENERIC_REASON_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.ERROR), _detect_unknown_scheduler_event, lambda e: f"Unknown `scheduler_events` frequency '{dict((f.name, f.value) for f in e[0].fields).get('target')}'.")
+def _format_hk011_message(evidence: tuple[Any, ...]) -> str:
+    fields = dict((f.name, f.value) for f in evidence[0].fields)
+    target = str(fields.get("target") or "")
+    if fields.get("reason") == "invalid_cron_expression":
+        err = validate_cron(target).error or "Invalid cron expression."
+        return f"Invalid cron expression '{target}': {err}"
+    return f"Unknown `scheduler_events` frequency '{target}'."
+
+
+FR_HK_011 = RuleSpec("FR-HK-011", "Unknown scheduler event frequency/cron", SubjectKind.HOOK_KEY, (RuleBranch("hooks-scheduler-freq", SourceDomain.HOOKS, ("HOOKS",), applicability=_HOOKS_APP, evidence_schema=GENERIC_REASON_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.ERROR), _detect_unknown_scheduler_event, _format_hk011_message)
 FR_HK_012 = RuleSpec("FR-HK-012", "Deprecated hook or event", SubjectKind.HOOK_KEY, (RuleBranch("hooks-deprecated", SourceDomain.HOOKS, ("HOOKS",), applicability=_HOOKS_DEP_APP, evidence_schema=GENERIC_REASON_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.WARNING), _detect_deprecated_hook_or_event, lambda e: f"Hook '{dict((f.name, f.value) for f in e[0].fields).get('hook')}' is deprecated.")
 FR_HK_013 = RuleSpec("FR-HK-013", "Missing hook asset path in owning app", SubjectKind.HOOK_TARGET, (RuleBranch("hooks-asset-path", SourceDomain.HOOKS, ("HOOKS",), applicability=_HOOKS_APP, evidence_schema=GENERIC_REASON_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.ERROR), _detect_missing_hook_asset, lambda e: f"Invalid or missing hook asset path '{dict((f.name, f.value) for f in e[0].fields).get('target')}'.")
 FR_HK_014 = RuleSpec("FR-HK-014", "Dynamic/opaque hook expression could not be checked", SubjectKind.HOOK_KEY, (RuleBranch("hooks-opaque", SourceDomain.HOOKS, ("HOOKS",), applicability=_HOOKS_APP, evidence_schema=GENERIC_REASON_SCHEMA),), RuleDefaultPolicy(True, DiagnosticSeverity.INFO), _detect_opaque_hook_expr, lambda e: f"Dynamic/opaque expression in hook '{dict((f.name, f.value) for f in e[0].fields).get('hook')}' could not be statically evaluated.")

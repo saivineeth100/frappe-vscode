@@ -25,10 +25,15 @@ const RECLAIM_COOLDOWN_MS = 2_500;
 const WARMUP_RETRY_DELAY_MS = 1_500;
 const MAX_WARMUP_RETRIES = 3;
 
-type LanguageBucket = 'python' | 'javascript';
+type LanguageBucket = 'python' | 'javascript' | 'patches';
 
 interface SemanticTokensLspResponse {
     tokens?: FrappeSemanticTokenDto[];
+}
+
+function isPatchesDocument(document: vscode.TextDocument): boolean {
+    const target = (document.uri?.fsPath || document.fileName || '').toLowerCase();
+    return target.endsWith('/patches.txt') || target.endsWith('\\patches.txt') || target === 'patches.txt';
 }
 
 function getBucketForLanguage(languageId: string): LanguageBucket | undefined {
@@ -39,6 +44,13 @@ function getBucketForLanguage(languageId: string): LanguageBucket | undefined {
         return 'javascript';
     }
     return undefined;
+}
+
+function getBucketForDocument(document: vscode.TextDocument): LanguageBucket | undefined {
+    if (isPatchesDocument(document)) {
+        return 'patches';
+    }
+    return getBucketForLanguage(document.languageId);
 }
 
 function getFullDocumentRange(document: vscode.TextDocument): vscode.Range {
@@ -144,7 +156,7 @@ export class FrappeSemanticTokensManager implements vscode.DocumentSemanticToken
             return null;
         }
 
-        const bucket = getBucketForLanguage(document.languageId);
+        const bucket = getBucketForDocument(document);
         const legend = bucket && this._legends.get(bucket);
         if (!bucket || !legend || !this._client) {
             return null;
@@ -153,8 +165,9 @@ export class FrappeSemanticTokensManager implements vscode.DocumentSemanticToken
         const version = document.version;
         const size = document.offsetAt(getFullDocumentRange(document).end);
         const limit = bucket === 'javascript' ? TS_CONTENT_LENGTH_LIMIT : 2_000_000;
+        const skipUpstream = mode === 'frappeOnly' || bucket === 'patches';
         const [upstream, frappeSpans] = await Promise.all([
-            mode === 'frappeOnly'
+            skipUpstream
                 ? Promise.resolve<{ baseSpans: DecodedSemanticSpan[]; legend?: vscode.SemanticTokensLegend }>({
                       baseSpans: [],
                   })
@@ -222,9 +235,17 @@ export class FrappeSemanticTokensManager implements vscode.DocumentSemanticToken
     }
 
     private _registerBucket(bucket: LanguageBucket, legend: SemanticTokensLegendLike): void {
-        const selector = getDocumentSelector().filter(
-            (filter) => typeof filter.language === 'string' && getBucketForLanguage(filter.language) === bucket,
-        );
+        const selector =
+            bucket === 'patches'
+                ? getDocumentSelector().filter(
+                      (filter) =>
+                          'pattern' in filter &&
+                          typeof filter.pattern === 'string' &&
+                          filter.pattern.toLowerCase().endsWith('patches.txt'),
+                  )
+                : getDocumentSelector().filter(
+                      (filter) => typeof filter.language === 'string' && getBucketForLanguage(filter.language) === bucket,
+                  );
         this._registrations.get(bucket)?.dispose();
         this._legends.set(bucket, legend);
         this._registrations.set(
@@ -258,7 +279,7 @@ export class FrappeSemanticTokensManager implements vscode.DocumentSemanticToken
         }
 
         if (mode === 'frappeOnly') {
-            for (const bucket of ['python', 'javascript'] as const) {
+            for (const bucket of ['python', 'javascript', 'patches'] as const) {
                 this._registerBucket(bucket, createDefaultCompositeLegend());
             }
             return;
@@ -280,7 +301,7 @@ export class FrappeSemanticTokensManager implements vscode.DocumentSemanticToken
 
     private async _verifyPriorityForDocument(document: vscode.TextDocument, force = false): Promise<void> {
         const generation = this._initGeneration;
-        const bucket = getBucketForLanguage(document.languageId);
+        const bucket = getBucketForDocument(document);
         if (!bucket || !this._current(generation) || document.isClosed) {
             return;
         }
@@ -312,6 +333,12 @@ export class FrappeSemanticTokensManager implements vscode.DocumentSemanticToken
         generation: number,
         mode: SemanticHighlightingMode,
     ): Promise<void> {
+        if (bucket === 'patches') {
+            if (!this._registrations.has(bucket)) {
+                this._registerBucket(bucket, createDefaultCompositeLegend());
+            }
+            return;
+        }
         if (bucket === 'python' && mode === 'auto') {
             await this._awaitPylanceActivationIfPresent();
         }

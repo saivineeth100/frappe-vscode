@@ -6,15 +6,20 @@ Pylance (Python) and TypeScript/JavaScript language-server semantic tokens.
 
 from __future__ import annotations
 
+import io
 import os
 import re
+import tokenize
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 import parso.tree
 
+from .cron import validate_cron
 from .dep_inspector import DepInspector
 from .js_analyzer import scan_js
+from .patches import parse_patches_document
+from .spans import SourceMap
 from .parso_analyzer import (
     _extract_decorators,
     _extract_list_elements,
@@ -226,6 +231,8 @@ class FrappeSemanticTokenizer:
             return []
         lang = (language_id or "").lower()
         lower_path = (file_path or "").lower()
+        if os.path.basename(lower_path) == "patches.txt":
+            return self.tokenize_patches_txt(code, file_path=file_path)
         if lang == "python" or (not lang and lower_path.endswith(".py")):
             return self.tokenize_python(code, file_path=file_path)
         if lang in ("javascript", "javascriptreact") or (not lang and lower_path.endswith((".js", ".jsx"))):
@@ -233,6 +240,112 @@ class FrappeSemanticTokenizer:
                 return []
             return self.tokenize_js(code, file_path=file_path)
         return []
+
+    def tokenize_patches_txt(self, code: str, file_path: str = "<memory>") -> list[SemanticTokenSpan]:
+        """Extract Frappe semantic token spans from ``patches.txt`` files."""
+        del file_path
+        if not code:
+            return []
+        self._symbols.clear()
+        smap = SourceMap(code)
+        parsed = parse_patches_document(code, source_map=smap)
+        spans: list[SemanticTokenSpan] = []
+
+        def _emit_source_span(start_cp: int, end_cp: int, token_type: str) -> None:
+            if end_cp <= start_cp:
+                return
+            start_line, start_col = smap.to_position(start_cp, "utf-16")
+            end_line, end_col = smap.to_position(end_cp, "utf-16")
+            if start_line != end_line or end_col <= start_col:
+                return
+            spans.append(
+                SemanticTokenSpan(
+                    line=start_line,
+                    start_char=start_col,
+                    length=end_col - start_col,
+                    token_type=token_type,
+                )
+            )
+
+        for section in parsed.sections:
+            _emit_source_span(section.span.start, section.span.end, "keyword")
+
+        for comment in parsed.comments:
+            _emit_source_span(comment.span.start, comment.span.end, "comment")
+
+        for entry in parsed.entries:
+            if entry.is_inline:
+                prefix = "execute:"
+                _emit_source_span(entry.span.start, entry.span.start + len(prefix), "keyword")
+                self._emit_inline_execute_tokens(
+                    code[entry.span.start + len(prefix) : entry.span.end],
+                    entry.span.start + len(prefix),
+                    _emit_source_span,
+                )
+                continue
+            module_id = entry.module_identity
+            if not module_id:
+                continue
+            if module_id not in self._symbols:
+                self._symbols[module_id] = self.dep_inspector.resolve_symbol(module_id)
+            resolved = self._symbols[module_id]
+            if resolved and resolved.get("found"):
+                _emit_source_span(entry.span.start, entry.span.start + len(module_id), "frappeEndpoint")
+            if entry.suffix:
+                raw_body = code[entry.span.start : entry.span.end]
+                suffix_idx = raw_body.find(entry.suffix, len(module_id))
+                if suffix_idx >= 0:
+                    suf_start = entry.span.start + suffix_idx
+                    _emit_source_span(suf_start, suf_start + len(entry.suffix), "number")
+
+        return _dedupe_and_sort(spans)
+
+    def _emit_inline_execute_tokens(
+        self,
+        payload: str,
+        base_offset: int,
+        emit_span,
+    ) -> None:
+        """Tokenize the Python expression and optional ``#suffix`` on an ``execute:`` line."""
+        # Separate a trailing `#suffix` (e.g. `#2019-09-23`) before feeding Python tokenize.
+        expr = payload
+        hash_match = re.search(r"[ \t]+(#\S.*)?$", payload)
+        if hash_match and hash_match.group(1):
+            suf_start = base_offset + hash_match.start(1)
+            suf_end = base_offset + hash_match.end(1)
+            emit_span(suf_start, suf_end, "number")
+            expr = payload[: hash_match.start(1)]
+
+        try:
+            tokens = list(tokenize.generate_tokens(io.StringIO(expr).readline))
+        except tokenize.TokenError:
+            return
+
+        meaningful = [
+            t
+            for t in tokens
+            if t.type not in (tokenize.ENDMARKER, tokenize.NEWLINE, tokenize.NL, tokenize.INDENT, tokenize.DEDENT)
+        ]
+        for idx, tok in enumerate(meaningful):
+            s_col, e_col = tok.start[1], tok.end[1]
+            if tok.start[0] != 1 or tok.end[0] != 1 or e_col <= s_col:
+                continue
+            nxt = meaningful[idx + 1].string if idx + 1 < len(meaningful) else ""
+            if tok.type == tokenize.STRING:
+                emit_span(base_offset + s_col, base_offset + e_col, "string")
+            elif tok.type == tokenize.NUMBER:
+                emit_span(base_offset + s_col, base_offset + e_col, "number")
+            elif tok.type == tokenize.NAME:
+                if tok.string in ("True", "False", "None", "and", "or", "not", "in", "is", "if", "else"):
+                    emit_span(base_offset + s_col, base_offset + e_col, "keyword")
+                elif nxt == "=":
+                    emit_span(base_offset + s_col, base_offset + e_col, "parameter")
+                elif nxt == "(":
+                    emit_span(base_offset + s_col, base_offset + e_col, "function")
+                else:
+                    emit_span(base_offset + s_col, base_offset + e_col, "variable")
+            elif tok.type == tokenize.OP and tok.string in ("=", "==", "!=", "<", ">", "<=", ">=", "+", "-", "*", "/"):
+                emit_span(base_offset + s_col, base_offset + e_col, "operator")
 
     def tokenize_python(self, code: str, file_path: str = "<memory>") -> list[SemanticTokenSpan]:
         """Extract Frappe semantic token spans from Python source (including hooks.py)."""
@@ -354,7 +467,10 @@ class FrappeSemanticTokenizer:
                     if freq_info is not None and freq_info[3] in reg.scheduler_event_names:
                         emit(freq_info, "frappeHook")
                     if freq_info is not None and freq_info[3] == "cron":
-                        for _cron_k, cron_val in entries(targets_node):
+                        for cron_k, cron_val in entries(targets_node):
+                            cron_info = literal(cron_k)
+                            if cron_info is not None and validate_cron(cron_info[3]).valid:
+                                emit(cron_info, "frappeHook")
                             for target_str in strings(cron_val):
                                 _emit_endpoint_node(target_str)
                     else:

@@ -16,6 +16,7 @@ def register_language_handlers(
     compute_signature_help: Callable[..., Any],
     compute_hover: Callable[..., Any],
     compute_definition: Callable[..., Any],
+    compute_folding_ranges: Callable[..., Any] | None = None,
     ready_doc: Callable[..., Any],
     uri_to_path: Callable[[str], str],
 ) -> dict[str, Any]:
@@ -61,6 +62,14 @@ def register_language_handlers(
     ) -> lsp.Location | list[lsp.Location] | None:
         return await document_feature(compute_definition, params)
 
+    @lsp_server.feature(lsp.TEXT_DOCUMENT_FOLDING_RANGE)
+    async def provide_folding_ranges(
+        params: lsp.FoldingRangeParams,
+    ) -> list[lsp.FoldingRange]:
+        if compute_folding_ranges is None:
+            return []
+        return await document_feature(compute_folding_ranges, params) or []
+
     @lsp_server.feature(lsp.TEXT_DOCUMENT_CODE_LENS)
     async def provide_code_lens(params: lsp.CodeLensParams) -> list[lsp.CodeLens]:
         uri = params.text_document.uri
@@ -81,5 +90,6 @@ def register_language_handlers(
         "provide_signature_help": provide_signature_help,
         "provide_hover": provide_hover,
         "provide_definition": provide_definition,
+        "provide_folding_ranges": provide_folding_ranges,
         "provide_code_lens": provide_code_lens,
     }

@@ -392,31 +392,31 @@
             {
                 "command": "frappe-vscode.configureWorkspaceLspApps",
                 "category": "Frappe",
-                "title": "Configure Workspace LSP Apps"
+                "title": "Extension: Configure Workspace LSP Apps"
             },
             {
                 "command": "frappe-vscode.configureSiteLspApps",
                 "category": "Frappe",
-                "title": "Configure Active Site LSP Apps"
+                "title": "Extension: Configure Active Site LSP Apps"
             },
             {
-                "title": "Show Logs",
+                "title": "Extension: Show Language Server Logs",
                 "category": "Frappe",
                 "command": "frappe-vscode.showLogs"
             },
             {
-                "title": "Restart Language Server",
+                "title": "Extension: Restart Language Server",
                 "category": "Frappe",
                 "command": "frappe-vscode.restart"
             },
             {
-                "title": "Refresh Apps",
+                "title": "Extension: Refresh Apps Explorer",
                 "category": "Frappe",
                 "command": "frappe-vscode.refreshApps",
                 "icon": "$(refresh)"
             },
             {
-                "title": "Find DocType",
+                "title": "Extension: Find DocType",
                 "category": "Frappe",
                 "command": "frappe-vscode.findDocType",
                 "icon": "$(search)"
@@ -446,25 +446,25 @@
                 "icon": "$(copy)"
             },
             {
-                "title": "Copy / Generate MCP Config",
+                "title": "Extension: Copy / Generate MCP Config",
                 "category": "Frappe",
                 "command": "frappe-vscode.copyMcpConfig",
                 "icon": "$(plug)"
             },
             {
-                "title": "Reindex Bench Cache",
+                "title": "Extension: Rebuild Local Index Cache",
                 "category": "Frappe",
                 "command": "frappe-vscode.reindexBench",
                 "icon": "$(sync)"
             },
             {
-                "title": "Clear Diagnostic Cache",
+                "title": "Extension: Clear Diagnostic Cache",
                 "category": "Frappe",
                 "command": "frappe-vscode.clearDiagnosticCache",
                 "icon": "$(clear-all)"
             },
             {
-                "title": "Show Index Statistics",
+                "title": "Extension: Show Index Statistics",
                 "category": "Frappe",
                 "command": "frappe-vscode.showIndexStatistics",
                 "icon": "$(graph)"
@@ -475,36 +475,36 @@
                 "command": "frappe-vscode.applyDiagnosticAction"
             },
             {
-                "title": "Fix All Safe Local Diagnostics",
+                "title": "Extension: Fix All Safe Local Diagnostics",
                 "category": "Frappe",
                 "command": "frappe-vscode.fixAllDiagnostics",
                 "icon": "$(wand)"
             },
             {
-                "title": "Validate Workspace",
+                "title": "Extension: Validate Workspace Diagnostics",
                 "category": "Frappe",
                 "command": "frappe-vscode.validateWorkspace",
                 "icon": "$(checklist)"
             },
             {
-                "title": "Cancel Workspace Validation",
+                "title": "Extension: Cancel Workspace Validation",
                 "category": "Frappe",
                 "command": "frappe-vscode.cancelWorkspaceValidation",
                 "icon": "$(stop-circle)"
             },
             {
-                "title": "Sync AI Agent Skills to Workspace",
+                "title": "Extension: Sync AI Agent Skills to Workspace",
                 "category": "Frappe",
                 "command": "frappe-vscode.syncSkills",
                 "icon": "$(sparkle)"
             },
             {
-                "title": "Show Quick Menu",
+                "title": "Extension: Show Quick Menu",
                 "category": "Frappe",
                 "command": "frappe-vscode.showQuickMenu"
             },
             {
-                "title": "Show DocType Relationship Graph",
+                "title": "Extension: Show DocType Relationship Graph",
                 "category": "Frappe",
                 "command": "frappe-vscode.showDocTypeGraph",
                 "icon": "$(type-hierarchy)"
@@ -541,7 +541,7 @@
                 "command": "frappe-vscode.benchMaintenance"
             },
             {
-                "title": "Switch Active Site",
+                "title": "Bench: Switch Active Site",
                 "category": "Frappe",
                 "command": "frappe-vscode.switchSite",
                 "icon": "$(server-environment)"
@@ -567,115 +567,115 @@
                 "command": "frappe-vscode.benchConsole"
             },
             {
-                "title": "New Patch",
+                "title": "Scaffold: New Patch",
                 "category": "Frappe",
                 "command": "frappe-vscode.newPatch",
                 "icon": "$(add)"
             },
             {
-                "title": "New Whitelisted API / Background Job",
+                "title": "Scaffold: New Whitelisted API / Background Job",
                 "category": "Frappe",
                 "command": "frappe-vscode.newWhitelistedApi"
             },
             {
-                "title": "Generate Fixture Filter Snippet",
+                "title": "Scaffold: Generate Fixture Filter Snippet",
                 "category": "Frappe",
                 "command": "frappe-vscode.generateFixturesSnippet"
             },
             {
-                "title": "New Scheduled Job",
+                "title": "Scaffold: New Scheduled Job",
                 "category": "Frappe",
                 "command": "frappe-vscode.newScheduledJob"
             },
             {
-                "title": "Generate TypeScript Interface (.d.ts)",
+                "title": "Scaffold: Generate TypeScript Interface (.d.ts)",
                 "category": "Frappe",
                 "command": "frappe-vscode.generateTypeScriptInterface"
             },
             {
-                "title": "Preview Static SQL",
+                "title": "Extension: Preview Static SQL (Read-Only)",
                 "category": "Frappe",
                 "command": "frappe-vscode.previewStaticSql"
             },
             {
-                "title": "Preview Rename Impact",
+                "title": "Extension: Preview Rename Impact (Read-Only)",
                 "category": "Frappe",
                 "command": "frappe-vscode.previewRenameImpact"
             },
             {
-                "title": "Open DocType Inspector",
+                "title": "Extension: Open DocType Inspector",
                 "category": "Frappe",
                 "command": "frappe-vscode.openDocTypeInspector",
                 "icon": "$(inspect)"
             },
             {
-                "title": "Open in Desk",
+                "title": "Bench: Open DocType in Desk",
                 "category": "Frappe",
                 "command": "frappe-vscode.openInDesk"
             },
             {
-                "title": "New Site Notebook (.frappenb)",
+                "title": "Bench: New Site Notebook (.frappenb)",
                 "category": "Frappe",
                 "command": "frappe-vscode.newSiteNotebook"
             },
             {
-                "title": "Quick Record Peeker",
+                "title": "Bench: Quick Record Peeker",
                 "category": "Frappe",
                 "command": "frappe-vscode.peekRecords"
             },
             {
-                "title": "Compare Site Metadata with Workspace",
+                "title": "Bench: Compare Site Metadata with Workspace",
                 "category": "Frappe",
                 "command": "frappe-vscode.compareSiteMetadata"
             },
             {
-                "title": "Open Endpoint HTTP Workbench",
+                "title": "Bench: Open Endpoint HTTP Workbench",
                 "category": "Frappe",
                 "command": "frappe-vscode.openEndpointWorkbench"
             },
             {
-                "title": "Stream Bench Logs",
+                "title": "Bench: Stream Logs",
                 "category": "Frappe",
                 "command": "frappe-vscode.streamBenchLogs",
                 "icon": "$(terminal)"
             },
             {
-                "title": "Bench Execute Callable",
+                "title": "Bench: Execute Callable",
                 "category": "Frappe",
                 "command": "frappe-vscode.benchExecuteCallable"
             },
             {
-                "title": "Inspect Report Source",
+                "title": "Extension: Inspect Report Source",
                 "category": "Frappe",
                 "command": "frappe-vscode.openReportDetail",
                 "icon": "$(file-code)"
             },
             {
-                "title": "Search Explorer",
+                "title": "Extension: Search Explorer",
                 "category": "Frappe",
                 "command": "frappe-vscode.searchExplorer",
                 "icon": "$(filter)"
             },
             {
-                "title": "Switch Explorer Category",
+                "title": "Extension: Switch Explorer Category",
                 "category": "Frappe",
                 "command": "frappe-vscode.setExplorerCategory",
                 "icon": "$(layers)"
             },
             {
-                "title": "Clear Explorer Filter",
+                "title": "Extension: Clear Explorer Filter",
                 "category": "Frappe",
                 "command": "frappe-vscode.clearExplorerFilter",
                 "icon": "$(clear-all)"
             },
             {
-                "title": "Debug Frappe (debugpy)",
+                "title": "Bench: Debug Frappe (debugpy)",
                 "category": "Frappe",
                 "command": "frappe-vscode.debugFrappe",
                 "icon": "$(debug-alt)"
             },
             {
-                "title": "Lookup Translation Catalogue",
+                "title": "Extension: Lookup Translation Catalogue",
                 "category": "Frappe",
                 "command": "frappe-vscode.lookupTranslations"
             }

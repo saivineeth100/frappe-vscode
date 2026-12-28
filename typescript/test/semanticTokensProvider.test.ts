@@ -15,12 +15,13 @@ const load = compileFunction(
     ['exports', 'require'],
 );
 
-function host(t: TestContext, languageId = 'python', size = 8) {
+function host(t: TestContext, languageId = 'python', size = 8, filePath = '/sample') {
     const noop = () => {};
     const listen = () => ({ dispose: noop });
     const document = {
         languageId,
-        uri: { toString: () => 'file:///sample' },
+        fileName: filePath,
+        uri: { toString: () => `file://${filePath}`, fsPath: filePath },
         version: 1,
         lineCount: 1,
         lineAt: () => ({ text: 'x'.repeat(size) }),
@@ -65,13 +66,13 @@ function host(t: TestContext, languageId = 'python', size = 8) {
         commands: { executeCommand: (cmd: string) => state.command(cmd) },
         languages: {
             registerDocumentSemanticTokensProvider(
-                selector: { language: string }[],
+                selector: { language?: string; pattern?: string }[],
                 _provider: unknown,
                 legend: core.SemanticTokensLegendLike,
             ) {
-                const language = selector[0].language;
-                registered.set(language, legend);
-                return { dispose: () => registered.delete(language) };
+                const key = selector[0].language ?? selector[0].pattern ?? 'unknown';
+                registered.set(key, legend);
+                return { dispose: () => registered.delete(key) };
             },
         },
     };
@@ -81,7 +82,11 @@ function host(t: TestContext, languageId = 'python', size = 8) {
         '../common': {
             traceLog: noop,
             traceVerbose: noop,
-            getDocumentSelector: () => [{ language: 'python' }, { language: 'javascript' }],
+            getDocumentSelector: () => [
+                { language: 'python' },
+                { language: 'javascript' },
+                { pattern: '**/patches.txt' },
+            ],
         },
     };
     const mod = {};
@@ -124,7 +129,7 @@ test('full-only providers retain priority and mode changes discard in-flight res
     assert.equal(registered.size, 0);
     state.mode = 'frappeOnly';
     manager.handleConfigurationChanged();
-    assert.equal(registered.size, 2);
+    assert.equal(registered.size, 3);
     assert.equal(state.changes, 2);
     const stale = provide();
     document.version++;
@@ -155,4 +160,21 @@ test('new upstream types require a new legend and large JSX retains upstream col
         { line: 0, startChar: 0, length: 5, tokenType: 'newType', modifiers: ['newModifier'] },
     ]);
     assert.deepEqual(state.requests, []);
+});
+
+test('patches.txt registers pattern bucket and fetches semantic tokens without upstream probe', async (t) => {
+    const { state, registered, attach, provide } = host(t, 'plaintext', 40, '/bench/apps/my_app/my_app/patches.txt');
+    let upstreamCalls = 0;
+    state.command = () => {
+        upstreamCalls++;
+        return undefined;
+    };
+    attach();
+    await setImmediate();
+    const legend = registered.get('**/patches.txt');
+    assert.ok(legend);
+    const tokens = await provide();
+    assert.ok(tokens);
+    assert.equal(upstreamCalls, 0);
+    assert.deepEqual(state.requests, [1]);
 });

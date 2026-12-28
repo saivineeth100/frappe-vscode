@@ -1546,6 +1546,16 @@ def _scan_app_files(
     return module_lookup, found
 
 
+_SEPARATORS_TO_IGNORE = (" ", "_", "-")
+
+
+def normalize_completion_query(text: str | None) -> str:
+    """Normalize text for space-, separator-, and case-insensitive matching."""
+    if not text:
+        return ""
+    return "".join(ch for ch in text.lower() if ch not in _SEPARATORS_TO_IGNORE)
+
+
 class FrappeEngine:
     """Thread-safe shared core managing bench index, SQLite WAL cache, and live buffers."""
 
@@ -3280,7 +3290,7 @@ class FrappeEngine:
 
     def search_doctypes(self, query: str, max_count: int = 10, *, single_only=False) -> list[str]:
         snap = self.get_snapshot()
-        q = (query or "").strip().lower()
+        q = normalize_completion_query(query)
         if single_only:
             names = [name for name, schema in snap.doctypes.items() if schema.issingle]
         else:
@@ -3290,31 +3300,31 @@ class FrappeEngine:
         prefix: list[str] = []
         sub: list[str] = []
         for name in names:
-            low = name.lower()
-            if low.startswith(q):
+            norm = normalize_completion_query(name)
+            if norm.startswith(q):
                 prefix.append(name)
-            elif q in low:
+            elif q in norm:
                 sub.append(name)
-        ordered = (prefix + sub) if not single_only else [n for n in names if q in n.lower()]
+        ordered = (prefix + sub) if not single_only else (prefix + sub)
         return ordered[:max_count]
 
     def search_reports(self, query: str, max_count: int = 30) -> list[str]:
         snap = self.get_snapshot()
-        q = (query or "").strip().lower()
+        q = normalize_completion_query(query)
         names = sorted(snap.reports)
         if not q:
             return names[:max_count]
-        prefix = [n for n in names if n.lower().startswith(q)]
-        sub = [n for n in names if not n.lower().startswith(q) and q in n.lower()]
+        prefix = [n for n in names if normalize_completion_query(n).startswith(q)]
+        sub = [n for n in names if not normalize_completion_query(n).startswith(q) and q in normalize_completion_query(n)]
         return (prefix + sub)[:max_count]
 
     def search_hook_names(self, query: str):
         snap = self.get_snapshot()
-        q = (query or "").strip().lower()
+        q = normalize_completion_query(query)
         names = sorted(snap.known_hook_names) if snap.file_index else sorted(self._registry.known_hook_names)
         if not q:
             return iter(names)
-        return (name for name in names if q in name.lower())
+        return (name for name in names if q in normalize_completion_query(name))
 
     def get_doctype(self, name: str) -> DocTypeSchema | None:
         depend_on("doctype", name)

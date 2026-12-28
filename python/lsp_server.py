@@ -839,62 +839,59 @@ def _format_traced_hook_markdown(
     lines: list[str] = [f"### Hook: `{name}`"]
     shape_parts: list[str] = []
     if spec is not None:
-        shape_parts.append(f"shape: `{spec.shape}`")
+        shape_parts.append(f"`{spec.shape}`")
         if getattr(spec, "since", None):
-            shape_parts.append(f"since: `v{spec.since}`")
+            shape_parts.append(f"since `v{spec.since}`")
     if info is not None and info.inferred_type:
-        shape_parts.append(f"type: `{info.inferred_type}`")
+        shape_parts.append(f"type `{info.inferred_type}`")
     if shape_parts:
-        lines.append(f"- **Signature:** {' · '.join(shape_parts)}")
+        lines.append(" · ".join(shape_parts))
     if spec is not None and spec.description:
-        lines.append(f"- {spec.description}")
+        lines.append(f"\n{spec.description}")
     if (
         spec is not None
         and getattr(spec, "deprecation", None) is not None
         and spec.deprecation.applies_to_version(frappe_major)
     ):
-        lines.append(f"- **Deprecated:** {spec.deprecation.format_message(f'Hook `{name}`')}")
+        lines.append(f"\n**Deprecated:** {spec.deprecation.format_message(f'Hook `{name}`')}")
 
     if info is not None:
+        usage_parts: list[str] = []
+        site_count = len(info.installed_call_sites) + len(info.custom_call_sites)
+        if site_count:
+            apps = _format_app_groups(info.installed_call_sites, info.custom_call_sites)
+            noun = "usage" if site_count == 1 else "usages"
+            usage_parts.append(f"{site_count} `get_hooks` {noun}" + (f" ({apps})" if apps else ""))
+        def_count = len(info.installed_usages) + len(info.custom_usages)
+        if def_count:
+            apps = _format_app_groups(info.installed_usages, info.custom_usages)
+            noun = "definition" if def_count == 1 else "definitions"
+            usage_parts.append(f"{def_count} `hooks.py` {noun}" + (f" ({apps})" if apps else ""))
+        if usage_parts:
+            lines.append(f"\n**References:** {' · '.join(usage_parts)}")
         if info.doctypes:
-            preview = ", ".join(f"`{d}`" for d in info.doctypes[:10])
-            if len(info.doctypes) > 10:
-                preview += f" (+{len(info.doctypes) - 10} more)"
-            lines.append(f"- **DocTypes:** {preview}")
-
-        def _append_sites(heading: str, sites: tuple[Any, ...]) -> None:
-            if not sites:
-                return
-            lines.append(f"\n**{heading} (`get_hooks` call sites):**")
-            for s in sites[:8]:
-                sym = f"`{s.symbol}` · " if s.symbol else ""
-                kind = f" [{s.access_kind}]" if s.access_kind != "direct" else ""
-                lines.append(f"- `{s.app_name}` · {sym}`{s.file_path}:{s.line}`{kind}")
-            if len(sites) > 8:
-                lines.append(f"- *...and {len(sites) - 8} more*")
-
-        def _append_usages(heading: str, usages: tuple[Any, ...]) -> None:
-            if not usages:
-                return
-            lines.append(f"\n**{heading} (`hooks.py` usages):**")
-            for u in usages[:8]:
-                dt_txt = (
-                    f" · DocTypes: {', '.join(f'`{d}`' for d in u.doctypes[:4])}"
-                    if u.doctypes
-                    else ""
-                )
-                lines.append(f"- `{u.app_name}` · `{u.file_path}:{u.line}`{dt_txt}")
-            if len(usages) > 8:
-                lines.append(f"- *...and {len(usages) - 8} more*")
-
-        _append_sites("Installed Apps", info.installed_call_sites)
-        _append_sites("Custom Apps", info.custom_call_sites)
-        _append_usages("Installed Apps", info.installed_usages)
-        _append_usages("Custom Apps", info.custom_usages)
+            preview = ", ".join(f"`{d}`" for d in info.doctypes[:6])
+            if len(info.doctypes) > 6:
+                preview += f" (+{len(info.doctypes) - 6} more)"
+            lines.append(f"\n**DocTypes:** {preview}")
 
     if len(lines) == 1:
         return None
     return "\n".join(lines)
+
+
+def _format_app_groups(installed: tuple[Any, ...], custom: tuple[Any, ...]) -> str:
+    """Format concise Installed/Custom app name summary without dumping file paths."""
+    groups: list[str] = []
+    for label, items in (("Installed", installed), ("Custom", custom)):
+        names = list(dict.fromkeys(item.app_name for item in items if getattr(item, "app_name", None)))
+        if not names:
+            continue
+        preview = ", ".join(f"`{n}`" for n in names[:4])
+        if len(names) > 4:
+            preview += f" +{len(names) - 4}"
+        groups.append(f"{label}: {preview}")
+    return "; ".join(groups)
 
 
 def _hooks_py_completion_items(
@@ -947,11 +944,23 @@ def _hooks_py_completion_items(
             )
             snippet = spec.snippet if spec and spec.snippet else None
             tags = [lsp.CompletionItemTag.Deprecated] if is_deprecated else None
+            hook_inline = f" · {spec.shape}" if spec else " · Traced"
+            hook_desc = (
+                "deprecated"
+                if is_deprecated
+                else (", ".join(info.custom_apps[:2]) if info and info.custom_apps else "frappe")
+            )
+            from frappe_engine.bench_graph import normalize_completion_query as _norm_q
+
             items.append(
                 lsp.CompletionItem(
                     label=name,
                     kind=lsp.CompletionItemKind.Property,
                     detail=detail,
+                    label_details=lsp.CompletionItemLabelDetails(
+                        detail=hook_inline,
+                        description=hook_desc,
+                    ),
                     documentation=documentation,
                     tags=tags,
                     insert_text=snippet or f"{name} = ",
@@ -960,7 +969,7 @@ def _hooks_py_completion_items(
                         if snippet
                         else lsp.InsertTextFormat.PlainText
                     ),
-                    sort_text="2" if tags else ("0" if name.startswith(q) else "1"),
+                    sort_text="2" if tags else ("0" if _norm_q(name).startswith(_norm_q(q)) else "1"),
                 )
             )
         return lsp.CompletionList(is_incomplete=False, items=items)
@@ -1032,6 +1041,29 @@ def _hooks_py_completion_items(
                     tags=tags,
                     insert_text=freq_name if hooks_ctx.within_string else f'"{freq_name}"',
                     sort_text="0" if freq_name.startswith(q) else "1",
+                )
+            )
+        return lsp.CompletionList(is_incomplete=False, items=items)
+
+    if hooks_ctx.kind == "cron_expr":
+        from frappe_engine.cron import CRON_PRESETS, format_cron_hover_markdown
+
+        q = hooks_ctx.prefix.strip()
+        items = []
+        for idx, preset in enumerate(CRON_PRESETS):
+            if q and q not in preset.expression and q.lower() not in preset.description.lower():
+                continue
+            items.append(
+                lsp.CompletionItem(
+                    label=preset.expression,
+                    kind=lsp.CompletionItemKind.Value,
+                    detail=preset.description,
+                    documentation=lsp.MarkupContent(
+                        kind=lsp.MarkupKind.Markdown,
+                        value=format_cron_hover_markdown(preset.expression),
+                    ),
+                    insert_text=preset.expression if hooks_ctx.within_string else f'"{preset.expression}"',
+                    sort_text=f"{idx:02d}",
                 )
             )
         return lsp.CompletionList(is_incomplete=False, items=items)
@@ -1127,9 +1159,16 @@ def _compute_completion(params: lsp.CompletionParams, text_doc: _DocSnapshot) ->
         if method_spec and method_spec.role_at_cursor(call.arg_index, call.active_kwarg) == ArgRole.DOC_METHOD:
             _require_source_index()
         if spec and spec.role_at_cursor(call.arg_index, call.active_kwarg) == ArgRole.REPORT:
+            from frappe_vscode.utils import build_report_completion_item
+
+            snap = FRAPPE_PARSER.engine.get_snapshot()
             return lsp.CompletionList(False, [
-                lsp.CompletionItem(name, kind=lsp.CompletionItemKind.Reference,
-                                   insert_text=name if call.within_string else f'"{name}"')
+                build_report_completion_item(
+                    name,
+                    snap.reports.get(name),
+                    within_string=call.within_string,
+                    query=call.prefix,
+                )
                 for name in FRAPPE_PARSER.engine.search_reports(call.prefix)
             ])
         res = ROUTER.handle(details, params.position)
@@ -1568,11 +1607,31 @@ def _compute_hover(params: lsp.HoverParams, text_doc: _DocSnapshot) -> lsp.Hover
     if not token:
         return _api_hover(text_doc, position, fs_path)
 
+    if base_name == "hooks.py":
+        from frappe_engine.cron import format_cron_hover_markdown, looks_like_cron
+
+        hooks_ctx = extract_hooks_cursor_context(
+            text_doc.source,
+            position.line + 1,
+            position.character,
+            registry=FRAPPE_PARSER.engine.get_registry(),
+        )
+        if (hooks_ctx is not None and hooks_ctx.kind == "cron_expr") or looks_like_cron(token):
+            return lsp.Hover(
+                contents=lsp.MarkupContent(
+                    kind=lsp.MarkupKind.Markdown,
+                    value=format_cron_hover_markdown(token),
+                )
+            )
+
     merger = _editor_merger()
     eff = merger.get_effective_doctype(token)
     if eff is not None:
         non_layout = [f for f in eff.fields.values() if f.fieldtype not in _LAYOUT_FIELD_TYPES]
         custom_fields = [f for f in non_layout if f.is_custom]
+        runtime_fields = list((getattr(eff, "runtime_fields", {}) or {}).values())
+        is_virtual = bool(getattr(eff, "is_virtual", False))
+        badge = "Single DocType" if eff.issingle else ("Child Table" if eff.istable else "DocType")
         flags = [
             flag
             for flag, enabled in (
@@ -1580,14 +1639,16 @@ def _compute_hover(params: lsp.HoverParams, text_doc: _DocSnapshot) -> lsp.Hover
                 ("Child Table", eff.istable),
                 ("Single", eff.issingle),
                 ("Tree", eff.is_tree),
+                ("Virtual", is_virtual),
             )
             if enabled
         ]
         md = [
-            f"### DocType: `{eff.name}`",
+            f"### {badge}: `{eff.name}`",
             f"- **App:** `{eff.app_name}` · **Module:** `{eff.module}`",
             f"- **Fields:** {len(non_layout)}"
-            + (f" ({len(custom_fields)} custom)" if custom_fields else ""),
+            + (f" ({len(custom_fields)} custom)" if custom_fields else "")
+            + (f" · {len(runtime_fields)} runtime" if runtime_fields else ""),
         ]
         if flags:
             md.append(f"- **Flags:** {', '.join(flags)}")
@@ -1599,15 +1660,26 @@ def _compute_hover(params: lsp.HoverParams, text_doc: _DocSnapshot) -> lsp.Hover
             if len(custom_fields) > 6:
                 preview += f" (+{len(custom_fields) - 6} more)"
             md.append(f"- **Custom Fields:** {preview}")
+        if runtime_fields:
+            rt_preview = ", ".join(f"`{rf.fieldname}`" for rf in runtime_fields[:6])
+            if len(runtime_fields) > 6:
+                rt_preview += f" (+{len(runtime_fields) - 6} more)"
+            md.append(f"- **Runtime Fields:** {rt_preview}")
         if eff.property_overrides:
             md.append(f"- **Property Overrides:** {len(eff.property_overrides)}")
         if eff.child_tables:
-            md.append(
-                "- **Child Tables:** "
-                + ", ".join(f"`{k}` → `{v.name}`" for k, v in eff.child_tables.items())
-            )
+            ct_items = [f"`{k}` → `{v.name}`" for k, v in eff.child_tables.items()]
+            if len(ct_items) == 1:
+                md.append(f"- **Child Table:** {ct_items[0]}")
+            else:
+                md.append("- **Child Tables:**\n" + "\n".join(f"  - {item}" for item in ct_items))
         if eff.description:
             md.append(f"\n{eff.description}")
+        src_path = getattr(eff, "file_path", None)
+        if src_path:
+            src_uri = uris.from_fs_path(src_path)
+            if src_uri:
+                md.append(f"\n[Open `{os.path.basename(src_path)}`]({src_uri})")
         return lsp.Hover(
             contents=lsp.MarkupContent(kind=lsp.MarkupKind.Markdown, value="\n".join(md))
         )
@@ -1798,11 +1870,25 @@ def _compute_definition(
     return None
 
 
+def _compute_folding_ranges(
+    params: lsp.FoldingRangeParams, text_doc: _DocSnapshot
+) -> list[lsp.FoldingRange]:
+    fs_path = _uri_to_path_or_uri(params.text_document.uri)
+    if os.path.basename(fs_path).lower() != "patches.txt":
+        return []
+    from frappe_vscode.navigation_service import NavigationService
+
+    return NavigationService(FRAPPE_PARSER.engine, dep_inspector=DEP_INSPECTOR).folding_ranges_in_patches_txt(
+        text_doc.source
+    )
+
+
 def _compute_code_lens(uri: str, fs_path: str, source: str) -> list[lsp.CodeLens]:
     from frappe_vscode.codelens_service import (
         build_doctype_lenses,
         compute_bench_execute_lenses,
         compute_doctype_json_lenses,
+        compute_hooks_py_lenses,
         compute_js_form_lenses,
     )
 
@@ -1813,6 +1899,12 @@ def _compute_code_lens(uri: str, fs_path: str, source: str) -> list[lsp.CodeLens
         )
     if low_path.endswith((".js", ".jsx")):
         return compute_js_form_lenses(
+            FRAPPE_PARSER.engine, uri=uri, file_path=fs_path, source=source
+        )
+    if os.path.basename(low_path) == "hooks.py":
+        if not FRAPPE_PARSER.engine.get_snapshot().source_index_ready:
+            return []
+        return compute_hooks_py_lenses(
             FRAPPE_PARSER.engine, uri=uri, file_path=fs_path, source=source
         )
 
@@ -1860,6 +1952,7 @@ _LANGUAGE_HANDLERS = _register_language_handlers(
     compute_signature_help=_compute_signature_help,
     compute_hover=_compute_hover,
     compute_definition=_compute_definition,
+    compute_folding_ranges=_compute_folding_ranges,
     ready_doc=_ready_doc,
     uri_to_path=_uri_to_path_or_uri,
 )

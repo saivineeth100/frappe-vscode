@@ -264,6 +264,37 @@ class TestStep2RulesAndFixesE2E(unittest.TestCase):
             self.assertEqual(len(hk13), 1)
             self.assertIn("missing.js", hk13[0].message)
 
+    def test_fr_hk_013_allows_www_route_and_public_relative_assets(self) -> None:
+        from tempfile import TemporaryDirectory
+
+        with TemporaryDirectory() as td:
+            bench = Path(td)
+            pkg = bench / "apps" / "demo" / "demo"
+            (pkg / "www").mkdir(parents=True)
+            (pkg / "public" / "js").mkdir(parents=True)
+            (bench / "sites").mkdir()
+            (pkg / "__init__.py").write_text("", encoding="utf-8")
+            (pkg / "www" / "website_script.py").write_text("def get_context(context):\n    pass\n", encoding="utf-8")
+            (pkg / "public" / "custom.js").write_text("console.log(1);\n", encoding="utf-8")
+            hooks_path = pkg / "hooks.py"
+            hooks_code = (
+                'app_name = "demo"\n'
+                'web_include_js = ["website_script.js", "custom.js", "nonexistent_script.js"]\n'
+            )
+            hooks_path.write_text(hooks_code, encoding="utf-8")
+            engine = FrappeEngine(storage_dir=str(bench / ".cache"))
+            try:
+                engine.initialize([str(bench)], str(bench))
+                lookup = EngineLookupAdapter(engine)
+                svc = ValidationService()
+                src = _make_source(str(hooks_path), hooks_code, SourceLanguage.PYTHON)
+                res = svc.validate(ValidationRequest(source=src, app_name="demo", rel_path="demo/hooks.py", lookup=lookup))
+                hk13 = [f for f in res.findings if f.rule_id == "FR-HK-013"]
+                self.assertEqual(len(hk13), 1)
+                self.assertIn("nonexistent_script.js", hk13[0].message)
+            finally:
+                engine.close()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -45,13 +45,16 @@ SCHEDULER_EVENT_CATALOG: tuple[EventSpec, ...] = (
     EventSpec("all", "Runs on every scheduler tick (default every few minutes)"),
     EventSpec("hourly", "Runs once every hour on the short queue"),
     EventSpec("hourly_long", "Runs once every hour on the long queue"),
+    EventSpec("hourly_maintenance", "Runs once every hour on the maintenance queue"),
     EventSpec("daily", "Runs once every day on the short queue"),
     EventSpec("daily_long", "Runs once every day on the long queue"),
+    EventSpec("daily_maintenance", "Runs once every day on the maintenance queue"),
     EventSpec("weekly", "Runs once every week on the short queue"),
     EventSpec("weekly_long", "Runs once every week on the long queue"),
     EventSpec("monthly", "Runs once every month on the short queue"),
     EventSpec("monthly_long", "Runs once every month on the long queue"),
     EventSpec("yearly", "Runs once every year", since="15"),
+    EventSpec("annual", "Runs once every year (alias of yearly)"),
     EventSpec("cron", "Cron-expression keyed dictionary of scheduled callables"),
 )
 

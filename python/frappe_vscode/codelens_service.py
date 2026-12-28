@@ -163,6 +163,79 @@ def _to_peek_locations(raw_entries: list[dict[str, Any]]) -> list[dict[str, Any]
     return out
 
 
+def compute_hooks_py_lenses(
+    engine: FrappeEngine,
+    *,
+    uri: str,
+    file_path: str,
+    source: str,
+) -> list[lsp.CodeLens]:
+    """Emit clickable CodeLenses for ``hooks.py`` definitions (excluding the current file)."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return []
+
+    current_norm = os.path.normcase(os.path.abspath(file_path)) if file_path else ""
+    lenses: list[lsp.CodeLens] = []
+    seen_lines: set[tuple[str, int]] = set()
+    for node in tree.body:
+        target_name: str | None = None
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            target_name = node.targets[0].id
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            target_name = node.target.id
+        if not target_name:
+            continue
+        line_0 = max(0, getattr(node, "lineno", 1) - 1)
+        if (target_name, line_0) in seen_lines:
+            continue
+        seen_lines.add((target_name, line_0))
+
+        info = engine.get_hook_info(target_name)
+        if info is None:
+            continue
+        lens_range = lsp.Range(
+            start=lsp.Position(line=line_0, character=0),
+            end=lsp.Position(line=line_0, character=0),
+        )
+        call_sites = (*info.installed_call_sites, *info.custom_call_sites)
+        if call_sites:
+            site_locs = _to_peek_locations([{"file": s.file_path, "line": s.line} for s in call_sites])
+            count = len(site_locs)
+            label = f"{count} get_hooks usage" if count == 1 else f"{count} get_hooks usages"
+            lenses.append(
+                lsp.CodeLens(
+                    range=lens_range,
+                    command=lsp.Command(
+                        title=label,
+                        command="frappe-vscode.peekHookLocations",
+                        arguments=[uri, line_0, site_locs],
+                    ),
+                )
+            )
+        other_defs = [
+            u
+            for u in (*info.installed_usages, *info.custom_usages)
+            if not current_norm or os.path.normcase(os.path.abspath(u.file_path)) != current_norm
+        ]
+        if other_defs:
+            def_locs = _to_peek_locations([{"file": u.file_path, "line": u.line} for u in other_defs])
+            count = len(def_locs)
+            label = f"{count} other hooks.py"
+            lenses.append(
+                lsp.CodeLens(
+                    range=lens_range,
+                    command=lsp.Command(
+                        title=label,
+                        command="frappe-vscode.peekHookLocations",
+                        arguments=[uri, line_0, def_locs],
+                    ),
+                )
+            )
+    return lenses
+
+
 def build_doctype_lenses(
     engine: FrappeEngine,
     *,

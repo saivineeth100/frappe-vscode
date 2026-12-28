@@ -16,7 +16,7 @@ from typing import Any
 
 from lsprotocol import types as lsp
 
-from frappe_engine.bench_graph import FrappeEngine
+from frappe_engine.bench_graph import FrappeEngine, normalize_completion_query as _norm_query
 from frappe_engine.diagnostics.facts.json import (
     EncodedLinkFilterUnit,
     JsonArray,
@@ -118,31 +118,18 @@ class EditorIntelligenceService:
         )
         is_incomplete = len(matches) > cap
         trimmed = matches[:cap]
-        q = prefix.lower()
-        items: list[lsp.CompletionItem] = []
-        for dt_name in trimmed:
-            dt = self._engine.get_doctype(dt_name)
-            insert_text = dt_name if within_string else f'"{dt_name}"'
-            text_edit = (
-                lsp.TextEdit(range=replace_range, new_text=insert_text)
-                if replace_range is not None
-                else None
+        from frappe_vscode.utils import build_doctype_completion_item
+
+        items = [
+            build_doctype_completion_item(
+                dt_name,
+                self._engine.get_doctype(dt_name),
+                within_string=within_string,
+                replace_range=replace_range,
+                query=prefix,
             )
-            if dt is not None:
-                badge = "Single DocType" if dt.issingle else ("Child Table" if dt.istable else "DocType")
-                detail = f"{badge} · {dt.app_name} / {dt.module}"
-            else:
-                detail = "DocType"
-            items.append(
-                lsp.CompletionItem(
-                    label=dt_name,
-                    kind=lsp.CompletionItemKind.Class,
-                    detail=detail,
-                    insert_text=insert_text,
-                    text_edit=text_edit,
-                    sort_text="0" if dt_name.lower().startswith(q) else "1",
-                )
-            )
+            for dt_name in trimmed
+        ]
         return lsp.CompletionList(is_incomplete=is_incomplete, items=items)
 
     # ------------------------------------------------------------------
@@ -166,7 +153,7 @@ class EditorIntelligenceService:
         )
         if eff is None:
             return None
-        q = prefix.lower()
+        q = _norm_query(prefix)
         excluded = set(existing_fields)
         candidates: list[tuple[str, lsp.CompletionItem]] = []
         for fname, fobj in eff.fields.items():
@@ -178,7 +165,8 @@ class EditorIntelligenceService:
                 continue
             if link_only and fobj.fieldtype != "Link":
                 continue
-            if q and q not in fname.lower():
+            norm_fname = _norm_query(fname)
+            if q and q not in norm_fname:
                 continue
             insert_text = fname if within_string else f'"{fname}"'
             text_edit = (
@@ -188,7 +176,19 @@ class EditorIntelligenceService:
             )
             provenance = f" [Custom · {fobj.source_app}]" if fobj.is_custom else ""
             target = f" → {fobj.options}" if fobj.options and fobj.fieldtype in ("Link", "Table", "Table MultiSelect") else ""
-            sort_prefix = "0" if fname.lower().startswith(q) else "1"
+            sort_prefix = "0" if norm_fname.startswith(q) else "1"
+            label_desc = (
+                f"Custom · {fobj.source_app}"
+                if fobj.is_custom and fobj.source_app
+                else (fobj.label or eff.name)
+            )
+            md_lines = [f"**Field:** `{fname}`"]
+            if fobj.label:
+                md_lines.append(f"**Label:** {fobj.label}")
+            md_lines.append(f"**Type:** {fobj.fieldtype}{target}")
+            md_lines.append(f"**DocType:** `{eff.name}`")
+            if fobj.is_custom and fobj.source_app:
+                md_lines.append(f"**Source:** Custom Field (`{fobj.source_app}`)")
             candidates.append(
                 (
                     f"{sort_prefix}:{fname}",
@@ -196,7 +196,14 @@ class EditorIntelligenceService:
                         label=fname,
                         kind=lsp.CompletionItemKind.Field,
                         detail=f"{fobj.fieldtype}{target}{provenance}",
-                        documentation=fobj.label or None,
+                        label_details=lsp.CompletionItemLabelDetails(
+                            detail=f" · {fobj.fieldtype}{target}",
+                            description=label_desc,
+                        ),
+                        documentation=lsp.MarkupContent(
+                            kind=lsp.MarkupKind.Markdown,
+                            value="  \n".join(md_lines),
+                        ),
                         insert_text=insert_text,
                         text_edit=text_edit,
                         sort_text=sort_prefix,
@@ -207,7 +214,8 @@ class EditorIntelligenceService:
             for rf_name, rf in (getattr(eff, "runtime_fields", {}) or {}).items():
                 if rf_name in excluded or rf_name in eff.fields:
                     continue
-                if q and q not in rf_name.lower():
+                norm_rf = _norm_query(rf_name)
+                if q and q not in norm_rf:
                     continue
                 insert_text = rf_name if within_string else f'"{rf_name}"'
                 text_edit = (
@@ -215,14 +223,26 @@ class EditorIntelligenceService:
                     if replace_range is not None
                     else None
                 )
-                sort_prefix = "0" if rf_name.lower().startswith(q) else "1"
+                sort_prefix = "0" if norm_rf.startswith(q) else "1"
                 candidates.append(
                     (
                         f"{sort_prefix}:{rf_name}",
                         lsp.CompletionItem(
                             label=rf_name,
-                            kind=lsp.CompletionItemKind.Field,
+                            kind=lsp.CompletionItemKind.Property,
                             detail=f"Runtime field ({rf.source}) · {eff.name}",
+                            label_details=lsp.CompletionItemLabelDetails(
+                                detail=" · Runtime",
+                                description=eff.name,
+                            ),
+                            documentation=lsp.MarkupContent(
+                                kind=lsp.MarkupKind.Markdown,
+                                value=(
+                                    f"**Runtime Field:** `{rf_name}`  \n"
+                                    f"**DocType:** `{eff.name}`  \n"
+                                    f"**Source:** `{rf.source}` (in-memory only, not a DB column)"
+                                ),
+                            ),
                             insert_text=insert_text,
                             text_edit=text_edit,
                             sort_text=sort_prefix,

@@ -693,6 +693,60 @@ class TestFrappeSemanticTokens(unittest.TestCase):
         self.assertEqual(asyncio.run(lsp_server.provide_frappe_semantic_tokens(None)), {"tokens": []})
         self.assertEqual(asyncio.run(lsp_server.provide_frappe_semantic_tokens({})), {"tokens": []})
 
+    def test_patches_txt_semantic_tokens(self) -> None:
+        from pathlib import Path  # pylint: disable=import-outside-toplevel
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            app_dir = root / "apps" / "my_app" / "my_app"
+            patch_dir = app_dir / "patches"
+            patch_dir.mkdir(parents=True)
+            (root / "sites").mkdir()
+            (app_dir / "__init__.py").write_text("", encoding="utf-8")
+            (app_dir / "hooks.py").write_text('app_name = "my_app"\n', encoding="utf-8")
+            (patch_dir / "__init__.py").write_text("", encoding="utf-8")
+            (patch_dir / "v1_fix.py").write_text("def execute():\n    pass\n", encoding="utf-8")
+            patches_path = app_dir / "patches.txt"
+            patches_text = "\n".join(
+                [
+                    "# Header comment",
+                    "[pre_model_sync]",
+                    "my_app.patches.v1_fix #2025-01-01",
+                    "my_app.patches.missing_mod # trailing note",
+                    "[post_model_sync]",
+                    "execute:frappe.reload_doc('core', 'doctype', 'user', force=True) #2025-02-01",
+                    "",
+                ]
+            )
+            patches_path.write_text(patches_text, encoding="utf-8")
+
+            engine = FrappeEngine(storage_dir=str(root / ".cache"))
+            try:
+                engine.initialize([str(root / "apps" / "my_app")], configured_bench_path=str(root))
+                tokenizer = FrappeSemanticTokenizer(engine)
+                spans = tokenizer.tokenize_file(str(patches_path), source=patches_text, language_id="plaintext")
+                by_key = {(s.line, s.start_char, s.length): s.token_type for s in spans}
+
+                self.assertEqual(by_key.get((0, 0, len("# Header comment"))), "comment")
+                self.assertEqual(by_key.get((1, 0, len("[pre_model_sync]"))), "keyword")
+                self.assertEqual(by_key.get((2, 0, len("my_app.patches.v1_fix"))), "frappeEndpoint")
+                suffix_start = patches_text.splitlines()[2].index("#2025-01-01")
+                self.assertEqual(by_key.get((2, suffix_start, len("#2025-01-01"))), "number")
+                # Unresolved module path must NOT be highlighted as verified endpoint
+                self.assertNotIn((3, 0, len("my_app.patches.missing_mod")), by_key)
+                note_start = patches_text.splitlines()[3].index("# trailing note")
+                self.assertEqual(by_key.get((3, note_start, len("# trailing note"))), "comment")
+                self.assertEqual(by_key.get((4, 0, len("[post_model_sync]"))), "keyword")
+                exec_line = patches_text.splitlines()[5]
+                self.assertEqual(by_key.get((5, 0, len("execute:"))), "keyword")
+                self.assertEqual(by_key.get((5, exec_line.index("reload_doc"), len("reload_doc"))), "function")
+                self.assertEqual(by_key.get((5, exec_line.index("'core'"), len("'core'"))), "string")
+                self.assertEqual(by_key.get((5, exec_line.index("force"), len("force"))), "parameter")
+                self.assertEqual(by_key.get((5, exec_line.index("True"), len("True"))), "keyword")
+                self.assertEqual(by_key.get((5, exec_line.index("#2025-02-01"), len("#2025-02-01"))), "number")
+            finally:
+                engine.close()
+
 
 if __name__ == "__main__":
     unittest.main()

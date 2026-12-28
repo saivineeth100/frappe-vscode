@@ -236,6 +236,35 @@ class TestCodeLensAndInspector(unittest.TestCase):
             self.assertTrue(any("js usage" in l.command.title for l in js_lenses), [l.command.title for l in js_lenses])
             self.assertTrue(any(l.command.title.startswith("Frappe Hooks (Sales Invoice):") for l in js_lenses))
 
+    def test_hooks_py_usage_codelenses(self) -> None:
+        from frappe_vscode.codelens_service import compute_hooks_py_lenses
+
+        hooks_py = os.path.join(self.pkg, "hooks.py")
+        reader_py = os.path.join(self.pkg, "hook_reader.py")
+        self.engine.set_buffer(
+            reader_py,
+            'import frappe\ndef read_events():\n    return frappe.get_hooks("doc_events")\n',
+            "python",
+            version=1,
+        )
+        try:
+            with open(hooks_py, encoding="utf-8") as fh:
+                hooks_src = fh.read()
+            lenses = compute_hooks_py_lenses(
+                self.engine,
+                uri=f"file://{hooks_py}",
+                file_path=hooks_py,
+                source=hooks_src,
+            )
+            titles = [l.command.title for l in lenses if l.command]
+            self.assertTrue(lenses, "Expected get_hooks usage CodeLens")
+            self.assertTrue(all(l.command and l.command.command == "frappe-vscode.peekHookLocations" for l in lenses))
+            self.assertEqual(titles, ["1 get_hooks usage"])
+            # Current hooks.py definition must never be counted as another definition or usage
+            self.assertFalse(any("hooks.py" in t for t in titles), titles)
+        finally:
+            self.engine.remove_buffer(reader_py)
+
 
 if __name__ == "__main__":
     unittest.main()

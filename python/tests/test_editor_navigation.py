@@ -118,6 +118,7 @@ class TestEditorNavigation(unittest.TestCase):
         self.nav = NavigationService(self.engine)
 
     def tearDown(self) -> None:
+        self.engine.close()
         self._tmp.cleanup()
 
     # --- F036 & F038: patches.txt completion & navigation ---
@@ -129,11 +130,13 @@ class TestEditorNavigation(unittest.TestCase):
         labels = [i.label for i in res.items]
         self.assertIn("[pre_model_sync]", labels)
 
-        # No completion inside comment or inline execute:
+        # No completion inside comment
         self.assertIsNone(self.nav.complete_patches_txt("# [pre_", lsp.Position(line=0, character=7)))
-        self.assertIsNone(
-            self.nav.complete_patches_txt("execute:demo_app.", lsp.Position(line=0, character=17))
-        )
+
+        # Inline execute: offers dotted callable completions
+        exec_res = self.nav.complete_patches_txt("execute:demo_app.api.", lsp.Position(line=0, character=21))
+        self.assertIsNotNone(exec_res)
+        self.assertIn("demo_app.api.on_invoice_validate", [i.label for i in exec_res.items])
 
         # Module completion offers indexed patch modules
         mod_src = "[pre_model_sync]\ndemo_app.patches.v1.\n"
@@ -153,11 +156,38 @@ class TestEditorNavigation(unittest.TestCase):
         # Line 4 (0-indexed) is top-level `def execute():`, NOT line 1 nested `Helper.execute`
         self.assertEqual(locs[0].range.start.line, 4)
 
-        # Inline execute: returns empty (no synthesized execute target)
+        # Inline execute: unresolved symbol returns empty
         inline_locs = self.nav.definition_in_patches_txt(
             src, self.patches_txt, lsp.Position(line=3, character=10)
         )
         self.assertEqual(inline_locs, [])
+
+        # Inline execute: resolved dotted callable navigates directly to its definition
+        exec_src = "execute:demo_app.api.on_invoice_validate()\n"
+        exec_locs = self.nav.definition_in_patches_txt(
+            exec_src, self.patches_txt, lsp.Position(line=0, character=25)
+        )
+        self.assertEqual(len(exec_locs), 1)
+        self.assertTrue(exec_locs[0].uri.endswith("api.py"))
+
+    def test_patches_txt_folding_ranges(self) -> None:
+        src = (
+            "[pre_model_sync]\n"
+            "demo_app.patches.v1.fix_status\n"
+            "execute:frappe.reload_doc('core', 'doctype', 'user')\n"
+            "\n"
+            "[post_model_sync]\n"
+            "demo_app.patches.v1.after_sync\n"
+            "\n"
+        )
+        ranges = self.nav.folding_ranges_in_patches_txt(src)
+        self.assertEqual(
+            [(r.start_line, r.end_line, r.kind) for r in ranges],
+            [
+                (0, 2, lsp.FoldingRangeKind.Region),
+                (4, 5, lsp.FoldingRangeKind.Region),
+            ],
+        )
 
     # --- F034 & F039: hooks.py dotted-path completion & bidirectional navigation ---
 

@@ -820,8 +820,9 @@ def extract_hooks_cursor_context(
             and effective_stack[0][1]
             and effective_stack[0][2] == "cron"
             and effective_stack[1][0] == "dict"
-            and effective_stack[1][1]
         ):
+            if not effective_stack[1][1]:
+                return HooksCursorContext("cron_expr", stmt_lhs, prefix, within_string)
             if len(effective_stack) == 2 or (len(effective_stack) == 3 and effective_stack[2][0] == "list"):
                 return HooksCursorContext(
                     "python_target", stmt_lhs, prefix, within_string, target_kind="callable"

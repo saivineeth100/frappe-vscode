@@ -88,7 +88,7 @@ export function classifySavedFileNudge(
             recipe: 'clear-cache',
             app,
             filePath: resolvedFile,
-            message: `Saved ${app}/hooks.py — consider running Clear Cache to refresh hook definitions.`,
+            message: `Saved ${app}/hooks.py — consider running Bench: Clear Cache (bench clear-cache) to refresh hook definitions.`,
         };
     }
 

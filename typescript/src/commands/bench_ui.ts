@@ -176,23 +176,23 @@ export interface QuickMenuEntry {
  */
 export function buildQuickMenuEntries(serverId: string, capabilities: { isBenchWorkspace: boolean }): QuickMenuEntry[] {
     const entries: QuickMenuEntry[] = [
-        { label: '$(search) Find DocType or Report', command: `${serverId}.findDocType` },
-        { label: '$(inspect) Open DocType Inspector', command: `${serverId}.openDocTypeInspector` },
-        { label: '$(type-hierarchy) Show DocType Relationship Graph', command: `${serverId}.showDocTypeGraph` },
-        { label: '$(globe) Open DocType in Desk', command: `${serverId}.openInDesk` },
-        { label: '$(file-code) Preview Static SQL (Read-Only)', command: `${serverId}.previewStaticSql` },
-        { label: '$(references) Preview Rename Impact (Read-Only)', command: `${serverId}.previewRenameImpact` },
-        { label: '$(book) Lookup Translation Catalogue', command: `${serverId}.lookupTranslations` },
+        { label: '$(search) Extension: Find DocType or Report', command: `${serverId}.findDocType` },
+        { label: '$(inspect) Extension: Open DocType Inspector', command: `${serverId}.openDocTypeInspector` },
+        { label: '$(type-hierarchy) Extension: Show DocType Relationship Graph', command: `${serverId}.showDocTypeGraph` },
+        { label: '$(globe) Bench: Open DocType in Desk', command: `${serverId}.openInDesk` },
+        { label: '$(file-code) Extension: Preview Static SQL (Read-Only)', command: `${serverId}.previewStaticSql` },
+        { label: '$(references) Extension: Preview Rename Impact (Read-Only)', command: `${serverId}.previewRenameImpact` },
+        { label: '$(book) Extension: Lookup Translation Catalogue', command: `${serverId}.lookupTranslations` },
     ];
 
     if (capabilities.isBenchWorkspace) {
         entries.push(
             {
-                label: '$(dashboard) Open Bench Dashboard',
+                label: '$(dashboard) Bench: Dashboard',
                 description: 'Health, Processes, Sites & Apps',
                 command: `${serverId}.showBenchDashboard`,
             },
-            { label: '$(server-environment) Switch Active Frappe Site', command: `${serverId}.switchSite` },
+            { label: '$(server-environment) Bench: Switch Active Site', command: `${serverId}.switchSite` },
             {
                 label: '$(layers) Bench: Manage Site',
                 description: 'Create, Drop, Modes, Backup & Restore',
@@ -204,14 +204,18 @@ export function buildQuickMenuEntries(serverId: string, capabilities: { isBenchW
             { label: '$(tools) Bench: Maintenance, Build & Fixtures', command: `${serverId}.benchMaintenance` },
             { label: '$(database) Bench: Migrate Active Site', command: `${serverId}.benchMigrate` },
             { label: '$(tools) Bench: Build Assets', command: `${serverId}.benchBuild` },
-            { label: '$(clear-all) Bench: Clear Cache', command: `${serverId}.benchClearCache` },
+            {
+                label: '$(clear-all) Bench: Clear Cache',
+                description: 'Runs bench clear-cache on active site',
+                command: `${serverId}.benchClearCache`,
+            },
             { label: '$(terminal) Bench: Open Interactive Console', command: `${serverId}.benchConsole` },
-            { label: '$(debug-alt) Debug Frappe (debugpy)', command: `${serverId}.debugFrappe` },
-            { label: '$(output) Stream Bench Logs', command: `${serverId}.streamBenchLogs` },
-            { label: '$(notebook) New Site Notebook (.frappenb)', command: `${serverId}.newSiteNotebook` },
-            { label: '$(table) Quick Record Peeker (Active Site)', command: `${serverId}.peekRecords` },
-            { label: '$(diff) Compare Site Metadata with Workspace', command: `${serverId}.compareSiteMetadata` },
-            { label: '$(radio-tower) Open Endpoint HTTP Workbench', command: `${serverId}.openEndpointWorkbench` },
+            { label: '$(debug-alt) Bench: Debug Frappe (debugpy)', command: `${serverId}.debugFrappe` },
+            { label: '$(output) Bench: Stream Logs', command: `${serverId}.streamBenchLogs` },
+            { label: '$(notebook) Bench: New Site Notebook (.frappenb)', command: `${serverId}.newSiteNotebook` },
+            { label: '$(table) Bench: Quick Record Peeker (Active Site)', command: `${serverId}.peekRecords` },
+            { label: '$(diff) Bench: Compare Site Metadata with Workspace', command: `${serverId}.compareSiteMetadata` },
+            { label: '$(radio-tower) Bench: Open Endpoint HTTP Workbench', command: `${serverId}.openEndpointWorkbench` },
         );
     }
 
@@ -227,21 +231,74 @@ export function buildQuickMenuEntries(serverId: string, capabilities: { isBenchW
             label: '$(symbol-interface) Scaffold: Generate TypeScript Interface (.d.ts)',
             command: `${serverId}.generateTypeScriptInterface`,
         },
-        { label: '$(checklist) Validate Workspace Diagnostics', command: `${serverId}.validateWorkspace` },
-        { label: '$(wand) Fix All Safe Local Diagnostics', command: `${serverId}.fixAllDiagnostics` },
-        { label: '$(stop-circle) Cancel Workspace Validation', command: `${serverId}.cancelWorkspaceValidation` },
-        { label: '$(clear-all) Clear Diagnostic Cache', command: `${serverId}.clearDiagnosticCache` },
-        { label: '$(graph) Show Index Statistics', command: `${serverId}.showIndexStatistics` },
-        { label: '$(settings) Configure Workspace LSP Apps', command: `${serverId}.configureWorkspaceLspApps` },
-        { label: '$(settings) Configure Active Site LSP Apps', command: `${serverId}.configureSiteLspApps` },
-        { label: '$(refresh) Refresh Apps Explorer', command: `${serverId}.refreshApps` },
-        { label: '$(sync) Reindex Bench Cache', command: `${serverId}.reindexBench` },
-        { label: '$(plug) View MCP Server Status & Port', command: '__mcpStatus' },
-        { label: '$(export) Copy / Export .mcp.json for External Agents', command: `${serverId}.copyMcpConfig` },
-        { label: '$(sparkle) Sync AI Agent Skills to Workspace', command: `${serverId}.syncSkills` },
-        { label: '$(debug-restart) Restart Language Server', command: `${serverId}.restart` },
-        { label: '$(output) Show Frappe Language Server Logs', command: `${serverId}.showLogs` },
-        { label: '$(output) Open Frappe AI / MCP Output Logs', command: '__openMcpLogs' },
+        {
+            label: '$(checklist) Extension: Validate Workspace Diagnostics',
+            description: 'Static checks across workspace',
+            command: `${serverId}.validateWorkspace`,
+        },
+        {
+            label: '$(wand) Extension: Fix All Safe Local Diagnostics',
+            description: 'Applies safe local quick fixes',
+            command: `${serverId}.fixAllDiagnostics`,
+        },
+        {
+            label: '$(stop-circle) Extension: Cancel Workspace Validation',
+            command: `${serverId}.cancelWorkspaceValidation`,
+        },
+        {
+            label: '$(clear-all) Extension: Clear Diagnostic Cache',
+            description: 'Clears local VS Code diagnostic cache only',
+            command: `${serverId}.clearDiagnosticCache`,
+        },
+        {
+            label: '$(graph) Extension: Show Index Statistics',
+            description: 'Local SQLite index stats',
+            command: `${serverId}.showIndexStatistics`,
+        },
+        {
+            label: '$(settings) Extension: Configure Workspace LSP Apps',
+            description: 'Choose apps indexed by LSP',
+            command: `${serverId}.configureWorkspaceLspApps`,
+        },
+        {
+            label: '$(settings) Extension: Configure Active Site LSP Apps',
+            description: 'Choose apps for active site LSP',
+            command: `${serverId}.configureSiteLspApps`,
+        },
+        {
+            label: '$(refresh) Extension: Refresh Apps Explorer',
+            description: 'Reloads sidebar tree view',
+            command: `${serverId}.refreshApps`,
+        },
+        {
+            label: '$(sync) Extension: Rebuild Local Index Cache',
+            description: 'Reindexes workspace into local SQLite (no bench changes)',
+            command: `${serverId}.reindexBench`,
+        },
+        {
+            label: '$(plug) Extension: View MCP Server Status & Port',
+            command: '__mcpStatus',
+        },
+        {
+            label: '$(export) Extension: Copy / Export .mcp.json for External Agents',
+            command: `${serverId}.copyMcpConfig`,
+        },
+        {
+            label: '$(sparkle) Extension: Sync AI Agent Skills to Workspace',
+            command: `${serverId}.syncSkills`,
+        },
+        {
+            label: '$(debug-restart) Extension: Restart Language Server',
+            command: `${serverId}.restart`,
+        },
+        {
+            label: '$(output) Extension: Show Language Server Logs',
+            command: `${serverId}.showLogs`,
+        },
+        {
+            label: '$(output) Extension: Open AI / MCP Output Logs',
+            command: '__openMcpLogs',
+        },
     );
 
     return entries;

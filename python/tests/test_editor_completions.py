@@ -148,6 +148,89 @@ class TestEditorCompletions(unittest.TestCase):
         for item in singles.items:
             self.assertTrue(item.label.startswith("Single Setting "))
 
+    def test_completions_ignore_spaces_separators_and_case(self) -> None:
+        # DocTypes: no spaces, underscores, hyphens, mixed case all match "Sales Invoice"
+        for query in ("salesinv", "sales_inv", "sales-inv", "SALES  INVOICE"):
+            with self.subTest(doctype_query=query):
+                res = self.service.complete_doctypes(query, within_string=True)
+                self.assertIn("Sales Invoice", [i.label for i in res.items])
+
+        # Fields: spaces/hyphens/case match snake_case fields on Sales Invoice
+        for query in ("customer name", "customername", "CUSTOMER-NAME"):
+            with self.subTest(field_query=query):
+                res = self.service.complete_fields("Sales Invoice", query, within_string=True)
+                self.assertIsNotNone(res)
+                assert res is not None
+                labels = [i.label for i in res.items]
+                self.assertTrue(any("customer" in lbl for lbl in labels), f"No match for {query}: {labels}")
+
+        # Hook names: spaces/hyphens/case match snake_case hook names
+        hooks = list(self.engine.search_hook_names("DOC EVENTS"))
+        self.assertIn("doc_events", hooks)
+
+    def test_doctype_completions_use_rich_vscode_metadata(self) -> None:
+        from frappe_vscode.utils import GetDocTypeCompletion
+
+        res = self.service.complete_doctypes("Sales Invoice", within_string=True)
+        si = next(i for i in res.items if i.label == "Sales Invoice")
+        self.assertEqual(si.kind, lsp.CompletionItemKind.Class)
+        self.assertIsNotNone(si.label_details)
+        assert si.label_details is not None
+        self.assertNotIn("Module -", si.label_details.description or "")
+        self.assertIn("·", si.label_details.description or "")
+        self.assertIsInstance(si.documentation, lsp.MarkupContent)
+        assert isinstance(si.documentation, lsp.MarkupContent)
+        self.assertEqual(si.documentation.kind, lsp.MarkupKind.Markdown)
+        self.assertIn("**App:**", si.documentation.value)
+        self.assertIn("**Module:**", si.documentation.value)
+
+        # Child table uses Interface icon and "Child Table" badge
+        child_res = self.service.complete_doctypes("Sales Invoice Item", within_string=True)
+        child = next(i for i in child_res.items if i.label == "Sales Invoice Item")
+        self.assertEqual(child.kind, lsp.CompletionItemKind.Interface)
+        assert child.label_details is not None
+        self.assertIn("Child Table", child.label_details.detail or "")
+
+        # Single DocType uses Struct icon and "Single" badge
+        single_res = self.service.complete_doctypes("Single Setting ", within_string=True, single_only=True)
+        self.assertGreater(len(single_res.items), 0)
+        single = single_res.items[0]
+        self.assertEqual(single.kind, lsp.CompletionItemKind.Struct)
+        assert single.label_details is not None
+        self.assertIn("Single", single.label_details.detail or "")
+
+        # Prefix match sorts ahead of substring match
+        sub_res = self.service.complete_doctypes("Invoice", within_string=True)
+        sub = next(i for i in sub_res.items if i.label == "Sales Invoice")
+        self.assertEqual(si.sort_text, "0")
+        self.assertEqual(sub.sort_text, "1")
+
+        # Legacy GetDocTypeCompletion reuses the same rich item format
+        class _FakeParser:
+            engine = self.engine
+
+        legacy = GetDocTypeCompletion("Sales Invoice", _FakeParser(), within_string=True)
+        self.assertIsNotNone(legacy)
+        assert legacy is not None
+        self.assertEqual(legacy.kind, lsp.CompletionItemKind.Class)
+        assert legacy.label_details is not None
+        self.assertNotIn("Module -", legacy.label_details.description or "")
+
+    def test_field_completions_use_rich_vscode_metadata(self) -> None:
+        res = self.service.complete_fields("Sales Invoice", "customer", within_string=True)
+        self.assertIsNotNone(res)
+        assert res is not None
+        item = next(i for i in res.items if "customer" in i.label)
+        self.assertEqual(item.kind, lsp.CompletionItemKind.Field)
+        self.assertIsNotNone(item.label_details)
+        assert item.label_details is not None
+        self.assertTrue(item.label_details.detail)
+        self.assertIsInstance(item.documentation, lsp.MarkupContent)
+        assert isinstance(item.documentation, lsp.MarkupContent)
+        self.assertEqual(item.documentation.kind, lsp.MarkupKind.Markdown)
+        self.assertIn("**Field:**", item.documentation.value)
+        self.assertIn("**Type:**", item.documentation.value)
+
     def test_f018_ignores_unrelated_quoted_strings_and_uses_quote_safe_edit(self) -> None:
         py_unrelated = 'msg = "Alpha Doc "\n'
         res = self.service.complete_document(

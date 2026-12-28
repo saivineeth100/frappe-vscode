@@ -715,9 +715,10 @@ class TestRegistryPythonTreeAndHooks(unittest.TestCase):
                     )
                     self.assertIsNotNone(hover_res)
                     assert hover_res is not None
-                    self.assertIn("Installed Apps", hover_res.contents.value)
-                    self.assertIn("Custom Apps", hover_res.contents.value)
+                    self.assertIn("Installed", hover_res.contents.value)
+                    self.assertIn("Custom", hover_res.contents.value)
                     self.assertIn("Sales Invoice", hover_res.contents.value)
+                    self.assertNotIn(str(root), hover_res.contents.value)
 
                     def_res = lsp_server._compute_definition(
                         lsp.DefinitionParams(
