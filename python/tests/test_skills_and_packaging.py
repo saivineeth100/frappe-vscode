@@ -82,11 +82,12 @@ class TestSkillsAndPackaging(unittest.TestCase):
         self.assertNotIn("branches:", release_text)
         self.assertIn("- 'tag-*'", release_text)
         self.assertIn('npx vsce package --target "${{ matrix.target }}"', release_text)
-        self.assertIn('publish --packagePath "${vsix}"', release_text)
+        self.assertIn('publish --oidc --packagePath "${vsix}"', release_text)
         for target in ("linux-x64", "linux-arm64", "darwin-arm64", "darwin-x64", "win32-x64", "win32-arm64"):
             self.assertIn(f"target: {target}", release_text)
         self.assertIn("--pre-release", release_text)
-        self.assertIn("VSCE_PAT", release_text)
+        self.assertIn("id-token: write", release_text)
+        self.assertNotIn("VSCE_PAT", release_text)
 
         match = re.search(r"\[\[ ! \"\$\{TAG\}\" =~ (\^[^ ]+\$) \]\]", release_text)
         self.assertIsNotNone(match, "release.yml must strictly validate release tag format")

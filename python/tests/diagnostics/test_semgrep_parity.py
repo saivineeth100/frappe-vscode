@@ -49,7 +49,8 @@ class TestSemgrepDifferentialParity(unittest.TestCase):
             expected_sha = row["sha256"]
             fpath = UPSTREAM_ROOT / rel
             self.assertTrue(fpath.is_file(), f"Missing upstream fixture: {rel}")
-            actual_sha = hashlib.sha256(fpath.read_bytes()).hexdigest()
+            # Normalize CRLF so Windows checkouts and bind-mounts match LF manifest hashes.
+            actual_sha = hashlib.sha256(fpath.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
             self.assertEqual(actual_sha, expected_sha, f"Checksum drift in read-only fixture {rel}")
 
     def test_all_50_upstream_semgrep_selectors_are_mapped(self) -> None:

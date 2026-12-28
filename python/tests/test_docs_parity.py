@@ -21,7 +21,7 @@ from build.verify_docs import (
 class DocsParityTests(unittest.TestCase):
     def test_gfm_slugify_preserves_em_dash_double_hyphen(self) -> None:
         self.assertEqual(
-            gfm_slugify("CI example - capture without masking the exit"),
+            gfm_slugify("CI example — capture without masking the exit"),
             "ci-example--capture-without-masking-the-exit",
         )
 
