@@ -30,6 +30,7 @@ import {
     SiteAllowTestsState,
 } from './siteTestGate';
 import {
+    AttributedLeafOutcome,
     attributeTestOutcomes,
     createLiveTestResultStream,
     detectRunnerNotice,
@@ -42,6 +43,7 @@ import {
     shouldUseJUnitXml,
     TestOutcomeStatus,
 } from './testResultParser';
+import { createTimedBatcher, mapWithConcurrency } from './testPerfUtils';
 import {
     buildRunTestsArgv,
     describeSelectorArgs,
@@ -78,9 +80,18 @@ interface DiscoveredFileRecord {
     readonly classes: ReturnType<typeof parseFrappeTestFile>;
 }
 
+type LiveUiUpdate =
+    | { readonly kind: 'started'; readonly ids: readonly string[] }
+    | { readonly kind: 'outcome'; readonly id: string; readonly outcome: AttributedLeafOutcome };
+
 const TEST_LAYOUT_STATE_KEY = 'frappe-vscode.testTreeLayout';
 const GROUPED_CONTEXT_KEY = 'frappe-vscode.testsGroupedByModule';
 const TEMP_DIR_NAME = 'frappe-vscode-tests';
+const MAX_TEST_FILE_BYTES = 2 * 1024 * 1024;
+const DISCOVERY_CONCURRENCY = 16;
+const WATCHER_DEBOUNCE_MS = 250;
+const LIVE_UI_FLUSH_MS = 50;
+const OUTPUT_FLUSH_MS = 60;
 
 export async function resolveBenchExecutable(benchRoot?: string): Promise<string | undefined> {
     const configured = vscode.workspace.getConfiguration('frappe-vscode').get<string>('benchExecutable', '').trim();
@@ -119,11 +130,15 @@ export class FrappeTestController implements vscode.Disposable {
     private readonly runProfile: vscode.TestRunProfile;
     private readonly metaByItem = new WeakMap<vscode.TestItem, TestNodeMeta>();
     private readonly discoveredFiles = new Map<string, DiscoveredFileRecord>();
+    private readonly fileStatCache = new Map<string, { mtimeMs: number; size: number }>();
     private readonly modulesByApp = new Map<string, Map<string, string>>();
     private readonly appPathByName = new Map<string, string>();
     private readonly xmlrunnerCache = new Map<string, boolean>();
     private readonly devDepsSatisfiedCache = new Set<string>();
+    private readonly pendingRefreshUris = new Map<string, vscode.Uri>();
+    private readonly pendingDeleteKeys = new Set<string>();
     private readonly disposables: vscode.Disposable[] = [];
+    private watcherFlushTimer?: NodeJS.Timeout;
     private activeSite?: string;
     private benchRoot?: string;
     private frappeMajorVersion: FrappeMajorVersion = FrappeMajorVersion.Unknown;
@@ -150,6 +165,7 @@ export class FrappeTestController implements vscode.Disposable {
             }
         };
         this.controller.refreshHandler = async () => {
+            this.fileStatCache.clear();
             await this.discoverAllTests();
         };
 
@@ -167,16 +183,16 @@ export class FrappeTestController implements vscode.Disposable {
         );
 
         const watcher = vscode.workspace.createFileSystemWatcher('**/test_*.py');
-        watcher.onDidCreate((uri) => void this.refreshFile(uri));
-        watcher.onDidChange((uri) => void this.refreshFile(uri));
-        watcher.onDidDelete((uri) => this.removeFile(uri));
+        watcher.onDidCreate((uri) => this.queueRefreshFile(uri));
+        watcher.onDidChange((uri) => this.queueRefreshFile(uri));
+        watcher.onDidDelete((uri) => this.queueRemoveFile(uri));
 
         this.disposables.push(
             this.controller,
             watcher,
             vscode.workspace.onDidSaveTextDocument((doc) => {
                 if (doc.fileName.endsWith('.py') && path.basename(doc.fileName).startsWith('test_')) {
-                    void this.refreshFile(doc.uri);
+                    this.queueRefreshFile(doc.uri);
                 }
             }),
             // Non-stealing active-editor test discovery for test files AND DocType controller siblings.
@@ -186,12 +202,12 @@ export class FrappeTestController implements vscode.Disposable {
                 }
                 const base = path.basename(editor.document.fileName);
                 if (base.startsWith('test_')) {
-                    void this.refreshFile(editor.document.uri);
+                    this.queueRefreshFile(editor.document.uri);
                 } else {
                     const siblingTest = path.join(path.dirname(editor.document.fileName), `test_${base}`);
                     void fs.pathExists(siblingTest).then((exists) => {
                         if (exists) {
-                            void this.refreshFile(vscode.Uri.file(siblingTest));
+                            this.queueRefreshFile(vscode.Uri.file(siblingTest));
                         }
                     });
                 }
@@ -361,7 +377,7 @@ export class FrappeTestController implements vscode.Disposable {
         }
         await this.loadAppModules(apps);
 
-        const nextFiles = new Map<string, DiscoveredFileRecord>();
+        const urisToParse: vscode.Uri[] = [];
         for (const app of apps) {
             const pkgDir = path.join(app.path, app.name);
             if (!(await fs.pathExists(pkgDir))) {
@@ -374,21 +390,42 @@ export class FrappeTestController implements vscode.Disposable {
             );
             for (const uri of files) {
                 const rel = path.relative(pkgDir, uri.fsPath);
-                if (!isDiscoverableTestPath(rel)) {
-                    continue;
-                }
-                const rec = await this.parseFileRecord(uri, apps);
-                if (rec) {
-                    nextFiles.set(uri.toString(), rec);
+                if (isDiscoverableTestPath(rel)) {
+                    urisToParse.push(uri);
                 }
             }
         }
 
+        const parsed = await mapWithConcurrency(urisToParse, DISCOVERY_CONCURRENCY, (uri) =>
+            this.parseFileRecord(uri, apps),
+        );
+
+        const seenKeys = new Set<string>(urisToParse.map((u) => u.toString()));
+        for (const cachedKey of this.fileStatCache.keys()) {
+            if (!seenKeys.has(cachedKey)) {
+                this.fileStatCache.delete(cachedKey);
+            }
+        }
+
         this.discoveredFiles.clear();
-        for (const [k, v] of nextFiles.entries()) {
-            this.discoveredFiles.set(k, v);
+        for (const rec of parsed) {
+            if (rec) {
+                this.discoveredFiles.set(rec.uri.toString(), rec);
+            }
         }
         this.rebuildTree();
+    }
+
+    private async statFileIfEligible(fsPath: string): Promise<{ mtimeMs: number; size: number } | undefined> {
+        try {
+            const stat = await fs.stat(fsPath);
+            if (!stat.isFile() || stat.size > MAX_TEST_FILE_BYTES) {
+                return undefined;
+            }
+            return { mtimeMs: stat.mtimeMs, size: stat.size };
+        } catch {
+            return undefined;
+        }
     }
 
     private async parseFileRecord(
@@ -398,17 +435,34 @@ export class FrappeTestController implements vscode.Disposable {
         if (uri.scheme !== 'file') {
             return undefined;
         }
+        const key = uri.toString();
+        const stat = await this.statFileIfEligible(uri.fsPath);
+        if (!stat) {
+            this.fileStatCache.delete(key);
+            return undefined;
+        }
+
+        const cachedStat = this.fileStatCache.get(key);
+        if (cachedStat && cachedStat.mtimeMs === stat.mtimeMs && cachedStat.size === stat.size) {
+            return this.discoveredFiles.get(key);
+        }
+
         const doctypeHint = await this.readDocTypeHint(uri.fsPath);
         const info = classifyTestFile(uri.fsPath, apps, this.modulesByApp, doctypeHint);
         if (!info || !isDiscoverableTestPath(info.relativeFileLabel)) {
+            this.fileStatCache.delete(key);
             return undefined;
         }
+
         let text: string;
         try {
             text = await fs.readFile(uri.fsPath, 'utf8');
         } catch {
+            this.fileStatCache.delete(key);
             return undefined;
         }
+
+        this.fileStatCache.set(key, stat);
         const classes = parseFrappeTestFile(text);
         if (classes.length === 0) {
             return undefined;
@@ -426,30 +480,87 @@ export class FrappeTestController implements vscode.Disposable {
         };
     }
 
-    private removeFile(uri: vscode.Uri): void {
-        if (this.discoveredFiles.delete(uri.toString())) {
+    private queueRefreshFile(uri: vscode.Uri): void {
+        if (uri.scheme !== 'file') {
+            return;
+        }
+        const key = uri.toString();
+        this.pendingDeleteKeys.delete(key);
+        this.pendingRefreshUris.set(key, uri);
+        this.scheduleWatcherFlush();
+    }
+
+    private queueRemoveFile(uri: vscode.Uri): void {
+        const key = uri.toString();
+        this.pendingRefreshUris.delete(key);
+        this.pendingDeleteKeys.add(key);
+        this.scheduleWatcherFlush();
+    }
+
+    private scheduleWatcherFlush(): void {
+        if (this.watcherFlushTimer) {
+            clearTimeout(this.watcherFlushTimer);
+        }
+        this.watcherFlushTimer = setTimeout(() => {
+            void this.flushWatcherQueue();
+        }, WATCHER_DEBOUNCE_MS);
+    }
+
+    private async flushWatcherQueue(): Promise<void> {
+        this.watcherFlushTimer = undefined;
+        const deleteKeys = [...this.pendingDeleteKeys];
+        const refreshEntries = [...this.pendingRefreshUris.entries()];
+        this.pendingDeleteKeys.clear();
+        this.pendingRefreshUris.clear();
+
+        let dirty = false;
+        for (const key of deleteKeys) {
+            this.fileStatCache.delete(key);
+            if (this.discoveredFiles.delete(key)) {
+                dirty = true;
+            }
+        }
+
+        if (refreshEntries.length > 0) {
+            const apps = await this.getIndexedApps();
+            if (apps.length > 0) {
+                if (this.modulesByApp.size === 0) {
+                    await this.loadAppModules(apps);
+                }
+                const changedFlags = await mapWithConcurrency(refreshEntries, DISCOVERY_CONCURRENCY, ([key, uri]) =>
+                    this.refreshSingleEntry(key, uri, apps),
+                );
+                if (changedFlags.some(Boolean)) {
+                    dirty = true;
+                }
+            }
+        }
+
+        if (dirty) {
             this.rebuildTree();
         }
     }
 
-    private async refreshFile(uri: vscode.Uri): Promise<boolean> {
-        if (uri.scheme !== 'file') {
-            return false;
+    private async refreshSingleEntry(
+        key: string,
+        uri: vscode.Uri,
+        apps: ReadonlyArray<{ name: string; path: string }>,
+    ): Promise<boolean> {
+        const stat = await this.statFileIfEligible(uri.fsPath);
+        if (!stat) {
+            this.fileStatCache.delete(key);
+            return this.discoveredFiles.delete(key);
         }
-        const apps = await this.getIndexedApps();
-        if (this.modulesByApp.size === 0 && apps.length > 0) {
-            await this.loadAppModules(apps);
+        const cachedStat = this.fileStatCache.get(key);
+        if (cachedStat && cachedStat.mtimeMs === stat.mtimeMs && cachedStat.size === stat.size) {
+            // Unchanged file (e.g. switching editor tabs): skip parsing and tree rebuild.
+            return false;
         }
         const rec = await this.parseFileRecord(uri, apps);
-        const key = uri.toString();
         if (!rec) {
-            if (this.discoveredFiles.delete(key)) {
-                this.rebuildTree();
-            }
-            return false;
+            return this.discoveredFiles.delete(key);
         }
         this.discoveredFiles.set(key, rec);
-        this.rebuildTree();
         return true;
     }
 
@@ -1323,6 +1434,64 @@ export class FrappeTestController implements vscode.Disposable {
         run.end();
     }
 
+    private flushLiveUiUpdates(
+        run: vscode.TestRun,
+        itemById: ReadonlyMap<string, vscode.TestItem>,
+        updates: readonly LiveUiUpdate[],
+    ): void {
+        // Coalesce: if a test already has a terminal outcome in this same 50ms window,
+        // skip emitting a redundant `run.started(item)` IPC right before it.
+        const terminalInBatch = new Set<string>();
+        for (const u of updates) {
+            if (u.kind === 'outcome') {
+                terminalInBatch.add(u.id);
+            }
+        }
+        for (const u of updates) {
+            if (u.kind === 'started') {
+                for (const id of u.ids) {
+                    if (terminalInBatch.has(id)) {
+                        continue;
+                    }
+                    const item = itemById.get(id);
+                    if (item) {
+                        run.started(item);
+                    }
+                }
+                continue;
+            }
+            const item = itemById.get(u.id);
+            if (item) {
+                this.applyLiveOutcome(run, item, u.outcome);
+            }
+        }
+    }
+
+    private applyLiveOutcome(run: vscode.TestRun, item: vscode.TestItem, outcome: AttributedLeafOutcome): void {
+        switch (outcome.status) {
+            case TestOutcomeStatus.Passed:
+                run.passed(item, outcome.durationMs);
+                break;
+            case TestOutcomeStatus.Skipped:
+                run.skipped(item);
+                break;
+            case TestOutcomeStatus.Failed:
+                run.failed(
+                    item,
+                    new vscode.TestMessage(outcome.message ?? 'Test failed (collecting traceback…)'),
+                    outcome.durationMs,
+                );
+                break;
+            case TestOutcomeStatus.Errored:
+                run.errored(
+                    item,
+                    new vscode.TestMessage(outcome.message ?? 'Test errored (collecting traceback…)'),
+                    outcome.durationMs,
+                );
+                break;
+        }
+    }
+
     private async executeSingleInvocation(
         run: vscode.TestRun,
         inv: PlannedInvocation,
@@ -1337,50 +1506,25 @@ export class FrappeTestController implements vscode.Disposable {
         const vsItems = expectedLeaves
             .map((leaf) => itemById.get(leaf.id))
             .filter((x): x is vscode.TestItem => x !== undefined);
+        // VS Code automatically marks included items queued on `createTestRun(request)`,
+        // so avoid a synchronous 5,000+ item `run.enqueued(...)` burst on full-app runs.
         if (vsItems.length === 1) {
             run.started(vsItems[0]);
-        } else {
-            for (const item of vsItems) {
-                run.enqueued(item);
-            }
         }
+
+        const outputBatcher = createTimedBatcher<string>(OUTPUT_FLUSH_MS, (chunks) => {
+            run.appendOutput(chunks.join(''));
+        });
+        const liveUiBatcher = createTimedBatcher<LiveUiUpdate>(LIVE_UI_FLUSH_MS, (updates) => {
+            this.flushLiveUiUpdates(run, itemById, updates);
+        });
 
         const liveStream = createLiveTestResultStream(expectedLeaves, this.frappeMajorVersion, {
             onLeavesStarted: (ids) => {
-                for (const id of ids) {
-                    const item = itemById.get(id);
-                    if (item) {
-                        run.started(item);
-                    }
-                }
+                liveUiBatcher.push({ kind: 'started', ids });
             },
             onLeafOutcome: (id, outcome) => {
-                const item = itemById.get(id);
-                if (!item) {
-                    return;
-                }
-                switch (outcome.status) {
-                    case TestOutcomeStatus.Passed:
-                        run.passed(item, outcome.durationMs);
-                        break;
-                    case TestOutcomeStatus.Skipped:
-                        run.skipped(item);
-                        break;
-                    case TestOutcomeStatus.Failed:
-                        run.failed(
-                            item,
-                            new vscode.TestMessage(outcome.message ?? 'Test failed (collecting traceback…)'),
-                            outcome.durationMs,
-                        );
-                        break;
-                    case TestOutcomeStatus.Errored:
-                        run.errored(
-                            item,
-                            new vscode.TestMessage(outcome.message ?? 'Test errored (collecting traceback…)'),
-                            outcome.durationMs,
-                        );
-                        break;
-                }
+                liveUiBatcher.push({ kind: 'outcome', id, outcome });
             },
         });
 
@@ -1415,10 +1559,12 @@ export class FrappeTestController implements vscode.Disposable {
                 (chunk) => {
                     streamedAny = true;
                     liveStream.push(chunk);
-                    run.appendOutput(chunk.replace(/\r?\n/g, '\r\n'));
+                    outputBatcher.push(chunk.replace(/\r?\n/g, '\r\n'));
                 },
             );
             liveStream.flush();
+            liveUiBatcher.flushNow();
+            outputBatcher.flushNow();
 
             if (!streamedAny && outcome.output) {
                 run.appendOutput(outcome.output.replace(/\r?\n/g, '\r\n'));
@@ -1473,12 +1619,21 @@ export class FrappeTestController implements vscode.Disposable {
                 liveStream.settledIds,
             );
         } finally {
+            liveUiBatcher.dispose();
+            outputBatcher.dispose();
             cancelSub.dispose();
             await tmp.cleanup();
         }
     }
 
     public dispose(): void {
+        if (this.watcherFlushTimer) {
+            clearTimeout(this.watcherFlushTimer);
+            this.watcherFlushTimer = undefined;
+        }
+        this.pendingRefreshUris.clear();
+        this.pendingDeleteKeys.clear();
+        this.fileStatCache.clear();
         for (const d of this.disposables) {
             d.dispose();
         }

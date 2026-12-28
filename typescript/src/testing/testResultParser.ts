@@ -560,7 +560,7 @@ export function createLiveTestResultStream(
     const idByQualified = new Map<string, string>();
     const idByShort = new Map<string, string | null>();
     const idsByFullClass = new Map<string, string[]>();
-    const idsByShortClass = new Map<string, string[] | null>();
+    const idsByShortClass = new Map<string, { fullClass: string; ids: string[] } | null>();
 
     for (const leaf of expectedLeaves) {
         const fullClass = `${leaf.moduleDotted}.${leaf.className}`;
@@ -574,11 +574,10 @@ export function createLiveTestResultStream(
 
         const prevShort = idsByShortClass.get(leaf.className);
         if (prevShort === undefined) {
-            idsByShortClass.set(leaf.className, [leaf.id]);
+            idsByShortClass.set(leaf.className, { fullClass, ids: [leaf.id] });
         } else if (prevShort !== null) {
-            const firstLeafFullClass = `${expectedLeaves.find((l) => l.id === prevShort[0])?.moduleDotted}.${leaf.className}`;
-            if (firstLeafFullClass === fullClass) {
-                prevShort.push(leaf.id);
+            if (prevShort.fullClass === fullClass) {
+                prevShort.ids.push(leaf.id);
             } else {
                 idsByShortClass.set(leaf.className, null);
             }
@@ -631,7 +630,7 @@ export function createLiveTestResultStream(
                     startedClasses.add(activeClass);
                     const ids =
                         idsByFullClass.get(activeClass) ??
-                        idsByShortClass.get(shortClassFromFull(activeClass)) ??
+                        idsByShortClass.get(shortClassFromFull(activeClass))?.ids ??
                         undefined;
                     if (ids && ids.length > 0) {
                         hooks.onLeavesStarted?.(ids);

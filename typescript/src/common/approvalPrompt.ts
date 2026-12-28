@@ -57,8 +57,35 @@ export function openApprovalDialog(initialTitle = 'Frappe'): ApprovalDialogHandl
     let activeMessageHandler: ((action: ApprovalDialogAction) => void) | undefined;
     const cancelEmitter = new vscode.EventEmitter<void>();
     const panelDisposables: vscode.Disposable[] = [];
+    let pendingLogChunks: string[] = [];
+    let logFlushTimer: NodeJS.Timeout | undefined;
+
+    const clearLogFlushTimer = () => {
+        if (logFlushTimer) {
+            clearTimeout(logFlushTimer);
+            logFlushTimer = undefined;
+        }
+        pendingLogChunks = [];
+    };
+
+    const flushLogToWebview = () => {
+        if (logFlushTimer) {
+            clearTimeout(logFlushTimer);
+            logFlushTimer = undefined;
+        }
+        if (disposed || pendingLogChunks.length === 0) {
+            pendingLogChunks = [];
+            return;
+        }
+        const combined = pendingLogChunks.join('');
+        pendingLogChunks = [];
+        if (panel.visible) {
+            void panel.webview.postMessage({ type: 'appendLog', text: combined });
+        }
+    };
 
     const renderCurrentState = () => {
+        clearLogFlushTimer();
         if (disposed || !currentState) {
             return;
         }
@@ -105,6 +132,7 @@ export function openApprovalDialog(initialTitle = 'Frappe'): ApprovalDialogHandl
         }),
         panel.onDidDispose(() => {
             disposed = true;
+            clearLogFlushTimer();
             const pending = activeMessageHandler;
             activeMessageHandler = undefined;
             pending?.(ApprovalDialogAction.Cancel);
@@ -167,8 +195,12 @@ export function openApprovalDialog(initialTitle = 'Frappe'): ApprovalDialogHandl
             if (logBuffer.length > MAX_HOST_LOG_CHARS) {
                 logBuffer = logBuffer.slice(logBuffer.length - MAX_HOST_LOG_CHARS);
             }
-            if (panel.visible) {
-                void panel.webview.postMessage({ type: 'appendLog', text: redactedText });
+            if (!panel.visible) {
+                return;
+            }
+            pendingLogChunks.push(redactedText);
+            if (!logFlushTimer) {
+                logFlushTimer = setTimeout(flushLogToWebview, 60);
             }
         },
 

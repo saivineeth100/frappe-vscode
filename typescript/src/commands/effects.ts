@@ -143,6 +143,8 @@ export function redactSecrets(input: string): string {
 
 export class RedactedOutputRing {
     private chunks: string[] = [];
+    private chunkBytes: number[] = [];
+    private headIndex = 0;
     private currentBytes = 0;
     private droppedBytes = 0;
     private pendingLine = '';
@@ -161,6 +163,20 @@ export class RedactedOutputRing {
         return this.droppedBytes;
     }
 
+    private evictToFit(extraBytes: number): void {
+        while (this.currentBytes + extraBytes > this.maxBytes && this.headIndex < this.chunks.length) {
+            const headBytes = this.chunkBytes[this.headIndex];
+            this.headIndex += 1;
+            this.currentBytes -= headBytes;
+            this.droppedBytes += headBytes;
+        }
+        if (this.headIndex > 1024 && this.headIndex * 2 >= this.chunks.length) {
+            this.chunks = this.chunks.slice(this.headIndex);
+            this.chunkBytes = this.chunkBytes.slice(this.headIndex);
+            this.headIndex = 0;
+        }
+    }
+
     private commitRedacted(rawSegment: string): void {
         if (!rawSegment) {
             return;
@@ -170,18 +186,17 @@ export class RedactedOutputRing {
         if (buf.length > this.maxBytes) {
             const slice = buf.subarray(buf.length - this.maxBytes).toString('utf8');
             this.droppedBytes += this.currentBytes + (buf.length - this.maxBytes);
+            const sliceBytes = Buffer.byteLength(slice, 'utf8');
             this.chunks = [slice];
-            this.currentBytes = Buffer.byteLength(slice, 'utf8');
+            this.chunkBytes = [sliceBytes];
+            this.headIndex = 0;
+            this.currentBytes = sliceBytes;
             return;
         }
         this.chunks.push(safe);
+        this.chunkBytes.push(buf.length);
         this.currentBytes += buf.length;
-        while (this.currentBytes > this.maxBytes && this.chunks.length > 0) {
-            const head = this.chunks.shift()!;
-            const headBytes = Buffer.byteLength(head, 'utf8');
-            this.currentBytes -= headBytes;
-            this.droppedBytes += headBytes;
-        }
+        this.evictToFit(0);
     }
 
     public append(rawText: string): void {
@@ -203,18 +218,14 @@ export class RedactedOutputRing {
             this.commitRedacted(toFlush);
         } else if (this.pendingLine) {
             const pendingBytes = Buffer.byteLength(this.pendingLine, 'utf8');
-            while (this.currentBytes + pendingBytes > this.maxBytes && this.chunks.length > 0) {
-                const head = this.chunks.shift()!;
-                const headBytes = Buffer.byteLength(head, 'utf8');
-                this.currentBytes -= headBytes;
-                this.droppedBytes += headBytes;
-            }
+            this.evictToFit(pendingBytes);
         }
     }
 
     public toString(): string {
         const tail = this.pendingLine ? redactSecrets(this.pendingLine) : '';
-        return this.chunks.join('') + tail;
+        const active = this.headIndex === 0 ? this.chunks : this.chunks.slice(this.headIndex);
+        return active.join('') + tail;
     }
 }
 

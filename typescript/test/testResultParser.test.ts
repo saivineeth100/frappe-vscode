@@ -246,3 +246,36 @@ test('createLiveTestResultStream emits per-test pass/fail/skip and class-start e
         { id: 'b_ok', status: TestOutcomeStatus.Failed },
     ]);
 });
+
+test('createLiveTestResultStream scales linearly on 6,000 tests without blocking the event loop', () => {
+    const leaves = [];
+    const lines: string[] = [];
+    for (let c = 0; c < 300; c += 1) {
+        const mod = `frappe.mod_${c}.test_mod_${c}`;
+        const cls = `TestCase_${c}`;
+        lines.push(`\n${mod}.${cls}`);
+        for (let m = 0; m < 20; m += 1) {
+            const name = `test_item_${m}`;
+            leaves.push({ id: `${c}::${m}`, moduleDotted: mod, className: cls, runtimeName: name });
+            lines.push(`   ✔ ${name}`);
+        }
+    }
+    const payload = `${lines.join('\n')}\n`;
+
+    const start = performance.now();
+    let passedCount = 0;
+    const stream = createLiveTestResultStream(leaves, FrappeMajorVersion.V16, {
+        onLeafOutcome: (_id, res) => {
+            if (res.status === TestOutcomeStatus.Passed) {
+                passedCount += 1;
+            }
+        },
+    });
+    stream.push(payload);
+    stream.flush();
+    const elapsedMs = performance.now() - start;
+
+    assert.equal(passedCount, 6000);
+    assert.equal(stream.settledIds.size, 6000);
+    assert.ok(elapsedMs < 250, `Expected 6,000-test live parse < 250ms, took ${elapsedMs.toFixed(1)}ms`);
+});
