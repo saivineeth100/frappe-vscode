@@ -123,6 +123,10 @@
             {
                 "language": "javascriptreact",
                 "path": "./snippets/frappe-javascript.json"
+            },
+            {
+                "language": "json",
+                "path": "./snippets/frappe-json.json"
             }
         ],
         "configuration": {

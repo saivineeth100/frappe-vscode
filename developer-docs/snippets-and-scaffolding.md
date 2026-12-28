@@ -4,12 +4,15 @@ Scaffolding and snippets own insertion and generation; the shared source-edit pl
 
 [Developer home](README.md) · [User guide](../docs/snippets-and-scaffolding.md)
 
-Standard boilerplate templates (`F022`–`F033`) are contributed as **native declarative VS Code snippets** (`snippets/frappe-python.json`, `snippets/frappe-javascript.json` via `package.json` `contributes.snippets`), giving zero-latency prefix completion and native tab stops without a custom picker command. Multi-file and schema-driven scaffolds (`frappe-vscode.newPatch`, `frappe-vscode.newWhitelistedApi`, `frappe-vscode.newScheduledJob`, `frappe-vscode.generateTypeScriptInterface`, `frappe-vscode.generateFixturesSnippet`) call the single pure read-only route `frappe/scaffolds/prepare` (`C28`) and return a deterministic VS Code `WorkspaceEdit` with `ChangeAnnotation { needsConfirmation: true }` so VS Code presents its native Refactor Preview before any write occurs. Selected-buffer insertion, clipboard copying and app-file writes remain distinct actions validated against authorized workspace roots.
+Standard boilerplate templates (`F022`–`F033` plus curated DX extensions) are contributed as **native declarative VS Code snippets** (`snippets/frappe-python.json`, `snippets/frappe-javascript.json`, `snippets/frappe-json.json` via `package.json` `contributes.snippets`), giving zero-latency prefix completion and native tab stops without a custom picker command. Multi-file and schema-driven scaffolds (`frappe-vscode.newPatch`, `frappe-vscode.newWhitelistedApi`, `frappe-vscode.newScheduledJob`, `frappe-vscode.generateTypeScriptInterface`, `frappe-vscode.generateFixturesSnippet`) call the single pure read-only route `frappe/scaffolds/prepare` (`C28`) and return a deterministic VS Code `WorkspaceEdit` with `ChangeAnnotation { needsConfirmation: true }` so VS Code presents its native Refactor Preview before any write occurs. Selected-buffer insertion, clipboard copying and app-file writes remain distinct actions validated against authorized workspace roots.
 
-### Contributed native snippet prefixes (22 total)
+### Contributed native snippet prefixes (38 total)
 
-- **Python (`snippets/frappe-python.json`, 14 prefixes):** `fwhitelist`, `fwhitelist_guest`, `fgetlist`, `fgetall`, `fqb`, `fdbget`, `fdbset`, `fdbsetsingle`, `fgetdoc`, `fnewdoc`, `fdocevents`, `fscheduler`, `foverride`, `ffixtures`.
+- **Python (`snippets/frappe-python.json`, 25 prefixes):** `fwhitelist`, `fwhitelist_guest`, `fgetlist`, `fgetall`, `fqb`, `fqbquery`, `fdbsql`, `fdbget`, `fdbset`, `fdbsetsingle`, `fgetdoc`, `fnewdoc`, `fdocclass`, `fsubmithooks`, `fenqueue`, `freport`, `fmappeddoc`, `ftest`, `fdocevents`, `fscheduler`, `fcron`, `foverride_method`, `foverride_class`, `fextend_class`, `ffixtures`.
 - **JavaScript (`snippets/frappe-javascript.json`, 8 prefixes):** `fform`, `fcall`, `fxcall`, `ffrmcall`, `fdbget`, `fdblist`, `fbtn`, `fbtng`.
+- **JSON (`snippets/frappe-json.json`, 5 prefixes):** `ffield`, `fdepends`, `fperm`, `freportjson`, `fdoctype`.
+
+User-facing snippet descriptions omit internal spec IDs, `fwhitelist` demonstrates record-level `doc=` permission checks, `fqb` defaults to PyPika (`frappe.qb.DocType` / `frappe.qb.from_`) while `fqbquery` retains `frappe.qb.get_query`, `fdbsql` uses `%s` parameterization, `fsubmithooks` avoids manual `frappe.db.commit()`, `fenqueue` sets `enqueue_after_commit=True`, `fscheduler`/`fcron` and `foverride_method`/`foverride_class`/`fextend_class` (v16+ labeled) are split into focused single-hook declarations, and JS `fcall`/`ffrmcall` check `r.message !== undefined` while `fxcall`/`fdbget`/`fdblist` note the required `async` function scope.
 
 **Find a topic**
 

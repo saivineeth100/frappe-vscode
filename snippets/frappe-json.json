@@ -1,0 +1,109 @@
+{
+    "Frappe DocField Entry": {
+        "prefix": "ffield",
+        "description": "Insert a Frappe DocField JSON entry with a selectable fieldtype",
+        "body": [
+            "{",
+            "\t\"fieldname\": \"${1:field_name}\",",
+            "\t\"fieldtype\": \"${2|Data,Link,Select,Check,Currency,Float,Int,Date,Datetime,Small Text,Table,Dynamic Link,Read Only,Section Break,Column Break,Tab Break|}\",",
+            "\t\"label\": \"${3:Field Label}\",",
+            "\t\"options\": \"${4:}\",",
+            "\t\"reqd\": ${5|0,1|},",
+            "\t\"in_list_view\": ${6|0,1|}",
+            "}$0"
+        ]
+    },
+    "Frappe DocField Conditional Rule": {
+        "prefix": "fdepends",
+        "description": "Insert a depends_on, mandatory_depends_on, or read_only_depends_on expression",
+        "body": [
+            "\"${1|depends_on,mandatory_depends_on,read_only_depends_on|}\": \"eval:doc.${2:status} == '${3:Active}'\"$0"
+        ]
+    },
+    "Frappe DocPerm Role Entry": {
+        "prefix": "fperm",
+        "description": "Insert a Frappe DocPerm role permission entry including submit/cancel/amend flags",
+        "body": [
+            "{",
+            "\t\"role\": \"${1:System Manager}\",",
+            "\t\"read\": ${2|1,0|},",
+            "\t\"write\": ${3|1,0|},",
+            "\t\"create\": ${4|1,0|},",
+            "\t\"delete\": ${5|1,0|},",
+            "\t\"submit\": ${6|0,1|},",
+            "\t\"cancel\": ${7|0,1|},",
+            "\t\"amend\": ${8|0,1|},",
+            "\t\"export\": ${9|1,0|},",
+            "\t\"print\": ${10|1,0|},",
+            "\t\"email\": ${11|1,0|},",
+            "\t\"report\": ${12|1,0|},",
+            "\t\"share\": ${13|1,0|}",
+            "}$0"
+        ]
+    },
+    "Frappe Report Metadata": {
+        "prefix": "freportjson",
+        "description": "Minimal Frappe standard Report metadata JSON stub",
+        "body": [
+            "{",
+            "\t\"add_total_row\": ${1|0,1|},",
+            "\t\"disabled\": 0,",
+            "\t\"doctype\": \"Report\",",
+            "\t\"is_standard\": \"Yes\",",
+            "\t\"module\": \"${2:Module Name}\",",
+            "\t\"name\": \"${3:Report Name}\",",
+            "\t\"ref_doctype\": \"${4:DocType}\",",
+            "\t\"report_name\": \"${3:Report Name}\",",
+            "\t\"report_type\": \"${5|Script Report,Query Report,Report Builder|}\",",
+            "\t\"roles\": [",
+            "\t\t{",
+            "\t\t\t\"role\": \"${6:System Manager}\"",
+            "\t\t}",
+            "\t]",
+            "}$0"
+        ]
+    },
+    "Frappe DocType Metadata": {
+        "prefix": "fdoctype",
+        "description": "Minimal Frappe DocType metadata JSON stub with autoname choice and toggleable flags",
+        "body": [
+            "{",
+            "\t\"actions\": [],",
+            "\t\"autoname\": \"${1|field:,naming_series:,hash,Prompt,format:,autoincrement|}\",",
+            "\t\"doctype\": \"DocType\",",
+            "\t\"engine\": \"InnoDB\",",
+            "\t\"field_order\": [",
+            "\t\t\"${2:title}\"",
+            "\t],",
+            "\t\"fields\": [",
+            "\t\t{",
+            "\t\t\t\"fieldname\": \"${2:title}\",",
+            "\t\t\t\"fieldtype\": \"Data\",",
+            "\t\t\t\"in_list_view\": 1,",
+            "\t\t\t\"label\": \"${3:Title}\",",
+            "\t\t\t\"reqd\": 1",
+            "\t\t}",
+            "\t],",
+            "\t\"is_submittable\": ${4|0,1|},",
+            "\t\"issingle\": ${5|0,1|},",
+            "\t\"istable\": ${6|0,1|},",
+            "\t\"links\": [],",
+            "\t\"module\": \"${7:Module Name}\",",
+            "\t\"name\": \"${8:DocType Name}\",",
+            "\t\"permissions\": [",
+            "\t\t{",
+            "\t\t\t\"create\": 1,",
+            "\t\t\t\"delete\": 1,",
+            "\t\t\t\"read\": 1,",
+            "\t\t\t\"role\": \"System Manager\",",
+            "\t\t\t\"write\": 1",
+            "\t\t}",
+            "\t],",
+            "\t\"sort_field\": \"modified\",",
+            "\t\"sort_order\": \"DESC\",",
+            "\t\"states\": [],",
+            "\t\"track_changes\": 1",
+            "}$0"
+        ]
+    }
+}

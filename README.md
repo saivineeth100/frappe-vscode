@@ -144,7 +144,7 @@ Manage everyday Bench tasks and explore every Click CLI command from a clean **7
 
 - **Frappe Explorer & 5-tab DocType Inspector:** Browse **All**, **DocTypes**, **Reports**, and **Hooks** with instant search, inspect effective fields & hook execution chains, visualize **Relationship Graphs**, expand **Commands** & **Hooks** (with cron descriptions), and open Desk directly.
 - **Live-Site Workbench (strictly opt-in):** Run isolated **`.frappenb` Site Notebooks**, peek records with server-enforced ACLs, diff live customizations against your workspace, and test endpoints with masked auth headers.
-- **22 Snippets & 5 Previewed Scaffolds:** Tab-complete common Python (`fwhitelist`, `fgetall`, `fqb`, `fdocevents`, `fscheduler`, `ffixtures`, …) and JS (`fform`, `fcall`, `fbtn`, …) patterns, or scaffold patches, APIs, scheduled jobs, and `.d.ts` interfaces with Refactor Preview.
+- **38 Snippets & 5 Previewed Scaffolds:** Tab-complete common Python (`fwhitelist`, `fdocclass`, `fsubmithooks`, `fqb`, `fdbsql`, `fenqueue`, `freport`, `fmappeddoc`, `ftest`, `fdocevents`, `fscheduler`, `fcron`, `ffixtures`, …), JS (`fform`, `fcall`, `fxcall`, `fbtn`, …), and JSON (`ffield`, `fdepends`, `fperm`, `freportjson`, `fdoctype`) patterns, or scaffold patches, APIs, scheduled jobs, and `.d.ts` interfaces with Refactor Preview.
 - **Headless CI Validation:** Run `python/validate_ci.py` in CI pipelines for machine-readable output and clear exit codes (`0` clean, `1` findings, `2` invalid).
 
 [Explorer & Inspector](docs/explorer-and-doctype-inspector.md) · [Live-Site Workbench](docs/live-site-workbench.md) · [Snippets & Scaffolding](docs/snippets-and-scaffolding.md) · [Headless CI](docs/ci-validation.md)

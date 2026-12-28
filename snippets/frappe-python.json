@@ -1,170 +1,354 @@
 {
-  "Frappe Whitelisted Method - Authenticated (F026)": {
-    "prefix": "fwhitelist",
-    "description": "Create an authenticated @frappe.whitelist() API endpoint (F026)",
-    "body": [
-      "@frappe.whitelist()",
-      "def ${1:method_name}(${2:name}: str) -> dict:",
-      "\t\"\"\"${3:Authenticated API endpoint. Validate permissions before reading or mutating data.}\"\"\"",
-      "\tfrappe.has_permission(\"${4:DocType}\", \"read\", throw=True)",
-      "\t$0",
-      "\treturn {}"
-    ]
-  },
-  "Frappe Whitelisted Method - Guest (F026)": {
-    "prefix": "fwhitelist_guest",
-    "description": "Create an explicit public @frappe.whitelist(allow_guest=True) endpoint - review exposure carefully (F026)",
-    "body": [
-      "@frappe.whitelist(allow_guest=True)",
-      "def ${1:public_method}(${2:param}: str) -> dict:",
-      "\t\"\"\"Public guest endpoint - validate inputs and limit returned fields strictly.\"\"\"",
-      "\t$0",
-      "\treturn {}"
-    ]
-  },
-  "Frappe ORM get_list (F027)": {
-    "prefix": "fgetlist",
-    "description": "Permission-filtered frappe.get_list query with explicit fields and bounded page length (F027)",
-    "body": [
-      "${1:rows} = frappe.get_list(",
-      "\t\"${2:DocType}\",",
-      "\tfields=[\"name\", \"${3:fieldname}\"],",
-      "\tfilters={\"${4:status}\": \"${5:Open}\"},",
-      "\tlimit_page_length=${6:20},",
-      ")",
-      "$0"
-    ]
-  },
-  "Frappe ORM get_all (F027)": {
-    "prefix": "fgetall",
-    "description": "Permission-bypassing frappe.get_all query with explicit bounded page length (F027)",
-    "body": [
-      "# Note: frappe.get_all bypasses user permissions; verify authorization explicitly.",
-      "${1:rows} = frappe.get_all(",
-      "\t\"${2:DocType}\",",
-      "\tfields=[\"name\", \"${3:fieldname}\"],",
-      "\tfilters={\"${4:status}\": \"${5:Open}\"},",
-      "\tlimit_page_length=${6:20},",
-      ")",
-      "$0"
-    ]
-  },
-  "Frappe Query Builder get_query (F027)": {
-    "prefix": "fqb",
-    "description": "Read-only Frappe Query Builder query via frappe.qb.get_query (F027)",
-    "body": [
-      "# Direct query construction does not automatically enforce Desk list permissions.",
-      "${1:query} = frappe.qb.get_query(",
-      "\t\"${2:DocType}\",",
-      "\tfields=[\"name\", \"${3:fieldname}\"],",
-      "\tfilters={\"${4:status}\": \"${5:Open}\"},",
-      "\tlimit=${6:20},",
-      ")",
-      "$0"
-    ]
-  },
-  "Frappe DB get_value (F028)": {
-    "prefix": "fdbget",
-    "description": "Read field value(s) via frappe.db.get_value (F028)",
-    "body": [
-      "${1:value} = frappe.db.get_value(\"${2:DocType}\", ${3:name}, \"${4:fieldname}\")",
-      "if ${1:value} is not None:",
-      "\t$0"
-    ]
-  },
-  "Frappe DB set_value (F028)": {
-    "prefix": "fdbset",
-    "description": "Direct database update via frappe.db.set_value - bypasses document events & permissions (F028)",
-    "body": [
-      "# Note: frappe.db.set_value bypasses document lifecycle hooks and permission checks.",
-      "frappe.db.set_value(\"${1:DocType}\", ${2:docname}, \"${3:fieldname}\", ${4:value})",
-      "$0"
-    ]
-  },
-  "Frappe DB set_single_value (F028)": {
-    "prefix": "fdbsetsingle",
-    "description": "Update a Single DocType field via frappe.db.set_single_value (F028)",
-    "body": [
-      "frappe.db.set_single_value(\"${1:Single DocType}\", \"${2:fieldname}\", ${3:value})",
-      "$0"
-    ]
-  },
-  "Frappe Get Document (F029)": {
-    "prefix": "fgetdoc",
-    "description": "Load an existing document via frappe.get_doc (F029)",
-    "body": [
-      "${1:doc} = frappe.get_doc(\"${2:DocType}\", ${3:name})",
-      "$0"
-    ]
-  },
-  "Frappe New Document (F029)": {
-    "prefix": "fnewdoc",
-    "description": "Construct a new document via frappe.new_doc (F029)",
-    "body": [
-      "${1:doc} = frappe.new_doc(\"${2:DocType}\")",
-      "${1:doc}.${3:fieldname} = ${4:value}",
-      "$0"
-    ]
-  },
-  "Frappe Hooks doc_events (F030)": {
-    "prefix": "fdocevents",
-    "description": "Register DocType lifecycle handlers in hooks.py doc_events (F030)",
-    "body": [
-      "doc_events = {",
-      "\t\"${1:DocType}\": {",
-      "\t\t\"${2|validate,before_save,on_submit,on_cancel,after_insert,on_update,on_trash|}\": \"${3:app.module.handler}\",",
-      "\t}",
-      "}",
-      "$0"
-    ]
-  },
-  "Frappe Hooks scheduler_events (F031)": {
-    "prefix": "fscheduler",
-    "description": "Register scheduled jobs and nested cron schedules in hooks.py scheduler_events (F031)",
-    "body": [
-      "scheduler_events = {",
-      "\t\"${1|daily,hourly,weekly,monthly,all,daily_long,hourly_long,weekly_long,monthly_long|}\": [",
-      "\t\t\"${2:app.tasks.run_job}\",",
-      "\t],",
-      "\t\"cron\": {",
-      "\t\t\"${3:0 3 * * *}\": [",
-      "\t\t\t\"${4:app.tasks.run_cron_job}\",",
-      "\t\t],",
-      "\t},",
-      "}",
-      "$0"
-    ]
-  },
-  "Frappe Hooks Override & Extend (F032)": {
-    "prefix": "foverride",
-    "description": "Register override_whitelisted_methods, override_doctype_class, and v16+ extend_doctype_class (F032)",
-    "body": [
-      "override_whitelisted_methods = {",
-      "\t\"${1:original.app.api.method}\": \"${2:my_app.api.override_method}\",",
-      "}",
-      "",
-      "override_doctype_class = {",
-      "\t\"${3:DocType}\": \"${4:my_app.overrides.CustomController}\",",
-      "}",
-      "",
-      "# Frappe v16+ only:",
-      "extend_doctype_class = {",
-      "\t\"${3:DocType}\": [\"${5:my_app.mixins.CustomMixin}\"],",
-      "}",
-      "$0"
-    ]
-  },
-  "Frappe Hooks Fixtures (F033)": {
-    "prefix": "ffixtures",
-    "description": "Register filtered fixtures export configuration in hooks.py (F033)",
-    "body": [
-      "fixtures = [",
-      "\t{",
-      "\t\t\"dt\": \"${1:Custom Field}\",",
-      "\t\t\"filters\": [[\"module\", \"=\", \"${2:My Module}\"]],",
-      "\t}",
-      "]",
-      "$0"
-    ]
-  }
+    "Frappe Whitelisted Method - Authenticated": {
+        "prefix": "fwhitelist",
+        "description": "Create an authenticated @frappe.whitelist() API endpoint with record-level permission check",
+        "body": [
+            "@frappe.whitelist()",
+            "def ${1:method_name}(${2:name}: str) -> dict:",
+            "\t\"\"\"${3:Authenticated API endpoint. Validate permissions before reading or mutating data.}\"\"\"",
+            "\tfrappe.has_permission(\"${4:DocType}\", \"read\", doc=${2:name}, throw=True)",
+            "\t$0",
+            "\treturn {}"
+        ]
+    },
+    "Frappe Whitelisted Method - Guest": {
+        "prefix": "fwhitelist_guest",
+        "description": "Create an explicit public @frappe.whitelist(allow_guest=True) endpoint - review exposure carefully",
+        "body": [
+            "@frappe.whitelist(allow_guest=True)",
+            "def ${1:public_method}(${2:param}: str) -> dict:",
+            "\t\"\"\"Public guest endpoint - validate inputs and limit returned fields strictly.\"\"\"",
+            "\t$0",
+            "\treturn {}"
+        ]
+    },
+    "Frappe ORM get_list": {
+        "prefix": "fgetlist",
+        "description": "Permission-filtered frappe.get_list query with explicit fields and bounded page length",
+        "body": [
+            "${1:rows} = frappe.get_list(",
+            "\t\"${2:DocType}\",",
+            "\tfields=[\"name\", \"${3:fieldname}\"],",
+            "\tfilters={\"${4:status}\": \"${5:Open}\"},",
+            "\tlimit_page_length=${6:20},",
+            ")",
+            "$0"
+        ]
+    },
+    "Frappe ORM get_all": {
+        "prefix": "fgetall",
+        "description": "Permission-bypassing frappe.get_all query with explicit bounded page length",
+        "body": [
+            "# Note: frappe.get_all bypasses user permissions; verify authorization explicitly.",
+            "${1:rows} = frappe.get_all(",
+            "\t\"${2:DocType}\",",
+            "\tfields=[\"name\", \"${3:fieldname}\"],",
+            "\tfilters={\"${4:status}\": \"${5:Open}\"},",
+            "\tlimit_page_length=${6:20},",
+            ")",
+            "$0"
+        ]
+    },
+    "Frappe Query Builder (PyPika)": {
+        "prefix": "fqb",
+        "description": "Build a PyPika query using frappe.qb.DocType and frappe.qb.from_",
+        "body": [
+            "${1:dt} = frappe.qb.DocType(\"${2:DocType}\")",
+            "${3:rows} = (",
+            "\tfrappe.qb.from_(${1:dt})",
+            "\t.select(${1:dt}.name, ${1:dt}.${4:fieldname})",
+            "\t.where(${1:dt}.${5:docstatus} == ${6:1})",
+            "\t.limit(${7:20})",
+            ").run(as_dict=True)",
+            "$0"
+        ]
+    },
+    "Frappe Query Engine get_query": {
+        "prefix": "fqbquery",
+        "description": "Read-only Frappe Query Engine builder via frappe.qb.get_query (does not execute automatically)",
+        "body": [
+            "# Direct query construction does not automatically enforce Desk list permissions.",
+            "${1:query} = frappe.qb.get_query(",
+            "\t\"${2:DocType}\",",
+            "\tfields=[\"name\", \"${3:fieldname}\"],",
+            "\tfilters={\"${4:status}\": \"${5:Open}\"},",
+            "\tlimit=${6:20},",
+            ")",
+            "$0"
+        ]
+    },
+    "Frappe DB Parameterized SQL": {
+        "prefix": "fdbsql",
+        "description": "Execute a parameterized frappe.db.sql query safely using %s placeholders",
+        "body": [
+            "# Always use %s or %(key)s placeholders - never interpolate values with f-strings.",
+            "${1:rows} = frappe.db.sql(",
+            "\t\"\"\"",
+            "\tSELECT name, ${2:fieldname}",
+            "\tFROM `tab${3:DocType}`",
+            "\tWHERE ${4:docstatus} = %s",
+            "\tLIMIT %s",
+            "\t\"\"\",",
+            "\t(${5:1}, ${6:20}),",
+            "\tas_dict=True,",
+            ")",
+            "$0"
+        ]
+    },
+    "Frappe DB get_value": {
+        "prefix": "fdbget",
+        "description": "Read field value(s) via frappe.db.get_value",
+        "body": [
+            "${1:value} = frappe.db.get_value(\"${2:DocType}\", ${3:name}, \"${4:fieldname}\")",
+            "if ${1:value} is not None:",
+            "\t$0"
+        ]
+    },
+    "Frappe DB set_value": {
+        "prefix": "fdbset",
+        "description": "Direct database update via frappe.db.set_value - bypasses document events and permissions",
+        "body": [
+            "# Note: frappe.db.set_value bypasses document lifecycle hooks and permission checks.",
+            "frappe.db.set_value(\"${1:DocType}\", ${2:docname}, \"${3:fieldname}\", ${4:value})",
+            "$0"
+        ]
+    },
+    "Frappe DB set_single_value": {
+        "prefix": "fdbsetsingle",
+        "description": "Update a Single DocType field via frappe.db.set_single_value",
+        "body": [
+            "frappe.db.set_single_value(\"${1:Single DocType}\", \"${2:fieldname}\", ${3:value})",
+            "$0"
+        ]
+    },
+    "Frappe Get Document": {
+        "prefix": "fgetdoc",
+        "description": "Load an existing document via frappe.get_doc",
+        "body": [
+            "${1:doc} = frappe.get_doc(\"${2:DocType}\", ${3:name})",
+            "$0"
+        ]
+    },
+    "Frappe New Document": {
+        "prefix": "fnewdoc",
+        "description": "Construct a new document via frappe.new_doc",
+        "body": [
+            "${1:doc} = frappe.new_doc(\"${2:DocType}\")",
+            "${1:doc}.${3:fieldname} = ${4:value}",
+            "$0"
+        ]
+    },
+    "Frappe Document Controller": {
+        "prefix": "fdocclass",
+        "description": "DocType Document controller class with TYPE_CHECKING DF annotations and validate hook",
+        "body": [
+            "import frappe",
+            "from frappe import _",
+            "from frappe.model.document import Document",
+            "",
+            "",
+            "class ${1:MyDocType}(Document):",
+            "\t# begin: auto-generated types",
+            "\t# This code is auto-generated. Do not modify anything in this block.",
+            "",
+            "\tfrom typing import TYPE_CHECKING",
+            "",
+            "\tif TYPE_CHECKING:",
+            "\t\tfrom frappe.types import DF",
+            "",
+            "\t\t${2:title}: DF.Data",
+            "\t# end: auto-generated types",
+            "",
+            "\tdef validate(self):",
+            "\t\t$0"
+        ]
+    },
+    "Frappe Submittable Lifecycle Hooks": {
+        "prefix": "fsubmithooks",
+        "description": "Submittable controller lifecycle methods (before_submit, on_submit, on_cancel) without manual commit",
+        "body": [
+            "def before_submit(self):",
+            "\t$1",
+            "",
+            "def on_submit(self):",
+            "\t# Post-write hook: avoid frappe.db.commit(); use self.db_set() if updating fields.",
+            "\t$2",
+            "",
+            "def on_cancel(self):",
+            "\t$0"
+        ]
+    },
+    "Frappe Enqueue Background Job": {
+        "prefix": "fenqueue",
+        "description": "Enqueue a background job safely after the current database transaction commits",
+        "body": [
+            "frappe.enqueue(",
+            "\t\"${1:app.module.job_function}\",",
+            "\tqueue=\"${2|default,short,long|}\",",
+            "\tenqueue_after_commit=True,",
+            "\t${3:docname}=${4:self.name},",
+            ")",
+            "$0"
+        ]
+    },
+    "Frappe Script Report": {
+        "prefix": "freport",
+        "description": "Standard Frappe Script Report boilerplate with execute, get_columns, and get_data",
+        "body": [
+            "import frappe",
+            "from frappe import _",
+            "",
+            "",
+            "def execute(filters=None):",
+            "\tfilters = frappe._dict(filters or {})",
+            "\tcolumns = get_columns(filters)",
+            "\tdata = get_data(filters)",
+            "\treturn columns, data",
+            "",
+            "",
+            "def get_columns(filters):",
+            "\treturn [",
+            "\t\t{",
+            "\t\t\t\"label\": _(\"${1:Name}\"),",
+            "\t\t\t\"fieldname\": \"${2:name}\",",
+            "\t\t\t\"fieldtype\": \"${3|Link,Data,Currency,Float,Int,Date|}\",",
+            "\t\t\t\"options\": \"${4:DocType}\",",
+            "\t\t\t\"width\": ${5:180},",
+            "\t\t},",
+            "\t]",
+            "",
+            "",
+            "def get_data(filters):",
+            "\t$0",
+            "\treturn []"
+        ]
+    },
+    "Frappe Mapped Document": {
+        "prefix": "fmappeddoc",
+        "description": "Convert one document to another using frappe.model.mapper.get_mapped_doc",
+        "body": [
+            "@frappe.whitelist()",
+            "def ${1:make_target_doc}(source_name: str, target_doc=None):",
+            "\tfrom frappe.model.mapper import get_mapped_doc",
+            "",
+            "\tdef postprocess(source, target):",
+            "\t\t$0",
+            "",
+            "\treturn get_mapped_doc(",
+            "\t\t\"${2:Source DocType}\",",
+            "\t\tsource_name,",
+            "\t\t{",
+            "\t\t\t\"${2:Source DocType}\": {",
+            "\t\t\t\t\"doctype\": \"${3:Target DocType}\",",
+            "\t\t\t\t\"validation\": {\"docstatus\": [\"=\", 1]},",
+            "\t\t\t},",
+            "\t\t\t\"${4:Source Child DocType}\": {",
+            "\t\t\t\t\"doctype\": \"${5:Target Child DocType}\",",
+            "\t\t\t\t\"field_map\": {\"name\": \"${6:source_detail}\", \"parent\": \"${7:source_ref}\"},",
+            "\t\t\t\t\"condition\": lambda item: True,",
+            "\t\t\t},",
+            "\t\t},",
+            "\t\ttarget_doc,",
+            "\t\tpostprocess,",
+            "\t)"
+        ]
+    },
+    "Frappe Test Case": {
+        "prefix": "ftest",
+        "description": "Frappe v16 IntegrationTestCase stub (with v15 FrappeTestCase import note)",
+        "body": [
+            "import frappe",
+            "from frappe.tests import IntegrationTestCase",
+            "# Frappe v15: from frappe.tests.utils import FrappeTestCase",
+            "",
+            "EXTRA_TEST_RECORD_DEPENDENCIES = [${1:\"User\"}]",
+            "",
+            "",
+            "class Test${2:MyDocType}(IntegrationTestCase):",
+            "\tdef test_${3:behavior}(self):",
+            "\t\t$0"
+        ]
+    },
+    "Frappe Hooks doc_events": {
+        "prefix": "fdocevents",
+        "description": "Full hooks.py doc_events declaration (merge into existing dict if already present)",
+        "body": [
+            "doc_events = {",
+            "\t\"${1:DocType}\": {",
+            "\t\t\"${2|validate,before_save,on_submit,on_cancel,after_insert,on_update,on_trash|}\": \"${3:app.module.handler}\",",
+            "\t}",
+            "}",
+            "$0"
+        ]
+    },
+    "Frappe Hooks scheduler_events": {
+        "prefix": "fscheduler",
+        "description": "Full hooks.py scheduler_events declaration for a named frequency bucket",
+        "body": [
+            "scheduler_events = {",
+            "\t\"${1|daily,hourly,weekly,monthly,all,daily_long,hourly_long,weekly_long,monthly_long|}\": [",
+            "\t\t\"${2:app.tasks.run_job}\",",
+            "\t],",
+            "}",
+            "$0"
+        ]
+    },
+    "Frappe Hooks scheduler_events (cron)": {
+        "prefix": "fcron",
+        "description": "Full hooks.py scheduler_events declaration using a nested cron expression map",
+        "body": [
+            "scheduler_events = {",
+            "\t\"cron\": {",
+            "\t\t\"${1:0 3 * * *}\": [",
+            "\t\t\t\"${2:app.tasks.run_cron_job}\",",
+            "\t\t],",
+            "\t},",
+            "}",
+            "$0"
+        ]
+    },
+    "Frappe Hooks override_whitelisted_methods": {
+        "prefix": "foverride_method",
+        "description": "Override a whitelisted API method in hooks.py",
+        "body": [
+            "override_whitelisted_methods = {",
+            "\t\"${1:original.app.api.method}\": \"${2:my_app.api.override_method}\",",
+            "}",
+            "$0"
+        ]
+    },
+    "Frappe Hooks override_doctype_class": {
+        "prefix": "foverride_class",
+        "description": "Override a DocType controller class in hooks.py",
+        "body": [
+            "override_doctype_class = {",
+            "\t\"${1:DocType}\": \"${2:my_app.overrides.CustomController}\",",
+            "}",
+            "$0"
+        ]
+    },
+    "Frappe Hooks extend_doctype_class (v16+)": {
+        "prefix": "fextend_class",
+        "description": "Extend a DocType controller class with ordered mixins in hooks.py (Frappe v16+ only)",
+        "body": [
+            "# Frappe v16+ only:",
+            "extend_doctype_class = {",
+            "\t\"${1:DocType}\": [\"${2:my_app.mixins.CustomMixin}\"],",
+            "}",
+            "$0"
+        ]
+    },
+    "Frappe Hooks Fixtures": {
+        "prefix": "ffixtures",
+        "description": "Register filtered fixtures export configuration in hooks.py",
+        "body": [
+            "fixtures = [",
+            "\t{",
+            "\t\t\"dt\": \"${1:Custom Field}\",",
+            "\t\t\"filters\": [[\"module\", \"=\", \"${2:My Module}\"]],",
+            "\t}",
+            "]",
+            "$0"
+        ]
+    }
 }

@@ -6,7 +6,7 @@ on:
       - 'tag-*'
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   verify:
@@ -179,6 +179,10 @@ jobs:
     name: Publish All Platform VSIXes to Marketplace & GitHub Release
     needs: [package-targets]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+    # If your Marketplace Trusted Publishing policy pins a GitHub Environment, set environment: <name> here.
 
     steps:
       - name: Validate release tag format
@@ -217,16 +221,16 @@ jobs:
           path: dist-vsix
           merge-multiple: true
 
-      - name: Publish all platform VSIXes to VS Code Marketplace
-        env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+      - name: Publish all platform VSIXes to VS Code Marketplace (OIDC Trusted Publishing)
         run: |
-          if [[ -z "${VSCE_PAT}" ]]; then
-            echo "::error::VSCE_PAT secret is not configured. Add VSCE_PAT in repository secrets to publish to the VS Code Marketplace."
+          shopt -s nullglob
+          VSIX_FILES=(dist-vsix/frappe-vscode-*.vsix)
+          if [[ ${#VSIX_FILES[@]} -eq 0 ]]; then
+            echo "::error::No platform VSIX artifacts found in dist-vsix/."
             exit 1
           fi
-          for vsix in dist-vsix/frappe-vscode-*.vsix; do
-            ARGS=(publish --packagePath "${vsix}")
+          for vsix in "${VSIX_FILES[@]}"; do
+            ARGS=(publish --oidc --packagePath "${vsix}")
             if [[ "${{ steps.tag_meta.outputs.pre_release }}" == "true" ]]; then
               ARGS+=(--pre-release)
             fi

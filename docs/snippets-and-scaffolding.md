@@ -2,7 +2,7 @@
 
 [Documentation home](index.md) · [Editor intelligence](editor-intelligence.md) · [Commands and settings](reference.md) · [Developer contracts](../developer-docs/snippets-and-scaffolding.md)
 
-Standard Python, JavaScript, hooks and fixture templates (`F022`–`F033`) are provided as **native VS Code snippets** (`contributes.snippets`): start typing a Frappe snippet prefix inside any supported Python or JavaScript file and press `Tab` to expand inline with native editable tab stops, indentation and newline preservation.
+Standard Python, JavaScript, JSON, hooks and fixture templates are provided as **native VS Code snippets** (`contributes.snippets`): start typing a Frappe snippet prefix inside any supported Python, JavaScript or JSON file and press `Tab` to expand inline with native editable tab stops, indentation and newline preservation.
 
 For multi-file and schema-driven code generation, run the explicit scaffold commands from the Command Palette or **Frappe: Show Quick Menu** - each shows VS Code's native Refactor Preview (`WorkspaceEdit` with confirmation) before writing:
 
@@ -12,7 +12,12 @@ For multi-file and schema-driven code generation, run the explicit scaffold comm
 - **Frappe: Generate TypeScript Interface (.d.ts)** (`frappe-vscode.generateTypeScriptInterface`)
 - **Frappe: Generate Fixture Filter Snippet** (`frappe-vscode.generateFixturesSnippet`)
 
-Native snippet prefixes: JavaScript (`fform`, `fcall`, `fxcall`, `ffrmcall`, `fdbget`, `fdblist`, `fbtn`, `fbtng`) and Python (`fwhitelist`, `fwhitelist_guest`, `fgetlist`, `fgetall`, `fqb`, `fdbget`, `fdbset`, `fdbsetsingle`, `fgetdoc`, `fnewdoc`, `fdocevents`, `fscheduler`, `foverride`, `ffixtures`).
+Native snippet prefixes:
+- **Python (25):** `fwhitelist`, `fwhitelist_guest`, `fgetlist`, `fgetall`, `fqb`, `fqbquery`, `fdbsql`, `fdbget`, `fdbset`, `fdbsetsingle`, `fgetdoc`, `fnewdoc`, `fdocclass`, `fsubmithooks`, `fenqueue`, `freport`, `fmappeddoc`, `ftest`, `fdocevents`, `fscheduler`, `fcron`, `foverride_method`, `foverride_class`, `fextend_class`, `ffixtures`
+- **JavaScript (8):** `fform`, `fcall`, `fxcall`, `ffrmcall`, `fdbget`, `fdblist`, `fbtn`, `fbtng`
+- **JSON (5):** `ffield`, `fdepends`, `fperm`, `freportjson`, `fdoctype`
+
+Note: JavaScript snippets that use `await` (`fxcall`, `fdbget`, `fdblist`) require an `async` function scope (such as `async refresh(frm)`). In Python, `fqb` expands to PyPika (`frappe.qb.DocType` / `frappe.qb.from_`), while `fqbquery` provides `frappe.qb.get_query`; `fextend_class` is for Frappe v16+ only; `fdocevents`, `fscheduler`, and `fcron` insert full top-level declarations (merge into existing dicts if already present in `hooks.py`).
 
 Expansion or preview never executes code, runs a migration, installs an app, accesses a live site or certifies permissions. Review generated stubs before committing or executing them.
 
@@ -21,6 +26,7 @@ Expansion or preview never executes code, runs a migration, installs an app, acc
 - [Patch scaffold](#patch-scaffold)
 - [JavaScript templates](#javascript-templates)
 - [Python templates](#python-templates)
+- [JSON templates](#json-templates)
 - [Hooks and fixtures](#hooks-and-fixtures)
 - [Advanced scaffolds](#advanced-scaffolds)
 - [Before accepting an insertion](#before-accepting-an-insertion)
@@ -190,7 +196,7 @@ Source creation/append requires exact app, path, import binding, revision, confl
 @frappe.whitelist()
 def get_summary(name: str) -> dict:
 	"""Whitelisted API endpoint."""
-	frappe.has_permission("ToDo", ptype="read", throw=True)
+	frappe.has_permission("ToDo", "read", doc=name, throw=True)
 	return {"ok": True, "name": name}
 ```
 
@@ -309,6 +315,29 @@ doc = frappe.new_doc("Alpha Order", status="Open")
 ```
 
 Native tab order: doctype → fields → doc → final.
+
+### Controllers, jobs, reports, mapping, SQL and tests
+
+Additional curated Python snippets cover multi-line boilerplate that developers write frequently:
+
+- `fdocclass` — `Document` controller class with Frappe v16 `TYPE_CHECKING` / `from frappe.types import DF` annotations and `validate(self)`.
+- `fsubmithooks` — `before_submit`, `on_submit`, and `on_cancel` lifecycle hooks with a reminder to avoid manual `frappe.db.commit()` and use `self.db_set()` post-write.
+- `fqb` — PyPika query using `frappe.qb.DocType` and `frappe.qb.from_` (`.run(as_dict=True)`); use `fqbquery` if you specifically want `frappe.qb.get_query`.
+- `fdbsql` — parameterized `frappe.db.sql` query using `%s` placeholders (never f-string interpolation).
+- `fenqueue` — `frappe.enqueue` with `enqueue_after_commit=True` to prevent running before transaction commit.
+- `freport` — Script Report boilerplate (`execute(filters=None)`, `get_columns`, `get_data`).
+- `fmappeddoc` — `frappe.model.mapper.get_mapped_doc` conversion skeleton with `field_map`, `validation`, `condition`, and `postprocess`.
+- `ftest` — Frappe v16 `IntegrationTestCase` stub with `EXTRA_TEST_RECORD_DEPENDENCIES` (plus a comment noting the v15 `FrappeTestCase` import).
+
+## JSON templates
+
+Native JSON snippets (`snippets/frappe-json.json`) focus on the metadata edits developers most commonly make by hand in VS Code:
+
+- `ffield` — insert a DocField object with a selectable `fieldtype` (`Data`, `Link`, `Select`, `Check`, `Currency`, `Float`, `Int`, `Date`, `Datetime`, `Small Text`, `Table`, `Dynamic Link`, `Read Only`, `Section Break`, `Column Break`, `Tab Break`).
+- `fdepends` — insert a `depends_on`, `mandatory_depends_on`, or `read_only_depends_on` `eval:doc.` expression.
+- `fperm` — insert a `DocPerm` role row including `submit`, `cancel`, and `amend` flags.
+- `freportjson` — insert a standard `Report` metadata JSON stub (`Script Report`, `Query Report`, or `Report Builder`).
+- `fdoctype` — insert a minimal `DocType` metadata JSON stub with selectable `autoname` pattern and toggleable `is_submittable`, `issingle`, and `istable` flags.
 
 ## Hooks and fixtures
 
@@ -507,4 +536,4 @@ No separate generator or diagnostic is implied.
 
 ## Before accepting an insertion
 
-Check the version, current selection, exact identifiers, literal values and scope. A canceled or stale selection has no write effect. A preview is not authority to touch other files. the above qualified examples are not an exhaustive list.
+Check the version, current selection, exact identifiers, literal values and scope. A canceled or stale selection has no write effect. A preview is not authority to touch other files. The above qualified examples are not an exhaustive list.
