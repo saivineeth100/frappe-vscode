@@ -28,6 +28,9 @@ To export these skills for external AI agents, run **Frappe: Sync AI Agent Skill
 | Tool (read-only) | `find_doctype_references` | Find proven source references to a DocType across Python, JS, JSON, hooks and templates. |
 | Tool (read-only) | `find_field_usages` | Find owner-scoped source usages of a specific DocType field. |
 | Tool (read-only) | `explain_permission_chain` | Summarize static permission definitions, `has_permission` and `permission_query_conditions` hooks. |
+| Tool (read-only) | `list_bench_commands` | List indexed Click / bench CLI commands across `bench_cli` (prioritizing live workspace repo), `installed`, and `custom` apps without executing them. |
+| Tool (read-only) | `list_scheduler_jobs` | List `scheduler_events` jobs enriched with cron validation, descriptions, and next UTC run times. |
+| Tool (read-only) | `find_api_usages` | Reverse-impact lookup across `references_and_relations` for `api`, `endpoint`, `callable`, `route`, `asset`, `role`, `print_format`, `field`, and `doctype`. |
 | Tool (read-only) | `validate_frappe_file` | Run the shared static diagnostic engine on an authorized file or snippet (never writes cache). |
 | Tool (opt-in) | `run_frappe_tests` | Run allowlisted Bench tests (requires `frappe-vscode.mcp.allowBenchExecution: true`). |
 | Tool (opt-in) | `inspect_live_customizations` | Inspect live site customizations via opt-in bridge (requires `frappe-vscode.mcp.allowBenchExecution: true`). |

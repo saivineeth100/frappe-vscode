@@ -718,7 +718,8 @@ def _detect_invalid_field_relationship(ctx: ValidationContext, branch: RuleBranc
                     )
                 )
 
-        if isinstance(ff, JsonString) and "." in ff.value:
+        if isinstance(ff, JsonString) and "." in ff.value and ff.value.strip() != ".":
+            # Bare "." is an unconfigured placeholder ignored by Frappe (e.g. Form Tour).
             link_fn, remote_fn = ff.value.split(".", 1)
             candidates += 1
             link_info = local_fields.get(link_fn)

@@ -1603,6 +1603,34 @@ def _compute_hover(params: lsp.HoverParams, text_doc: _DocSnapshot) -> lsp.Hover
                         )
                     )
 
+    if (text_doc.language_id or "").lower() in ("python", "") and fs_path:
+        from frappe_engine.click_commands import (
+            collect_click_command_specs,
+            format_click_command_hover_markdown,
+            is_commands_module_path,
+        )
+
+        if is_commands_module_path(fs_path):
+            hover_line = position.line + 1
+            for cmd_spec in collect_click_command_specs(fs_path, text_doc.source):
+                if cmd_spec.lineno <= hover_line <= cmd_spec.lineno + 1 and (
+                    cmd_spec.func_name in line_text
+                    or f"def {cmd_spec.func_name}" in line_text
+                    or "@click." in line_text
+                ):
+                    norm_fp = fs_path.replace("\\", "/").lower()
+                    origin = (
+                        "bench_cli"
+                        if "/bench/commands/" in norm_fp
+                        else ("installed" if "/apps/frappe/" in norm_fp or "/apps/erpnext/" in norm_fp else "custom")
+                    )
+                    return lsp.Hover(
+                        contents=lsp.MarkupContent(
+                            kind=lsp.MarkupKind.Markdown,
+                            value=format_click_command_hover_markdown(cmd_spec, origin=origin),
+                        )
+                    )
+
     token = _extract_quoted_token_at(line_text, position.character)
     if not token:
         return _api_hover(text_doc, position, fs_path)

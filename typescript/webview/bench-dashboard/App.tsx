@@ -11,6 +11,7 @@ import {
 import type { BenchDashboardState } from '../../src/views/bench_dashboard/state';
 import { ActivityStrip } from './components/ActivityStrip';
 import { AppsTab } from './components/AppsTab';
+import { CommandsTab } from './components/CommandsTab';
 import { Header } from './components/Header';
 import { HealthTab } from './components/HealthTab';
 import { MaintenanceTab } from './components/MaintenanceTab';
@@ -88,9 +89,10 @@ export function BenchDashboardApp({
             { id: DashboardTab.Apps, label: 'Apps', badge: state.apps.length },
             { id: DashboardTab.Processes, label: 'Processes', badge: activeProcessCount },
             { id: DashboardTab.Maintenance, label: 'Maintenance' },
+            { id: DashboardTab.Commands, label: 'Commands', badge: state.commands?.length ?? 0 },
             { id: DashboardTab.Health, label: 'Health', badge: unhealthyCount, badgeWarn: unhealthyCount > 0 },
         ],
-        [state.availableSites.length, state.apps.length, activeProcessCount, unhealthyCount],
+        [state.availableSites.length, state.apps.length, activeProcessCount, state.commands?.length, unhealthyCount],
     );
 
     const handleNavigate = (tab: DashboardTabId, site?: string) => {
@@ -179,6 +181,9 @@ export function BenchDashboardApp({
                             latestFormResult={latestFormResult}
                             onDismissResult={onDismissFormResult}
                         />
+                    ) : null}
+                    {ui.activeTab === DashboardTab.Commands ? (
+                        <CommandsTab state={state} ui={ui} onUpdateUi={updateUi} onAction={onAction} />
                     ) : null}
                     {ui.activeTab === DashboardTab.Health ? <HealthTab state={state} onAction={onAction} /> : null}
                 </section>

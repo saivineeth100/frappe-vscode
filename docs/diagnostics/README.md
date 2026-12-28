@@ -81,6 +81,7 @@ Some optional coding conventions are off by default. A finding does not prove an
 | [FR-HK-014](rules/hooks.md#fr-hk-014) | Hook expression could not be checked | Information | On |
 | [FR-HK-015](rules/hooks.md#fr-hk-015) | Controller replacement review | Warning | Opt-in |
 | [FR-HK-016](rules/hooks.md#fr-hk-016) | Controller lifecycle method naming review | Information | Opt-in |
+| [FR-MOD-001](rules/modules.md#fr-mod-001) | Module not listed in modules.txt | Warning | On |
 | [FR-PF-001](rules/performance.md#fr-pf-001) | Repeated query in a loop | Information | On |
 | [FR-PT-001](rules/patches.md#fr-pt-001) | Invalid registered patch | Error | On |
 | [FR-PT-002](rules/patches.md#fr-pt-002) | Duplicate patch registration | Warning | On |

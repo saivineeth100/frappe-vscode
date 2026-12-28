@@ -443,7 +443,7 @@ Unknown target or conflicting options yields partial, not a wrong-kind finding.
 
 ### Fetch algorithm (`fetch-from`)
 
-A missing, null or empty string is unconfigured and clean. Otherwise require exactly two nonempty identifier tokens `link_field.target_field`, no surrounding whitespace, no extra dots. ASCII fieldname identifier grammar applies; Unicode identifiers are allowed when exact metadata supports them. Resolve local effective field, verify Link and usable options, resolve target, then look up target field in `schema-fetch` role (no runtime exemptions). A Dynamic Link with unresolved target is incomplete.
+A missing, null, empty string, or bare `"."` (whitespace-trimmed; an unconfigured placeholder ignored by Frappe's `_get_fetch_from_link_fieldname`, as in core `Form Tour`) is unconfigured and clean. Otherwise require exactly two nonempty identifier tokens `link_field.target_field`, no surrounding whitespace, no extra dots. ASCII fieldname identifier grammar applies; Unicode identifiers are allowed when exact metadata supports them. Resolve local effective field, verify Link and usable options, resolve target, then look up target field in `schema-fetch` role (no runtime exemptions). A Dynamic Link with unresolved target is incomplete.
 
 Broken Link options own the root failure; do not also claim the dependent fetch target missing. Only the first proven cause of a given fetch member is emitted, with independent options findings retained.
 
@@ -481,7 +481,7 @@ These are illustrative static-analysis examples, not a complete live ERPNext sch
 | `"fetch_from": "missing.customer_name"` | `missing-link-field` |
 | `"fetch_from": "status.customer_name"` | `fetch-source-not-link` |
 | `"fetch_from": "customer.bad"` | `missing-fetch-target-field` if root Link valid |
-| `"fetch_from": null` or `""` | Unconfigured |
+| `"fetch_from": null`, `""`, or `"."` | Unconfigured |
 
 ### Source applicability and upstream compatibility
 

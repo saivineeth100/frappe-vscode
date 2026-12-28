@@ -21,7 +21,7 @@ import sqlite3
 import threading
 from typing import Any
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 OWNER_TAG_VALUE = "frappe-vscode"
 DEFAULT_MAX_READERS = 4
 _FTS_TOKEN_RE = re.compile(r"[A-Za-z0-9_]+")
@@ -56,6 +56,7 @@ class EntitySearchKind(StrEnum):
     ENDPOINT = "endpoint"
     HOOK = "hook"
     REPORT = "report"
+    COMMAND = "command"
 
 
 class ParseStatus(StrEnum):
@@ -187,6 +188,43 @@ class ReferenceRow:
     certainty: str
     span_start: int = 0
     span_end: int = 0
+    line: int = 1
+    col: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class CommandRow:
+    file_path: str
+    ordinal: int
+    app_id: str
+    origin: str
+    command_name: str
+    command_path: str
+    kind: str
+    func_name: str
+    parent_group: str | None
+    is_exported: bool
+    uses_site_context: bool
+    help_text: str | None
+    line: int
+    end_line: int
+    params_json: str = "[]"
+
+
+@dataclass(frozen=True, slots=True)
+class ModuleRow:
+    file_path: str
+    ordinal: int
+    app_id: str
+    module_name: str
+    module_slug: str
+    source_kind: str
+    label: str | None = None
+    icon: str | None = None
+    color: str | None = None
+    link: str | None = None
+    description: str | None = None
+    line: int = 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -214,6 +252,8 @@ class FileContribution:
     patches: tuple[PatchRow, ...] = ()
     references: tuple[ReferenceRow, ...] = ()
     reports: tuple[ReportRow, ...] = ()
+    commands: tuple[CommandRow, ...] = ()
+    modules: tuple[ModuleRow, ...] = ()
 
 
 # ---------------------------------------------------------------------------
@@ -352,6 +392,45 @@ _DDL_STATEMENTS: tuple[str, ...] = (
         certainty TEXT NOT NULL,
         span_start INTEGER NOT NULL DEFAULT 0,
         span_end INTEGER NOT NULL DEFAULT 0,
+        line INTEGER NOT NULL DEFAULT 1,
+        col INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (file_path, ordinal)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS commands (
+        file_path TEXT NOT NULL,
+        ordinal INTEGER NOT NULL,
+        app_id TEXT NOT NULL,
+        origin TEXT NOT NULL DEFAULT 'custom',
+        command_name TEXT NOT NULL,
+        command_path TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        func_name TEXT NOT NULL,
+        parent_group TEXT,
+        is_exported INTEGER NOT NULL DEFAULT 0,
+        uses_site_context INTEGER NOT NULL DEFAULT 0,
+        help_text TEXT,
+        line INTEGER NOT NULL,
+        end_line INTEGER NOT NULL,
+        params_json TEXT NOT NULL DEFAULT '[]',
+        PRIMARY KEY (file_path, ordinal)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS modules (
+        file_path TEXT NOT NULL,
+        ordinal INTEGER NOT NULL,
+        app_id TEXT NOT NULL,
+        module_name TEXT NOT NULL,
+        module_slug TEXT NOT NULL,
+        source_kind TEXT NOT NULL,
+        label TEXT,
+        icon TEXT,
+        color TEXT,
+        link TEXT,
+        description TEXT,
+        line INTEGER NOT NULL DEFAULT 1,
         PRIMARY KEY (file_path, ordinal)
     )
     """,
@@ -408,7 +487,12 @@ _DDL_STATEMENTS: tuple[str, ...] = (
     "CREATE INDEX IF NOT EXISTS idx_hooks_name ON hooks(hook_name, doctype_key)",
     "CREATE INDEX IF NOT EXISTS idx_patches_app ON patches(app_id, phase)",
     "CREATE INDEX IF NOT EXISTS idx_refs_target ON references_and_relations(target_kind, target_key)",
+    "CREATE INDEX IF NOT EXISTS idx_refs_target_role ON references_and_relations(target_kind, target_key, role)",
     "CREATE INDEX IF NOT EXISTS idx_refs_source ON references_and_relations(source_entity)",
+    "CREATE INDEX IF NOT EXISTS idx_commands_name ON commands(command_name COLLATE NOCASE)",
+    "CREATE INDEX IF NOT EXISTS idx_commands_app ON commands(app_id, command_name)",
+    "CREATE INDEX IF NOT EXISTS idx_modules_app ON modules(app_id, module_slug)",
+    "CREATE INDEX IF NOT EXISTS idx_modules_name ON modules(module_name COLLATE NOCASE)",
     "CREATE INDEX IF NOT EXISTS idx_deps_reverse ON dependencies(dep_kind, dep_key)",
 )
 
@@ -421,6 +505,8 @@ _CHILD_TABLES: tuple[str, ...] = (
     "hooks",
     "patches",
     "references_and_relations",
+    "commands",
+    "modules",
 )
 
 
@@ -737,6 +823,8 @@ class SqliteStore:
             hook_rows: list[tuple[Any, ...]] = []
             patch_rows: list[tuple[Any, ...]] = []
             ref_rows: list[tuple[Any, ...]] = []
+            cmd_rows: list[tuple[Any, ...]] = []
+            mod_rows: list[tuple[Any, ...]] = []
             fts_rows: list[tuple[str, str, str, str, str, str]] = []
 
             for contrib in contribs:
@@ -942,6 +1030,57 @@ class SqliteStore:
                             r.certainty,
                             r.span_start,
                             r.span_end,
+                            int(r.line),
+                            int(r.col),
+                        )
+                    )
+
+                for cmd in contrib.commands:
+                    cmd_rows.append(
+                        (
+                            cmd.file_path,
+                            cmd.ordinal,
+                            cmd.app_id,
+                            cmd.origin,
+                            cmd.command_name,
+                            cmd.command_path,
+                            cmd.kind,
+                            cmd.func_name,
+                            cmd.parent_group,
+                            int(cmd.is_exported),
+                            int(cmd.uses_site_context),
+                            cmd.help_text,
+                            int(cmd.line),
+                            int(cmd.end_line),
+                            cmd.params_json,
+                        )
+                    )
+                    fts_rows.append(
+                        (
+                            EntitySearchKind.COMMAND.value,
+                            cmd.command_path or cmd.command_name,
+                            cmd.command_name,
+                            f"{cmd.app_id} {cmd.origin} {cmd.help_text or ''}".strip(),
+                            f.file_path,
+                            cmd.app_id,
+                        )
+                    )
+
+                for mod in contrib.modules:
+                    mod_rows.append(
+                        (
+                            mod.file_path,
+                            mod.ordinal,
+                            mod.app_id,
+                            mod.module_name,
+                            mod.module_slug,
+                            mod.source_kind,
+                            mod.label,
+                            mod.icon,
+                            mod.color,
+                            mod.link,
+                            mod.description,
+                            int(mod.line),
                         )
                     )
 
@@ -1056,10 +1195,33 @@ class SqliteStore:
                     """
                     INSERT INTO references_and_relations (
                         file_path, ordinal, source_entity, target_kind,
-                        target_key, role, certainty, span_start, span_end
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        target_key, role, certainty, span_start, span_end,
+                        line, col
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     ref_rows,
+                )
+            if cmd_rows:
+                conn.executemany(
+                    """
+                    INSERT INTO commands (
+                        file_path, ordinal, app_id, origin, command_name,
+                        command_path, kind, func_name, parent_group,
+                        is_exported, uses_site_context, help_text,
+                        line, end_line, params_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    cmd_rows,
+                )
+            if mod_rows:
+                conn.executemany(
+                    """
+                    INSERT INTO modules (
+                        file_path, ordinal, app_id, module_name, module_slug,
+                        source_kind, label, icon, color, link, description, line
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    mod_rows,
                 )
             if fts_rows:
                 base_rowid = int(
@@ -1180,6 +1342,8 @@ class SqliteStore:
                     "hooks",
                     "patches",
                     "references_and_relations",
+                    "commands",
+                    "modules",
                     "dependencies",
                 )
             }

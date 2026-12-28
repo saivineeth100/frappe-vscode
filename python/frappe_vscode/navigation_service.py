@@ -532,7 +532,7 @@ class NavigationService:
             ref_page = qsvc.get_references("field", f"{doctype}.{fieldname}", limit=200)
             for row in ref_page.items:
                 loc = _location(row.file_path, max(1, int(row.line)), max(0, int(row.col)))
-                if getattr(row, "confidence", "proven") == "uncertain":
+                if row.certainty == "uncertain":
                     _append(uncertain, loc)
                 else:
                     _append(proven, loc)

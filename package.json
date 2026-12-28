@@ -647,7 +647,8 @@
             {
                 "title": "Bench: Run Custom Command",
                 "category": "Frappe",
-                "command": "frappe-vscode.runBenchCommand"
+                "command": "frappe-vscode.runBenchCommand",
+                "icon": "$(play)"
             },
             {
                 "title": "Extension: Inspect Report Source",
@@ -938,6 +939,21 @@
                     "group": "inline@1"
                 },
                 {
+                    "command": "frappe-vscode.runBenchCommand",
+                    "when": "view == frappe_explorer && viewItem == command",
+                    "group": "inline@1"
+                },
+                {
+                    "command": "frappe-vscode.copyName",
+                    "when": "view == frappe_explorer && viewItem == command",
+                    "group": "inline@2"
+                },
+                {
+                    "command": "frappe-vscode.runBenchCommand",
+                    "when": "view == frappe_explorer && viewItem == command",
+                    "group": "navigation@1"
+                },
+                {
                     "command": "frappe-vscode.openDocTypeController",
                     "when": "view == frappe_explorer && viewItem == doctype",
                     "group": "navigation@1"
@@ -979,7 +995,7 @@
                 },
                 {
                     "command": "frappe-vscode.copyName",
-                    "when": "view == frappe_explorer && (viewItem == doctype || viewItem == report || viewItem == app || viewItem == module || viewItem == field || viewItem == hook)",
+                    "when": "view == frappe_explorer && (viewItem == doctype || viewItem == report || viewItem == app || viewItem == module || viewItem == field || viewItem == hook || viewItem == command)",
                     "group": "1_copy@1"
                 }
             ],

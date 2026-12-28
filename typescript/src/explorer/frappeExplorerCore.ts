@@ -44,6 +44,8 @@ export type ExplorerItemKind =
     | 'app'
     | 'module'
     | 'hooks_group'
+    | 'commands_group'
+    | 'command'
     | 'doctype'
     | 'report'
     | 'field'
@@ -56,7 +58,15 @@ export type ExplorerItemKind =
 
 export type ExplorerBrowseCategory = 'all' | 'doctype' | 'report' | 'hook';
 
-export type ExplorerSearchCategory = 'all' | 'doctype' | 'field' | 'symbol' | 'endpoint' | 'hook' | 'report';
+export type ExplorerSearchCategory =
+    | 'all'
+    | 'doctype'
+    | 'field'
+    | 'symbol'
+    | 'endpoint'
+    | 'hook'
+    | 'report'
+    | 'command';
 
 export interface ExplorerTreeNode {
     id: string;
@@ -78,6 +88,7 @@ export interface ExplorerTreeNode {
     jsonPath?: string;
     filePath?: string;
     line?: number;
+    commandSpec?: Record<string, unknown>;
     issingle?: boolean;
     istable?: boolean;
     isRuntime?: boolean;
@@ -116,6 +127,7 @@ const SEARCH_CATEGORY_LABELS: Record<ExplorerSearchCategory, string> = {
     endpoint: 'Endpoints',
     hook: 'Hooks',
     symbol: 'Symbols',
+    command: 'Commands',
 };
 
 const BROWSE_CATEGORY_LABELS: Record<ExplorerBrowseCategory, string> = {
@@ -566,6 +578,67 @@ export function mapPaginatedItemsToTreeNodes(
                 appName: app,
                 hasChildren: hookCount > 0,
             });
+        } else if (kind === 'commands_group') {
+            const cmdCount = Number(raw.commandCount ?? 0);
+            nodes.push({
+                id: `commands:${app}`,
+                kind: 'commands_group',
+                label: name,
+                description: pluralize(cmdCount, 'command', 'commands'),
+                tooltip: `${app} · ${pluralize(cmdCount, 'command', 'commands')}`,
+                appName: app,
+                hasChildren: cmdCount > 0,
+            });
+        } else if (kind === 'command') {
+            const origin = typeof raw.origin === 'string' ? raw.origin : '';
+            const helpText = typeof raw.help === 'string' ? raw.help.trim() : '';
+            const isExported = raw.isExported !== false;
+            const cmdKind = typeof raw.commandKind === 'string' ? raw.commandKind : 'command';
+            const cmdPath = Array.isArray(raw.commandPath)
+                ? raw.commandPath.filter((p): p is string => typeof p === 'string')
+                : name.split(' ').filter(Boolean);
+            const rawParams = Array.isArray(raw.params) ? raw.params : [];
+            const cmdName = typeof raw.commandName === 'string' && raw.commandName ? raw.commandName : name;
+            const descParts: string[] = [];
+            if (isSearch) {
+                const originBadge =
+                    origin === 'bench_cli' ? 'Bench CLI' : origin === 'installed' ? 'Installed' : 'Custom';
+                descParts.push(originBadge);
+                if (app && origin !== 'bench_cli') {
+                    descParts.push(app);
+                }
+            }
+            if (!isExported) {
+                descParts.push('Unexported');
+            }
+            if (!isSearch && helpText) {
+                descParts.push(helpText.length > 72 ? `${helpText.slice(0, 71)}…` : helpText);
+            }
+            const loc = filePath ? `${filePath}:${line ?? 1}` : '';
+            const commandSpec: Record<string, unknown> = {
+                name: cmdName,
+                func_name: typeof raw.funcName === 'string' ? raw.funcName : cmdName,
+                kind: cmdKind,
+                command_path: cmdPath,
+                params: rawParams,
+                help: helpText || null,
+                lineno: line ?? 1,
+                is_exported: isExported,
+                uses_site_context: Boolean(raw.usesSiteContext),
+            };
+            nodes.push({
+                id: `command:${app}/${origin}/${name}/${filePath ?? ''}:${line ?? 1}`,
+                kind: 'command',
+                label: name,
+                description: descParts.length > 0 ? descParts.join(' · ') : undefined,
+                tooltip: [`bench ${name}`, helpText || undefined, loc || undefined].filter(Boolean).join('\n'),
+                appName: app,
+                appKind: origin === 'installed' ? 'installed' : 'custom',
+                filePath,
+                line: line ?? 1,
+                commandSpec,
+                hasChildren: false,
+            });
         } else if (kind === 'module') {
             const dtCount = Number(raw.doctypeCount ?? 0);
             const repCount = Number(raw.reportCount ?? 0);
@@ -642,18 +715,25 @@ export function mapPaginatedItemsToTreeNodes(
                       : detailKind === 'opaque'
                         ? 'Dynamic'
                         : undefined;
-            const descParts = [badge, target].filter(Boolean);
+            const cronDesc = typeof raw.cronDescription === 'string' ? raw.cronDescription : '';
+            const cronValid = typeof raw.cronValid === 'boolean' ? raw.cronValid : undefined;
+            const cronError = typeof raw.cronError === 'string' ? raw.cronError : '';
+            const cronBadge =
+                cronValid === false ? 'Invalid cron' : cronDesc ? cronDesc : undefined;
+            const descParts = [badge, cronBadge, target].filter(Boolean);
             const loc = filePath ? `${filePath}:${line ?? 1}` : '';
             nodes.push({
                 id: `hook_entry:${app}/${hookName}/${filePath ?? ''}:${line ?? 1}/${name}/${target}`,
                 kind: 'hook_entry',
                 label: name,
                 description: descParts.length > 0 ? descParts.join(' · ') : undefined,
-                tooltip: [name, target, loc].filter(Boolean).join('\n'),
+                tooltip: [name, cronDesc || undefined, cronError ? `Error: ${cronError}` : undefined, target, loc]
+                    .filter(Boolean)
+                    .join('\n'),
                 appName: app,
                 appKind: entryKind,
                 hookName,
-                detailKind,
+                detailKind: cronValid === false ? 'invalid_cron' : detailKind,
                 filePath,
                 line: line ?? 1,
                 hasChildren: false,

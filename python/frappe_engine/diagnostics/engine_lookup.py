@@ -370,3 +370,15 @@ class EngineLookupAdapter:
             return QueryResult(QueryCoverage.PRESENT, tuple(rows))
         self._observe(DependencyKind.PATCH, app_id, QueryCoverage.ABSENT)
         return QueryResult(QueryCoverage.ABSENT, ())
+
+    def get_app_modules(
+        self,
+        app_id: str | None = None,
+        *,
+        source_kind: str | None = None,
+    ) -> QueryResult[tuple[Any, ...]]:
+        """Delegate canonical ``modules.txt`` / ``desktop.py`` lookups to the engine's SQLite query service."""
+        qsvc = getattr(self._engine, "query_service", None)
+        if qsvc is not None and hasattr(qsvc, "get_app_modules"):
+            return qsvc.get_app_modules(app_id, source_kind=source_kind)
+        return QueryResult(QueryCoverage.UNKNOWN, None)

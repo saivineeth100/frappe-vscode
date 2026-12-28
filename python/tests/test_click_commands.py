@@ -12,7 +12,10 @@ from frappe_engine.click_commands import (
     ClickCommandKind,
     ClickParamKind,
     ClickParamTypeKind,
+    CommandOrigin,
     collect_click_command_specs,
+    collect_exported_command_names,
+    format_click_command_hover_markdown,
     is_click_or_bench_command_node,
 )
 
@@ -296,6 +299,97 @@ class TestClickCommandsAst(unittest.TestCase):
                     self.assertNotIn(alias.name.split(".")[0], forbidden)
             elif isinstance(node, ast.ImportFrom) and node.module:
                 self.assertNotIn(node.module.split(".")[0], forbidden)
+
+    def test_export_patterns_concat_starred_get_commands_and_add_command(self) -> None:
+        import ast
+
+        # 1. Concatenation + starred unpacking + dotted submodule attributes
+        src_concat = (
+            "from . import site, utils\n"
+            "commands = [*base_cmds, alpha] + site.commands + utils.commands\n"
+        )
+        has_list, exported = collect_exported_command_names(ast.parse(src_concat), "demo/commands/__init__.py")
+        self.assertTrue(has_list)
+        self.assertTrue({"base_cmds", "alpha", "site.commands", "utils.commands"}.issubset(exported))
+
+        # 2. Frappe's `commands = get_commands()` wrapper pattern
+        src_fn = (
+            "def get_commands():\n"
+            "    from .site import commands as site_commands\n"
+            "    from .utils import commands as utils_commands\n"
+            "    all_commands = site_commands + utils_commands\n"
+            "    return all_commands\n\n"
+            "commands = get_commands()\n"
+        )
+        has_list, exported = collect_exported_command_names(ast.parse(src_fn), "frappe/commands/__init__.py")
+        self.assertTrue(has_list)
+        self.assertTrue({"site_commands", "utils_commands"}.issubset(exported))
+
+        # 3. frappe/bench `bench_command.add_command(...)` pattern
+        src_bench = (
+            "import click\n\n"
+            "@click.group()\n"
+            "def bench_command():\n"
+            "    pass\n\n"
+            "from bench.commands.make import init, get_app\n"
+            "bench_command.add_command(init)\n"
+            "bench_command.add_command(get_app)\n"
+        )
+        has_list, exported = collect_exported_command_names(ast.parse(src_bench), "bench/commands/__init__.py")
+        self.assertTrue(has_list)
+        self.assertEqual(exported, {"init", "get_app"})
+
+    def test_bench_cli_registry_is_versioned_and_complete(self) -> None:
+        from frappe_engine.registry.bench_cli import (
+            BENCH_CLI_COMMANDS,
+            BENCH_CLI_VERSION,
+        )
+
+        self.assertEqual(CommandOrigin.BENCH_CLI.value, "bench_cli")
+        self.assertEqual(CommandOrigin.INSTALLED.value, "installed")
+        self.assertEqual(CommandOrigin.CUSTOM.value, "custom")
+        self.assertEqual(BENCH_CLI_VERSION, "5.31.1")
+        names = {spec.name for spec in BENCH_CLI_COMMANDS}
+        for expected in (
+            "init",
+            "start",
+            "restart",
+            "update",
+            "get-app",
+            "remove-app",
+            "setup",
+            "config",
+            "install",
+            "completions",
+            "remote-urls",
+            "socketio",
+        ):
+            self.assertIn(expected, names)
+        self.assertNotIn("frappe-spec-collector", names)
+        self.assertTrue(all(spec.is_exported for spec in BENCH_CLI_COMMANDS if not spec.is_subcommand))
+
+    def test_format_click_command_hover_markdown_orders_required_first(self) -> None:
+        source = (
+            "import click\n"
+            "from frappe.commands import pass_context\n\n"
+            "@click.command('sync-items')\n"
+            "@click.option('--dry-run', is_flag=True, help='Preview only')\n"
+            "@click.argument('source_name')\n"
+            "@pass_context\n"
+            "def sync_items(context, source_name, dry_run=False):\n"
+            '    """Sync items from source."""\n'
+            "    pass\n\n"
+            "commands = [sync_items]\n"
+        )
+        spec = collect_click_command_specs("demo_app/commands.py", source)[0]
+        md = format_click_command_hover_markdown(spec, origin="custom")
+        self.assertIn("### Bench Command: `bench sync-items`", md)
+        self.assertIn("Custom", md)
+        self.assertIn("Exported", md)
+        self.assertIn("Uses `--site` context", md)
+        self.assertIn("Sync items from source.", md)
+        self.assertLess(md.index("`<source_name>`"), md.index("`--dry-run`"))
+        self.assertIn("```bash\nbench [--site <site>] sync-items <source_name> [options]\n```", md)
 
 
 if __name__ == "__main__":

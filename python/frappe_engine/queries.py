@@ -20,14 +20,16 @@ from .dependency_tracking import (
     DependencyObservation,
     record_observation,
 )
-from .models import RuntimeField
+from .models import RefRole, RefTargetKind, RuntimeField
 from .storage.sqlite_store import (
+    CommandRow,
     CustomizationRow,
     DocTypeRow,
     EntitySearchKind,
     FieldRow,
     FileContribution,
     HookRow,
+    ModuleRow,
     PatchRow,
     ReferenceRow,
     SqliteStore,
@@ -97,6 +99,49 @@ class EffectiveSchemaRecord:
     fields: tuple[FieldRow, ...]
     customizations_applied: tuple[CustomizationRow, ...] = ()
     runtime_fields: tuple[RuntimeField, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class SchedulerJobRecord:
+    """Enriched scheduler_events registration with live cron validation & next-run preview."""
+
+    app_id: str
+    file_path: str
+    line: int
+    frequency: str
+    cron_expr: str | None
+    target_path: str
+    cron_valid: bool | None = None
+    cron_error: str | None = None
+    cron_description: str | None = None
+    next_runs_utc: tuple[str, ...] = ()
+    is_opaque: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class DocTypeLinksRecord:
+    """Static source & hook links anchored to a DocType."""
+
+    doctype_name: str
+    controller_py: str | None = None
+    controller_js: str | None = None
+    test_py: str | None = None
+    overrides: tuple[str, ...] = ()
+    extensions: tuple[str, ...] = ()
+    doc_events: tuple[str, ...] = ()
+    doctype_js: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class ReverseImpactSummary:
+    """Bounded reverse-impact lookup summary backed by ``references_and_relations``."""
+
+    target_kind: str
+    target_key: str
+    total_count: int
+    counts_by_role: dict[str, int]
+    items: tuple[ReferenceRow, ...]
+    next_cursor: str | None = None
 
 
 class OverlayRegistry:
@@ -885,7 +930,7 @@ class SemanticQueryService:
             rows = conn.execute(
                 """
                 SELECT file_path, ordinal, source_entity, target_kind, target_key,
-                       role, certainty, span_start, span_end
+                       role, certainty, span_start, span_end, line, col
                 FROM references_and_relations
                 WHERE target_kind = ? AND target_key = ?
                 ORDER BY file_path ASC, ordinal ASC
@@ -909,6 +954,8 @@ class SemanticQueryService:
                         certainty=r["certainty"],
                         span_start=int(r["span_start"]),
                         span_end=int(r["span_end"]),
+                        line=int(r["line"] or 1),
+                        col=int(r["col"] or 0),
                     )
                 )
 
@@ -969,7 +1016,7 @@ class SemanticQueryService:
             rows = conn.execute(
                 """
                 SELECT file_path, ordinal, source_entity, target_kind, target_key,
-                       role, certainty, span_start, span_end
+                       role, certainty, span_start, span_end, line, col
                 FROM references_and_relations
                 WHERE source_entity = ? OR (target_kind = 'doctype' AND target_key = ?)
                 ORDER BY file_path ASC, ordinal ASC
@@ -991,6 +1038,8 @@ class SemanticQueryService:
                         certainty=r["certainty"],
                         span_start=int(r["span_start"]),
                         span_end=int(r["span_end"]),
+                        line=int(r["line"] or 1),
+                        col=int(r["col"] or 0),
                     )
                 )
 
@@ -1006,3 +1055,361 @@ class SemanticQueryService:
         res = tuple(rels[:limit])
         cov = QueryCoverage.PRESENT if res else self._miss_coverage()
         return QueryResult(coverage=cov, value=res, from_overlay=from_overlay)
+
+    # -----------------------------------------------------------------------
+    # 10. get_commands (workspace-priority override over static bench_cli)
+    # -----------------------------------------------------------------------
+
+    def get_commands(
+        self,
+        *,
+        app_id: str | None = None,
+        origin: str | None = None,
+        exported_only: bool = False,
+        query: str | None = None,
+        limit: int = 100,
+        after_cursor: str | None = None,
+    ) -> PagedResult[CommandRow]:
+        """Return indexed Click/bench commands, falling back to static ``bench_cli`` only without a live bench repo."""
+        from .click_commands import CommandOrigin
+
+        page_limit = max(1, min(limit, 500))
+        overlays = self._overlays.snapshot()
+        masked = frozenset(overlays.keys())
+        rows_out: list[CommandRow] = []
+
+        with self._store.read_transaction() as conn:
+            db_rows = conn.execute(
+                """
+                SELECT file_path, ordinal, app_id, origin, command_name, command_path,
+                       kind, func_name, parent_group, is_exported, uses_site_context,
+                       help_text, line, end_line, params_json
+                FROM commands
+                ORDER BY app_id ASC, command_path ASC, file_path ASC, ordinal ASC
+                """
+            ).fetchall()
+            for r in db_rows:
+                if r["file_path"] in masked:
+                    continue
+                rows_out.append(
+                    CommandRow(
+                        file_path=r["file_path"],
+                        ordinal=int(r["ordinal"]),
+                        app_id=r["app_id"],
+                        origin=r["origin"],
+                        command_name=r["command_name"],
+                        command_path=r["command_path"],
+                        kind=r["kind"],
+                        func_name=r["func_name"],
+                        parent_group=r["parent_group"],
+                        is_exported=bool(r["is_exported"]),
+                        uses_site_context=bool(r["uses_site_context"]),
+                        help_text=r["help_text"],
+                        line=int(r["line"]),
+                        end_line=int(r["end_line"]),
+                        params_json=r["params_json"] or "[]",
+                    )
+                )
+
+        for contrib in overlays.values():
+            rows_out.extend(contrib.commands)
+
+        has_live_bench_repo = any(c.origin == CommandOrigin.BENCH_CLI.value for c in rows_out)
+        want_bundled_bench = (
+            not has_live_bench_repo
+            and origin in (None, CommandOrigin.BENCH_CLI.value)
+            and app_id in (None, "bench")
+        )
+        if want_bundled_bench:
+            from .registry.bench_cli import BENCH_CLI_COMMANDS, BENCH_CLI_SOURCE_FILES
+
+            for idx, spec in enumerate(BENCH_CLI_COMMANDS):
+                src_file = BENCH_CLI_SOURCE_FILES.get(spec.command_path, "bench/commands/__init__.py")
+                rows_out.append(
+                    CommandRow(
+                        file_path=src_file,
+                        ordinal=idx,
+                        app_id="bench",
+                        origin=CommandOrigin.BENCH_CLI.value,
+                        command_name=spec.name,
+                        command_path=" ".join(spec.command_path) or spec.name,
+                        kind=spec.kind.value,
+                        func_name=spec.func_name,
+                        parent_group=spec.parent_group_name,
+                        is_exported=spec.is_exported,
+                        uses_site_context=spec.uses_site_context,
+                        help_text=spec.help,
+                        line=spec.lineno,
+                        end_line=spec.end_lineno,
+                        params_json=json.dumps([p.to_dict() for p in spec.params], separators=(",", ":")),
+                    )
+                )
+
+        q_lower = query.strip().lower() if query else ""
+        filtered: list[CommandRow] = []
+        for cmd in rows_out:
+            if app_id is not None and cmd.app_id != app_id:
+                continue
+            if origin is not None and cmd.origin != origin:
+                continue
+            if exported_only and not cmd.is_exported:
+                continue
+            if q_lower and q_lower not in cmd.command_path.lower() and q_lower not in (cmd.help_text or "").lower():
+                continue
+            cur_key = f"{cmd.origin}:{cmd.app_id}:{cmd.command_path}:{cmd.file_path}:{cmd.ordinal}"
+            if after_cursor is not None and cur_key <= after_cursor:
+                continue
+            filtered.append(cmd)
+
+        filtered.sort(key=lambda c: (c.origin, c.app_id, c.command_path, c.file_path, c.ordinal))
+        has_more = len(filtered) > page_limit
+        page = tuple(filtered[:page_limit])
+        next_cursor = (
+            f"{page[-1].origin}:{page[-1].app_id}:{page[-1].command_path}:{page[-1].file_path}:{page[-1].ordinal}"
+            if (has_more and page)
+            else None
+        )
+        return PagedResult(items=page, next_cursor=next_cursor)
+
+    # -----------------------------------------------------------------------
+    # 11. get_scheduler_jobs (reads existing hooks rows + enriches via cron.py)
+    # -----------------------------------------------------------------------
+
+    def get_scheduler_jobs(
+        self,
+        *,
+        app_id: str | None = None,
+        app_order: Sequence[str] | None = None,
+        frequency: str | None = None,
+        invalid_cron_only: bool = False,
+    ) -> QueryResult[tuple[SchedulerJobRecord, ...]]:
+        from .cron import describe_cron, next_cron_runs, validate_cron
+
+        overlays = self._overlays.snapshot()
+        masked = frozenset(overlays.keys())
+        from_overlay = False
+        raw_entries: list[tuple[str, HookRow]] = []
+
+        with self._store.read_transaction() as conn:
+            ranks = self._app_rank_map(conn, app_order)
+            rows = conn.execute(
+                """
+                SELECT h.file_path, f.app_id, h.ordinal, h.hook_name, h.doctype_key,
+                       h.event_name, h.target_path, h.target_kind, h.line, h.is_opaque
+                FROM hooks h
+                JOIN files f ON f.file_path = h.file_path
+                WHERE h.hook_name = 'scheduler_events'
+                """
+            ).fetchall()
+            for r in rows:
+                if r["file_path"] in masked:
+                    continue
+                raw_entries.append(
+                    (
+                        str(r["app_id"]),
+                        HookRow(
+                            file_path=r["file_path"],
+                            ordinal=int(r["ordinal"]),
+                            hook_name=r["hook_name"],
+                            doctype_key=r["doctype_key"],
+                            event_name=r["event_name"],
+                            target_path=r["target_path"],
+                            target_kind=r["target_kind"],
+                            line=int(r["line"]),
+                            is_opaque=bool(r["is_opaque"]),
+                        ),
+                    )
+                )
+
+        for contrib in overlays.values():
+            for h in contrib.hooks:
+                if h.hook_name == "scheduler_events":
+                    from_overlay = True
+                    raw_entries.append((contrib.file.app_id, h))
+
+        raw_entries.sort(key=lambda item: (ranks.get(item[0], 10**9), item[1].file_path, item[1].ordinal))
+        jobs: list[SchedulerJobRecord] = []
+        freq_filter = frequency.strip().lower() if frequency else None
+        for entry_app, h in raw_entries:
+            if app_id is not None and entry_app != app_id:
+                continue
+            if app_order is not None and entry_app not in app_order:
+                continue
+            ev = h.event_name or ""
+            is_cron = ev.startswith("cron:")
+            job_freq = "cron" if is_cron else ev
+            if freq_filter and job_freq.lower() != freq_filter:
+                continue
+            cron_expr = ev[5:] if is_cron else None
+            cron_valid: bool | None = None
+            cron_error: str | None = None
+            cron_desc: str | None = None
+            next_runs: tuple[str, ...] = ()
+            if cron_expr is not None:
+                vres = validate_cron(cron_expr)
+                cron_valid = vres.valid
+                cron_error = vres.error
+                if vres.valid:
+                    cron_desc = describe_cron(cron_expr)
+                    next_runs = tuple(dt.isoformat() for dt in next_cron_runs(cron_expr, count=3))
+            if invalid_cron_only and cron_valid is not False:
+                continue
+            jobs.append(
+                SchedulerJobRecord(
+                    app_id=entry_app,
+                    file_path=h.file_path,
+                    line=h.line,
+                    frequency=job_freq,
+                    cron_expr=cron_expr,
+                    target_path=h.target_path,
+                    cron_valid=cron_valid,
+                    cron_error=cron_error,
+                    cron_description=cron_desc,
+                    next_runs_utc=next_runs,
+                    is_opaque=h.is_opaque,
+                )
+            )
+        result = tuple(jobs)
+        cov = QueryCoverage.PRESENT if result else self._miss_coverage()
+        return QueryResult(coverage=cov, value=result, from_overlay=from_overlay)
+
+    # -----------------------------------------------------------------------
+    # 12. get_app_modules (modules.txt + legacy desktop.py)
+    # -----------------------------------------------------------------------
+
+    def get_app_modules(
+        self,
+        app_id: str | None = None,
+        *,
+        source_kind: str | None = None,
+    ) -> QueryResult[tuple[ModuleRow, ...]]:
+        overlays = self._overlays.snapshot()
+        masked = frozenset(overlays.keys())
+        from_overlay = False
+        out: list[ModuleRow] = []
+
+        with self._store.read_transaction() as conn:
+            sql = [
+                "SELECT file_path, ordinal, app_id, module_name, module_slug, source_kind,",
+                "       label, icon, color, link, description, line",
+                "FROM modules",
+            ]
+            clauses: list[str] = []
+            params: list[Any] = []
+            if app_id is not None:
+                clauses.append("app_id = ?")
+                params.append(app_id)
+            if source_kind is not None:
+                clauses.append("source_kind = ?")
+                params.append(source_kind)
+            if clauses:
+                sql.append("WHERE " + " AND ".join(clauses))
+            sql.append("ORDER BY app_id ASC, source_kind ASC, ordinal ASC")
+            for r in conn.execute(" ".join(sql), params).fetchall():
+                if r["file_path"] in masked:
+                    continue
+                out.append(
+                    ModuleRow(
+                        file_path=r["file_path"],
+                        ordinal=int(r["ordinal"]),
+                        app_id=r["app_id"],
+                        module_name=r["module_name"],
+                        module_slug=r["module_slug"],
+                        source_kind=r["source_kind"],
+                        label=r["label"],
+                        icon=r["icon"],
+                        color=r["color"],
+                        link=r["link"],
+                        description=r["description"],
+                        line=int(r["line"]),
+                    )
+                )
+
+        for contrib in overlays.values():
+            for m in contrib.modules:
+                if app_id is not None and m.app_id != app_id:
+                    continue
+                if source_kind is not None and m.source_kind != source_kind:
+                    continue
+                from_overlay = True
+                out.append(m)
+
+        out.sort(key=lambda m: (m.app_id, m.source_kind, m.ordinal, m.file_path))
+        result = tuple(out)
+        cov = QueryCoverage.PRESENT if result else self._miss_coverage()
+        return QueryResult(coverage=cov, value=result, from_overlay=from_overlay)
+
+    # -----------------------------------------------------------------------
+    # 13. get_doctype_links
+    # -----------------------------------------------------------------------
+
+    def get_doctype_links(self, doctype_name: str) -> QueryResult[DocTypeLinksRecord]:
+        rels_res = self.get_relationships(doctype_name, limit=500)
+        rels = rels_res.value or ()
+        controller_py: str | None = None
+        controller_js: str | None = None
+        test_py: str | None = None
+        overrides: list[str] = []
+        extensions: list[str] = []
+        doc_events: list[str] = []
+        doctype_js: list[str] = []
+
+        for r in rels:
+            if r.target_kind == RefTargetKind.CONTROLLER_PY.value and r.source_entity == doctype_name:
+                controller_py = r.target_key
+            elif r.target_kind == RefTargetKind.CONTROLLER_JS.value and r.source_entity == doctype_name:
+                controller_js = r.target_key
+            elif r.target_kind == RefTargetKind.TEST_PY.value and r.source_entity == doctype_name:
+                test_py = r.target_key
+            elif r.role == RefRole.CONTROLLER_OVERRIDE.value:
+                overrides.append(r.source_entity)
+            elif r.role == RefRole.CONTROLLER_EXTEND.value:
+                extensions.append(r.source_entity)
+            elif r.role == RefRole.DOC_EVENT_LINK.value:
+                doc_events.append(r.source_entity)
+            elif r.role == RefRole.DOCTYPE_JS_LINK.value:
+                doctype_js.append(r.source_entity)
+
+        has_any = any((controller_py, controller_js, test_py, overrides, extensions, doc_events, doctype_js))
+        if not has_any:
+            return QueryResult(coverage=self._miss_coverage(), value=None, from_overlay=rels_res.from_overlay)
+        return QueryResult(
+            coverage=QueryCoverage.PRESENT,
+            value=DocTypeLinksRecord(
+                doctype_name=doctype_name,
+                controller_py=controller_py,
+                controller_js=controller_js,
+                test_py=test_py,
+                overrides=tuple(overrides),
+                extensions=tuple(extensions),
+                doc_events=tuple(doc_events),
+                doctype_js=tuple(doctype_js),
+            ),
+            from_overlay=rels_res.from_overlay,
+        )
+
+    # -----------------------------------------------------------------------
+    # 14. get_reverse_impact
+    # -----------------------------------------------------------------------
+
+    def get_reverse_impact(
+        self,
+        target_kind: str,
+        target_key: str,
+        *,
+        role: str | None = None,
+        limit: int = 50,
+        after_cursor: str | None = None,
+    ) -> ReverseImpactSummary:
+        counts = self.count_references_by_role(target_kind, target_key)
+        page = self.get_references(target_kind, target_key, limit=limit, after_cursor=after_cursor)
+        items = tuple(r for r in page.items if role is None or r.role == role)
+        total = counts.get(role, 0) if role is not None else sum(counts.values())
+        return ReverseImpactSummary(
+            target_kind=target_kind,
+            target_key=target_key,
+            total_count=total,
+            counts_by_role=counts,
+            items=items,
+            next_cursor=page.next_cursor,
+        )

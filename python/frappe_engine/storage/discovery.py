@@ -49,6 +49,7 @@ class IndexedFileKind(StrEnum):
     PYTHON = "python"
     JAVASCRIPT = "javascript"
     PATCHES_TXT = "patches_txt"
+    MODULES_TXT = "modules_txt"
 
 
 class FileChangeKind(StrEnum):
@@ -68,6 +69,7 @@ METADATA_FILE_KINDS = frozenset(
         IndexedFileKind.CUSTOMIZATION_JSON,
         IndexedFileKind.HOOKS_PY,
         IndexedFileKind.PATCHES_TXT,
+        IndexedFileKind.MODULES_TXT,
     }
 )
 
@@ -103,6 +105,8 @@ def _classify_file(rel_posix: str, name: str) -> IndexedFileKind | None:
         return None
     if name == "patches.txt":
         return IndexedFileKind.PATCHES_TXT
+    if name == "modules.txt":
+        return IndexedFileKind.MODULES_TXT
     if name == "hooks.py":
         return IndexedFileKind.HOOKS_PY
     if name.endswith(".py"):

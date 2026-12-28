@@ -727,6 +727,7 @@ export function registerInspectorFeature(deps: InspectorFeatureDeps): vscode.Dis
                     { label: 'Whitelisted Endpoints', value: 'endpoint' as ExplorerSearchCategory },
                     { label: 'Hooks', value: 'hook' as ExplorerSearchCategory },
                     { label: 'Python Symbols', value: 'symbol' as ExplorerSearchCategory },
+                    { label: 'Bench Commands', value: 'command' as ExplorerSearchCategory },
                 ],
                 { title: 'Frappe Explorer: Search Category', placeHolder: 'Select category filter' },
             );
@@ -1079,8 +1080,15 @@ export function registerInspectorFeature(deps: InspectorFeatureDeps): vscode.Dis
                 );
                 return;
             }
+            const resolvedSpec =
+                specArg &&
+                typeof specArg === 'object' &&
+                'commandSpec' in specArg &&
+                (specArg as { commandSpec?: unknown }).commandSpec
+                    ? (specArg as { commandSpec?: unknown }).commandSpec
+                    : specArg;
             await runBenchCustomCommandWithDialog({
-                rawSpec: specArg,
+                rawSpec: resolvedSpec,
                 benchRoot,
                 site: getActiveSite?.(),
                 gateway,

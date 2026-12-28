@@ -98,7 +98,7 @@ Further reading: [Database API — get_value](https://docs.frappe.io/framework/u
 
 ### Why this appears
 
-Check Link and Table targets and `fetch_from` references against the available schema.
+Check Link and Table targets and `fetch_from` references against the available schema. Empty or bare `"."` `fetch_from` placeholders (ignored by Frappe, such as in core `Form Tour`) are treated as unconfigured.
 
 ### What to check or change
 

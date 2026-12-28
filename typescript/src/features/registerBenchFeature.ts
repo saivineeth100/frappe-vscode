@@ -30,7 +30,13 @@ import {
     type DashboardDbType,
     type FormResultPayload,
 } from '../views/bench_dashboard/protocol';
-import type { DashboardFixturesPreview, DashboardSiteRow } from '../views/bench_dashboard/state';
+import type {
+    DashboardCommandOrigin,
+    DashboardCommandParamPreview,
+    DashboardCommandRow,
+    DashboardFixturesPreview,
+    DashboardSiteRow,
+} from '../views/bench_dashboard/state';
 import { WebviewRegistry } from '../views/webview_session';
 import {
     runBenchBuildQuickPick,
@@ -277,6 +283,104 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
         };
     };
 
+    const commandLookup = new Map<
+        string,
+        { spec: Record<string, unknown>; filePath?: string; line?: number; hasLocalFile: boolean }
+    >();
+
+    async function loadDashboardCommands(appNames: readonly string[]): Promise<DashboardCommandRow[]> {
+        const parents = ['commands:bench', ...appNames.filter((n) => n !== 'bench').map((n) => `commands:${n}`)];
+        const rows: DashboardCommandRow[] = [];
+        commandLookup.clear();
+
+        for (const parent of parents) {
+            let cursor: string | undefined;
+            for (let pageIdx = 0; pageIdx < 10; pageIdx += 1) {
+                const page = await deps.treeViewHelper.getPaginatedData({
+                    dataType: 'children',
+                    parent,
+                    ...(cursor ? { cursor } : {}),
+                });
+                if (!page || !Array.isArray(page.items)) {
+                    break;
+                }
+                for (const raw of page.items) {
+                    if (raw.kind !== 'command') {
+                        continue;
+                    }
+                    const name = typeof raw.commandName === 'string' && raw.commandName ? raw.commandName : String(raw.name ?? '');
+                    const commandPath = typeof raw.name === 'string' && raw.name ? raw.name : name;
+                    if (!commandPath) {
+                        continue;
+                    }
+                    const originRaw = typeof raw.origin === 'string' ? raw.origin : 'custom';
+                    const origin: DashboardCommandOrigin =
+                        originRaw === 'bench_cli' || originRaw === 'installed' ? originRaw : 'custom';
+                    const app = typeof raw.app === 'string' ? raw.app : '';
+                    const filePath = typeof raw.filePath === 'string' && raw.filePath ? raw.filePath : undefined;
+                    const line = typeof raw.line === 'number' && raw.line > 0 ? raw.line : 1;
+                    const hasLocalFile = Boolean(
+                        filePath && (filePath.startsWith('/') || /^[A-Za-z]:[\\/]/.test(filePath)),
+                    );
+                    const rawParams = Array.isArray(raw.params) ? (raw.params as Array<Record<string, unknown>>) : [];
+                    const previews: DashboardCommandParamPreview[] = rawParams
+                        .map((p) => {
+                            const kind = typeof p.kind === 'string' ? p.kind : 'option';
+                            const primary = typeof p.primary_flag === 'string' && p.primary_flag ? p.primary_flag : undefined;
+                            const pname = typeof p.name === 'string' ? p.name : 'param';
+                            const label = kind === 'argument' ? `<${pname}>` : (primary ?? `--${pname}`);
+                            return { label, required: Boolean(p.required), kind };
+                        })
+                        .sort((a, b) => Number(b.required) - Number(a.required));
+                    const requiredCount = previews.filter((p) => p.required).length;
+                    const id = `${origin}:${app}:${commandPath}:${filePath ?? ''}:${line}`;
+                    const cmdPathArr = Array.isArray(raw.commandPath)
+                        ? raw.commandPath.filter((p): p is string => typeof p === 'string')
+                        : commandPath.split(/\s+/).filter(Boolean);
+                    commandLookup.set(id, {
+                        spec: {
+                            name,
+                            func_name: typeof raw.funcName === 'string' ? raw.funcName : name,
+                            kind: typeof raw.commandKind === 'string' ? raw.commandKind : 'command',
+                            command_path: cmdPathArr,
+                            params: rawParams,
+                            help: typeof raw.help === 'string' ? raw.help : null,
+                            lineno: line,
+                            is_exported: raw.isExported !== false,
+                            uses_site_context: Boolean(raw.usesSiteContext),
+                        },
+                        filePath,
+                        line,
+                        hasLocalFile,
+                    });
+                    rows.push({
+                        id,
+                        name,
+                        commandPath,
+                        app,
+                        origin,
+                        kind: raw.commandKind === 'group' ? 'group' : 'command',
+                        isExported: raw.isExported !== false,
+                        usesSiteContext: Boolean(raw.usesSiteContext),
+                        help: typeof raw.help === 'string' && raw.help ? raw.help : undefined,
+                        filePath,
+                        line,
+                        hasLocalFile,
+                        requiredCount,
+                        paramCount: previews.length,
+                        paramsPreview: previews,
+                    });
+                }
+                if (!page.nextCursor) {
+                    break;
+                }
+                cursor = page.nextCursor;
+            }
+        }
+        rows.sort((a, b) => a.commandPath.localeCompare(b.commandPath) || a.origin.localeCompare(b.origin));
+        return rows;
+    }
+
     const dashboardPanel = new BenchDashboardPanel(
         deps.webviewRegistry,
         {
@@ -383,6 +487,9 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
                     benchRoot,
                     appsWithGit.map((a) => a.name),
                 );
+                const commands = deps.treeViewHelper.serverInitialized
+                    ? await loadDashboardCommands(appsWithGit.map((a) => a.name))
+                    : [];
 
                 return {
                     viewState: availableSites.length === 0 && appsWithGit.length === 0 ? 'empty' : 'ready',
@@ -405,6 +512,7 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
                         owned: true,
                     })),
                     apps: appsWithGit,
+                    commands,
                     healthChecks: health.checks,
                     extraPathsAvailable: extraPaths.extraPaths.length > 0,
                     fixturesPreviews,
@@ -522,6 +630,28 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
                     case DashboardActionKind.ShowOutput:
                         outputChannel.show(true);
                         return;
+                    case DashboardActionKind.RunBenchCommand: {
+                        const target = commandLookup.get(action.commandId);
+                        if (!target) {
+                            void vscode.window.showWarningMessage(
+                                'Command metadata is stale — refresh the Bench Dashboard and try again.',
+                            );
+                            return;
+                        }
+                        await vscode.commands.executeCommand(`${serverId}.runBenchCommand`, target.spec);
+                        return;
+                    }
+                    case DashboardActionKind.OpenCommandSource: {
+                        const target = commandLookup.get(action.commandId);
+                        if (target?.hasLocalFile && target.filePath) {
+                            await vscode.commands.executeCommand(
+                                `${serverId}.openFileAtLine`,
+                                target.filePath,
+                                target.line ?? 1,
+                            );
+                        }
+                        return;
+                    }
                     case DashboardActionKind.CopyExtraPaths: {
                         const benchRoot = deps.getActiveBenchRoot();
                         if (!benchRoot) {

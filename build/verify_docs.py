@@ -383,20 +383,20 @@ def verify_docs_parity(repo_root: pathlib.Path) -> list[str]:
         if name not in devdocs_corpus:
             errors.append(f"MCP prompt missing from developer-docs/: {name}")
 
-    # 5. 88 FR-* rules, 102 branches, 50 upstream selectors, and 56 frappe.fix.* quick actions parity
+    # 5. 89 FR-* rules, 103 branches, 50 upstream selectors, and 56 frappe.fix.* quick actions parity
     from frappe_engine.diagnostics.fixes.registry import FixRegistry
     from frappe_engine.diagnostics.registry import RuleRegistry
 
     rule_reg = RuleRegistry.discover_builtin_rules()
     all_rules = list(rule_reg.all_rules())
     rule_ids = sorted(spec.id for spec in all_rules)
-    if len(rule_ids) != 88:
-        errors.append(f"Expected 88 built-in FR-* rules, found {len(rule_ids)}")
+    if len(rule_ids) != 89:
+        errors.append(f"Expected 89 built-in FR-* rules, found {len(rule_ids)}")
 
     all_branches = [b for r in all_rules for b in getattr(r, "branches", ())]
     unique_selectors = {s for b in all_branches for s in getattr(b, "upstream_selectors", ())}
-    if len(all_branches) != 102:
-        errors.append(f"Expected 102 built-in diagnostic branches, found {len(all_branches)}")
+    if len(all_branches) != 103:
+        errors.append(f"Expected 103 built-in diagnostic branches, found {len(all_branches)}")
     if len(unique_selectors) != 50:
         errors.append(f"Expected 50 unique upstream_selectors, found {len(unique_selectors)}")
 
@@ -412,7 +412,7 @@ def verify_docs_parity(repo_root: pathlib.Path) -> list[str]:
             "developer-docs/verification-and-release.md missing exact branch/selector counts"
         )
     if f"{len(all_branches)} branches" not in changelog_doc or f"{len(unique_selectors)} unique" not in changelog_doc:
-        errors.append("CHANGELOG.md missing exact branch/selector counts (101 branches, 50 unique)")
+        errors.append("CHANGELOG.md missing exact branch/selector counts (103 branches, 50 unique)")
 
     docs_rules = "\n".join(
         p.read_text(encoding="utf-8", errors="ignore")

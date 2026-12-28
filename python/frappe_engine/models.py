@@ -30,6 +30,56 @@ class DocTypeUsageRole(StrEnum):
     REPORT_REF = "report_ref"
 
 
+class RefTargetKind(StrEnum):
+    """Normalized target kinds stored in `references_and_relations`."""
+
+    DOCTYPE = "doctype"
+    FIELD = "field"
+    API = "api"
+    ENDPOINT = "endpoint"
+    CALLABLE = "callable"
+    ROUTE = "route"
+    ASSET = "asset"
+    ROLE = "role"
+    PRINT_FORMAT = "print_format"
+    CONTROLLER_PY = "controller_py"
+    CONTROLLER_JS = "controller_js"
+    TEST_PY = "test_py"
+    MODULE = "module"
+
+
+class RefCertainty(StrEnum):
+    """Resolution confidence for stored `references_and_relations` edges."""
+
+    EXACT = "exact"
+    INFERRED = "inferred"
+    UNCERTAIN = "uncertain"
+
+
+class RefRole(StrEnum):
+    """Normalized relationship roles stored in `references_and_relations`."""
+
+    PY_CALL = "py_call"
+    JS_CALL = "js_call"
+    SCHEMA_REF = "schema_ref"
+    CUSTOM_REF = "custom_ref"
+    REPORT_REF = "report_ref"
+    API_CALL = "api_call"
+    FIELD_REF = "field_ref"
+    RPC_CALL = "rpc_call"
+    ROUTE_REF = "route_ref"
+    ASSET_REF = "asset_ref"
+    ROLE_REF = "role_ref"
+    PRINT_FORMAT_REF = "print_format_ref"
+    CONTROLLER_LINK = "controller_link"
+    CONTROLLER_OVERRIDE = "controller_override"
+    CONTROLLER_EXTEND = "controller_extend"
+    DOC_EVENT_LINK = "doc_event_link"
+    DOCTYPE_JS_LINK = "doctype_js_link"
+    TEST_LINK = "test_link"
+    DESKTOP_ENTRY = "desktop_entry"
+
+
 @dataclass(frozen=True)
 class BenchDiscovery:
     """Detected Frappe bench or single-app workspace layout."""
@@ -381,6 +431,8 @@ class FrappeCallSite:
     sql_arg_raw: str | None = None
     is_incomplete: bool = False
     callable_arg: str | None = None
+    role_arg: str | None = None
+    print_format_arg: str | None = None
     filter_field_targets: tuple[tuple[str | None, str], ...] = ()
     in_loop: bool = False
     is_dict_doc: bool = False

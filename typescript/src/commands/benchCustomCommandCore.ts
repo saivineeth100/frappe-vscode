@@ -566,6 +566,8 @@ export function buildClickApprovalInputFields(
         });
     }
 
+    const mandatoryFields: ApprovalInputField[] = [];
+    const optionalFields: ApprovalInputField[] = [];
     for (const entry of groupParams(spec.params)) {
         if (entry.kind === 'flag_group') {
             const options: ApprovalInputOption[] = entry.params
@@ -574,7 +576,7 @@ export function buildClickApprovalInputFields(
                     label: `${p.primaryFlag} (${p.flagValue})`,
                     value: p.primaryFlag!,
                 }));
-            fields.push({
+            optionalFields.push({
                 name: entry.name,
                 label: entry.name,
                 hint: 'mutually exclusive flag_value group',
@@ -584,9 +586,15 @@ export function buildClickApprovalInputFields(
             });
             continue;
         }
-        fields.push(...buildSingleParamFields(entry.param, existingValues));
+        const built = buildSingleParamFields(entry.param, existingValues);
+        if (entry.param.required) {
+            mandatoryFields.push(...built);
+        } else {
+            optionalFields.push(...built);
+        }
     }
-    return fields;
+
+    return [...mandatoryFields, ...fields, ...optionalFields];
 }
 
 function splitTokens(raw: string, preferNewline: boolean): string[] {

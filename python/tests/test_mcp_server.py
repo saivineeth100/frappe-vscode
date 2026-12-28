@@ -177,7 +177,11 @@ class TestMcpServerAndBenchBridge(unittest.TestCase):
                     port, "POST", body={"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, headers=sess_headers
                 )
                 tools = json.loads(raw_tools)["result"]["tools"]
-                self.assertEqual(len(tools), 8)
+                self.assertEqual(len(tools), 11)
+                tool_names = {t["name"] for t in tools}
+                self.assertTrue(
+                    {"list_bench_commands", "list_scheduler_jobs", "find_api_usages"}.issubset(tool_names)
+                )
 
                 _, _, raw_res = _http_req(
                     port, "POST", body={"jsonrpc": "2.0", "id": 3, "method": "resources/list"}, headers=sess_headers

@@ -331,6 +331,72 @@ def _build_function_symbol(
     )
 
 
+def _extract_tracked_call_site(
+    node: ast.Call,
+    canonical: str,
+    spec: Any,
+    *,
+    file_path: str,
+    arg_role_cls: Any,
+) -> FrappeCallSite | None:
+    """Build a :class:`FrappeCallSite` for tracked API/DB/role/callable calls (flat control flow)."""
+    is_db_api = canonical.startswith("frappe.db.")
+    is_only_for = canonical == "frappe.only_for"
+    if not ((spec is not None and spec.track_call_sites) or is_db_api or is_only_for):
+        return None
+
+    pos_args = list(node.args)
+    kw_map = {kw.arg: kw.value for kw in node.keywords if kw.arg}
+    dt_arg: str | None = None
+    dt_is_dynamic = False
+    callable_arg: str | None = None
+    role_arg: str | None = None
+    print_format_arg: str | None = None
+    field_args: list[str] = []
+    filter_targets: list[tuple[str | None, str]] = []
+
+    for arg_spec in spec.args if spec is not None else ():
+        raw = arg_spec.resolve_node(pos_args, kw_map)
+        if raw is None:
+            continue
+        if arg_spec.primary_doctype and arg_spec.role in (arg_role_cls.DOCTYPE, arg_role_cls.SINGLE_DOCTYPE):
+            val = _const_str(raw)
+            dt_arg = val if val is not None else dt_arg
+            dt_is_dynamic = dt_is_dynamic or val is None
+        elif arg_spec.role in (arg_role_cls.FIELD, arg_role_cls.FIELDS):
+            field_args.extend(_extract_strings(raw))
+        elif arg_spec.role == arg_role_cls.FILTERS:
+            filter_targets.extend(_extract_filter_keys(raw, dt_arg))
+        elif arg_spec.role == arg_role_cls.CALLABLE:
+            callable_arg = _const_str(raw)
+        elif arg_spec.role == arg_role_cls.PRINT_FORMAT:
+            print_format_arg = _const_str(raw)
+
+    if is_only_for:
+        role_node = pos_args[0] if pos_args else kw_map.get("role")
+        role_arg = _const_str(role_node)
+    if dt_arg and not filter_targets and "filters" in kw_map:
+        filter_targets.extend(_extract_filter_keys(kw_map["filters"], dt_arg))
+
+    if not (dt_arg or filter_targets or callable_arg or role_arg or print_format_arg or is_db_api):
+        return None
+    return FrappeCallSite(
+        callee=canonical,
+        file_path=file_path,
+        line=node.lineno,
+        col=node.col_offset,
+        end_line=node.end_lineno or node.lineno,
+        end_col=node.end_col_offset or node.col_offset,
+        doctype_arg=dt_arg,
+        doctype_is_dynamic=dt_is_dynamic,
+        field_args=tuple(field_args),
+        callable_arg=callable_arg,
+        role_arg=role_arg,
+        print_format_arg=print_format_arg,
+        filter_field_targets=tuple(filter_targets),
+    )
+
+
 def try_fast_python_analysis(
     code: str,
     file_path: str = "<memory>",
@@ -451,46 +517,15 @@ def try_fast_python_analysis(
                             }
                         )
 
-                spec = api_specs.get(canonical)
-                if spec is not None and spec.track_call_sites:
-                    dt_arg: str | None = None
-                    dt_is_dynamic = False
-                    field_args: list[str] = []
-                    filter_targets: list[tuple[str | None, str]] = []
-
-                    for arg_spec in spec.args:
-                        raw = arg_spec.resolve_node(pos_args, kw_map)
-                        if raw is None:
-                            continue
-                        if arg_spec.primary_doctype and arg_spec.role in (ArgRole.DOCTYPE, ArgRole.SINGLE_DOCTYPE):
-                            val = _const_str(raw)
-                            if val is not None:
-                                dt_arg = val
-                            else:
-                                dt_is_dynamic = True
-                        elif arg_spec.role in (ArgRole.FIELD, ArgRole.FIELDS):
-                            field_args.extend(_extract_strings(raw))
-                        elif arg_spec.role == ArgRole.FILTERS:
-                            filter_targets.extend(_extract_filter_keys(raw, dt_arg))
-
-                    if dt_arg and not filter_targets and "filters" in kw_map:
-                        filter_targets.extend(_extract_filter_keys(kw_map["filters"], dt_arg))
-
-                    if dt_arg or filter_targets:
-                        analysis.frappe_calls.append(
-                            FrappeCallSite(
-                                callee=canonical,
-                                file_path=file_path,
-                                line=node.lineno,
-                                col=node.col_offset,
-                                end_line=node.end_lineno or node.lineno,
-                                end_col=node.end_col_offset or node.col_offset,
-                                doctype_arg=dt_arg,
-                                doctype_is_dynamic=dt_is_dynamic,
-                                field_args=tuple(field_args),
-                                filter_field_targets=tuple(filter_targets),
-                            )
-                        )
+                site = _extract_tracked_call_site(
+                    node,
+                    canonical,
+                    api_specs.get(canonical),
+                    file_path=file_path,
+                    arg_role_cls=ArgRole,
+                )
+                if site is not None:
+                    analysis.frappe_calls.append(site)
         for child in ast.iter_child_nodes(node):
             _visit_calls(child, active_symbol)
 

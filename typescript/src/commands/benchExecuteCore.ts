@@ -125,7 +125,8 @@ export function buildApprovalInputFields(
             },
         ];
     }
-    return params.map((param) => ({
+    const ordered = [...params].sort((a, b) => Number(b.required) - Number(a.required));
+    return ordered.map((param) => ({
         name: param.name,
         label: formatParamLabel(param),
         hint: formatParamHint(param),

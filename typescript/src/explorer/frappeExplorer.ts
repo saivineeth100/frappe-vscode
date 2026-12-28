@@ -178,7 +178,7 @@ export class FrappeExplorerProvider implements vscode.TreeDataProvider<ExplorerT
             }
         } else if (element.kind === 'hook_entry') {
             item.iconPath = new vscode.ThemeIcon(
-                element.detailKind === 'opaque'
+                element.detailKind === 'opaque' || element.detailKind === 'invalid_cron'
                     ? 'warning'
                     : element.detailKind === 'call_site'
                       ? 'references'
@@ -189,6 +189,26 @@ export class FrappeExplorerProvider implements vscode.TreeDataProvider<ExplorerT
                     command: 'frappe-vscode.openFileAtLine',
                     title: 'Open Hook Location',
                     arguments: [element.filePath, element.line ?? 1],
+                };
+            }
+        } else if (element.kind === 'commands_group') {
+            item.iconPath = new vscode.ThemeIcon('terminal');
+        } else if (element.kind === 'command') {
+            item.iconPath = new vscode.ThemeIcon('terminal-cmd');
+            const isLocalFile =
+                Boolean(element.filePath) &&
+                (element.filePath!.startsWith('/') || /^[A-Za-z]:[\\/]/.test(element.filePath!));
+            if (isLocalFile && element.filePath) {
+                item.command = {
+                    command: 'frappe-vscode.openFileAtLine',
+                    title: 'Open Command Definition',
+                    arguments: [element.filePath, element.line ?? 1],
+                };
+            } else if (element.commandSpec) {
+                item.command = {
+                    command: 'frappe-vscode.runBenchCommand',
+                    title: 'Run Bench Command',
+                    arguments: [element.commandSpec],
                 };
             }
         } else if (element.kind === 'symbol' || element.kind === 'endpoint' || element.kind === 'hook') {
@@ -334,6 +354,14 @@ export class FrappeExplorerProvider implements vscode.TreeDataProvider<ExplorerT
                 parent: `hooks:${element.appName}`,
             });
             return mapPaginatedItemsToTreeNodes(hooks, { browseCategory: this._browseCategory });
+        }
+
+        if (element.kind === 'commands_group') {
+            const cmds = await loadAllPaginatedItems((req) => this.treeViewHelper.getPaginatedData(req), {
+                dataType: 'children',
+                parent: `commands:${element.appName}`,
+            });
+            return mapPaginatedItemsToTreeNodes(cmds, { browseCategory: this._browseCategory });
         }
 
         if (element.kind === 'hook' && element.hasChildren) {

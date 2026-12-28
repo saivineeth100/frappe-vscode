@@ -25,7 +25,7 @@
 The MCP router (`C14`, `python/mcp_protocol.py`, `python/mcp_server.py`, `python/mcp_stdio.py`) authenticates and routes requests. The semantic lookup service (`C07`) and shared editor facts supply authorized workspace context; the same `ValidationService` (`C08`) serves LSP, MCP and CI. The live-site bridge (`C15`) handles separately authorized opt-in live operations (`frappe-vscode.mcp.allowBenchExecution`, `false` by default), while skills and AI configuration (`C24`, `mcpProvider.ts`, `skillSync.ts`, `ai_mcp_webview.ts`) are owned by the extension host (`frappe-vscode.mcp.enabled`, `true` by default). A context bundle is a bounded, read-only projection and grants no execution authority.
 
 **Registered MCP & Chat surface:**
-- **Read-only tools (8):** `get_effective_doctype`, `trace_doctype_hooks`, `resolve_frappe_symbol`, `search_whitelisted_apis`, `find_doctype_references`, `find_field_usages`, `explain_permission_chain`, `validate_frappe_file`.
+- **Read-only tools (11):** `get_effective_doctype`, `trace_doctype_hooks`, `resolve_frappe_symbol`, `search_whitelisted_apis`, `find_doctype_references`, `find_field_usages`, `explain_permission_chain`, `validate_frappe_file`, `list_bench_commands`, `list_scheduler_jobs`, `find_api_usages`.
 - **Opt-in Bench tools (2, gated by `frappe-vscode.mcp.allowBenchExecution`):** `run_frappe_tests`, `inspect_live_customizations`.
 - **Resources (3):** `Frappe Bench Overview`, `Merged Bench Hooks`, `Traced frappe.get_hooks Calls`.
 - **Prompts (3):** `scaffold-safe-override`, `create-whitelisted-api`, `write-idempotent-patch`.

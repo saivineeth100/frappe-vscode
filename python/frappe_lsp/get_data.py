@@ -507,6 +507,19 @@ def execute_get_data(
                 or (browse_category == "hook" and item["hookCount"] > 0)
             )
         ]
+        if browse_category == "all" and (not filt_lower or filt_lower in "bench cli commands"):
+            qsvc = getattr(engine, "query_service", None)
+            if qsvc is not None and hasattr(qsvc, "get_commands"):
+                bench_cli_page = qsvc.get_commands(origin="bench_cli", limit=200)
+                if bench_cli_page.items:
+                    items.append(
+                        {
+                            "kind": "commands_group",
+                            "name": "Bench CLI",
+                            "app": "bench",
+                            "commandCount": len(bench_cli_page.items),
+                        }
+                    )
         page = cursor_store.paginate(
             generation=generation,
             data_type="app-summary",
@@ -527,18 +540,71 @@ def execute_get_data(
         if parent_str.startswith("hooks:"):
             app_part = parent_str[len("hooks:") :]
             items = _format_hook_summary_items(snap, app_part, filt_lower)
+        elif parent_str.startswith("commands:"):
+            app_part = parent_str[len("commands:") :]
+            qsvc = getattr(engine, "query_service", None)
+            cmd_items: list[dict[str, Any]] = []
+            if qsvc is not None and hasattr(qsvc, "get_commands"):
+                cmd_page = (
+                    qsvc.get_commands(origin="bench_cli", query=filt or None, limit=200)
+                    if app_part == "bench"
+                    else qsvc.get_commands(app_id=app_part, query=filt or None, limit=200)
+                )
+                for cmd in cmd_page.items:
+                    try:
+                        params_list = json.loads(cmd.params_json) if cmd.params_json else []
+                    except ValueError:
+                        params_list = []
+                    cmd_items.append(
+                        {
+                            "kind": "command",
+                            "name": cmd.command_path or cmd.command_name,
+                            "commandName": cmd.command_name,
+                            "funcName": cmd.func_name,
+                            "commandPath": cmd.command_path.split() if cmd.command_path else [cmd.command_name],
+                            "app": cmd.app_id,
+                            "origin": cmd.origin,
+                            "commandKind": cmd.kind,
+                            "isExported": bool(cmd.is_exported),
+                            "usesSiteContext": bool(cmd.uses_site_context),
+                            "help": cmd.help_text or "",
+                            "params": params_list,
+                            "filePath": cmd.file_path,
+                            "line": cmd.line,
+                        }
+                    )
+            items = cmd_items
         elif parent_str.startswith("hook:"):
             rest = parent_str[len("hook:") :]
             app_part, _, hook_name = rest.partition("/")
             bucket = _collect_hooks_for_app(snap, app_part).get(hook_name)
             raw_entries = bucket["entries"] if bucket else []
-            items = [
-                entry
-                for entry in raw_entries
-                if not filt_lower
-                or filt_lower in entry["name"].lower()
-                or filt_lower in entry.get("target", "").lower()
-            ]
+            cron_map: dict[tuple[str, str], Any] = {}
+            if hook_name == "scheduler_events":
+                qsvc = getattr(engine, "query_service", None)
+                if qsvc is not None and hasattr(qsvc, "get_scheduler_jobs"):
+                    jobs_res = qsvc.get_scheduler_jobs(app_id=app_part)
+                    for job in jobs_res.value or ():
+                        cron_map[(job.target_path, job.cron_expr or job.frequency)] = job
+                        cron_map.setdefault((job.target_path, ""), job)
+            enriched: list[dict[str, Any]] = []
+            for entry in raw_entries:
+                if filt_lower and filt_lower not in entry["name"].lower() and filt_lower not in entry.get("target", "").lower():
+                    continue
+                if hook_name == "scheduler_events":
+                    target_val = str(entry.get("target") or "")
+                    ev_name = str(entry.get("name") or "")
+                    cron_key = ev_name[5:] if ev_name.startswith("cron:") else ev_name
+                    job = cron_map.get((target_val, cron_key)) or cron_map.get((target_val, ""))
+                    if job is not None and job.cron_expr is not None:
+                        entry = {
+                            **entry,
+                            "cronValid": bool(job.cron_valid),
+                            "cronDescription": job.cron_description or "",
+                            "cronError": job.cron_error or "",
+                        }
+                enriched.append(entry)
+            items = enriched
         elif parent_str.startswith("module:"):
             # parent = "module:<app>/<module>"
             rest = parent_str[len("module:") :]
@@ -707,6 +773,18 @@ def execute_get_data(
                                 "hookCount": hook_count,
                             }
                         )
+                    qsvc = getattr(engine, "query_service", None)
+                    if qsvc is not None and hasattr(qsvc, "get_commands"):
+                        cmd_page = qsvc.get_commands(app_id=app_part, limit=200)
+                        if cmd_page.items and (not filt_lower or filt_lower in "commands"):
+                            hooks_group_items.append(
+                                {
+                                    "kind": "commands_group",
+                                    "name": "Commands",
+                                    "app": app_part,
+                                    "commandCount": len(cmd_page.items),
+                                }
+                            )
                 items = [*app_files, *module_items, *hooks_group_items]
         else:
             parent_app = parent_str
@@ -739,7 +817,7 @@ def execute_get_data(
         sqlite_store = getattr(engine, "sqlite_store", None)
         search_engine = "metadata"
         items: list[dict[str, Any]] = []
-        valid_kinds = {"doctype", "field", "symbol", "endpoint", "hook", "report"}
+        valid_kinds = {"doctype", "field", "symbol", "endpoint", "hook", "report", "command"}
         filter_kind = category if category in valid_kinds else None
         if sqlite_store is not None and filt:
             try:

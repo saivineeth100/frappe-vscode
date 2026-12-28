@@ -617,6 +617,9 @@ class JSScan:
             reg = self.registry
             spec = reg.js_methods.get(name) if name else None
             if spec is None:
+                if name == "frappe.require":
+                    self._record_require_call(after, resolve)
+                    continue
                 if name and name in reg.removed_js_methods:
                     self.callees[after - 1] = (name, forms[-1])
                     last = self.tokens[min(end, len(self.tokens) - 1)]
@@ -667,6 +670,27 @@ class JSScan:
                 params = list(self.items(opening))
                 if params and (self.punct(block, "{") or self.punct(block - 1, ">")):
                     parameters[block] = {self.tokens[params[0]].value: "frm"}
+
+    def _record_require_call(
+        self,
+        after: int,
+        resolve: Callable[[int | None], int | None],
+    ) -> None:
+        """Capture literal asset paths passed to ``frappe.require(...)``."""
+        args = list(self.items(after))
+        if not args:
+            return
+        first = resolve(args[0])
+        if first is None or first >= len(self.tokens):
+            return
+        if self.tokens[first].kind == "string":
+            self.references.append(JSReference(self.tokens[first], "asset"))
+            return
+        if self.punct(first, "["):
+            for item_idx in self.items(first):
+                res = resolve(item_idx)
+                if res is not None and res < len(self.tokens) and self.tokens[res].kind == "string":
+                    self.references.append(JSReference(self.tokens[res], "asset"))
 
     def _record_call(
         self,
@@ -792,6 +816,37 @@ class JSScan:
                     event = string(argument(js_arg))
                     if event and dt:
                         self.references.append(JSReference(event, "handler", dt))
+                elif js_arg.role == ArgRole.ROUTE:
+                    route_parts: list[str] = []
+                    route_tok = None
+                    first_idx = arg(js_arg.pos)
+                    if first_idx is not None and self.punct(first_idx, "["):
+                        for item_idx in self.items(first_idx):
+                            st = string(resolve(item_idx))
+                            if st and st.value:
+                                route_parts.append(st.value)
+                                route_tok = route_tok or st
+                    else:
+                        for arg_idx in range(len(args)):
+                            st = string(arg(arg_idx))
+                            if st is None:
+                                break
+                            if st.value:
+                                route_parts.append(st.value)
+                                route_tok = route_tok or st
+                    if route_tok is not None and route_parts:
+                        joined = "/".join(route_parts)
+                        synthetic = _Tok(
+                            "string",
+                            joined,
+                            route_tok.start,
+                            route_tok.end,
+                            route_tok.line,
+                            route_tok.col,
+                            route_tok.end_line,
+                            route_tok.end_col,
+                        )
+                        self.references.append(JSReference(synthetic, "route", dt))
                 elif js_arg.role == ArgRole.CALLABLE_ARGS:
                     target = argument(js_arg)
                     if target is not None:

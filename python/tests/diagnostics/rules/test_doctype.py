@@ -400,6 +400,31 @@ class TestDocTypeRules(unittest.TestCase):
         self.assertEqual(len(dt003), 1)
         self.assertIn("bad_dyn", dt003[0].message)
 
+    def test_dt003_ignores_empty_dot_fetch_from_placeholder_and_flags_partial(self) -> None:
+        schema = (
+            '{"doctype": "DocType", "name": "Form Tour", "fields": ['
+            '{"fieldname": "list_name", "fieldtype": "Select", "options": "List\\nReport", "fetch_from": "."},'
+            '{"fieldname": "dashboard_name", "fieldtype": "Link", "options": "Customer", "fetch_from": " . "},'
+            '{"fieldname": "bad_leading", "fieldtype": "Data", "fetch_from": ".customer_name"},'
+            '{"fieldname": "bad_trailing", "fieldtype": "Data", "fetch_from": "dashboard_name."}'
+            ']}'
+        )
+        res = self.svc.validate(
+            ValidationRequest(
+                source=_src(schema, SourceLanguage.JSON, "/b/apps/my_app/my_app/doctype/form_tour/form_tour.json"),
+                app_name="my_app",
+                rel_path="my_app/doctype/form_tour/form_tour.json",
+                lookup=self.qsvc,
+            )
+        )
+        dt003 = [f for f in res.findings if f.rule_id == "FR-DT-003"]
+        self.assertEqual(len(dt003), 2)
+        msgs = "\n".join(f.message for f in dt003)
+        self.assertIn("bad_leading", msgs)
+        self.assertIn("bad_trailing", msgs)
+        self.assertNotIn("list_name", msgs)
+        self.assertNotIn("dashboard_name", msgs)
+
     def test_category_fixture_file(self) -> None:
         from tests.diagnostics.rules._fixture_loader import load_category_fixture, run_fixture_case
 

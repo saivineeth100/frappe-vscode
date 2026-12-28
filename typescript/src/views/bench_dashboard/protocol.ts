@@ -24,6 +24,7 @@ export const DashboardTab = {
     Apps: 'apps',
     Processes: 'processes',
     Maintenance: 'maintenance',
+    Commands: 'commands',
     Health: 'health',
 } as const;
 export type DashboardTabId = (typeof DashboardTab)[keyof typeof DashboardTab];
@@ -76,6 +77,8 @@ export const DashboardActionKind = {
     OpenLogs: 'openLogs',
     ShowOutput: 'showOutput',
     CopyExtraPaths: 'copyExtraPaths',
+    RunBenchCommand: 'runBenchCommand',
+    OpenCommandSource: 'openCommandSource',
 } as const;
 export type DashboardActionKind = (typeof DashboardActionKind)[keyof typeof DashboardActionKind];
 
@@ -170,7 +173,9 @@ export type DashboardAction =
     | { readonly kind: typeof DashboardActionKind.OpenDesk; readonly site?: string }
     | { readonly kind: typeof DashboardActionKind.OpenLogs }
     | { readonly kind: typeof DashboardActionKind.ShowOutput }
-    | { readonly kind: typeof DashboardActionKind.CopyExtraPaths };
+    | { readonly kind: typeof DashboardActionKind.CopyExtraPaths }
+    | { readonly kind: typeof DashboardActionKind.RunBenchCommand; readonly commandId: string }
+    | { readonly kind: typeof DashboardActionKind.OpenCommandSource; readonly commandId: string };
 
 /**
  * Exhaustive mapping from each action kind to its owning dashboard tab scope
@@ -215,6 +220,10 @@ export function getActionTabScope(kind: DashboardActionKind): DashboardTabId | u
         case DashboardActionKind.CopyExtraPaths:
             return DashboardTab.Health;
 
+        case DashboardActionKind.RunBenchCommand:
+        case DashboardActionKind.OpenCommandSource:
+            return DashboardTab.Commands;
+
         case DashboardActionKind.Refresh:
         case DashboardActionKind.CopyText:
         case DashboardActionKind.OpenConsole:
@@ -238,6 +247,8 @@ export const NO_REFRESH_ACTION_KINDS: ReadonlySet<DashboardActionKind> = new Set
     DashboardActionKind.OpenLogs,
     DashboardActionKind.ShowOutput,
     DashboardActionKind.CopyExtraPaths,
+    DashboardActionKind.RunBenchCommand,
+    DashboardActionKind.OpenCommandSource,
 ]);
 
 export interface ValidateRequestPayload {
@@ -666,6 +677,18 @@ export function parseDashboardAction(raw: unknown): ParseResult<DashboardAction>
                 return fail('Invalid openDesk payload.');
             }
             return ok({ kind: DashboardActionKind.OpenDesk, ...(site !== undefined ? { site } : {}) });
+        }
+
+        case DashboardActionKind.RunBenchCommand:
+        case DashboardActionKind.OpenCommandSource: {
+            if (!hasOnlyKeys(raw, ['kind', 'commandId'])) {
+                return fail(`Unexpected keys for ${raw.kind}.`);
+            }
+            const commandId = readString(raw, 'commandId', MAX_PATH_LENGTH);
+            if (!commandId) {
+                return fail(`Invalid ${raw.kind} payload.`);
+            }
+            return ok({ kind: raw.kind, commandId });
         }
 
         default:

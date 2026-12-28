@@ -42,6 +42,10 @@ export interface PersistedDashboardUiState {
     activeTab: DashboardTabId;
     selectedSite?: string;
     appFilter: string;
+    commandFilter: string;
+    commandOriginFilter: 'all' | 'bench_cli' | 'installed' | 'custom';
+    commandAppFilter: string;
+    commandExportedOnly: boolean;
     showNewSiteForm: boolean;
     showNewAppForm: boolean;
     showGetAppForm: boolean;
@@ -64,6 +68,10 @@ export function createDefaultUiState(
         activeTab: initialTab,
         selectedSite: initialSite,
         appFilter: '',
+        commandFilter: '',
+        commandOriginFilter: 'all',
+        commandAppFilter: 'all',
+        commandExportedOnly: false,
         showNewSiteForm: false,
         showNewAppForm: false,
         showGetAppForm: false,

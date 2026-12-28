@@ -504,6 +504,73 @@ class McpProtocolRouter:
                     ],
                 },
             },
+            {
+                "name": "list_bench_commands",
+                "description": (
+                    "List indexed Click / bench CLI commands across custom apps, installed apps "
+                    "(e.g. frappe/erpnext), and frappe/bench CLI (prioritizing live workspace repo "
+                    "source over the bundled registry). Read-only; never executes commands."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "app": {"type": "string", "description": "Optional app name filter"},
+                        "origin": {
+                            "type": "string",
+                            "enum": ["bench_cli", "installed", "custom"],
+                        },
+                        "query": {"type": "string", "description": "Optional substring filter"},
+                        "exported_only": {"type": "boolean", "default": False},
+                        "limit": {"type": "integer", "default": 50, "minimum": 1, "maximum": 200},
+                    },
+                },
+            },
+            {
+                "name": "list_scheduler_jobs",
+                "description": (
+                    "List scheduler_events jobs across indexed hooks.py files enriched with "
+                    "5-field cron validation, human-readable descriptions, and next UTC run times."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "app": {"type": "string"},
+                        "frequency": {"type": "string"},
+                        "invalid_cron_only": {"type": "boolean", "default": False},
+                        "limit": {"type": "integer", "default": 50, "minimum": 1, "maximum": 200},
+                    },
+                },
+            },
+            {
+                "name": "find_api_usages",
+                "description": (
+                    "Reverse-impact lookup over references_and_relations for frappe.db.*/API calls, "
+                    "whitelisted endpoints, routes, assets, roles, print formats, fields, or DocTypes."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "target_kind": {
+                            "type": "string",
+                            "enum": [
+                                "api",
+                                "endpoint",
+                                "callable",
+                                "route",
+                                "asset",
+                                "role",
+                                "print_format",
+                                "field",
+                                "doctype",
+                            ],
+                        },
+                        "target_key": {"type": "string"},
+                        "role": {"type": "string"},
+                        "limit": {"type": "integer", "default": 50, "minimum": 1, "maximum": 200},
+                    },
+                    "required": ["target_kind", "target_key"],
+                },
+            },
         ]
         if self.bench_bridge.allow_bench_execution:
             tools.extend(
@@ -597,6 +664,12 @@ class McpProtocolRouter:
                 payload, is_error = self._tool_find_field_usages(args)
             elif name == "explain_permission_chain":
                 payload, is_error = self._tool_explain_permission_chain(args)
+            elif name == "list_bench_commands":
+                payload = self._tool_list_bench_commands(args)
+            elif name == "list_scheduler_jobs":
+                payload = self._tool_list_scheduler_jobs(args)
+            elif name == "find_api_usages":
+                payload = self._tool_find_api_usages(args)
             elif name == "run_frappe_tests":
                 payload = self.bench_bridge.run_frappe_tests(
                     str(args.get("site") or ""),
@@ -1459,6 +1532,100 @@ class McpProtocolRouter:
                 ],
             },
         ]
+
+    def _tool_list_bench_commands(self, args: dict[str, Any]) -> dict[str, Any]:
+        qsvc = getattr(self.engine, "query_service", None)
+        if qsvc is None or not hasattr(qsvc, "get_commands"):
+            return {"commands": [], "coverage": "unknown"}
+        limit = max(1, min(int(args.get("limit") or 50), 200))
+        page = qsvc.get_commands(
+            app_id=str(args["app"]) if args.get("app") else None,
+            origin=str(args["origin"]) if args.get("origin") else None,
+            exported_only=bool(args.get("exported_only")),
+            query=str(args["query"]) if args.get("query") else None,
+            limit=limit,
+        )
+        return {
+            "count": len(page.items),
+            "next_cursor": page.next_cursor,
+            "commands": [
+                {
+                    "app": c.app_id,
+                    "origin": c.origin,
+                    "name": c.command_name,
+                    "command_path": c.command_path,
+                    "kind": c.kind,
+                    "is_exported": c.is_exported,
+                    "help": c.help_text,
+                    "file_path": c.file_path,
+                    "line": c.line,
+                }
+                for c in page.items
+            ],
+        }
+
+    def _tool_list_scheduler_jobs(self, args: dict[str, Any]) -> dict[str, Any]:
+        qsvc = getattr(self.engine, "query_service", None)
+        if qsvc is None or not hasattr(qsvc, "get_scheduler_jobs"):
+            return {"jobs": [], "coverage": "unknown"}
+        limit = max(1, min(int(args.get("limit") or 50), 200))
+        res = qsvc.get_scheduler_jobs(
+            app_id=str(args["app"]) if args.get("app") else None,
+            frequency=str(args["frequency"]) if args.get("frequency") else None,
+            invalid_cron_only=bool(args.get("invalid_cron_only")),
+        )
+        jobs = (res.value or ())[:limit]
+        return {
+            "coverage": res.coverage.value,
+            "count": len(jobs),
+            "jobs": [
+                {
+                    "app": j.app_id,
+                    "frequency": j.frequency,
+                    "cron_expr": j.cron_expr,
+                    "cron_valid": j.cron_valid,
+                    "cron_error": j.cron_error,
+                    "cron_description": j.cron_description,
+                    "next_runs_utc": list(j.next_runs_utc),
+                    "target": j.target_path,
+                    "file_path": j.file_path,
+                    "line": j.line,
+                }
+                for j in jobs
+            ],
+        }
+
+    def _tool_find_api_usages(self, args: dict[str, Any]) -> dict[str, Any]:
+        qsvc = getattr(self.engine, "query_service", None)
+        target_kind = str(args.get("target_kind") or "").strip()
+        target_key = str(args.get("target_key") or "").strip()
+        if qsvc is None or not hasattr(qsvc, "get_reverse_impact"):
+            return {"target_kind": target_kind, "target_key": target_key, "total_count": 0, "items": []}
+        limit = max(1, min(int(args.get("limit") or 50), 200))
+        summary = qsvc.get_reverse_impact(
+            target_kind,
+            target_key,
+            role=str(args["role"]) if args.get("role") else None,
+            limit=limit,
+        )
+        return {
+            "target_kind": summary.target_kind,
+            "target_key": summary.target_key,
+            "total_count": summary.total_count,
+            "counts_by_role": summary.counts_by_role,
+            "next_cursor": summary.next_cursor,
+            "items": [
+                {
+                    "file_path": r.file_path,
+                    "line": r.line,
+                    "col": r.col,
+                    "source_entity": r.source_entity,
+                    "role": r.role,
+                    "certainty": r.certainty,
+                }
+                for r in summary.items
+            ],
+        }
 
     def get_prompt(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         if name == "scaffold-safe-override":

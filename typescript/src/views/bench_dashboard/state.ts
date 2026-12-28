@@ -84,6 +84,32 @@ export interface DashboardActivityEntry {
     readonly followUp?: DashboardActivityFollowUp;
 }
 
+export type DashboardCommandOrigin = 'bench_cli' | 'installed' | 'custom';
+
+export interface DashboardCommandParamPreview {
+    readonly label: string;
+    readonly required: boolean;
+    readonly kind: string;
+}
+
+export interface DashboardCommandRow {
+    readonly id: string;
+    readonly name: string;
+    readonly commandPath: string;
+    readonly app: string;
+    readonly origin: DashboardCommandOrigin;
+    readonly kind: 'command' | 'group';
+    readonly isExported: boolean;
+    readonly usesSiteContext: boolean;
+    readonly help?: string;
+    readonly filePath?: string;
+    readonly line?: number;
+    readonly hasLocalFile: boolean;
+    readonly requiredCount: number;
+    readonly paramCount: number;
+    readonly paramsPreview: readonly DashboardCommandParamPreview[];
+}
+
 export interface BenchDashboardState {
     readonly viewState: 'loading' | 'ready' | 'partial' | 'empty' | 'unavailable';
     readonly generation: number;
@@ -102,6 +128,7 @@ export interface BenchDashboardState {
     readonly sites?: readonly DashboardSiteRow[];
     readonly processes: readonly DashboardProcessRow[];
     readonly apps: readonly DashboardAppRow[];
+    readonly commands?: readonly DashboardCommandRow[];
     readonly healthChecks: readonly DashboardHealthRow[];
     readonly extraPathsAvailable?: boolean;
     readonly fixturesPreviews?: Readonly<Record<string, DashboardFixturesPreview>>;

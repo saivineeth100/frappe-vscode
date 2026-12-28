@@ -20,6 +20,14 @@ class ClickCommandKind(StrEnum):
     GROUP = "group"
 
 
+class CommandOrigin(StrEnum):
+    """Origin of a discovered Click / bench CLI command."""
+
+    BENCH_CLI = "bench_cli"
+    INSTALLED = "installed"
+    CUSTOM = "custom"
+
+
 class ClickParamKind(StrEnum):
     """Decorator kind for a Click parameter."""
 
@@ -432,18 +440,92 @@ def find_commands_list_node(tree: ast.Module) -> ast.Assign | ast.AnnAssign | No
     return None
 
 
+def _dotted_expr_name(node: ast.AST) -> str | None:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        prefix = _dotted_expr_name(node.value)
+        return f"{prefix}.{node.attr}" if prefix else None
+    return None
+
+
+def _collect_expr_command_names(
+    node: ast.expr | None,
+    local_lists: dict[str, set[str]] | None = None,
+) -> set[str]:
+    """Extract referenced command or submodule-list names from a list/concat/starred AST expr."""
+    if node is None:
+        return set()
+    if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+        names: set[str] = set()
+        for elt in node.elts:
+            target = elt.value if isinstance(elt, ast.Starred) else elt
+            names.update(_collect_expr_command_names(target, local_lists))
+        return names
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        return _collect_expr_command_names(node.left, local_lists) | _collect_expr_command_names(
+            node.right, local_lists
+        )
+    if isinstance(node, ast.Name):
+        if local_lists and node.id in local_lists:
+            return set(local_lists[node.id])
+        return {node.id}
+    dotted = _dotted_expr_name(node)
+    return {dotted} if dotted else set()
+
+
+def _collect_function_returned_commands(func_node: ast.FunctionDef) -> set[str]:
+    """Trace simple ``all_commands = a + b; return all_commands`` helpers like ``frappe.commands.get_commands``."""
+    local_lists: dict[str, set[str]] = {}
+    returned: set[str] = set()
+    for stmt in func_node.body:
+        if isinstance(stmt, ast.Assign) and isinstance(stmt.value, ast.expr):
+            vals = _collect_expr_command_names(stmt.value, local_lists)
+            for tgt in stmt.targets:
+                if isinstance(tgt, ast.Name):
+                    local_lists[tgt.id] = vals
+        elif isinstance(stmt, ast.Return) and stmt.value is not None:
+            returned.update(_collect_expr_command_names(stmt.value, local_lists))
+    return returned
+
+
+def _collect_bench_root_add_commands(tree: ast.Module) -> set[str]:
+    """Collect ``bench_command.add_command(<name>)`` registrations used by ``frappe/bench``."""
+    exported: set[str] = set()
+    for stmt in tree.body:
+        if not (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call)):
+            continue
+        call = stmt.value
+        if (
+            isinstance(call.func, ast.Attribute)
+            and call.func.attr == "add_command"
+            and isinstance(call.func.value, ast.Name)
+            and call.func.value.id == "bench_command"
+            and call.args
+        ):
+            name = _dotted_expr_name(call.args[0])
+            if name:
+                exported.add(name)
+    return exported
+
+
 def collect_exported_command_names(tree: ast.Module, file_path: str) -> tuple[bool, set[str]]:
     """Return ``(has_commands_list, exported_names)`` for ``commands.py`` / ``commands/``."""
     if not is_commands_module_path(file_path):
         return False, set()
     assign = find_commands_list_node(tree)
     if assign is None:
-        return False, set()
+        bench_cmds = _collect_bench_root_add_commands(tree)
+        return (True, bench_cmds) if bench_cmds else (False, set())
     value = assign.value
-    if not isinstance(value, (ast.List, ast.Tuple)):
-        return True, set()
-    exported = {elt.id for elt in value.elts if isinstance(elt, ast.Name)}
-    return True, exported
+    if isinstance(value, ast.Call) and isinstance(value.func, ast.Name):
+        fn_map = {
+            n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)
+        }
+        helper = fn_map.get(value.func.id)
+        if helper is not None:
+            return True, _collect_function_returned_commands(helper)
+    return True, _collect_expr_command_names(value)
 
 
 def _collect_group_map(tree: ast.Module, imports: ClickImportIndex) -> dict[str, tuple[str, str | None]]:
@@ -931,3 +1013,83 @@ def _build_command_spec(
         has_version_option=has_version_option,
         version_flags=version_flags,
     )
+
+
+def _format_param_type_label(spec: ClickTypeSpec) -> str:
+    if spec.kind is ClickParamTypeKind.CHOICE and spec.choices:
+        return "Choice(" + " | ".join(spec.choices[:6]) + (" | …" if len(spec.choices) > 6 else "") + ")"
+    if spec.kind in (ClickParamTypeKind.INT_RANGE, ClickParamTypeKind.FLOAT_RANGE):
+        lo = "" if spec.min_value is None else str(spec.min_value)
+        hi = "" if spec.max_value is None else str(spec.max_value)
+        return f"{spec.kind.value}[{lo}..{hi}]"
+    if spec.kind is ClickParamTypeKind.TUPLE and spec.tuple_types:
+        return "(" + ", ".join(t.kind.value for t in spec.tuple_types) + ")"
+    return spec.kind.value
+
+
+def format_click_command_hover_markdown(
+    spec: ClickCommandSpec,
+    *,
+    origin: str | None = None,
+) -> str:
+    """Format rich Markdown hover documentation for a Click / bench CLI command or group."""
+    cmd_label = " ".join(spec.command_path) or spec.name
+    kind_title = "Bench Command Group" if spec.kind is ClickCommandKind.GROUP else "Bench Command"
+    badges: list[str] = []
+    if origin == CommandOrigin.BENCH_CLI.value:
+        badges.append("Bench CLI")
+    elif origin == CommandOrigin.INSTALLED.value:
+        badges.append("Installed")
+    elif origin == CommandOrigin.CUSTOM.value:
+        badges.append("Custom")
+    if spec.is_subcommand:
+        badges.append(f"Subcommand of `{spec.parent_group_name or 'group'}`")
+    elif spec.has_commands_list:
+        badges.append("Exported" if spec.is_exported else "Unexported (add to `commands = [...]`)")
+    if spec.uses_site_context:
+        badges.append("Uses `--site` context")
+    if spec.deprecated:
+        badges.append("Deprecated")
+    if spec.hidden:
+        badges.append("Hidden")
+
+    lines = [f"### {kind_title}: `bench {cmd_label}`"]
+    if badges:
+        lines.append(" · ".join(f"**{b}**" if b.startswith(("Unexported", "Deprecated")) else b for b in badges))
+    if spec.help:
+        lines.extend(["", spec.help])
+
+    ordered_params = sorted(spec.params, key=lambda p: (not p.required, p.kind is not ClickParamKind.ARGUMENT))
+    if ordered_params:
+        lines.extend(
+            [
+                "",
+                "| Kind | Name / Flag | Type | Required | Default | Help |",
+                "| --- | --- | --- | --- | --- | --- |",
+            ]
+        )
+        for p in ordered_params:
+            display_flag = (
+                f"`<{p.name}>`"
+                if p.kind is ClickParamKind.ARGUMENT
+                else " / ".join(f"`{d}`" for d in p.param_decls) or f"`{p.name}`"
+            )
+            type_label = _format_param_type_label(p.type_spec)
+            if p.is_flag:
+                type_label = "flag"
+            elif p.count:
+                type_label = "count"
+            if p.multiple:
+                type_label += " (multi)"
+            req_text = "Yes" if p.required else "No"
+            def_text = f"`{p.default}`" if p.default is not None else "—"
+            help_text = (p.help or "—").replace("|", "\\|").replace("\n", " ")
+            lines.append(f"| {p.kind.value} | {display_flag} | `{type_label}` | {req_text} | {def_text} | {help_text} |")
+
+    site_part = "[--site <site>] " if spec.uses_site_context else ""
+    arg_parts = [f"<{p.name}>" for p in ordered_params if p.kind is ClickParamKind.ARGUMENT]
+    if any(p.kind is not ClickParamKind.ARGUMENT for p in ordered_params):
+        arg_parts.append("[options]")
+    usage = " ".join(part for part in (f"bench {site_part}{cmd_label}", *arg_parts) if part)
+    lines.extend(["", "```bash", usage, "```"])
+    return "\n".join(lines)
