@@ -6,7 +6,7 @@
 
 - [Validate your source in CI](#validate-your-source-in-ci)
 - [Run validation with your settings](#run-validation-with-your-settings)
-- [CI example - capture without masking the exit](#ci-example--capture-without-masking-the-exit)
+- [CI example - capture without masking the exit](#ci-example---capture-without-masking-the-exit)
 - [Read the output and exit code](#read-the-output-and-exit-code)
 - [Shared verification and parity](#shared-verification-and-parity)
 - [Qualification and release limits](#qualification-and-release-limits)

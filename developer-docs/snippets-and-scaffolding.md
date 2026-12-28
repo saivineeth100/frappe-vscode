@@ -18,7 +18,7 @@ Standard boilerplate templates (`F022`–`F033`) are contributed as **native dec
 - [Version-qualified call/xcall templates](#version-qualified-callxcall-templates)
 - [Version-qualified database query templates](#version-qualified-database-query-templates)
 - [Custom button templates with translation](#custom-button-templates-with-translation)
-- [Whitelist boilerplate - retain explicit authenticated/guest variants](#whitelist-boilerplate--retain-explicit-authenticatedguest-variants)
+- [Whitelist boilerplate - retain explicit authenticated/guest variants](#whitelist-boilerplate---retain-explicit-authenticatedguest-variants)
 - [Python ORM and Query Builder templates](#python-orm-and-query-builder-templates)
 - [Database value read/write templates](#database-value-readwrite-templates)
 

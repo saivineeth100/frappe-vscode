@@ -305,22 +305,22 @@ export function registerEditorFeature(deps: EditorFeatureDeps): vscode.Disposabl
                 '',
                 ...(mismatches.length > 0
                     ? [
-                        '## Placeholder Mismatches',
-                        ...mismatches.map(
-                            (m) =>
-                                `- [${m.locale}] \`${m.source_text}\` - ${m.reason} (${formatFileMarkdownLink(m.file_path, m.line)})`,
-                        ),
-                        '',
-                    ]
+                          '## Placeholder Mismatches',
+                          ...mismatches.map(
+                              (m) =>
+                                  `- [${m.locale}] \`${m.source_text}\` - ${m.reason} (${formatFileMarkdownLink(m.file_path, m.line)})`,
+                          ),
+                          '',
+                      ]
                     : []),
                 '## Matches',
                 ...(matches.length > 0
                     ? matches
-                        .slice(0, 100)
-                        .map(
-                            (m) =>
-                                `- [${m.locale}] \`${m.source_text}\` → \`${m.translated_text}\` (${formatFileMarkdownLink(m.file_path, m.line)})`,
-                        )
+                          .slice(0, 100)
+                          .map(
+                              (m) =>
+                                  `- [${m.locale}] \`${m.source_text}\` → \`${m.translated_text}\` (${formatFileMarkdownLink(m.file_path, m.line)})`,
+                          )
                     : ['- No matching translation entries found.']),
             ];
             const doc = await vscode.workspace.openTextDocument({
@@ -340,8 +340,8 @@ export function registerEditorFeature(deps: EditorFeatureDeps): vscode.Disposabl
                 dialectArg === 'mariadb' || dialectArg === 'postgres'
                     ? dialectArg
                     : await vscode.window.showQuickPick(['mariadb', 'postgres'], {
-                        title: 'Static SQL Preview - Select Dialect',
-                    });
+                          title: 'Static SQL Preview - Select Dialect',
+                      });
             if (!dialect) {
                 return;
             }

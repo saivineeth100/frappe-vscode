@@ -407,7 +407,7 @@ Exercise these cache-retention and consumer-equivalence cases in addition to the
 
 ## Measuring memory and latency
 
-Use the [target ceilings](#target-ceilings--not-measurements) for both cold and warm workloads, including latency, pending work, memory, disk and persisted-hit requirements. A record that was reparsed is not a warm cache hit.
+Use the [target ceilings](#target-ceilings---not-measurements) for both cold and warm workloads, including latency, pending work, memory, disk and persisted-hit requirements. A record that was reparsed is not a warm cache hit.
 
 Collect on the same owner Docker environment, exact source and authorized scope:
 

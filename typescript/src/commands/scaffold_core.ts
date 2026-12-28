@@ -193,12 +193,13 @@ export function formatStaticSqlPreviewMarkdown(dto: SqlPreviewDto): string {
     const paramLines =
         dto.params.length > 0
             ? dto.params
-                .map(
-                    (p) =>
-                        `- \`$${p.index}\`${p.field_name ? ` (\`${p.field_name}\`)` : ''}: \`${p.redacted ? '<redacted>' : JSON.stringify(p.value)
-                        }\``,
-                )
-                .join('\n')
+                  .map(
+                      (p) =>
+                          `- \`$${p.index}\`${p.field_name ? ` (\`${p.field_name}\`)` : ''}: \`${
+                              p.redacted ? '<redacted>' : JSON.stringify(p.value)
+                          }\``,
+                  )
+                  .join('\n')
             : '- *(none)*';
     return [
         `# Static SQL Preview (${dto.dialect}${dto.source_kind ? ` · ${dto.source_kind}` : ''})`,
@@ -225,14 +226,14 @@ export function formatRenameImpactMarkdown(dto: RenameImpactDto): string {
     const proven =
         dto.proven_usages.length > 0
             ? dto.proven_usages
-                .map((u) => `- ${formatFileMarkdownLink(u.file_path, u.line)} (\`${u.provenance}\`)`)
-                .join('\n')
+                  .map((u) => `- ${formatFileMarkdownLink(u.file_path, u.line)} (\`${u.provenance}\`)`)
+                  .join('\n')
             : '- *(none found)*';
     const uncertain =
         dto.uncertain_candidates.length > 0
             ? dto.uncertain_candidates
-                .map((u) => `- ${formatFileMarkdownLink(u.file_path, u.line)} (\`${u.provenance}\`)`)
-                .join('\n')
+                  .map((u) => `- ${formatFileMarkdownLink(u.file_path, u.line)} (\`${u.provenance}\`)`)
+                  .join('\n')
             : '- *(none)*';
     const generated =
         dto.generated_artifacts.length > 0

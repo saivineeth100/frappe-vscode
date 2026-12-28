@@ -172,8 +172,8 @@ export async function createServer(options: CreateServerOptions): Promise<Langua
     traceInfo(`Server CWD: ${cwd}`);
     traceVerbose(
         `Server environment: LS_IMPORT_STRATEGY=${newEnv.LS_IMPORT_STRATEGY}, ` +
-        `LS_SHOW_NOTIFICATION=${newEnv.LS_SHOW_NOTIFICATION}` +
-        (newEnv.PYTHONUTF8 ? `, PYTHONUTF8=${newEnv.PYTHONUTF8}` : ''),
+            `LS_SHOW_NOTIFICATION=${newEnv.LS_SHOW_NOTIFICATION}` +
+            (newEnv.PYTHONUTF8 ? `, PYTHONUTF8=${newEnv.PYTHONUTF8}` : ''),
     );
 
     const serverOptions: ServerOptions = {

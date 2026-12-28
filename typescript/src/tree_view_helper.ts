@@ -309,12 +309,12 @@ export class TreeViewHelper {
         cursor?: string;
     }): Promise<
         | {
-            items: T[];
-            nextCursor?: string | null;
-            generation?: number;
-            coverage?: string;
-            totals?: { apps?: number; doctypes?: number; reports?: number; hooks?: number };
-        }
+              items: T[];
+              nextCursor?: string | null;
+              generation?: number;
+              coverage?: string;
+              totals?: { apps?: number; doctypes?: number; reports?: number; hooks?: number };
+          }
         | undefined
     > {
         if (!this.client || !this.client.isRunning() || !this.serverInitialized) {

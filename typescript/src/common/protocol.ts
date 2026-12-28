@@ -81,8 +81,8 @@ export function validatePagedResponse<T = unknown>(raw: unknown): PagedResponse<
         countsTotal !== undefined
             ? countsTotal
             : typeof raw.total === 'number' && Number.isFinite(raw.total)
-                ? raw.total
-                : items.length;
+              ? raw.total
+              : items.length;
     const nextCursor = typeof raw.nextCursor === 'string' && raw.nextCursor.length > 0 ? raw.nextCursor : null;
     return { items, total, nextCursor };
 }
@@ -231,10 +231,10 @@ export class ProtocolClient {
         try {
             const abortPromise = signal
                 ? new Promise<'__aborted'>((resolve) => {
-                    const onAbort = () => resolve('__aborted');
-                    signal.addEventListener('abort', onAbort, { once: true });
-                    abortCleanup = () => signal.removeEventListener('abort', onAbort);
-                })
+                      const onAbort = () => resolve('__aborted');
+                      signal.addEventListener('abort', onAbort, { once: true });
+                      abortCleanup = () => signal.removeEventListener('abort', onAbort);
+                  })
                 : undefined;
 
             const rpcPromise = this.transport.sendRequest<unknown>(method, params);

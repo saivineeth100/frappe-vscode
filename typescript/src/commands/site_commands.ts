@@ -690,8 +690,8 @@ export async function probeEnvironmentHealth(options: {
         detectedDbType === 'postgres'
             ? 'Database (PostgreSQL)'
             : detectedDbType === 'sqlite'
-                ? 'Database (SQLite)'
-                : 'Database (MariaDB / Postgres)';
+              ? 'Database (SQLite)'
+              : 'Database (MariaDB / Postgres)';
 
     const allIds: Array<{ id: HealthCheckItem['id']; label: string }> = [
         { id: 'python', label: 'Python Interpreter' },

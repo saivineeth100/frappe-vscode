@@ -41,12 +41,12 @@ export async function runServerControlQuickPick(ctx: BenchQuickPickContext): Pro
             { label: '$(debug-restart) Restart Extension-Owned Dev Server', action: 'restart' as const },
             ...(running.length > 0
                 ? [
-                    {
-                        label: '$(output) Show Managed Process Output',
-                        description: `${running.length} active process group(s)`,
-                        action: 'output' as const,
-                    },
-                ]
+                      {
+                          label: '$(output) Show Managed Process Output',
+                          description: `${running.length} active process group(s)`,
+                          action: 'output' as const,
+                      },
+                  ]
                 : []),
         ],
         { placeHolder: 'Manage extension-owned Bench dev server process group' },
@@ -213,8 +213,8 @@ export async function runManageSiteQuickPick(ctx: BenchQuickPickContext): Promis
     const sourceSite =
         picked.action === 'clone'
             ? await vscode.window.showQuickPick([...ctx.getAvailableSites()], {
-                placeHolder: 'Select source site containing backup',
-            })
+                  placeHolder: 'Select source site containing backup',
+              })
             : activeSite;
     if (!sourceSite) {
         void vscode.window.showWarningMessage('Select a source Frappe site first.');
@@ -239,9 +239,9 @@ export async function runManageSiteQuickPick(ctx: BenchQuickPickContext): Promis
     const targetSite =
         picked.action === 'clone'
             ? await vscode.window.showQuickPick(
-                ctx.getAvailableSites().filter((s) => s !== sourceSite),
-                { placeHolder: 'Select distinct disposable target site for clone' },
-            )
+                  ctx.getAvailableSites().filter((s) => s !== sourceSite),
+                  { placeHolder: 'Select distinct disposable target site for clone' },
+              )
             : activeSite;
     if (!targetSite) {
         return;
@@ -569,8 +569,8 @@ export async function runBenchMaintenanceQuickPick(ctx: BenchQuickPickContext): 
         const app =
             appNames.length > 0
                 ? await vscode.window.showQuickPick(['All Apps', ...appNames], {
-                    placeHolder: 'Select app owner for export-fixtures',
-                })
+                      placeHolder: 'Select app owner for export-fixtures',
+                  })
                 : 'All Apps';
         if (!app) {
             return;
@@ -590,8 +590,8 @@ export async function runBenchBuildQuickPick(ctx: BenchQuickPickContext): Promis
     const pickedApp =
         appNames.length > 0
             ? await vscode.window.showQuickPick(['All Apps', ...appNames], {
-                placeHolder: 'Select app to build assets for',
-            })
+                  placeHolder: 'Select app to build assets for',
+              })
             : 'All Apps';
     if (!pickedApp) {
         return;

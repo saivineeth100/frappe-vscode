@@ -268,7 +268,7 @@ flowchart TD
 
 ## Resource and qualification orientation
 
-See the [shared resource limits](architecture.md#resource-contracts-and-qualification), [validation limits](diagnostics/validation.md#resource-limits-and-failure-behavior) and [performance tests](diagnostics/testing.md#target-ceilings--not-measurements). Four actual validation workers share an interactive reserve, 512 pending jobs and a 64-source workspace cursor. Sources are bounded to 2,000,000 bytes; lazy diagnostic slots to 1 MiB each and 512 MiB total; prepared Python to 64 entries/1M source characters and JS to eight entries. Active captures remain accounted until workers exit.
+See the [shared resource limits](architecture.md#resource-contracts-and-qualification), [validation limits](diagnostics/validation.md#resource-limits-and-failure-behavior) and [performance tests](diagnostics/testing.md#target-ceilings---not-measurements). Four actual validation workers share an interactive reserve, 512 pending jobs and a 64-source workspace cursor. Sources are bounded to 2,000,000 bytes; lazy diagnostic slots to 1 MiB each and 512 MiB total; prepared Python to 64 entries/1M source characters and JS to eight entries. Active captures remain accounted until workers exit.
 
 Static fallback scans use authorized 64-source partitions with explicit incomplete coverage, no arbitrary total source-count limit or whole-workspace AST retention. Require exact semantic and source-map parity, SQLite interleaving tests, same-stat edit/ABA tests and actual resource measurements before claiming a performance improvement.
 

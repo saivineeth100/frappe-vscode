@@ -3,98 +3,98 @@ import { buildStrictCsp, escapeHtml } from './webview_session';
 export type InspectorTabId = 'fields' | 'hooks' | 'files' | 'tests' | 'graph';
 
 export const INSPECTOR_ALLOWED_MESSAGES: ReadonlySet<string> = new Set<string>([
-  'compareSiteMetadata',
-  'openFile',
-  'openInDesk',
-  'revealTests',
-  'showDocTypeGraph',
+    'compareSiteMetadata',
+    'openFile',
+    'openInDesk',
+    'revealTests',
+    'showDocTypeGraph',
 ]);
 
 export interface DocTypeInspectorPayload {
-  doctype: string;
-  app_name: string;
-  module: string;
-  istable?: boolean;
-  issingle?: boolean;
-  is_submittable?: boolean;
-  read_only_static: boolean;
-  tabs: {
-    fields: Array<{
-      fieldname: string;
-      fieldtype: string;
-      label: string;
-      options: string;
-      reqd: boolean;
-      is_custom: boolean;
-      is_runtime?: boolean;
-      runtime_source?: string;
-      file_path?: string;
-      line?: number;
-      source_app: string;
-    }>;
-    property_overrides: number;
-    hooks: {
-      doc_events: Array<Record<string, unknown>>;
-      override_doctype_class: Array<Record<string, unknown>>;
-      extend_doctype_class?: Array<Record<string, unknown>>;
-      workflow?: Array<Record<string, unknown>>;
-      client_scripts: Array<Record<string, unknown>>;
-      permission_hooks: Array<Record<string, unknown>>;
-      has_ambiguous_chain: boolean;
+    doctype: string;
+    app_name: string;
+    module: string;
+    istable?: boolean;
+    issingle?: boolean;
+    is_submittable?: boolean;
+    read_only_static: boolean;
+    tabs: {
+        fields: Array<{
+            fieldname: string;
+            fieldtype: string;
+            label: string;
+            options: string;
+            reqd: boolean;
+            is_custom: boolean;
+            is_runtime?: boolean;
+            runtime_source?: string;
+            file_path?: string;
+            line?: number;
+            source_app: string;
+        }>;
+        property_overrides: number;
+        hooks: {
+            doc_events: Array<Record<string, unknown>>;
+            override_doctype_class: Array<Record<string, unknown>>;
+            extend_doctype_class?: Array<Record<string, unknown>>;
+            workflow?: Array<Record<string, unknown>>;
+            client_scripts: Array<Record<string, unknown>>;
+            permission_hooks: Array<Record<string, unknown>>;
+            has_ambiguous_chain: boolean;
+        };
+        files: Array<{ label: string; path: string }>;
+        tests: Array<{ label: string; path: string; status?: string }>;
+        graph: {
+            root: string;
+            nodes: Array<{ id: string; app: string; module: string }>;
+            edges: Array<{
+                from: string;
+                to: string;
+                fieldname: string;
+                fieldtype: string;
+                direction?: 'incoming' | 'outgoing';
+            }>;
+            incoming?: Array<{ from: string; fieldname: string; fieldtype: string }>;
+            truncated: boolean;
+        };
     };
-    files: Array<{ label: string; path: string }>;
-    tests: Array<{ label: string; path: string; status?: string }>;
-    graph: {
-      root: string;
-      nodes: Array<{ id: string; app: string; module: string }>;
-      edges: Array<{
-        from: string;
-        to: string;
-        fieldname: string;
-        fieldtype: string;
-        direction?: 'incoming' | 'outgoing';
-      }>;
-      incoming?: Array<{ from: string; fieldname: string; fieldtype: string }>;
-      truncated: boolean;
-    };
-  };
 }
 
 function renderOpenButton(
-  label: string,
-  filePath: string,
-  tokenForPath?: (p: string) => string,
-  extraHtml = '',
+    label: string,
+    filePath: string,
+    tokenForPath?: (p: string) => string,
+    extraHtml = '',
 ): string {
-  if (tokenForPath) {
-    const tok = tokenForPath(filePath);
-    return `<button type="button" class="link-btn" data-open-token="${escapeHtml(tok)}">${label}${extraHtml}</button>`;
-  }
-  return `<button type="button" class="link-btn" data-open-file="${escapeHtml(filePath)}">${label}${extraHtml}</button>`;
+    if (tokenForPath) {
+        const tok = tokenForPath(filePath);
+        return `<button type="button" class="link-btn" data-open-token="${escapeHtml(tok)}">${label}${extraHtml}</button>`;
+    }
+    return `<button type="button" class="link-btn" data-open-file="${escapeHtml(filePath)}">${label}${extraHtml}</button>`;
 }
 
 function renderHookList(
-  entries: ReadonlyArray<Record<string, unknown>>,
-  emptyText: string,
-  tokenForPath?: (p: string) => string,
+    entries: ReadonlyArray<Record<string, unknown>>,
+    emptyText: string,
+    tokenForPath?: (p: string) => string,
 ): string {
-  if (!entries.length) {
-    return `<p class="muted">${escapeHtml(emptyText)}</p>`;
-  }
-  const items = entries
-    .map((e) => {
-      const target = String(e.target ?? e.handler ?? e.value ?? e.file ?? '');
-      const app = String(e.app ?? e.app_name ?? '');
-      const event = String(e.event ?? e.hook ?? '');
-      const file = String(e.file ?? '');
-      const label = [app, event, target].filter(Boolean).join(' · ');
-      if (file) {
-        return `<li>${renderOpenButton(escapeHtml(label || file), file, tokenForPath)}</li>`;
-      }
-      return `<li><code>${escapeHtml(label || JSON.stringify(e))}</code></li>`;
-    })
-    .join('');
-  return `<ul>${items}</ul>`;
+    if (!entries.length) {
+        return `<p class="muted">${escapeHtml(emptyText)}</p>`;
+    }
+    const items = entries
+        .map((e) => {
+            const target = String(e.target ?? e.handler ?? e.value ?? e.file ?? '');
+            const app = String(e.app ?? e.app_name ?? '');
+            const event = String(e.event ?? e.hook ?? '');
+            const file = String(e.file ?? '');
+            const label = [app, event, target].filter(Boolean).join(' · ');
+            if (file) {
+                return `<li>${renderOpenButton(escapeHtml(label || file), file, tokenForPath)}</li>`;
+            }
+            return `<li><code>${escapeHtml(label || JSON.stringify(e))}</code></li>`;
+        })
+        .join('');
+    return `<ul>${items}</ul>`;
 }
 
 /**
@@ -105,116 +105,117 @@ function renderHookList(
  * and `vscode.getState()`/`setState()` persistence (`retainContextWhenHidden: false`).
  */
 export function renderDocTypeInspectorHtml(
-  payload: DocTypeInspectorPayload,
-  cspSource = 'vscode-webview:',
-  activeTab: InspectorTabId = 'fields',
-  options?: { tokenForPath?: (filePath: string) => string },
+    payload: DocTypeInspectorPayload,
+    cspSource = 'vscode-webview:',
+    activeTab: InspectorTabId = 'fields',
+    options?: { tokenForPath?: (filePath: string) => string },
 ): string {
-  const { nonce, csp } = buildStrictCsp(cspSource);
-  const tokenForPath = options?.tokenForPath;
-  const extendClass = payload.tabs.hooks.extend_doctype_class ?? [];
-  const workflows = payload.tabs.hooks.workflow ?? [];
-  const totalHooks =
-    payload.tabs.hooks.doc_events.length +
-    payload.tabs.hooks.override_doctype_class.length +
-    extendClass.length +
-    workflows.length +
-    payload.tabs.hooks.client_scripts.length +
-    payload.tabs.hooks.permission_hooks.length;
+    const { nonce, csp } = buildStrictCsp(cspSource);
+    const tokenForPath = options?.tokenForPath;
+    const extendClass = payload.tabs.hooks.extend_doctype_class ?? [];
+    const workflows = payload.tabs.hooks.workflow ?? [];
+    const totalHooks =
+        payload.tabs.hooks.doc_events.length +
+        payload.tabs.hooks.override_doctype_class.length +
+        extendClass.length +
+        workflows.length +
+        payload.tabs.hooks.client_scripts.length +
+        payload.tabs.hooks.permission_hooks.length;
 
-  const incomingEdges = payload.tabs.graph.incoming ?? [];
-  const totalGraphEdges = payload.tabs.graph.edges.length + incomingEdges.length;
+    const incomingEdges = payload.tabs.graph.incoming ?? [];
+    const totalGraphEdges = payload.tabs.graph.edges.length + incomingEdges.length;
 
-  const tabLabels: Array<[InspectorTabId, string]> = [
-    ['fields', `Fields (${payload.tabs.fields.length})`],
-    ['hooks', `Hooks (${totalHooks})`],
-    ['files', `Files (${payload.tabs.files.length})`],
-    ['tests', `Tests (${payload.tabs.tests.length})`],
-    ['graph', `Graph (${totalGraphEdges})`],
-  ];
+    const tabLabels: Array<[InspectorTabId, string]> = [
+        ['fields', `Fields (${payload.tabs.fields.length})`],
+        ['hooks', `Hooks (${totalHooks})`],
+        ['files', `Files (${payload.tabs.files.length})`],
+        ['tests', `Tests (${payload.tabs.tests.length})`],
+        ['graph', `Graph (${totalGraphEdges})`],
+    ];
 
-  const tabButtons = tabLabels
-    .map(
-      ([id, label]) =>
-        `<button id="btn-tab-${id}" role="tab" aria-selected="${id === activeTab ? 'true' : 'false'}" aria-controls="tab-${id}" tabindex="${id === activeTab ? '0' : '-1'}" data-tab="${id}">${escapeHtml(label)}</button>`,
-    )
-    .join('');
+    const tabButtons = tabLabels
+        .map(
+            ([id, label]) =>
+                `<button id="btn-tab-${id}" role="tab" aria-selected="${id === activeTab ? 'true' : 'false'}" aria-controls="tab-${id}" tabindex="${id === activeTab ? '0' : '-1'}" data-tab="${id}">${escapeHtml(label)}</button>`,
+        )
+        .join('');
 
-  const fieldsRows = payload.tabs.fields
-    .map(
-      (f) =>
-        `<tr data-field-row="1" data-custom="${f.is_custom ? '1' : '0'}" data-search="${escapeHtml(
-          `${f.fieldname} ${f.label} ${f.fieldtype} ${f.options} ${f.source_app}`.toLowerCase(),
-        )}"><td><code>${escapeHtml(f.fieldname)}</code></td><td>${escapeHtml(f.label)}</td><td>${escapeHtml(
-          f.fieldtype,
-        )}</td><td>${escapeHtml(f.options)}</td><td>${f.reqd ? 'Yes' : 'No'}</td><td>${f.is_runtime
-          ? `Runtime (${escapeHtml(f.runtime_source ?? 'controller')})`
-          : f.is_custom
-            ? `Custom (${escapeHtml(f.source_app)})`
-            : 'Base'
-        }</td></tr>`,
-    )
-    .join('');
+    const fieldsRows = payload.tabs.fields
+        .map(
+            (f) =>
+                `<tr data-field-row="1" data-custom="${f.is_custom ? '1' : '0'}" data-search="${escapeHtml(
+                    `${f.fieldname} ${f.label} ${f.fieldtype} ${f.options} ${f.source_app}`.toLowerCase(),
+                )}"><td><code>${escapeHtml(f.fieldname)}</code></td><td>${escapeHtml(f.label)}</td><td>${escapeHtml(
+                    f.fieldtype,
+                )}</td><td>${escapeHtml(f.options)}</td><td>${f.reqd ? 'Yes' : 'No'}</td><td>${
+                    f.is_runtime
+                        ? `Runtime (${escapeHtml(f.runtime_source ?? 'controller')})`
+                        : f.is_custom
+                          ? `Custom (${escapeHtml(f.source_app)})`
+                          : 'Base'
+                }</td></tr>`,
+        )
+        .join('');
 
-  const quickFiles = payload.tabs.files
-    .filter((f) => /\.(py|js|json)$/i.test(f.path))
-    .slice(0, 3)
-    .map((f) => renderOpenButton(`Open ${escapeHtml(f.label)}`, f.path, tokenForPath))
-    .join(' ');
+    const quickFiles = payload.tabs.files
+        .filter((f) => /\.(py|js|json)$/i.test(f.path))
+        .slice(0, 3)
+        .map((f) => renderOpenButton(`Open ${escapeHtml(f.label)}`, f.path, tokenForPath))
+        .join(' ');
 
-  const filesList = payload.tabs.files.length
-    ? `<ul>${payload.tabs.files
-      .map(
-        (f) =>
-          `<li>${renderOpenButton(
-            `<strong>${escapeHtml(f.label)}</strong>`,
-            f.path,
-            tokenForPath,
-            ` - <code>${escapeHtml(f.path)}</code>`,
-          )}</li>`,
-      )
-      .join('')}</ul>`
-    : '<p class="muted">No DocType source files found.</p>';
+    const filesList = payload.tabs.files.length
+        ? `<ul>${payload.tabs.files
+              .map(
+                  (f) =>
+                      `<li>${renderOpenButton(
+                          `<strong>${escapeHtml(f.label)}</strong>`,
+                          f.path,
+                          tokenForPath,
+                          ` - <code>${escapeHtml(f.path)}</code>`,
+                      )}</li>`,
+              )
+              .join('')}</ul>`
+        : '<p class="muted">No DocType source files found.</p>';
 
-  const testsList = payload.tabs.tests.length
-    ? `<div class="toolbar"><button type="button" id="reveal-tests-btn">Reveal in Test Explorer</button></div><ul>${payload.tabs.tests
-      .map(
-        (t) =>
-          `<li>${renderOpenButton(
-            `<strong>${escapeHtml(t.label)}</strong>`,
-            t.path,
-            tokenForPath,
-            ` - <code>${escapeHtml(t.path)}</code>`,
-          )} <span class="badge">${escapeHtml(t.status ?? 'discovered')}</span></li>`,
-      )
-      .join('')}</ul>`
-    : '<div class="toolbar"><button type="button" id="reveal-tests-btn">Reveal in Test Explorer</button></div><p class="muted">No test modules found for this DocType.</p>';
+    const testsList = payload.tabs.tests.length
+        ? `<div class="toolbar"><button type="button" id="reveal-tests-btn">Reveal in Test Explorer</button></div><ul>${payload.tabs.tests
+              .map(
+                  (t) =>
+                      `<li>${renderOpenButton(
+                          `<strong>${escapeHtml(t.label)}</strong>`,
+                          t.path,
+                          tokenForPath,
+                          ` - <code>${escapeHtml(t.path)}</code>`,
+                      )} <span class="badge">${escapeHtml(t.status ?? 'discovered')}</span></li>`,
+              )
+              .join('')}</ul>`
+        : '<div class="toolbar"><button type="button" id="reveal-tests-btn">Reveal in Test Explorer</button></div><p class="muted">No test modules found for this DocType.</p>';
 
-  const outgoingItems = payload.tabs.graph.edges.map(
-    (e) =>
-      `<li><code>${escapeHtml(e.fieldname)}</code> (${escapeHtml(e.fieldtype)}) → <strong>${escapeHtml(
-        e.to,
-      )}</strong>${e.fieldtype === 'Dynamic Link' ? ' <span class="badge">Dynamic</span>' : ''}</li>`,
-  );
-  const incomingItems = incomingEdges.map(
-    (e) =>
-      `<li><strong>${escapeHtml(e.from)}</strong> → <code>${escapeHtml(e.fieldname)}</code> (${escapeHtml(
-        e.fieldtype,
-      )})</li>`,
-  );
-  const graphList = [
-    '<h3>Outgoing Links &amp; Child Tables</h3>',
-    outgoingItems.length
-      ? `<ul>${outgoingItems.join('')}</ul>`
-      : '<p class="muted">No outgoing Link or Child Table edges indexed.</p>',
-    '<h3>Incoming Links</h3>',
-    incomingItems.length ? `<ul>${incomingItems.join('')}</ul>` : '<p class="muted">No incoming links indexed.</p>',
-  ].join('');
+    const outgoingItems = payload.tabs.graph.edges.map(
+        (e) =>
+            `<li><code>${escapeHtml(e.fieldname)}</code> (${escapeHtml(e.fieldtype)}) → <strong>${escapeHtml(
+                e.to,
+            )}</strong>${e.fieldtype === 'Dynamic Link' ? ' <span class="badge">Dynamic</span>' : ''}</li>`,
+    );
+    const incomingItems = incomingEdges.map(
+        (e) =>
+            `<li><strong>${escapeHtml(e.from)}</strong> → <code>${escapeHtml(e.fieldname)}</code> (${escapeHtml(
+                e.fieldtype,
+            )})</li>`,
+    );
+    const graphList = [
+        '<h3>Outgoing Links &amp; Child Tables</h3>',
+        outgoingItems.length
+            ? `<ul>${outgoingItems.join('')}</ul>`
+            : '<p class="muted">No outgoing Link or Child Table edges indexed.</p>',
+        '<h3>Incoming Links</h3>',
+        incomingItems.length ? `<ul>${incomingItems.join('')}</ul>` : '<p class="muted">No incoming links indexed.</p>',
+    ].join('');
 
-  const safeJson = (val: unknown): string => JSON.stringify(val).replace(/</g, '\\u003c');
-  const panelHidden = (id: InspectorTabId): string => (id === activeTab ? '' : ' hidden');
+    const safeJson = (val: unknown): string => JSON.stringify(val).replace(/</g, '\\u003c');
+    const panelHidden = (id: InspectorTabId): string => (id === activeTab ? '' : ' hidden');
 
-  return `<!DOCTYPE html>
+    return `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8" />

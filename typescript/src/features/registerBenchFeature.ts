@@ -765,10 +765,10 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
             advisory.recipe === 'clear-cache'
                 ? 'Clear Cache'
                 : advisory.recipe === 'clear-website-cache'
-                    ? 'Clear Website Cache'
-                    : advisory.recipe === 'build'
-                        ? 'Build Assets'
-                        : 'Migrate Site';
+                  ? 'Clear Website Cache'
+                  : advisory.recipe === 'build'
+                    ? 'Build Assets'
+                    : 'Migrate Site';
         void vscode.window
             .showInformationMessage(advisory.message, actionLabel, 'Dismiss for Session')
             .then(async (choice) => {
@@ -819,8 +819,8 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
                         typeof arg === 'object' &&
                         'commandId' in arg &&
                         typeof (arg as { commandId?: unknown }).commandId === 'string'
-                        ? (arg as { commandId: string }).commandId
-                        : undefined;
+                      ? (arg as { commandId: string }).commandId
+                      : undefined;
             if (
                 !commandId &&
                 arg &&
