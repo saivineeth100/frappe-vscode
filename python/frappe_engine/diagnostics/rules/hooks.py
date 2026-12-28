@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from enum import StrEnum
-import os
 import posixpath
 from typing import Any
 
@@ -604,7 +603,10 @@ def _detect_missing_hook_asset(ctx: ValidationContext, branch: RuleBranch) -> Br
         return BranchOutcome(state=BranchState.UNAVAILABLE)
 
     canonical_hooks = (ctx.source.canonical_path or "").replace("\\", "/")
-    app_pkg_dir = posixpath.dirname(canonical_hooks) if (posixpath.isabs(canonical_hooks) or os.path.isabs(canonical_hooks)) else ""
+    is_abs = posixpath.isabs(canonical_hooks) or (
+        len(canonical_hooks) >= 3 and canonical_hooks[0].isalpha() and canonical_hooks[1] == ":" and canonical_hooks[2] == "/"
+    )
+    app_pkg_dir = posixpath.dirname(canonical_hooks) if is_abs else ""
     app_pkg_name = posixpath.basename(app_pkg_dir) if app_pkg_dir else ""
     can_check_fs = bool(app_pkg_dir and ctx.lookup is not None and hasattr(ctx.lookup, "file_exists"))
 
