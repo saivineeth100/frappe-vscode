@@ -91,6 +91,8 @@ EXPECTED_55_ACTIONS = frozenset(
         "frappe.fix.register-patch",
         "frappe.fix.correct-patch-section",
         "frappe.fix.install-app",
+        # commands (1)
+        "frappe.fix.export-bench-command",
         # policy_and_guidance (8)
         "frappe.fix.suppress-occurrence",
         "frappe.fix.suppress-file",
@@ -129,10 +131,10 @@ def _make_finding(rule_id: str, text: str, span: SourceSpan, fields: dict[str, s
 
 
 class TestFixPlannerCore(unittest.TestCase):
-    def test_exact_55_actions_registered_and_3_certified_fix_all(self) -> None:
+    def test_exact_56_actions_registered_and_3_certified_fix_all(self) -> None:
         reg = FixRegistry.discover_builtin_providers()
         registered = {p.action_id for p in reg.all_providers()}
-        self.assertEqual(len(registered), 55)
+        self.assertEqual(len(registered), 56)
         self.assertEqual(registered, EXPECTED_55_ACTIONS)
 
         fix_all_ids = {p.action_id for p in reg.all_providers() if p.fix_all_eligible}

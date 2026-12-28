@@ -89,10 +89,10 @@ sequenceDiagram
 | Release check | Required evidence |
 |---|---|
 | Independent case inventory | Exactly 1,011 distinct diagnostic case families in the primary verification inventory, plus inherited suites and separately tracked integration obligations; exclude deferred configuration verification. |
-| Registry and selector completeness | 87 diagnostic rules, 101 branches (5 mandatory `FR-SYS-001` + 96 ordinary), 50 unique `upstream_selectors` mapped 1:1 to upstream `frappe-semgrep-rules`; no aliases or placeholders. |
+| Registry and selector completeness | 88 diagnostic rules, 102 branches (5 mandatory `FR-SYS-001` + 97 ordinary), 50 unique `upstream_selectors` mapped 1:1 to upstream `frappe-semgrep-rules`; no aliases or placeholders. |
 | Native detector assertions | Each rule case asserts actual native results, exact ranges, coverage and suppression. |
 | Upstream parity | Record the original 166 annotated parameters and one TODO reference, missing fixtures and authorized parity differences. |
-| Quick-action eligibility and rejection | All 55 action identities have positive and rejection assertions; preserve the 13 original action requirements and independent host-effect verification. |
+| Quick-action eligibility and rejection | All 56 action identities have positive and rejection assertions; preserve the 13 original action requirements and independent host-effect verification. |
 | Runtime capability certificates | All 14 pinned runtime groups retain exact certificate states; no unverified executable actions. |
 | Installed VS Code host effects | Actual editor model version, instance identity and ABA protection; no fallback; resource, configuration and multi-file capability remain unavailable unless proven. |
 | Transport and concurrency | Actual transport cancellation, session isolation, exact response bytes, worker accounting and restart. |

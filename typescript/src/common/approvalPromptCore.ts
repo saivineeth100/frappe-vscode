@@ -15,8 +15,29 @@ import { buildStrictCsp, escapeHtml, validateClosedMessage } from '../views/webv
 export const ApprovalDialogAction = {
     Approve: 'approve',
     Cancel: 'cancel',
+    Terminal: 'terminal',
 } as const;
 export type ApprovalDialogAction = (typeof ApprovalDialogAction)[keyof typeof ApprovalDialogAction];
+
+export const ApprovalInputKind = {
+    Text: 'text',
+    Password: 'password',
+    Checkbox: 'checkbox',
+    Select: 'select',
+    Number: 'number',
+    Textarea: 'textarea',
+} as const;
+export type ApprovalInputKind = (typeof ApprovalInputKind)[keyof typeof ApprovalInputKind];
+
+export interface ApprovalInputOption {
+    readonly label: string;
+    readonly value: string;
+}
+
+export interface ApprovalExtraAction {
+    readonly id: typeof ApprovalDialogAction.Terminal;
+    readonly label: string;
+}
 
 export interface ApprovalContextFact {
     readonly label: string;
@@ -29,14 +50,32 @@ export interface ApprovalPreviewItem {
     readonly detail?: string;
 }
 
+export interface ApprovalInputField {
+    readonly name: string;
+    readonly label: string;
+    readonly hint?: string;
+    readonly placeholder?: string;
+    readonly required?: boolean;
+    readonly value?: string;
+    readonly kind?: ApprovalInputKind;
+    readonly options?: readonly ApprovalInputOption[];
+    readonly checked?: boolean;
+    readonly min?: number;
+    readonly max?: number;
+    readonly step?: string;
+}
+
 export interface ThemedApprovalOptions {
     readonly title: string;
     readonly confirmLabel: string;
     readonly confirmIcon?: string;
     readonly cancelLabel?: string;
+    readonly extraAction?: ApprovalExtraAction;
     readonly summary?: string;
     readonly contextFacts?: readonly ApprovalContextFact[];
     readonly commandPreview?: string;
+    readonly inputs?: readonly ApprovalInputField[];
+    readonly validationError?: string;
     readonly previewItems?: readonly ApprovalPreviewItem[];
     readonly previewSectionTitle?: string;
     readonly maxPreviewItems?: number;
@@ -57,7 +96,27 @@ export interface ApprovalErrorOptions {
     readonly closeLabel?: string;
 }
 
-const ALLOWED_ACTIONS: ReadonlySet<string> = new Set([ApprovalDialogAction.Approve, ApprovalDialogAction.Cancel]);
+export interface ApprovalResultOptions {
+    readonly title: string;
+    readonly summary?: string;
+    readonly contextFacts?: readonly ApprovalContextFact[];
+    readonly commandPreview?: string;
+    readonly output?: string;
+    readonly emptyOutputText?: string;
+    readonly omittedBytes?: number;
+    readonly closeLabel?: string;
+}
+
+export interface ParsedApprovalFormMessage {
+    readonly action: ApprovalDialogAction;
+    readonly values?: Record<string, string>;
+}
+
+const ALLOWED_ACTIONS: ReadonlySet<string> = new Set([
+    ApprovalDialogAction.Approve,
+    ApprovalDialogAction.Cancel,
+    ApprovalDialogAction.Terminal,
+]);
 const DEFAULT_MAX_PREVIEW_ITEMS = 10;
 
 const SHARED_STYLES = `
@@ -115,6 +174,73 @@ const SHARED_STYLES = `
     color: var(--vscode-errorForeground, #fff);
     background: var(--vscode-inputValidation-errorBackground, rgba(220, 38, 38, 0.25));
     border: 1px solid var(--vscode-inputValidation-errorBorder, rgba(220, 38, 38, 0.6));
+  }
+  .icon-badge.success {
+    color: var(--vscode-testing-iconPassed, #4ec9b0);
+    background: rgba(78, 201, 176, 0.14);
+    border: 1px solid var(--vscode-testing-iconPassed, rgba(78, 201, 176, 0.55));
+  }
+  .inputs-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .field-group {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .field-header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .field-label {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--vscode-foreground);
+  }
+  .field-req {
+    color: var(--vscode-errorForeground, #f48771);
+    margin-left: 2px;
+  }
+  .field-hint {
+    font-size: 11px;
+    color: var(--vscode-descriptionForeground);
+  }
+  .field-input {
+    width: 100%;
+    padding: 5px 8px;
+    border-radius: 4px;
+    border: 1px solid var(--vscode-input-border, var(--vscode-panel-border, rgba(128,128,128,0.35)));
+    background: var(--vscode-input-background, var(--vscode-editor-background));
+    color: var(--vscode-input-foreground, var(--vscode-foreground));
+    font-family: var(--vscode-editor-font-family, monospace);
+    font-size: 12px;
+  }
+  .field-input:focus {
+    outline: 1px solid var(--vscode-focusBorder);
+    border-color: var(--vscode-focusBorder);
+  }
+  .field-textarea {
+    min-height: 54px;
+    resize: vertical;
+  }
+  .field-check-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .field-checkbox {
+    margin: 0;
+    accent-color: var(--vscode-button-background);
+  }
+  .omitted-note {
+    margin-top: 4px;
+    font-size: 11px;
+    color: var(--vscode-descriptionForeground);
+    font-style: italic;
   }
   .title-wrap { min-width: 0; flex: 1; }
   h1 {
@@ -316,6 +442,8 @@ function renderAccentIconSvg(icon?: string): string {
             return '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M11 1a3 3 0 0 0-3 3v3H4a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V8a1 1 0 0 0-1-1H9.5V4a1.5 1.5 0 1 1 3 0v1H14V4a3 3 0 0 0-3-3z"/></svg>';
         case 'error':
             return '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zm-.75 3.5h1.5v4.25h-1.5V5zm0 5.5h1.5V12h-1.5v-1.5z"/></svg>';
+        case 'check':
+            return '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.75.75 0 0 1 1.06-1.06L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0z"/></svg>';
         default:
             return '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1.2 2.5 3.5v4.3c0 3.4 2.3 6.2 5.5 7 3.2-.8 5.5-3.6 5.5-7V3.5L8 1.2zm0 1.6 4 1.7v3.3c0 2.6-1.7 4.7-4 5.4-2.3-.7-4-2.8-4-5.4V4.5l4-1.7z"/></svg>';
     }
@@ -381,14 +509,94 @@ function wrapDocument(title: string, csp: string, content: string, script: strin
 </html>`;
 }
 
+function renderSingleInputControl(field: ApprovalInputField, inputId: string): string {
+    const nameAttr = `name="${escapeHtml(field.name)}"`;
+    const placeholderAttr = field.placeholder ? ` placeholder="${escapeHtml(field.placeholder)}"` : '';
+    const valueAttr = field.value ? ` value="${escapeHtml(field.value)}"` : '';
+    const kind = field.kind ?? ApprovalInputKind.Text;
+
+    switch (kind) {
+        case ApprovalInputKind.Checkbox: {
+            const checkedAttr = field.checked ? ' checked' : '';
+            return `<input id="${inputId}" ${nameAttr} type="checkbox" class="field-checkbox"${checkedAttr} />`;
+        }
+        case ApprovalInputKind.Select: {
+            const selectedValue = field.value ?? '';
+            const emptyOpt = field.required
+                ? ''
+                : `<option value=""${selectedValue === '' ? ' selected' : ''}>— default / omit —</option>`;
+            const opts = (field.options ?? [])
+                .map((opt) => {
+                    const sel = selectedValue === opt.value ? ' selected' : '';
+                    return `<option value="${escapeHtml(opt.value)}"${sel}>${escapeHtml(opt.label)}</option>`;
+                })
+                .join('');
+            return `<select id="${inputId}" ${nameAttr} class="field-input">${emptyOpt}${opts}</select>`;
+        }
+        case ApprovalInputKind.Password:
+            return `<input id="${inputId}" ${nameAttr} type="password" class="field-input" autocomplete="off" spellcheck="false"${placeholderAttr}${valueAttr} />`;
+        case ApprovalInputKind.Number: {
+            const minAttr = field.min !== undefined ? ` min="${field.min}"` : '';
+            const maxAttr = field.max !== undefined ? ` max="${field.max}"` : '';
+            const stepAttr = field.step ? ` step="${escapeHtml(field.step)}"` : '';
+            return `<input id="${inputId}" ${nameAttr} type="number" class="field-input" autocomplete="off"${minAttr}${maxAttr}${stepAttr}${placeholderAttr}${valueAttr} />`;
+        }
+        case ApprovalInputKind.Textarea:
+            return `<textarea id="${inputId}" ${nameAttr} class="field-input field-textarea" spellcheck="false"${placeholderAttr}>${escapeHtml(field.value ?? '')}</textarea>`;
+        default:
+            return `<input id="${inputId}" ${nameAttr} type="text" class="field-input" autocomplete="off" spellcheck="false"${placeholderAttr}${valueAttr} />`;
+    }
+}
+
+function renderInputsHtml(inputs: readonly ApprovalInputField[] | undefined): string {
+    if (!inputs || inputs.length === 0) {
+        return '';
+    }
+    const rows = inputs
+        .map((field, idx) => {
+            const inputId = `dlg-input-${idx}`;
+            const reqMark = field.required ? '<span class="field-req" aria-hidden="true">*</span>' : '';
+            const hintHtml = field.hint?.trim()
+                ? `<span class="field-hint">${escapeHtml(field.hint.trim())}</span>`
+                : '';
+            const control = renderSingleInputControl(field, inputId);
+            if ((field.kind ?? ApprovalInputKind.Text) === ApprovalInputKind.Checkbox) {
+                return `<div class="field-group">
+              <div class="field-check-row">
+                ${control}
+                <label class="field-label" for="${inputId}">${escapeHtml(field.label)}${reqMark}</label>
+              </div>
+              ${hintHtml}
+            </div>`;
+            }
+            return `<div class="field-group">
+              <div class="field-header">
+                <label class="field-label" for="${inputId}">${escapeHtml(field.label)}${reqMark}</label>
+                ${hintHtml}
+              </div>
+              ${control}
+            </div>`;
+        })
+        .join('');
+    return `<div class="section"><div class="section-title">Parameters</div><div class="inputs-list">${rows}</div></div>`;
+}
+
 export function renderApprovalDialogHtml(options: ThemedApprovalOptions, cspSource: string): string {
     const { nonce, csp } = buildStrictCsp(cspSource);
     const title = escapeHtml(options.title);
     const summaryHtml = options.summary?.trim() ? `<p class="summary">${escapeHtml(options.summary.trim())}</p>` : '';
     const confirmLabel = escapeHtml(options.confirmLabel);
     const cancelLabel = escapeHtml(options.cancelLabel ?? 'Cancel');
+    const extraActionHtml = options.extraAction
+        ? `<button id="btn-terminal" type="button" class="btn-secondary">${escapeHtml(options.extraAction.label)}</button>`
+        : '';
     const factsHtml = renderFactsHtml(options.contextFacts ?? []);
     const commandHtml = renderCommandHtml(options.commandPreview);
+    const inputsHtml = renderInputsHtml(options.inputs);
+    const hasForm = Boolean((options.inputs && options.inputs.length > 0) || options.extraAction);
+    const validationHtml = options.validationError?.trim()
+        ? `<div class="error-banner" role="alert">${escapeHtml(options.validationError.trim())}</div>`
+        : '';
     const previewHtml = renderPreviewListHtml(options);
     const iconSvg = renderAccentIconSvg(options.confirmIcon);
 
@@ -403,18 +611,71 @@ export function renderApprovalDialogHtml(options: ThemedApprovalOptions, cspSour
       <div class="body">
         ${factsHtml}
         ${commandHtml}
+        ${inputsHtml}
+        ${validationHtml}
         ${previewHtml}
       </div>
       <div class="footer">
         <span class="hint">Enter to confirm · Esc to cancel</span>
         <div class="actions">
           <button id="btn-cancel" type="button" class="btn-secondary">${cancelLabel}</button>
+          ${extraActionHtml}
           <button id="btn-approve" type="button" class="btn-primary">${confirmLabel}</button>
         </div>
       </div>
     </div>`;
 
-    const script = `
+    const script = hasForm
+        ? `
+    (function () {
+      const vscode = acquireVsCodeApi();
+      const approveBtn = document.getElementById('btn-approve');
+      const cancelBtn = document.getElementById('btn-cancel');
+      const terminalBtn = document.getElementById('btn-terminal');
+      const inputs = Array.from(document.querySelectorAll('.field-input, .field-checkbox'));
+      let sent = false;
+      function collectValues() {
+        const values = {};
+        for (const el of inputs) {
+          values[el.name] = el.type === 'checkbox' ? (el.checked ? 'true' : 'false') : el.value;
+        }
+        return values;
+      }
+      function decide(type) {
+        if (sent) return;
+        sent = true;
+        if (type === 'approve' || type === 'terminal') {
+          vscode.postMessage({ type, values: collectValues() });
+        } else {
+          vscode.postMessage({ type: 'cancel' });
+        }
+      }
+      approveBtn.addEventListener('click', () => decide('approve'));
+      cancelBtn.addEventListener('click', () => decide('cancel'));
+      if (terminalBtn) {
+        terminalBtn.addEventListener('click', () => decide('terminal'));
+      }
+      window.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          decide('cancel');
+        } else if (
+          e.key === 'Enter' &&
+          document.activeElement !== cancelBtn &&
+          document.activeElement !== terminalBtn &&
+          (!document.activeElement || document.activeElement.tagName !== 'TEXTAREA')
+        ) {
+          e.preventDefault();
+          decide('approve');
+        }
+      });
+      if (inputs.length > 0) {
+        inputs[0].focus();
+      } else {
+        approveBtn.focus();
+      }
+    })();`
+        : `
     (function () {
       const vscode = acquireVsCodeApi();
       const approveBtn = document.getElementById('btn-approve');
@@ -566,6 +827,69 @@ export function renderApprovalErrorHtml(options: ApprovalErrorOptions, cspSource
     return wrapDocument(options.title, csp, card, script, nonce);
 }
 
+export function renderApprovalResultHtml(options: ApprovalResultOptions, cspSource: string): string {
+    const { nonce, csp } = buildStrictCsp(cspSource);
+    const title = escapeHtml(options.title);
+    const summaryHtml = options.summary?.trim() ? `<p class="summary">${escapeHtml(options.summary.trim())}</p>` : '';
+    const factsHtml = renderFactsHtml(options.contextFacts ?? []);
+    const commandHtml = renderCommandHtml(options.commandPreview);
+    const closeLabel = escapeHtml(options.closeLabel ?? 'Close');
+    const outputText = options.output?.trim()
+        ? escapeHtml(options.output.trim())
+        : escapeHtml(options.emptyOutputText ?? '(no output returned)');
+    const omittedNote =
+        options.omittedBytes && options.omittedBytes > 0
+            ? `<div class="omitted-note">${options.omittedBytes} bytes omitted from output buffer.</div>`
+            : '';
+
+    const card = `<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
+      <div class="header">
+        <div class="icon-badge success">${renderAccentIconSvg('check')}</div>
+        <div class="title-wrap">
+          <h1 id="dlg-title">${title}</h1>
+          ${summaryHtml}
+        </div>
+      </div>
+      <div class="body">
+        ${factsHtml}
+        ${commandHtml}
+        <div class="section">
+          <div class="section-title">Response</div>
+          <pre class="log-box">${outputText}</pre>
+          ${omittedNote}
+        </div>
+      </div>
+      <div class="footer">
+        <span class="hint">Press Esc or Enter to close</span>
+        <div class="actions">
+          <button id="btn-close" type="button" class="btn-primary">${closeLabel}</button>
+        </div>
+      </div>
+    </div>`;
+
+    const script = `
+    (function () {
+      const vscode = acquireVsCodeApi();
+      const closeBtn = document.getElementById('btn-close');
+      let sent = false;
+      function close() {
+        if (sent) return;
+        sent = true;
+        vscode.postMessage({ type: 'cancel' });
+      }
+      closeBtn.addEventListener('click', close);
+      window.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' || e.key === 'Enter') {
+          e.preventDefault();
+          close();
+        }
+      });
+      closeBtn.focus();
+    })();`;
+
+    return wrapDocument(options.title, csp, card, script, nonce);
+}
+
 export function parseApprovalDialogMessage(raw: unknown): ApprovalDialogAction | undefined {
     const validated = validateClosedMessage(raw, ALLOWED_ACTIONS);
     if (!validated.ok || !validated.message) {
@@ -576,7 +900,44 @@ export function parseApprovalDialogMessage(raw: unknown): ApprovalDialogAction |
             return ApprovalDialogAction.Approve;
         case ApprovalDialogAction.Cancel:
             return ApprovalDialogAction.Cancel;
+        case ApprovalDialogAction.Terminal:
+            return ApprovalDialogAction.Terminal;
         default:
             return undefined;
     }
+}
+
+export function parseApprovalFormMessage(
+    raw: unknown,
+    allowedNames: ReadonlySet<string>,
+): ParsedApprovalFormMessage | undefined {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        return undefined;
+    }
+    const obj = raw as Record<string, unknown>;
+    const keys = Object.keys(obj);
+    if (obj.type === ApprovalDialogAction.Cancel) {
+        return keys.length === 1 ? { action: ApprovalDialogAction.Cancel } : undefined;
+    }
+    if (obj.type !== ApprovalDialogAction.Approve && obj.type !== ApprovalDialogAction.Terminal) {
+        return undefined;
+    }
+    const action: ApprovalDialogAction = obj.type;
+    if (keys.some((k) => k !== 'type' && k !== 'values')) {
+        return undefined;
+    }
+    if (obj.values === undefined) {
+        return { action, values: {} };
+    }
+    if (!obj.values || typeof obj.values !== 'object' || Array.isArray(obj.values)) {
+        return undefined;
+    }
+    const values: Record<string, string> = {};
+    for (const [k, v] of Object.entries(obj.values as Record<string, unknown>)) {
+        if (!allowedNames.has(k) || typeof v !== 'string') {
+            return undefined;
+        }
+        values[k] = v;
+    }
+    return { action, values };
 }

@@ -169,6 +169,12 @@ Related diagnostics: [FR-PT-003](rules/patches.md#fr-pt-003).
 
 Related diagnostics: [FR-PT-004](rules/patches.md#fr-pt-004).
 
+### Export bench command
+
+**ID:** `frappe.fix.export-bench-command` · Add an unexported Click command or group function name to the module-level `commands = [...]` list (or create the list if missing).
+
+Related diagnostics: [FR-CMD-001](rules/commands.md#fr-cmd-001).
+
 ### Add fixture filter
 
 **ID:** `frappe.fix.add-fixture-filter` · Use an explicitly chosen filter that matches the desired export scope. The extension does not invent filter values.

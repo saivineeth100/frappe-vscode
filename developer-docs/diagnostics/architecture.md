@@ -25,7 +25,7 @@ The extension provides static Frappe-aware analysis for developers using VS Code
 
 This is what allows two callers with the same authorized source and captured context to obtain the same semantic result, even though the LSP and MCP presentations differ.
 
-The catalogue contains 87 canonical rules, 101 detection branches (5 mandatory `FR-SYS-001` branches and 96 ordinary branches) and 55 action providers. Their actual predicates, default settings, examples and correction guidance belong to the [individual diagnostic guides](README.md#rule-categories), not this architecture page.
+The catalogue contains 88 canonical rules, 102 detection branches (5 mandatory `FR-SYS-001` branches and 97 ordinary branches) and 56 action providers. Their actual predicates, default settings, examples and correction guidance belong to the [individual diagnostic guides](README.md#rule-categories), not this architecture page.
 
 The design has five essential boundaries:
 

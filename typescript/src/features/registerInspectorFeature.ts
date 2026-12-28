@@ -9,8 +9,24 @@ import {
     hasInstalledDebugpyAdapter,
     mergeLaunchConfigAdditively,
 } from '../commands/debug_commands';
-import { EffectGateway } from '../commands/effects';
-import { registerCommand } from '../common';
+import {
+    MANUAL_ARGS_FIELD_NAME,
+    buildApprovalInputFields,
+    buildBenchExecuteArgv,
+    extractExecutionErrorSummary,
+    formatExecutionResponse,
+    parseCallableParams,
+    parseManualArgsInput,
+} from '../commands/benchExecuteCore';
+import {
+    buildBenchCustomCommandArgv,
+    buildClickApprovalInputFields,
+    parseClickCommandSpec,
+    redactCustomCommandOutput,
+} from '../commands/benchCustomCommandCore';
+import { launchBenchTerminal } from '../commands/benchTerminal';
+import { EffectGateway, redactSecrets, validateBenchArgv } from '../commands/effects';
+import { ApprovalDialogAction, openApprovalDialog, registerCommand } from '../common';
 import { FrappeExplorerProvider } from '../explorer/frappeExplorer';
 import {
     buildDeskUrl,
@@ -81,6 +97,349 @@ function isApprovedDeskOrigin(candidateOrigin: string, resolvedSiteOrigin: strin
         );
     } catch {
         return false;
+    }
+}
+
+function showExecuteFallbackToast(
+    callable: string,
+    site: string,
+    status: string,
+    preview: string,
+    outputChannel: vscode.LogOutputChannel,
+): void {
+    const singleLine = preview.replace(/\s+/g, ' ').trim();
+    const snippet = singleLine.length > 140 ? `${singleLine.slice(0, 137)}…` : singleLine;
+    const message =
+        status === 'succeeded'
+            ? snippet
+                ? `bench execute ${callable} succeeded on ${site}: ${snippet}`
+                : `bench execute ${callable} succeeded on ${site} (no output returned).`
+            : `bench execute ${callable} ended with status "${status}": ${snippet || 'see Frappe output channel.'}`;
+    const showAction =
+        status === 'succeeded'
+            ? vscode.window.showInformationMessage(message, 'Show Output')
+            : vscode.window.showWarningMessage(message, 'Show Output');
+    void showAction.then((choice) => {
+        if (choice === 'Show Output') {
+            outputChannel.show(true);
+        }
+    });
+}
+
+async function runBenchExecuteWithDialog(opts: {
+    callable: string;
+    benchRoot: string;
+    site: string;
+    paramsArg: unknown;
+    gateway: EffectGateway;
+    outputChannel: vscode.LogOutputChannel;
+}): Promise<void> {
+    const { callable, benchRoot, site, paramsArg, gateway, outputChannel } = opts;
+    const hostId = vscode.env.remoteName || 'local';
+    const benchExe = (await resolveBenchExecutable(benchRoot)) ?? 'bench';
+    const parsedParams = Array.isArray(paramsArg) ? parseCallableParams(paramsArg) : undefined;
+    const basePreview = redactSecrets([benchExe, '--site', site, 'execute', callable].join(' '));
+    const dialog = openApprovalDialog(`Execute ${callable}`);
+    const abortController = new AbortController();
+    const cancelSub = dialog.onCancel(() => abortController.abort());
+
+    try {
+        let values: Record<string, string> = {};
+        let validationError: string | undefined;
+        let resolvedArgv: string[] | undefined;
+        let runInTerminal = false;
+
+        while (!resolvedArgv) {
+            const inputs = buildApprovalInputFields(parsedParams, values);
+            const promptRes = await dialog.promptWithInputs({
+                title: `Execute ${callable}`,
+                confirmLabel: 'Proceed',
+                confirmIcon: 'play',
+                cancelLabel: 'Cancel',
+                extraAction: { id: ApprovalDialogAction.Terminal, label: 'Run in Terminal' },
+                summary: `Run callable on active site "${site}"`,
+                contextFacts: [
+                    { label: 'Host', value: hostId },
+                    { label: 'Site', value: site },
+                    { label: 'Bench', value: benchRoot },
+                ],
+                commandPreview: basePreview,
+                inputs: inputs.length > 0 ? inputs : undefined,
+                validationError,
+            });
+            if (promptRes.action === ApprovalDialogAction.Cancel) {
+                return;
+            }
+            values = promptRes.values;
+            runInTerminal = promptRes.action === ApprovalDialogAction.Terminal;
+            if (parsedParams === undefined) {
+                const manual = parseManualArgsInput(values[MANUAL_ARGS_FIELD_NAME] ?? '');
+                if (!manual.ok) {
+                    validationError = manual.error;
+                    continue;
+                }
+                const candidate = ['--site', site, 'execute', callable, ...manual.extraArgv];
+                const argvCheck = validateBenchArgv('execute', candidate);
+                if (!argvCheck.ok) {
+                    validationError = argvCheck.reason ?? 'Arguments contain disallowed characters.';
+                    continue;
+                }
+                resolvedArgv = candidate;
+                continue;
+            }
+            const built = buildBenchExecuteArgv({
+                site,
+                callable,
+                params: parsedParams,
+                values,
+            });
+            if (!built.ok) {
+                validationError = built.error;
+                continue;
+            }
+            resolvedArgv = built.argv;
+        }
+
+        const commandPreview = redactSecrets([benchExe, ...resolvedArgv].join(' '));
+        if (runInTerminal) {
+            if (!vscode.workspace.isTrusted) {
+                void vscode.window.showWarningMessage('Workspace is untrusted; bench commands are disabled.');
+                return;
+            }
+            dialog.close();
+            outputChannel.info(`[bench execute ${callable}] launched in terminal: $ ${commandPreview}`);
+            launchBenchTerminal('Frappe Bench', benchRoot, benchExe, resolvedArgv, { reuse: true });
+            return;
+        }
+        dialog.setProgress({
+            title: `Executing ${callable}`,
+            statusText: `Running on "${site}"…`,
+            commandPreview,
+            cancellable: true,
+        });
+
+        const outcome = await gateway.executeFinite(
+            {
+                hostId,
+                benchRoot,
+                site,
+                operation: 'execute',
+                executable: benchExe,
+                argv: resolvedArgv,
+                summary: `Execute callable "${callable}" on active site "${site}"`,
+                alreadyConfirmed: true,
+            },
+            abortController.signal,
+            (chunk) => dialog.appendLog(chunk),
+        );
+
+        const omittedSuffix = outcome.omittedBytes > 0 ? ` omittedBytes=${outcome.omittedBytes}` : '';
+        outputChannel.info(
+            `[bench execute ${callable}] status=${outcome.status} exit=${outcome.exitCode ?? 'n/a'}${omittedSuffix}`,
+        );
+        outputChannel.info(`$ ${commandPreview}`);
+        if (outcome.output) {
+            outputChannel.info(outcome.output);
+        }
+
+        if (outcome.status === 'rejected') {
+            return;
+        }
+
+        if (outcome.status === 'succeeded') {
+            const formatted = formatExecutionResponse(outcome.output);
+            if (dialog.isDisposed) {
+                showExecuteFallbackToast(callable, site, outcome.status, formatted.text, outputChannel);
+                return;
+            }
+            await dialog.showResult({
+                title: `bench execute succeeded`,
+                summary: `${callable} on ${site}`,
+                contextFacts: [
+                    { label: 'Site', value: site },
+                    { label: 'Exit Code', value: String(outcome.exitCode ?? 0) },
+                ],
+                commandPreview,
+                output: formatted.text,
+                omittedBytes: outcome.omittedBytes,
+            });
+            return;
+        }
+
+        const errorSummary = extractExecutionErrorSummary(outcome.output, outcome.reason);
+        if (dialog.isDisposed) {
+            showExecuteFallbackToast(callable, site, outcome.status, errorSummary, outputChannel);
+            return;
+        }
+        await dialog.showError({
+            title: `bench execute ${outcome.status}`,
+            message: errorSummary,
+            logTail: outcome.output || outcome.reason,
+        });
+    } finally {
+        cancelSub.dispose();
+        dialog.close();
+    }
+}
+
+async function runBenchCustomCommandWithDialog(opts: {
+    rawSpec: unknown;
+    benchRoot: string;
+    site?: string;
+    gateway: EffectGateway;
+    outputChannel: vscode.LogOutputChannel;
+}): Promise<void> {
+    const { rawSpec, benchRoot, site, gateway, outputChannel } = opts;
+    const spec = parseClickCommandSpec(rawSpec);
+    if (!spec) {
+        void vscode.window.showWarningMessage('Unable to parse custom bench command metadata.');
+        return;
+    }
+    const hostId = vscode.env.remoteName || 'local';
+    const benchExe = (await resolveBenchExecutable(benchRoot)) ?? 'bench';
+    const cmdLabel = spec.commandPath.join(' ');
+    const basePreview = redactSecrets([benchExe, ...spec.commandPath].join(' '));
+    const dialog = openApprovalDialog(`bench ${cmdLabel}`);
+    const abortController = new AbortController();
+    const cancelSub = dialog.onCancel(() => abortController.abort());
+
+    try {
+        let values: Record<string, string> = {};
+        let validationError: string | undefined;
+        let resolved:
+            | {
+                  argv: string[];
+                  redactedPreview: string;
+                  secretValues: string[];
+                  omittedSecretFlags: string[];
+              }
+            | undefined;
+        let runInTerminal = false;
+
+        const exportNotice =
+            !spec.isExported && !spec.isSubcommand ? ' · Not listed in commands = [...] (per Frappe bench docs)' : '';
+        const summaryText = `${spec.help ?? `Run custom bench command "${cmdLabel}"`}${exportNotice}`;
+
+        while (!resolved) {
+            const inputs = buildClickApprovalInputFields(spec, site, values);
+            const promptRes = await dialog.promptWithInputs({
+                title: `bench ${cmdLabel}`,
+                confirmLabel: 'Proceed',
+                confirmIcon: 'play',
+                cancelLabel: 'Cancel',
+                extraAction: { id: ApprovalDialogAction.Terminal, label: 'Run in Terminal' },
+                summary: summaryText,
+                contextFacts: [
+                    { label: 'Host', value: hostId },
+                    ...(site ? [{ label: 'Active Site', value: site }] : []),
+                    { label: 'Bench', value: benchRoot },
+                ],
+                commandPreview: basePreview,
+                inputs,
+                validationError,
+            });
+            if (promptRes.action === ApprovalDialogAction.Cancel) {
+                return;
+            }
+            values = promptRes.values;
+            runInTerminal = promptRes.action === ApprovalDialogAction.Terminal;
+            const built = buildBenchCustomCommandArgv({
+                spec,
+                activeSite: site,
+                values,
+                mode: runInTerminal ? 'terminal' : 'dialog',
+            });
+            if (!built.ok) {
+                validationError = built.error;
+                continue;
+            }
+            resolved = built;
+        }
+
+        const commandPreview = redactSecrets(`${benchExe} ${resolved.redactedPreview}`);
+        if (runInTerminal) {
+            if (!vscode.workspace.isTrusted) {
+                void vscode.window.showWarningMessage('Workspace is untrusted; bench commands are disabled.');
+                return;
+            }
+            dialog.close();
+            outputChannel.info(`[bench ${cmdLabel}] launched in terminal: $ ${commandPreview}`);
+            if (resolved.omittedSecretFlags.length > 0) {
+                void vscode.window.showInformationMessage(
+                    `Secret option(s) ${resolved.omittedSecretFlags.join(', ')} were omitted from the terminal command so Click prompts you interactively.`,
+                );
+            }
+            launchBenchTerminal('Frappe Bench', benchRoot, benchExe, resolved.argv, { reuse: true });
+            return;
+        }
+
+        const secretValues = resolved.secretValues;
+        dialog.setProgress({
+            title: `Running bench ${cmdLabel}`,
+            statusText: `Executing on "${benchRoot}"…`,
+            commandPreview,
+            cancellable: true,
+        });
+
+        const outcome = await gateway.executeFinite(
+            {
+                hostId,
+                benchRoot,
+                site,
+                operation: 'custom-command',
+                executable: benchExe,
+                argv: resolved.argv,
+                summary: `Run custom bench command "${cmdLabel}"`,
+                alreadyConfirmed: true,
+            },
+            abortController.signal,
+            (chunk) => dialog.appendLog(redactCustomCommandOutput(chunk, secretValues)),
+        );
+
+        const safeOutput = redactCustomCommandOutput(outcome.output, secretValues);
+        const omittedSuffix = outcome.omittedBytes > 0 ? ` omittedBytes=${outcome.omittedBytes}` : '';
+        outputChannel.info(
+            `[bench ${cmdLabel}] status=${outcome.status} exit=${outcome.exitCode ?? 'n/a'}${omittedSuffix}`,
+        );
+        outputChannel.info(`$ ${commandPreview}`);
+        if (safeOutput) {
+            outputChannel.info(safeOutput);
+        }
+
+        if (outcome.status === 'rejected') {
+            return;
+        }
+
+        if (outcome.status === 'succeeded') {
+            const formatted = formatExecutionResponse(safeOutput);
+            if (dialog.isDisposed) {
+                showExecuteFallbackToast(cmdLabel, site ?? 'bench', outcome.status, formatted.text, outputChannel);
+                return;
+            }
+            await dialog.showResult({
+                title: `bench ${cmdLabel} succeeded`,
+                summary: site ? `Active site: ${site}` : benchRoot,
+                contextFacts: [{ label: 'Exit Code', value: String(outcome.exitCode ?? 0) }],
+                commandPreview,
+                output: formatted.text,
+                omittedBytes: outcome.omittedBytes,
+            });
+            return;
+        }
+
+        const errorSummary = extractExecutionErrorSummary(safeOutput, outcome.reason);
+        if (dialog.isDisposed) {
+            showExecuteFallbackToast(cmdLabel, site ?? 'bench', outcome.status, errorSummary, outputChannel);
+            return;
+        }
+        await dialog.showError({
+            title: `bench ${cmdLabel} ${outcome.status}`,
+            message: errorSummary,
+            logTail: safeOutput || outcome.reason,
+        });
+    } finally {
+        cancelSub.dispose();
+        dialog.close();
     }
 }
 
@@ -678,51 +1037,55 @@ export function registerInspectorFeature(deps: InspectorFeatureDeps): vscode.Dis
                 await vscode.window.showTextDocument(doc, { preview: true });
             }
         }),
-        registerCommand(`${serverId}.benchExecuteCallable`, async (callableArg?: string) => {
-            const callable =
-                (typeof callableArg === 'string' && callableArg.trim()) ||
-                (await vscode.window.showInputBox({
-                    title: 'Frappe: bench execute callable',
-                    prompt: 'Dotted Python callable (e.g. my_app.api.ping)',
-                }));
-            if (!callable) {
-                return;
-            }
-            if (!SAFE_CALLABLE_RE.test(callable)) {
-                void vscode.window.showWarningMessage(`Invalid dotted Python callable: "${callable}".`);
-                return;
-            }
+        registerCommand(
+            `${serverId}.benchExecuteCallable`,
+            async (callableArg?: string, _filePath?: string, _lineNo?: number, paramsArg?: unknown) => {
+                const callable =
+                    (typeof callableArg === 'string' && callableArg.trim()) ||
+                    (await vscode.window.showInputBox({
+                        title: 'Frappe: bench execute callable',
+                        prompt: 'Dotted Python callable (e.g. my_app.api.ping)',
+                    }));
+                if (!callable) {
+                    return;
+                }
+                if (!SAFE_CALLABLE_RE.test(callable)) {
+                    void vscode.window.showWarningMessage(`Invalid dotted Python callable: "${callable}".`);
+                    return;
+                }
+                const benchRoot = getActiveBenchRoot?.();
+                const site = getActiveSite?.();
+                if (!benchRoot || !site) {
+                    void vscode.window.showWarningMessage(
+                        'An active Frappe Bench and selected site are required for bench execute.',
+                    );
+                    return;
+                }
+                await runBenchExecuteWithDialog({
+                    callable,
+                    benchRoot,
+                    site,
+                    paramsArg,
+                    gateway,
+                    outputChannel,
+                });
+            },
+        ),
+        registerCommand(`${serverId}.runBenchCommand`, async (specArg?: unknown) => {
             const benchRoot = getActiveBenchRoot?.();
-            const site = getActiveSite?.();
-            if (!benchRoot || !site) {
+            if (!benchRoot) {
                 void vscode.window.showWarningMessage(
-                    'An active Frappe Bench and selected site are required for bench execute.',
+                    'An active Frappe Bench is required to run custom bench commands.',
                 );
                 return;
             }
-            const benchExe = (await resolveBenchExecutable(benchRoot)) ?? 'bench';
-            const outcome = await gateway.executeFinite({
-                hostId: vscode.env.remoteName || 'local',
+            await runBenchCustomCommandWithDialog({
+                rawSpec: specArg,
                 benchRoot,
-                site,
-                operation: 'execute',
-                executable: benchExe,
-                argv: ['--site', site, 'execute', callable],
-                summary: `Execute callable "${callable}" on active site "${site}"`,
+                site: getActiveSite?.(),
+                gateway,
+                outputChannel,
             });
-            outputChannel.info(
-                `[bench execute ${callable}] status=${outcome.status} exit=${outcome.exitCode ?? 'n/a'}`,
-            );
-            if (outcome.output) {
-                outputChannel.info(outcome.output);
-            }
-            if (outcome.status === 'succeeded') {
-                void vscode.window.showInformationMessage(`bench execute ${callable} succeeded on ${site}.`);
-            } else if (outcome.status !== 'rejected') {
-                void vscode.window.showWarningMessage(
-                    `bench execute ${callable} ended with status "${outcome.status}": ${outcome.reason ?? 'see Frappe output channel.'}`,
-                );
-            }
         }),
         registerCommand(`${serverId}.openInDesk`, async (doctypeArg?: string | Partial<ExplorerTreeNode>) => {
             const doctype =

@@ -645,6 +645,11 @@
                 "command": "frappe-vscode.benchExecuteCallable"
             },
             {
+                "title": "Bench: Run Custom Command",
+                "category": "Frappe",
+                "command": "frappe-vscode.runBenchCommand"
+            },
+            {
                 "title": "Extension: Inspect Report Source",
                 "category": "Frappe",
                 "command": "frappe-vscode.openReportDetail",
@@ -722,6 +727,10 @@
                 },
                 {
                     "command": "frappe-vscode.benchExecuteCallable",
+                    "when": "false"
+                },
+                {
+                    "command": "frappe-vscode.runBenchCommand",
                     "when": "false"
                 },
                 {

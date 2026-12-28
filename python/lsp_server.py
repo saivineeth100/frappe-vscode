@@ -1887,6 +1887,7 @@ def _compute_code_lens(uri: str, fs_path: str, source: str) -> list[lsp.CodeLens
     from frappe_vscode.codelens_service import (
         build_doctype_lenses,
         compute_bench_execute_lenses,
+        compute_click_command_lenses,
         compute_doctype_json_lenses,
         compute_hooks_py_lenses,
         compute_js_form_lenses,
@@ -1911,6 +1912,11 @@ def _compute_code_lens(uri: str, fs_path: str, source: str) -> list[lsp.CodeLens
     lenses: list[lsp.CodeLens] = []
     lenses.extend(
         compute_bench_execute_lenses(
+            FRAPPE_PARSER.engine, uri=uri, file_path=fs_path, source=source
+        )
+    )
+    lenses.extend(
+        compute_click_command_lenses(
             FRAPPE_PARSER.engine, uri=uri, file_path=fs_path, source=source
         )
     )

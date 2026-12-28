@@ -21,13 +21,13 @@ GOLDEN_DIR = pathlib.Path(__file__).resolve().parents[1] / "fixtures" / "test-in
 
 
 class TestRuleCatalogIntegrity(unittest.TestCase):
-    def test_exact_87_rules_73_on_and_14_opt_in(self) -> None:
+    def test_exact_88_rules_74_on_and_14_opt_in(self) -> None:
         reg = RuleRegistry.discover_builtin_rules()
         rules = reg.all_rules()
-        self.assertEqual(len(rules), 87, f"Expected 87 rules, got {len(rules)}")
+        self.assertEqual(len(rules), 88, f"Expected 88 rules, got {len(rules)}")
         enabled_on = [r for r in rules if r.default_policy.enabled]
         opt_in = [r for r in rules if not r.default_policy.enabled]
-        self.assertEqual(len(enabled_on), 73, f"Expected 73 On rules, got {len(enabled_on)}")
+        self.assertEqual(len(enabled_on), 74, f"Expected 74 On rules, got {len(enabled_on)}")
         self.assertEqual(len(opt_in), 14, f"Expected 14 Opt-in rules, got {len(opt_in)}")
 
         # Every rule has a callable detector and format_message

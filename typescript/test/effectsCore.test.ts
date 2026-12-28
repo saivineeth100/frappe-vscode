@@ -34,6 +34,7 @@ test('classifyEffectTier separates Tier 1 routine dev commands from Tier 2 mutat
     assert.equal(classifyEffectTier('restore'), 2);
     assert.equal(classifyEffectTier('clone'), 2);
     assert.equal(classifyEffectTier('execute'), 2);
+    assert.equal(classifyEffectTier('custom-command'), 2);
     assert.equal(classifyEffectTier('set-config'), 2);
     assert.equal(classifyEffectTier('use'), 2);
 });
@@ -41,6 +42,7 @@ test('classifyEffectTier separates Tier 1 routine dev commands from Tier 2 mutat
 test('validateBenchArgv rejects shell metacharacters, NUL bytes, and disallowed subcommands', () => {
     assert.equal(validateBenchArgv('clear-cache', ['--site', 'site1.local', 'clear-cache']).ok, true);
     assert.equal(validateBenchArgv('migrate', ['--site', 'site1.local', 'migrate']).ok, true);
+    assert.equal(validateBenchArgv('custom-command', ['--site', 'site1.local', 'set-flags', 'on']).ok, true);
 
     // Reject shell injection / metacharacters
     const badMeta = validateBenchArgv('clear-cache', ['--site', 'site1.local; rm -rf /', 'clear-cache']);

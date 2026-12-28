@@ -43,6 +43,7 @@ export type BenchEffectOperation =
     | 'set-config'
     | 'use'
     | 'execute'
+    | 'custom-command'
     | 'run-tests'
     | 'setup-requirements'
     | 'enable-scheduler'
@@ -81,6 +82,7 @@ const TIER_2_OPERATIONS: ReadonlySet<BenchEffectOperation> = new Set<BenchEffect
     'set-config',
     'use',
     'execute',
+    'custom-command',
     'run-tests',
     'setup-requirements',
     'enable-scheduler',

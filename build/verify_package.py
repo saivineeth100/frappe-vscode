@@ -224,6 +224,7 @@ def verify_command_reachability(repo_root: pathlib.Path) -> list[str]:
     contextual_allow = {
         "applyDiagnosticAction",
         "benchExecuteCallable",
+        "runBenchCommand",
         "openReportDetail",
     }
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 from dataclasses import dataclass
+from enum import StrEnum
 import os
 from typing import Any
 
@@ -415,6 +416,71 @@ def _dotted_module_for_path(engine: FrappeEngine, file_path: str) -> str | None:
     return None
 
 
+class CallableParamKind(StrEnum):
+    """Kind of parameter in a top-level Python function signature."""
+
+    POSITIONAL_ONLY = "positional_only"
+    POSITIONAL_OR_KEYWORD = "positional_or_keyword"
+    KEYWORD_ONLY = "keyword_only"
+    VAR_POSITIONAL = "var_positional"
+    VAR_KEYWORD = "var_keyword"
+
+
+def _safe_unparse(node: ast.AST | None) -> str | None:
+    if node is None:
+        return None
+    try:
+        return ast.unparse(node)
+    except Exception:
+        return None
+
+
+def _format_param_meta(
+    arg: ast.arg,
+    *,
+    kind: CallableParamKind,
+    default_node: ast.expr | None = None,
+) -> dict[str, Any]:
+    variadic = kind in (CallableParamKind.VAR_POSITIONAL, CallableParamKind.VAR_KEYWORD)
+    return {
+        "name": arg.arg,
+        "kind": kind.value,
+        "required": (not variadic) and default_node is None,
+        "default": _safe_unparse(default_node),
+        "annotation": _safe_unparse(arg.annotation),
+    }
+
+
+def _extract_callable_params(func: ast.FunctionDef) -> list[dict[str, Any]]:
+    """Extract static AST parameter metadata without importing or executing code."""
+    params: list[dict[str, Any]] = []
+    positional = [*func.args.posonlyargs, *func.args.args]
+    default_offset = len(positional) - len(func.args.defaults)
+    posonly_count = len(func.args.posonlyargs)
+
+    for idx, arg in enumerate(positional):
+        default_node = func.args.defaults[idx - default_offset] if idx >= default_offset else None
+        kind = (
+            CallableParamKind.POSITIONAL_ONLY
+            if idx < posonly_count
+            else CallableParamKind.POSITIONAL_OR_KEYWORD
+        )
+        params.append(_format_param_meta(arg, kind=kind, default_node=default_node))
+
+    if func.args.vararg is not None:
+        params.append(_format_param_meta(func.args.vararg, kind=CallableParamKind.VAR_POSITIONAL))
+
+    for arg, default_node in zip(func.args.kwonlyargs, func.args.kw_defaults, strict=False):
+        params.append(
+            _format_param_meta(arg, kind=CallableParamKind.KEYWORD_ONLY, default_node=default_node)
+        )
+
+    if func.args.kwarg is not None:
+        params.append(_format_param_meta(func.args.kwarg, kind=CallableParamKind.VAR_KEYWORD))
+
+    return params
+
+
 def compute_bench_execute_lenses(
     engine: FrappeEngine,
     *,
@@ -422,7 +488,16 @@ def compute_bench_execute_lenses(
     file_path: str,
     source: str,
 ) -> list[lsp.CodeLens]:
-    """Emit lazy CodeLens items for eligible top-level callables (F008). Never executes."""
+    """Emit lazy CodeLens items for eligible top-level callables (F008). Never executes.
+
+    Excludes Click CLI / custom bench command definitions (handled separately from `bench execute`).
+    """
+    from frappe_engine.click_commands import (
+        collect_click_imports,
+        collect_exported_command_names,
+        is_click_or_bench_command_node,
+    )
+
     del uri
     dotted_mod = _dotted_module_for_path(engine, file_path)
     if not dotted_mod:
@@ -432,11 +507,22 @@ def compute_bench_execute_lenses(
     except SyntaxError:
         return []
 
+    imports = collect_click_imports(tree)
+    _, exported_commands = collect_exported_command_names(tree, file_path)
+
     lenses: list[lsp.CodeLens] = []
     for node in tree.body:
         if not isinstance(node, ast.FunctionDef):
             continue
         if node.name.startswith("_"):
+            continue
+        if is_click_or_bench_command_node(
+            node,
+            file_path=file_path,
+            tree=tree,
+            imports=imports,
+            exported_commands=exported_commands,
+        ):
             continue
         dotted_callable = f"{dotted_mod}.{node.name}"
         line_idx = max(0, node.lineno - 1)
@@ -444,13 +530,57 @@ def compute_bench_execute_lenses(
             start=lsp.Position(line=line_idx, character=0),
             end=lsp.Position(line=line_idx, character=0),
         )
+        params_meta = _extract_callable_params(node)
         lenses.append(
             lsp.CodeLens(
                 range=rng,
                 command=lsp.Command(
-                    title=f"▶ bench execute {dotted_callable}",
+                    title="▶ bench execute",
                     command="frappe-vscode.benchExecuteCallable",
-                    arguments=[dotted_callable, file_path, node.lineno],
+                    arguments=[dotted_callable, file_path, node.lineno, params_meta],
+                ),
+            )
+        )
+    return lenses
+
+
+def compute_click_command_lenses(
+    engine: FrappeEngine,
+    *,
+    uri: str,
+    file_path: str,
+    source: str,
+) -> list[lsp.CodeLens]:
+    """Emit lazy CodeLens items for Click commands under `commands.py` / `commands/`.
+
+    `frappe.utils.bench_helper.get_app_commands` only discovers commands from `<app>.commands`,
+    so Click commands defined elsewhere (e.g. `frappe/utils/bench_helper.py` itself) are not
+    top-level `bench <cmd>` commands and must not get misleading run lenses.
+    """
+    from frappe_engine.click_commands import collect_click_command_specs, is_commands_module_path
+
+    del uri
+    if not is_commands_module_path(file_path):
+        return []
+    if not _dotted_module_for_path(engine, file_path):
+        return []
+
+    specs = collect_click_command_specs(file_path, source)
+    lenses: list[lsp.CodeLens] = []
+    for spec in specs:
+        line_idx = max(0, spec.lineno - 1)
+        rng = lsp.Range(
+            start=lsp.Position(line=line_idx, character=0),
+            end=lsp.Position(line=line_idx, character=0),
+        )
+        cmd_label = " ".join(spec.command_path) or spec.name
+        lenses.append(
+            lsp.CodeLens(
+                range=rng,
+                command=lsp.Command(
+                    title=f"▶ bench {cmd_label}",
+                    command="frappe-vscode.runBenchCommand",
+                    arguments=[spec.to_dict(), file_path, spec.lineno],
                 ),
             )
         )

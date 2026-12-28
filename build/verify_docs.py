@@ -383,20 +383,20 @@ def verify_docs_parity(repo_root: pathlib.Path) -> list[str]:
         if name not in devdocs_corpus:
             errors.append(f"MCP prompt missing from developer-docs/: {name}")
 
-    # 5. 87 FR-* rules, 101 branches, 50 upstream selectors, and 55 frappe.fix.* quick actions parity
+    # 5. 88 FR-* rules, 102 branches, 50 upstream selectors, and 56 frappe.fix.* quick actions parity
     from frappe_engine.diagnostics.fixes.registry import FixRegistry
     from frappe_engine.diagnostics.registry import RuleRegistry
 
     rule_reg = RuleRegistry.discover_builtin_rules()
     all_rules = list(rule_reg.all_rules())
     rule_ids = sorted(spec.id for spec in all_rules)
-    if len(rule_ids) != 87:
-        errors.append(f"Expected 87 built-in FR-* rules, found {len(rule_ids)}")
+    if len(rule_ids) != 88:
+        errors.append(f"Expected 88 built-in FR-* rules, found {len(rule_ids)}")
 
     all_branches = [b for r in all_rules for b in getattr(r, "branches", ())]
     unique_selectors = {s for b in all_branches for s in getattr(b, "upstream_selectors", ())}
-    if len(all_branches) != 101:
-        errors.append(f"Expected 101 built-in diagnostic branches, found {len(all_branches)}")
+    if len(all_branches) != 102:
+        errors.append(f"Expected 102 built-in diagnostic branches, found {len(all_branches)}")
     if len(unique_selectors) != 50:
         errors.append(f"Expected 50 unique upstream_selectors, found {len(unique_selectors)}")
 
@@ -430,8 +430,8 @@ def verify_docs_parity(repo_root: pathlib.Path) -> list[str]:
 
     fix_reg = FixRegistry.discover_builtin_providers()
     fix_ids = sorted(spec.action_id for spec in fix_reg.all_providers())
-    if len(fix_ids) != 55:
-        errors.append(f"Expected 55 built-in frappe.fix.* actions, found {len(fix_ids)}")
+    if len(fix_ids) != 56:
+        errors.append(f"Expected 56 built-in frappe.fix.* actions, found {len(fix_ids)}")
 
     docs_qa = (repo_root / "docs/diagnostics/quick-actions.md").read_text(encoding="utf-8")
     dev_qa = (repo_root / "developer-docs/diagnostics/quick-actions.md").read_text(encoding="utf-8")

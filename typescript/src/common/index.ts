@@ -80,10 +80,16 @@ export {
 } from './protocol';
 export {
     ApprovalContextFact,
+    ApprovalDialogAction,
     ApprovalDialogHandle,
     ApprovalErrorOptions,
+    ApprovalExtraAction,
+    ApprovalInputField,
+    ApprovalInputKind,
+    ApprovalInputOption,
     ApprovalPreviewItem,
     ApprovalProgressOptions,
+    ApprovalResultOptions,
     openApprovalDialog,
     requestThemedApproval,
     ThemedApprovalOptions,

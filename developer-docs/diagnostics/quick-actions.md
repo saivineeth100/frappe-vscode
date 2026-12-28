@@ -458,6 +458,17 @@ Register an existing verified unregistered patch in the developer-selected phase
 
 **Related source-backed guidance:** [FR-PT-003](rules/patches.md#fr-pt-003).
 
+## Export-bench-command
+
+**Action ID:** `frappe.fix.export-bench-command`
+**Risk:** `SAFE_LOCAL` · **Fix All:** No
+
+Add an unexported top-level Click command or group function name to the module-level `commands = [...]` (or tuple) list in `commands.py` / `commands/__init__.py`, or create `commands = [<func_name>]` if missing.
+
+**Preview:** Single-file `WorkspaceEdit` appending the function identifier while preserving existing single-line or multi-line layout.
+
+**Related source-backed guidance:** [FR-CMD-001](rules/commands.md#fr-cmd-001).
+
 ## Correct-patch-section
 
 **Action ID:** `frappe.fix.correct-patch-section`

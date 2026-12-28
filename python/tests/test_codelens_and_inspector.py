@@ -136,8 +136,193 @@ class TestCodeLensAndInspector(unittest.TestCase):
             self.engine, uri=f"file://{self.api_py}", file_path=self.api_py, source=src
         )
         self.assertEqual(len(lenses), 1)
+        self.assertEqual(lenses[0].command.title, "▶ bench execute")
         self.assertEqual(lenses[0].command.command, "frappe-vscode.benchExecuteCallable")
         self.assertEqual(lenses[0].command.arguments[0], "demo_app.api.ping")
+        self.assertEqual(lenses[0].command.arguments[3], [])
+
+    def test_f008_codelens_excludes_click_and_custom_bench_commands(self) -> None:
+        cmd_file = os.path.join(self.pkg, "commands.py")
+        source = (
+            "import click\n"
+            "import click as c\n"
+            "from click import command as cli_cmd, pass_context as click_ctx\n"
+            "from frappe.commands import pass_context\n\n"
+            "@click.command('set-flags')\n"
+            "@click.argument('state')\n"
+            "def set_flags(state):\n"
+            "    pass\n\n"
+            "@c.command('alias-cmd')\n"
+            "@c.option('--dry-run', is_flag=True)\n"
+            "def alias_cmd(dry_run=False):\n"
+            "    pass\n\n"
+            "@cli_cmd('direct-cmd')\n"
+            "@click_ctx\n"
+            "def direct_cmd(ctx):\n"
+            "    pass\n\n"
+            "@pass_context\n"
+            "def ctx_cmd(ctx):\n"
+            "    pass\n\n"
+            "@click.group()\n"
+            "def tools():\n"
+            "    pass\n\n"
+            "@tools.command('sub')\n"
+            "def sub_tool():\n"
+            "    pass\n\n"
+            "def exported_only():\n"
+            "    pass\n\n"
+            "@external_grp.command('ext')\n"
+            "def ext_sub():\n"
+            "    pass\n\n"
+            "def normal_helper(name: str):\n"
+            "    return name\n\n"
+            "commands = [exported_only]\n"
+        )
+        lenses = compute_bench_execute_lenses(
+            self.engine, uri=f"file://{cmd_file}", file_path=cmd_file, source=source
+        )
+        callables = [l.command.arguments[0] for l in lenses if l.command]
+        self.assertEqual(callables, ["demo_app.commands.normal_helper"])
+
+        # Outside commands.py / commands/, unrelated @other.command decorator is not falsely excluded.
+        non_cmd_source = (
+            "@other.command('not-click')\n"
+            "def custom_decorated():\n"
+            "    pass\n\n"
+            "def regular():\n"
+            "    pass\n"
+        )
+        non_cmd_lenses = compute_bench_execute_lenses(
+            self.engine, uri=f"file://{self.api_py}", file_path=self.api_py, source=non_cmd_source
+        )
+        self.assertEqual(
+            [l.command.arguments[0] for l in non_cmd_lenses if l.command],
+            ["demo_app.api.custom_decorated", "demo_app.api.regular"],
+        )
+
+    def test_click_command_codelens_emits_bench_command_lenses(self) -> None:
+        from frappe_vscode.codelens_service import compute_click_command_lenses
+
+        cmd_file = os.path.join(self.pkg, "commands.py")
+        source = (
+            "import click\n\n"
+            "@click.group('tools')\n"
+            "def tools():\n"
+            "    pass\n\n"
+            "@tools.command('set-flags')\n"
+            "@click.argument('state', type=click.Choice(['on', 'off']))\n"
+            "def set_flags(state):\n"
+            "    pass\n\n"
+            "def helper():\n"
+            "    return 1\n\n"
+            "commands = [tools]\n"
+        )
+        lenses = compute_click_command_lenses(
+            self.engine, uri=f"file://{cmd_file}", file_path=cmd_file, source=source
+        )
+        self.assertEqual(len(lenses), 2)
+        titles = [l.command.title for l in lenses if l.command]
+        self.assertEqual(titles, ["▶ bench tools", "▶ bench tools set-flags"])
+        self.assertTrue(all(l.command and l.command.command == "frappe-vscode.runBenchCommand" for l in lenses))
+        sub_payload = lenses[1].command.arguments[0]
+        self.assertEqual(sub_payload["command_path"], ["tools", "set-flags"])
+        self.assertEqual(sub_payload["params"][0]["type_spec"]["choices"], ["on", "off"])
+
+        # Click commands outside commands.py / commands/ (e.g. bench_helper.py) are NOT top-level
+        # `bench <cmd>` commands and must get neither `▶ bench <cmd>` nor `▶ bench execute`.
+        helper_file = os.path.join(self.pkg, "utils", "bench_helper.py")
+        helper_src = (
+            "import click\n\n"
+            "@click.command('get-frappe-commands')\n"
+            "def get_frappe_commands():\n"
+            "    pass\n"
+        )
+        self.assertEqual(
+            compute_click_command_lenses(
+                self.engine, uri=f"file://{helper_file}", file_path=helper_file, source=helper_src
+            ),
+            [],
+        )
+        self.assertEqual(
+            compute_bench_execute_lenses(
+                self.engine, uri=f"file://{helper_file}", file_path=helper_file, source=helper_src
+            ),
+            [],
+        )
+
+    def test_f008_codelens_extracts_ast_parameter_metadata(self) -> None:
+        from frappe_vscode.codelens_service import CallableParamKind
+
+        source = (
+            "def set_app_as_default(app_name: str):\n"
+            "    pass\n\n"
+            "def complex_fn(a: int, b='hi', /, c=10, *args: str, flag: bool = False, **kwargs):\n"
+            "    pass\n"
+        )
+        lenses = compute_bench_execute_lenses(
+            self.engine, uri=f"file://{self.api_py}", file_path=self.api_py, source=source
+        )
+        self.assertEqual(len(lenses), 2)
+        self.assertEqual(lenses[0].command.title, "▶ bench execute")
+        self.assertEqual(
+            lenses[0].command.arguments[3],
+            [
+                {
+                    "name": "app_name",
+                    "kind": CallableParamKind.POSITIONAL_OR_KEYWORD.value,
+                    "required": True,
+                    "default": None,
+                    "annotation": "str",
+                }
+            ],
+        )
+        self.assertEqual(
+            lenses[1].command.arguments[3],
+            [
+                {
+                    "name": "a",
+                    "kind": CallableParamKind.POSITIONAL_ONLY.value,
+                    "required": True,
+                    "default": None,
+                    "annotation": "int",
+                },
+                {
+                    "name": "b",
+                    "kind": CallableParamKind.POSITIONAL_ONLY.value,
+                    "required": False,
+                    "default": "'hi'",
+                    "annotation": None,
+                },
+                {
+                    "name": "c",
+                    "kind": CallableParamKind.POSITIONAL_OR_KEYWORD.value,
+                    "required": False,
+                    "default": "10",
+                    "annotation": None,
+                },
+                {
+                    "name": "args",
+                    "kind": CallableParamKind.VAR_POSITIONAL.value,
+                    "required": False,
+                    "default": None,
+                    "annotation": "str",
+                },
+                {
+                    "name": "flag",
+                    "kind": CallableParamKind.KEYWORD_ONLY.value,
+                    "required": False,
+                    "default": "False",
+                    "annotation": "bool",
+                },
+                {
+                    "name": "kwargs",
+                    "kind": CallableParamKind.VAR_KEYWORD.value,
+                    "required": False,
+                    "default": None,
+                    "annotation": None,
+                },
+            ],
+        )
 
     def test_f062_f063_f070_execution_chain_inspector_payload_and_bounded_graph(self) -> None:
         chain = compute_execution_chain(self.engine, "Sales Invoice")

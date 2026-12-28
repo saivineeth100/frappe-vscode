@@ -2,7 +2,7 @@ import * as net from 'node:net';
 import * as vscode from 'vscode';
 import { inspectBenchAppInventory, inspectRepoGitStatus } from '../commands/app_commands';
 import { checkBackupDiskSpace, listSiteBackupArtifacts } from '../commands/backup_commands';
-import { dispatchTerminalCommand, formatBenchCommand } from '../commands/bench_terminal_core';
+import { launchBenchTerminal } from '../commands/benchTerminal';
 import {
     buildQuickMenuEntries,
     buildSiteStatusBarPresentation,
@@ -63,48 +63,6 @@ export interface BenchFeatureDeps {
     updateDiscoveredSites: (sites: string[], defaultSite?: string) => void;
     configureEditor: () => void;
     onSitesUpdated: () => void;
-}
-
-function launchBenchTerminal(name: string, cwd: string, executable: string, args: readonly string[]): vscode.Terminal {
-    const command = formatBenchCommand(executable, args, vscode.env.shell, process.platform);
-    const term = vscode.window.createTerminal({
-        name,
-        cwd,
-        hideFromUser: true,
-        isTransient: true,
-    });
-    term.show();
-
-    let shellIntegration = term.shellIntegration;
-    dispatchTerminalCommand(
-        {
-            hasShellIntegration: () => Boolean(shellIntegration ?? term.shellIntegration),
-            executeCommand: (cmd) => {
-                const integration = shellIntegration ?? term.shellIntegration;
-                if (integration) {
-                    integration.executeCommand(cmd);
-                } else {
-                    term.sendText(cmd, true);
-                }
-            },
-            sendText: (cmd) => term.sendText(cmd, true),
-            onShellIntegrationReady: (listener) =>
-                vscode.window.onDidChangeTerminalShellIntegration((event) => {
-                    if (event.terminal === term) {
-                        shellIntegration = event.shellIntegration;
-                        listener();
-                    }
-                }),
-            onClosed: (listener) =>
-                vscode.window.onDidCloseTerminal((closed) => {
-                    if (closed === term) {
-                        listener();
-                    }
-                }),
-        },
-        command,
-    );
-    return term;
 }
 
 function probeLocalPort(port: number, timeoutMs = 300): Promise<boolean> {

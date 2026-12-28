@@ -14,7 +14,7 @@ All notable changes to **Frappe Framework Support for VS Code** are documented i
 ## [0.1.0]
 
 ### Added
-- Full 87-rule canonical `FR-*` static diagnostic catalog across 14 categories (101 branches = 5 mandatory `FR-SYS-001` + 96 ordinary, 50 unique upstream Semgrep selectors across 50 assignments), 55 native VS Code quick actions (`frappe.fix.*`), prospective candidate overlay proof, and 3-action Manual Fix All (`Fix All Safe Local Diagnostics`).
+- Full 88-rule canonical `FR-*` static diagnostic catalog across 15 categories (102 branches = 5 mandatory `FR-SYS-001` + 97 ordinary, 50 unique upstream Semgrep selectors across 50 assignments), 56 native VS Code quick actions (`frappe.fix.*`), prospective candidate overlay proof, and 3-action Manual Fix All (`Fix All Safe Local Diagnostics`).
 - Lean SQLite v7 + FTS5 semantic index (`SqliteStore`, `SemanticQueryService`, `DiagnosticCacheStore` with LRU pruning, `SqliteDependencyStore` with partition-aware invalidation) and cache management commands (`Reindex Bench Cache`, `Clear Diagnostic Cache`, `Show Index Statistics`).
 - Headless read-only CI validation CLI (`python/validate_ci.py`, NDJSON schema v1), MCP validation cutover (`validate_frappe_file`), paginated `frappe/get_data`, native Tree-sitter JS wheel layout alignment (`v15.py` delta + `v17.py` forward-hop scaffold), and strict AST layer-boundary / security read enforcement.
 
