@@ -154,8 +154,7 @@ export class FrappeTestController implements vscode.Disposable {
         private readonly workspaceState?: vscode.Memento,
     ) {
         const savedLayout = this.workspaceState?.get<string>(TEST_LAYOUT_STATE_KEY);
-        this.layout =
-            savedLayout === TestTreeLayout.FlatFiles ? TestTreeLayout.FlatFiles : TestTreeLayout.ByModule;
+        this.layout = savedLayout === TestTreeLayout.FlatFiles ? TestTreeLayout.FlatFiles : TestTreeLayout.ByModule;
         void vscode.commands.executeCommand('setContext', GROUPED_CONTEXT_KEY, this.layout === TestTreeLayout.ByModule);
 
         this.controller = vscode.tests.createTestController('frappe-vscode.tests', 'Frappe Tests');
@@ -566,8 +565,7 @@ export class FrappeTestController implements vscode.Disposable {
 
     private buildFileItem(rec: DiscoveredFileRecord): vscode.TestItem {
         const fileId = rec.uri.toString();
-        const label =
-            this.layout === TestTreeLayout.FlatFiles ? rec.relativeFileLabel : path.basename(rec.uri.fsPath);
+        const label = this.layout === TestTreeLayout.FlatFiles ? rec.relativeFileLabel : path.basename(rec.uri.fsPath);
         const fileItem = this.controller.createTestItem(fileId, label, rec.uri);
         fileItem.sortText = rec.relativeFileLabel;
         if (this.layout === TestTreeLayout.ByModule && rec.doctypeName) {
@@ -612,7 +610,11 @@ export class FrappeTestController implements vscode.Disposable {
         method: DiscoveredFileRecord['classes'][number]['methods'][number],
     ): void {
         const isParam = Boolean(method.parameterCases?.length || method.casesUnknown);
-        const methodItem = this.controller.createTestItem(`${fileId}::${className}::${method.name}`, method.name, rec.uri);
+        const methodItem = this.controller.createTestItem(
+            `${fileId}::${className}::${method.name}`,
+            method.name,
+            rec.uri,
+        );
         methodItem.range = new vscode.Range(method.line, 0, method.line, 0);
         methodItem.sortText = String(method.line).padStart(6, '0');
         if (method.casesUnknown) {
@@ -621,9 +623,7 @@ export class FrappeTestController implements vscode.Disposable {
             methodItem.description = `${method.parameterCases.length} cases`;
         }
 
-        const runtimeNames = method.parameterCases
-            ? method.parameterCases.map((c) => c.runtimeName)
-            : [method.name];
+        const runtimeNames = method.parameterCases ? method.parameterCases.map((c) => c.runtimeName) : [method.name];
         this.metaByItem.set(methodItem, {
             kind: TestNodeKind.Method,
             appName: rec.appName,
@@ -995,9 +995,7 @@ export class FrappeTestController implements vscode.Disposable {
                 confirmIcon: 'play',
                 cancelLabel: 'Cancel',
                 summary:
-                    invocations.length === 1
-                        ? invocations[0].label
-                        : `${invocations.length} invocation(s) planned`,
+                    invocations.length === 1 ? invocations[0].label : `${invocations.length} invocation(s) planned`,
                 contextFacts: [
                     { label: 'Host', value: vscode.env.remoteName || 'local' },
                     { label: 'Site', value: site },
@@ -1091,10 +1089,7 @@ export class FrappeTestController implements vscode.Disposable {
         };
     }
 
-    private async parseInvocationOutcome(
-        output: string,
-        junitXmlPath: string | undefined,
-    ): Promise<ParsedTestRun> {
+    private async parseInvocationOutcome(output: string, junitXmlPath: string | undefined): Promise<ParsedTestRun> {
         if (junitXmlPath && (await fs.pathExists(junitXmlPath))) {
             try {
                 const xml = await fs.readFile(junitXmlPath, 'utf8');
@@ -1179,10 +1174,7 @@ export class FrappeTestController implements vscode.Disposable {
             );
             return;
         }
-        const debugReady = await checkDebugpyLaunchReady(
-            pythonPath,
-            hasInstalledDebugpyAdapter(vscode.extensions.all),
-        );
+        const debugReady = await checkDebugpyLaunchReady(pythonPath, hasInstalledDebugpyAdapter(vscode.extensions.all));
         if (!debugReady.ready) {
             const action = debugReady.missingExtensionId ? 'Install Python Debugger' : undefined;
             const choice = await vscode.window.showWarningMessage(
@@ -1251,7 +1243,10 @@ export class FrappeTestController implements vscode.Disposable {
                     cancelLabel: 'Cancel',
                     summary:
                         invocations.length > 0
-                            ? invocations.map((i) => i.label).slice(0, 3).join('; ')
+                            ? invocations
+                                  .map((i) => i.label)
+                                  .slice(0, 3)
+                                  .join('; ')
                             : 'Debug Frappe test runner',
                     contextFacts: [
                         { label: 'Host', value: vscode.env.remoteName || 'local' },
@@ -1589,9 +1584,7 @@ export class FrappeTestController implements vscode.Disposable {
                 run.appendOutput(outcome.output.replace(/\r?\n/g, '\r\n'));
             }
             if (outcome.omittedBytes > 0) {
-                run.appendOutput(
-                    `\r\n[output bounded at 1 MiB; ${outcome.omittedBytes} earlier byte(s) omitted]\r\n`,
-                );
+                run.appendOutput(`\r\n[output bounded at 1 MiB; ${outcome.omittedBytes} earlier byte(s) omitted]\r\n`);
             }
 
             if (token.isCancellationRequested) {

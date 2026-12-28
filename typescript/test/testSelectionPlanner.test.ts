@@ -1,12 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { FrappeMajorVersion, TestNodeKind } from '../src/testing/frappeTestCore.ts';
-import {
-    buildRunTestsArgv,
-    type PlanNode,
-    planTestRun,
-    RunSelectorKind,
-} from '../src/testing/testSelectionPlanner.ts';
+import { buildRunTestsArgv, type PlanNode, planTestRun, RunSelectorKind } from '../src/testing/testSelectionPlanner.ts';
 
 function makeSampleTree(): PlanNode[] {
     return [
@@ -67,7 +62,8 @@ function makeSampleTree(): PlanNode[] {
                                                     id: 'c:A.test_param[zero]',
                                                     kind: TestNodeKind.Case,
                                                     appName: 'erpnext',
-                                                    moduleDotted: 'erpnext.selling.doctype.sales_invoice.test_sales_invoice',
+                                                    moduleDotted:
+                                                        'erpnext.selling.doctype.sales_invoice.test_sales_invoice',
                                                     className: 'TestA',
                                                     runtimeNames: ['test_param_0_zero'],
                                                     children: [],
@@ -76,7 +72,8 @@ function makeSampleTree(): PlanNode[] {
                                                     id: 'c:A.test_param[one]',
                                                     kind: TestNodeKind.Case,
                                                     appName: 'erpnext',
-                                                    moduleDotted: 'erpnext.selling.doctype.sales_invoice.test_sales_invoice',
+                                                    moduleDotted:
+                                                        'erpnext.selling.doctype.sales_invoice.test_sales_invoice',
                                                     className: 'TestA',
                                                     runtimeNames: ['test_param_1_one'],
                                                     children: [],
@@ -326,6 +323,15 @@ test('buildRunTestsArgv formats --site --verbose run-tests and optional flags fo
             selector: { kind: RunSelectorKind.ModuleList, app: 'erpnext', modules: ['erpnext.tests.test_a'] },
             moduleListFilePath: '/tmp/modules.txt',
         }),
-        ['--site', 'site1.local', '--verbose', 'run-tests', '--app', 'erpnext', '--module-list-path', '/tmp/modules.txt'],
+        [
+            '--site',
+            'site1.local',
+            '--verbose',
+            'run-tests',
+            '--app',
+            'erpnext',
+            '--module-list-path',
+            '/tmp/modules.txt',
+        ],
     );
 });

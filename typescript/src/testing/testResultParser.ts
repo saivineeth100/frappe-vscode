@@ -140,9 +140,7 @@ function shortClassFromFull(classname: string): string {
     return lastDot >= 0 ? clean.slice(lastDot + 1) : clean;
 }
 
-function parseJUnitTestcaseChild(
-    body: string,
-): { status: TestOutcomeStatus; message?: string } {
+function parseJUnitTestcaseChild(body: string): { status: TestOutcomeStatus; message?: string } {
     const failMatch = body.match(/<failure\b([^>]*?)(?:\/>|>([\s\S]*?)<\/failure>)/);
     if (failMatch) {
         const attrs = parseXmlAttributes(failMatch[1]);
@@ -265,7 +263,10 @@ function parseFailureBlocks(clean: string, outMap: Map<string, ParsedLeafOutcome
         if (boundary) {
             block = block.slice(0, boundary.index);
         }
-        block = block.replace(/\n={10,}\s*$/, '').trim().slice(0, MAX_TRACEBACK_CHARS);
+        block = block
+            .replace(/\n={10,}\s*$/, '')
+            .trim()
+            .slice(0, MAX_TRACEBACK_CHARS);
 
         const fullClass = normalizeClassFromDescriptor(current.descriptor, current.method);
         const shortClass = shortClassFromFull(fullClass);
@@ -382,9 +383,7 @@ export function parseBenchTestOutput(
 
     const ranMatches = Array.from(clean.matchAll(/Ran\s+(\d+)\s+tests?\s+in\s+[0-9.]+s/g));
     const testsRan =
-        ranMatches.length > 0
-            ? ranMatches.reduce((sum, m) => sum + Number.parseInt(m[1], 10), 0)
-            : undefined;
+        ranMatches.length > 0 ? ranMatches.reduce((sum, m) => sum + Number.parseInt(m[1], 10), 0) : undefined;
     const sawFailedSummary = /^FAILED\b/m.test(clean);
     const sawOkSummary = !sawFailedSummary && /^OK(?:\s*\([^)]*\))?\s*$/m.test(clean);
 
@@ -623,7 +622,8 @@ export function createLiveTestResultStream(
             return;
         }
         if (checkV16) {
-            const classMatch = !line.startsWith(' ') && !line.startsWith('\t') ? line.match(LIVE_CLASS_HEADER_RE) : null;
+            const classMatch =
+                !line.startsWith(' ') && !line.startsWith('\t') ? line.match(LIVE_CLASS_HEADER_RE) : null;
             if (classMatch) {
                 activeClass = classMatch[1];
                 if (!startedClasses.has(activeClass)) {

@@ -121,16 +121,18 @@ export interface DebugAdapterCheck {
  * adapter (for example `ms-python.debugpy`, which bundles its own `debugpy`
  * wheel for launch sessions without requiring `debugpy` in the bench venv).
  */
-export function hasInstalledDebugpyAdapter(
-    extensions: ReadonlyArray<{ readonly packageJSON?: unknown }>,
-): boolean {
+export function hasInstalledDebugpyAdapter(extensions: ReadonlyArray<{ readonly packageJSON?: unknown }>): boolean {
     for (const ext of extensions) {
         const pkg = ext.packageJSON as { contributes?: { debuggers?: unknown } } | undefined;
         const debuggers = pkg?.contributes?.debuggers;
         if (!Array.isArray(debuggers)) {
             continue;
         }
-        if (debuggers.some((entry) => entry && typeof entry === 'object' && (entry as { type?: unknown }).type === 'debugpy')) {
+        if (
+            debuggers.some(
+                (entry) => entry && typeof entry === 'object' && (entry as { type?: unknown }).type === 'debugpy',
+            )
+        ) {
             return true;
         }
     }

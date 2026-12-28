@@ -449,9 +449,7 @@ export function renderApprovalProgressHtml(options: ApprovalProgressOptions, csp
     const commandHtml = renderCommandHtml(options.commandPreview);
     const initialLog = escapeHtml(options.initialLog ?? '');
     const cancellable = options.cancellable !== false;
-    const cancelBtn = cancellable
-        ? '<button id="btn-cancel" type="button" class="btn-secondary">Cancel</button>'
-        : '';
+    const cancelBtn = cancellable ? '<button id="btn-cancel" type="button" class="btn-secondary">Cancel</button>' : '';
 
     const card = `<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
       <div class="header">

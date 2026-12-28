@@ -46,11 +46,7 @@ import { FrappeMcpProvider, ensureMcpStdioLauncher } from './mcp/mcpProvider';
 import { FrappeSemanticTokensManager } from './semantic/semanticTokensProvider';
 import { SkillAppVersion } from './skills/skillSync';
 import { FrappeTestController } from './testing/frappeTestController';
-import {
-    FrappeMajorVersion,
-    normalizeFrappeMajorVersion,
-    TestTreeLayout,
-} from './testing/frappeTestCore';
+import { FrappeMajorVersion, normalizeFrappeMajorVersion, TestTreeLayout } from './testing/frappeTestCore';
 import { FrappeLanguageClient, TreeViewHelper } from './tree_view_helper';
 import { FrappeAiWebviewProvider } from './views/ai_mcp_webview';
 import { DocTypeGraphPanel } from './views/doctype_graph_webview';

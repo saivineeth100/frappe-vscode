@@ -148,11 +148,11 @@ test('attributeTestOutcomes never auto-passes on exit 0 with 0 tests or unattrib
     );
     assert.equal(disabled?.kind, RunnerNoticeKind.TestingDisabled);
 
-    const missingXml = detectRunnerNotice("xmlrunner not found. Please install it to use XML output.");
+    const missingXml = detectRunnerNotice('xmlrunner not found. Please install it to use XML output.');
     assert.equal(missingXml?.kind, RunnerNoticeKind.XmlRunnerMissing);
 
     const missingDep = detectRunnerNotice(
-        "  File \"test_actions.py\", line 6, in <module>\n    import responses\nModuleNotFoundError: No module named 'responses'\n",
+        '  File "test_actions.py", line 6, in <module>\n    import responses\nModuleNotFoundError: No module named \'responses\'\n',
     );
     assert.equal(missingDep?.kind, RunnerNoticeKind.MissingDependency);
     assert.match(missingDep?.message ?? '', /responses/);
@@ -239,8 +239,8 @@ test('createLiveTestResultStream emits per-test pass/fail/skip and class-start e
     const streamV15 = createLiveTestResultStream(leaves, FrappeMajorVersion.V15, {
         onLeafOutcome: (id, res) => v15Events.push({ id, status: res.status }),
     });
-    streamV15.push("test_ok (erpnext.tests.test_inv.TestA.test_ok) ... ok\n");
-    streamV15.push("test_ok (erpnext.tests.test_inv.TestB.test_ok) ... FAIL\n");
+    streamV15.push('test_ok (erpnext.tests.test_inv.TestA.test_ok) ... ok\n');
+    streamV15.push('test_ok (erpnext.tests.test_inv.TestB.test_ok) ... FAIL\n');
     assert.deepEqual(v15Events, [
         { id: 'a_ok', status: TestOutcomeStatus.Passed },
         { id: 'b_ok', status: TestOutcomeStatus.Failed },

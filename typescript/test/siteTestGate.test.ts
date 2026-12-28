@@ -35,7 +35,10 @@ test('isValidSiteName blocks path traversal and checkSiteAllowTests reads files 
     try {
         const siteDir = path.join(tmp, 'sites', 'dev.local');
         fs.mkdirSync(siteDir, { recursive: true });
-        fs.writeFileSync(path.join(siteDir, 'site_config.json'), JSON.stringify({ allow_tests: true, db_password: 'secret' }));
+        fs.writeFileSync(
+            path.join(siteDir, 'site_config.json'),
+            JSON.stringify({ allow_tests: true, db_password: 'secret' }),
+        );
 
         assert.equal(await checkSiteAllowTests(tmp, 'dev.local'), SiteAllowTestsState.Enabled);
         assert.equal(await checkSiteAllowTests(tmp, '../escape'), SiteAllowTestsState.Unknown);
@@ -62,11 +65,7 @@ test('parseBenchDevDependenciesFromPyproject and parseDevRequirementsTxt mirror 
         'line-length = 110',
     ].join('\n');
 
-    assert.deepEqual(parseBenchDevDependenciesFromPyproject(toml), [
-        'coverage',
-        'unittest-xml-reporting',
-        'responses',
-    ]);
+    assert.deepEqual(parseBenchDevDependenciesFromPyproject(toml), ['coverage', 'unittest-xml-reporting', 'responses']);
 
     const reqTxt = [
         '# dev deps',

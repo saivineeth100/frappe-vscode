@@ -271,8 +271,7 @@ export function registerInspectorFeature(deps: InspectorFeatureDeps): vscode.Dis
                     if (!debugReady.ready) {
                         const action = debugReady.missingExtensionId ? 'Install Python Debugger' : undefined;
                         const choice = await vscode.window.showWarningMessage(
-                            debugReady.error ??
-                                'Python Debugger (ms-python.debugpy) is required to debug Frappe.',
+                            debugReady.error ?? 'Python Debugger (ms-python.debugpy) is required to debug Frappe.',
                             ...(action ? [action] : []),
                         );
                         if (choice === action && debugReady.missingExtensionId) {

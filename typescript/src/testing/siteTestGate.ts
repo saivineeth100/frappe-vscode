@@ -56,10 +56,7 @@ function parseAllowTestsValue(rawJson: string | undefined): boolean | undefined 
     }
 }
 
-export function readAllowTestsConfig(
-    siteConfigJson?: string,
-    commonSiteConfigJson?: string,
-): SiteAllowTestsState {
+export function readAllowTestsConfig(siteConfigJson?: string, commonSiteConfigJson?: string): SiteAllowTestsState {
     const siteVal = parseAllowTestsValue(siteConfigJson);
     if (siteVal !== undefined) {
         return siteVal ? SiteAllowTestsState.Enabled : SiteAllowTestsState.Disabled;
@@ -157,7 +154,10 @@ export function parseDevRequirementsTxt(text: string): string[] {
 }
 
 function normalizeDistName(name: string): string {
-    return name.trim().toLowerCase().replace(/[_.-]+/g, '-');
+    return name
+        .trim()
+        .toLowerCase()
+        .replace(/[_.-]+/g, '-');
 }
 
 export async function collectAppDevDependencies(appPaths: readonly string[]): Promise<string[]> {

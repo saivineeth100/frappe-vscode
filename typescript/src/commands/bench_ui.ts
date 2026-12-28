@@ -178,10 +178,16 @@ export function buildQuickMenuEntries(serverId: string, capabilities: { isBenchW
     const entries: QuickMenuEntry[] = [
         { label: '$(search) Extension: Find DocType or Report', command: `${serverId}.findDocType` },
         { label: '$(inspect) Extension: Open DocType Inspector', command: `${serverId}.openDocTypeInspector` },
-        { label: '$(type-hierarchy) Extension: Show DocType Relationship Graph', command: `${serverId}.showDocTypeGraph` },
+        {
+            label: '$(type-hierarchy) Extension: Show DocType Relationship Graph',
+            command: `${serverId}.showDocTypeGraph`,
+        },
         { label: '$(globe) Bench: Open DocType in Desk', command: `${serverId}.openInDesk` },
         { label: '$(file-code) Extension: Preview Static SQL (Read-Only)', command: `${serverId}.previewStaticSql` },
-        { label: '$(references) Extension: Preview Rename Impact (Read-Only)', command: `${serverId}.previewRenameImpact` },
+        {
+            label: '$(references) Extension: Preview Rename Impact (Read-Only)',
+            command: `${serverId}.previewRenameImpact`,
+        },
         { label: '$(book) Extension: Lookup Translation Catalogue', command: `${serverId}.lookupTranslations` },
     ];
 
@@ -214,8 +220,14 @@ export function buildQuickMenuEntries(serverId: string, capabilities: { isBenchW
             { label: '$(output) Bench: Stream Logs', command: `${serverId}.streamBenchLogs` },
             { label: '$(notebook) Bench: New Site Notebook (.frappenb)', command: `${serverId}.newSiteNotebook` },
             { label: '$(table) Bench: Quick Record Peeker (Active Site)', command: `${serverId}.peekRecords` },
-            { label: '$(diff) Bench: Compare Site Metadata with Workspace', command: `${serverId}.compareSiteMetadata` },
-            { label: '$(radio-tower) Bench: Open Endpoint HTTP Workbench', command: `${serverId}.openEndpointWorkbench` },
+            {
+                label: '$(diff) Bench: Compare Site Metadata with Workspace',
+                command: `${serverId}.compareSiteMetadata`,
+            },
+            {
+                label: '$(radio-tower) Bench: Open Endpoint HTTP Workbench',
+                command: `${serverId}.openEndpointWorkbench`,
+            },
             {
                 label: '$(beaker) Tests: Run Test at Cursor',
                 description: 'Runs Frappe test at current cursor position',

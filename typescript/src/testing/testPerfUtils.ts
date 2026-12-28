@@ -10,10 +10,7 @@ export interface TimedBatcher<T> {
     dispose(): void;
 }
 
-export function createTimedBatcher<T>(
-    delayMs: number,
-    onFlush: (items: T[]) => void,
-): TimedBatcher<T> {
+export function createTimedBatcher<T>(delayMs: number, onFlush: (items: T[]) => void): TimedBatcher<T> {
     let buffer: T[] = [];
     let timer: NodeJS.Timeout | undefined;
     let disposed = false;

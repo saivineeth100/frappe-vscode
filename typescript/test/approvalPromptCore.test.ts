@@ -21,7 +21,8 @@ test('renderApprovalDialogHtml builds a centered viewport-bounded VS Code-themed
                 { label: 'Frappe', value: 'v16+' },
                 { label: 'Bench', value: '/home/frappe/bench-data' },
             ],
-            commandPreview: 'bench --site site1.local --verbose run-tests --module frappe.tests.test_api --case TestApi',
+            commandPreview:
+                'bench --site site1.local --verbose run-tests --module frappe.tests.test_api --case TestApi',
             previewItems: [
                 { label: 'frappe.tests.test_api::TestApi', description: '--case TestApi' },
                 { label: 'frappe.tests.test_other', description: '--module frappe.tests.test_other' },
