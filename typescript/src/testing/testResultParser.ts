@@ -524,3 +524,186 @@ export function extractFailureLine(traceback: string, testFilePath: string): num
     }
     return deepestExact ?? deepestBase;
 }
+
+/**
+ * Use `--junit-xml-output` only on Frappe v14/v15 (where `XMLTestRunner` keeps
+ * `verbosity=2` live lines). On Frappe v16+, `--junit-xml-output` replaces
+ * Frappe's native `FrappeTestResult` with `XMLTestRunner(verbosity=1)` (dots
+ * only, written at process exit), which blocks live per-test status updates.
+ */
+export function shouldUseJUnitXml(frappeMajorVersion: FrappeMajorVersion): boolean {
+    return frappeMajorVersion === FrappeMajorVersion.V14 || frappeMajorVersion === FrappeMajorVersion.V15;
+}
+
+export interface LiveTestResultHooks {
+    readonly onLeavesStarted?: (leafIds: readonly string[]) => void;
+    readonly onLeafOutcome: (leafId: string, outcome: AttributedLeafOutcome) => void;
+}
+
+export interface LiveTestResultStream {
+    readonly settledIds: ReadonlySet<string>;
+    readonly liveFailedIds: ReadonlySet<string>;
+    push(chunk: string): void;
+    flush(): void;
+}
+
+const LIVE_CLASS_HEADER_RE = /^([a-zA-Z_][a-zA-Z0-9_.]*\.[A-Za-z_][A-Za-z0-9_]*)\s*$/;
+const LIVE_V16_SYMBOL_RE = /^\s*(?:[xu]\s*)?(✔|✖|=)\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+\(([0-9.]+)s\))?\s*$/;
+const LIVE_VERBOSE_RE =
+    /^([A-Za-z_][A-Za-z0-9_]*)\s+\(([^)]+)\)\s+\.\.\.\s+(ok|skipped(?:\s+['"]([^'"]*)['"])?|FAIL|ERROR|expected failure|unexpected success)\s*$/;
+
+export function createLiveTestResultStream(
+    expectedLeaves: readonly ExpectedTestLeaf[],
+    frappeMajorVersion: FrappeMajorVersion,
+    hooks: LiveTestResultHooks,
+): LiveTestResultStream {
+    const idByQualified = new Map<string, string>();
+    const idByShort = new Map<string, string | null>();
+    const idsByFullClass = new Map<string, string[]>();
+    const idsByShortClass = new Map<string, string[] | null>();
+
+    for (const leaf of expectedLeaves) {
+        const fullClass = `${leaf.moduleDotted}.${leaf.className}`;
+        idByQualified.set(`${fullClass}.${leaf.runtimeName}`, leaf.id);
+        const shortKey = `${leaf.className}.${leaf.runtimeName}`;
+        idByShort.set(shortKey, idByShort.has(shortKey) ? null : leaf.id);
+
+        const classList = idsByFullClass.get(fullClass) ?? [];
+        classList.push(leaf.id);
+        idsByFullClass.set(fullClass, classList);
+
+        const prevShort = idsByShortClass.get(leaf.className);
+        if (prevShort === undefined) {
+            idsByShortClass.set(leaf.className, [leaf.id]);
+        } else if (prevShort !== null) {
+            const firstLeafFullClass = `${expectedLeaves.find((l) => l.id === prevShort[0])?.moduleDotted}.${leaf.className}`;
+            if (firstLeafFullClass === fullClass) {
+                prevShort.push(leaf.id);
+            } else {
+                idsByShortClass.set(leaf.className, null);
+            }
+        }
+    }
+
+    const settledIds = new Set<string>();
+    const liveFailedIds = new Set<string>();
+    const startedClasses = new Set<string>();
+    const checkV16 = frappeMajorVersion === FrappeMajorVersion.V16 || frappeMajorVersion === FrappeMajorVersion.Unknown;
+    const checkUnittest = true;
+
+    let activeClass = '';
+    let pendingLine = '';
+
+    const resolveLeafId = (fullClass: string, method: string): string | undefined => {
+        if (fullClass) {
+            const exact = idByQualified.get(`${fullClass}.${method}`);
+            if (exact) {
+                return exact;
+            }
+            const shortClass = shortClassFromFull(fullClass);
+            const byShort = idByShort.get(`${shortClass}.${method}`);
+            if (byShort) {
+                return byShort;
+            }
+        }
+        return undefined;
+    };
+
+    const emitOutcome = (leafId: string, outcome: AttributedLeafOutcome) => {
+        if (outcome.status === TestOutcomeStatus.Failed || outcome.status === TestOutcomeStatus.Errored) {
+            liveFailedIds.add(leafId);
+        } else {
+            settledIds.add(leafId);
+        }
+        hooks.onLeafOutcome(leafId, outcome);
+    };
+
+    const handleLine = (rawLine: string) => {
+        const line = stripAnsi(rawLine).replace(/\r$/, '');
+        if (!line) {
+            return;
+        }
+        if (checkV16) {
+            const classMatch = !line.startsWith(' ') && !line.startsWith('\t') ? line.match(LIVE_CLASS_HEADER_RE) : null;
+            if (classMatch) {
+                activeClass = classMatch[1];
+                if (!startedClasses.has(activeClass)) {
+                    startedClasses.add(activeClass);
+                    const ids =
+                        idsByFullClass.get(activeClass) ??
+                        idsByShortClass.get(shortClassFromFull(activeClass)) ??
+                        undefined;
+                    if (ids && ids.length > 0) {
+                        hooks.onLeavesStarted?.(ids);
+                    }
+                }
+                return;
+            }
+            const symMatch = line.match(LIVE_V16_SYMBOL_RE);
+            if (symMatch && activeClass) {
+                const leafId = resolveLeafId(activeClass, symMatch[2]);
+                if (!leafId) {
+                    return;
+                }
+                const elapsedSec = symMatch[3] ? Number.parseFloat(symMatch[3]) : Number.NaN;
+                const durationMs = Number.isFinite(elapsedSec) ? Math.round(elapsedSec * 1000) : undefined;
+                const status =
+                    symMatch[1] === '✔'
+                        ? TestOutcomeStatus.Passed
+                        : symMatch[1] === '='
+                          ? TestOutcomeStatus.Skipped
+                          : TestOutcomeStatus.Failed;
+                emitOutcome(leafId, { status, ...(durationMs !== undefined ? { durationMs } : {}) });
+                return;
+            }
+        }
+        if (checkUnittest) {
+            const verboseMatch = line.match(LIVE_VERBOSE_RE);
+            if (!verboseMatch) {
+                return;
+            }
+            const method = verboseMatch[1];
+            const fullClass = normalizeClassFromDescriptor(verboseMatch[2], method);
+            const leafId = resolveLeafId(fullClass, method);
+            if (!leafId) {
+                return;
+            }
+            const rawStatus = verboseMatch[3];
+            const skipReason = verboseMatch[4];
+            let status: TestOutcomeStatus;
+            if (rawStatus === 'ok' || rawStatus === 'expected failure') {
+                status = TestOutcomeStatus.Passed;
+            } else if (rawStatus.startsWith('skipped')) {
+                status = TestOutcomeStatus.Skipped;
+            } else if (rawStatus === 'ERROR') {
+                status = TestOutcomeStatus.Errored;
+            } else {
+                status = TestOutcomeStatus.Failed;
+            }
+            emitOutcome(leafId, { status, ...(skipReason ? { message: skipReason } : {}) });
+        }
+    };
+
+    return {
+        settledIds,
+        liveFailedIds,
+        push(chunk: string): void {
+            if (!chunk) {
+                return;
+            }
+            const combined = pendingLine + chunk;
+            const lines = combined.split('\n');
+            pendingLine = lines.pop() ?? '';
+            for (const line of lines) {
+                handleLine(line);
+            }
+        },
+        flush(): void {
+            if (pendingLine) {
+                const tail = pendingLine;
+                pendingLine = '';
+                handleLine(tail);
+            }
+        },
+    };
+}

@@ -67,8 +67,8 @@ Open a test file (`test_*.py`) or a DocType controller with a sibling `test_<doc
 
 Results are parsed with **version-aware attribution** keyed by full `<module>.<Class>.<method>` identity (never conflating `A.test_ok` with `B.test_ok`):
 
-- **JUnit XML (preferred on v14/v15/v16):** When `xmlrunner` (`unittest-xml-reporting`, installed via `bench setup requirements --dev`) is importable in the bench interpreter, the controller passes `--junit-xml-output` to a temporary file for exact pass/fail/error/skip status, skip reasons, tracebacks, and millisecond durations.
-- **Version-aware text parsing (`--verbose`):** When `xmlrunner` is not installed, the controller parses Frappe v14/v15 `unittest` verbose output (Python 3.10 and 3.11+ formats, correctly marking failures even when v14/v15 exits `0` locally) and Frappe v16+ `FrappeTestResult` ANSI output (`✔`, `✖`, `=`, slow-test durations, and ` FAIL ` / ` ERROR ` blocks).
+- **Live per-test updates:** Multi-test runs enqueue leaves upfront and update pass/fail/skip counters and icons **live as each test finishes** (`PYTHONUNBUFFERED=1`), then attach full tracebacks and failure peek lines at the end of the run.
+- **Frappe v16+ native streaming & v14/v15 JUnit XML:** On Frappe v16+, the controller runs Frappe's native `FrappeTestResult` (`✔`, `✖`, `=`, durations) directly without `--junit-xml-output` (because v16's `xmlrunner` drops verbosity to dots). On Frappe v14/v15, the controller streams `--verbose` (`verbosity=2`) lines live and also uses `--junit-xml-output` when `xmlrunner` (`unittest-xml-reporting`) is installed.
 - **Failure peek locations & conservative safety:** Failing assertions link directly to the deepest matching traceback line in your test file. An exit code of `0` with `Ran 0 tests` or unattributed skips is reported as an error rather than a false green pass. Output is bounded to 1 MiB and secrets are redacted before streaming or retention.
 
 ## One-click application debugging

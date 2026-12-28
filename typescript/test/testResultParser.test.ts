@@ -3,11 +3,13 @@ import test from 'node:test';
 import { FrappeMajorVersion } from '../src/testing/frappeTestCore.ts';
 import {
     attributeTestOutcomes,
+    createLiveTestResultStream,
     detectRunnerNotice,
     extractFailureLine,
     parseBenchTestOutput,
     parseJUnitXml,
     RunnerNoticeKind,
+    shouldUseJUnitXml,
     TestOutcomeStatus,
 } from '../src/testing/testResultParser.ts';
 
@@ -188,4 +190,59 @@ test('attributeTestOutcomes never auto-passes on exit 0 with 0 tests or unattrib
         '    assertion_func(first, second, msg=msg)',
     ].join('\n');
     assert.equal(extractFailureLine(tb, '/bench/apps/erpnext/erpnext/tests/test_inv.py'), 51);
+});
+
+test('shouldUseJUnitXml disables JUnit on Frappe v16+ so native live FrappeTestResult streams instead of dots', () => {
+    assert.equal(shouldUseJUnitXml(FrappeMajorVersion.V14), true);
+    assert.equal(shouldUseJUnitXml(FrappeMajorVersion.V15), true);
+    assert.equal(shouldUseJUnitXml(FrappeMajorVersion.V16), false);
+    assert.equal(shouldUseJUnitXml(FrappeMajorVersion.Unknown), false);
+});
+
+test('createLiveTestResultStream emits per-test pass/fail/skip and class-start events live across split chunks', () => {
+    const leaves = [
+        { id: 'a_ok', moduleDotted: 'erpnext.tests.test_inv', className: 'TestA', runtimeName: 'test_ok' },
+        { id: 'a_skip', moduleDotted: 'erpnext.tests.test_inv', className: 'TestA', runtimeName: 'test_skip' },
+        { id: 'b_ok', moduleDotted: 'erpnext.tests.test_inv', className: 'TestB', runtimeName: 'test_ok' },
+    ];
+
+    // v16 streaming across split chunks
+    const startedClasses: string[][] = [];
+    const liveEvents: Array<{ id: string; status: string; durationMs?: number }> = [];
+    const streamV16 = createLiveTestResultStream(leaves, FrappeMajorVersion.V16, {
+        onLeavesStarted: (ids) => startedClasses.push([...ids]),
+        onLeafOutcome: (id, res) => liveEvents.push({ id, status: res.status, durationMs: res.durationMs }),
+    });
+
+    streamV16.push('\nerpnext.tests.test_inv.TestA\n   \x1b[32m ✔ \x1b[0m test_');
+    // Half-line not emitted yet, but TestA leaves already marked started
+    assert.deepEqual(startedClasses, [['a_ok', 'a_skip']]);
+    assert.equal(liveEvents.length, 0);
+
+    streamV16.push('ok (1.25s)\n   \x1b[37m = \x1b[0m test_skip\n');
+    assert.deepEqual(liveEvents, [
+        { id: 'a_ok', status: TestOutcomeStatus.Passed, durationMs: 1250 },
+        { id: 'a_skip', status: TestOutcomeStatus.Skipped, durationMs: undefined },
+    ]);
+
+    streamV16.push('\nerpnext.tests.test_inv.TestB\n   \x1b[31m ✖ \x1b[0m test_ok\n');
+    assert.deepEqual(startedClasses[1], ['b_ok']);
+    assert.equal(liveEvents[2].id, 'b_ok');
+    assert.equal(liveEvents[2].status, TestOutcomeStatus.Failed);
+    assert.equal(streamV16.settledIds.has('a_ok'), true);
+    assert.equal(streamV16.settledIds.has('a_skip'), true);
+    // Live failures remain enrichable by final traceback attribution
+    assert.equal(streamV16.liveFailedIds.has('b_ok'), true);
+
+    // v15 verbose streaming
+    const v15Events: Array<{ id: string; status: string }> = [];
+    const streamV15 = createLiveTestResultStream(leaves, FrappeMajorVersion.V15, {
+        onLeafOutcome: (id, res) => v15Events.push({ id, status: res.status }),
+    });
+    streamV15.push("test_ok (erpnext.tests.test_inv.TestA.test_ok) ... ok\n");
+    streamV15.push("test_ok (erpnext.tests.test_inv.TestB.test_ok) ... FAIL\n");
+    assert.deepEqual(v15Events, [
+        { id: 'a_ok', status: TestOutcomeStatus.Passed },
+        { id: 'b_ok', status: TestOutcomeStatus.Failed },
+    ]);
 });

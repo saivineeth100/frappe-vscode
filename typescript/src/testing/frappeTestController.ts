@@ -31,6 +31,7 @@ import {
 } from './siteTestGate';
 import {
     attributeTestOutcomes,
+    createLiveTestResultStream,
     detectRunnerNotice,
     ExpectedTestLeaf,
     extractFailureLine,
@@ -38,6 +39,7 @@ import {
     parseJUnitXml,
     ParsedTestRun,
     RunnerNoticeKind,
+    shouldUseJUnitXml,
     TestOutcomeStatus,
 } from './testResultParser';
 import {
@@ -1002,9 +1004,13 @@ export class FrappeTestController implements vscode.Disposable {
         itemById: ReadonlyMap<string, vscode.TestItem>,
         parsed: ParsedTestRun,
         exitCode: number | null,
+        alreadySettledIds: ReadonlySet<string>,
     ): void {
         const attributed = attributeTestOutcomes(expectedLeaves, parsed, exitCode);
         for (const leaf of expectedLeaves) {
+            if (alreadySettledIds.has(leaf.id)) {
+                continue;
+            }
             const vsItem = itemById.get(leaf.id);
             if (!vsItem) {
                 continue;
@@ -1299,7 +1305,7 @@ export class FrappeTestController implements vscode.Disposable {
             return;
         }
 
-        const useJunit = await this.isXmlRunnerAvailable();
+        const useJunit = shouldUseJUnitXml(this.frappeMajorVersion) && (await this.isXmlRunnerAvailable());
         for (const inv of plan.invocations) {
             if (token.isCancellationRequested) {
                 break;
@@ -1331,9 +1337,52 @@ export class FrappeTestController implements vscode.Disposable {
         const vsItems = expectedLeaves
             .map((leaf) => itemById.get(leaf.id))
             .filter((x): x is vscode.TestItem => x !== undefined);
-        for (const item of vsItems) {
-            run.started(item);
+        if (vsItems.length === 1) {
+            run.started(vsItems[0]);
+        } else {
+            for (const item of vsItems) {
+                run.enqueued(item);
+            }
         }
+
+        const liveStream = createLiveTestResultStream(expectedLeaves, this.frappeMajorVersion, {
+            onLeavesStarted: (ids) => {
+                for (const id of ids) {
+                    const item = itemById.get(id);
+                    if (item) {
+                        run.started(item);
+                    }
+                }
+            },
+            onLeafOutcome: (id, outcome) => {
+                const item = itemById.get(id);
+                if (!item) {
+                    return;
+                }
+                switch (outcome.status) {
+                    case TestOutcomeStatus.Passed:
+                        run.passed(item, outcome.durationMs);
+                        break;
+                    case TestOutcomeStatus.Skipped:
+                        run.skipped(item);
+                        break;
+                    case TestOutcomeStatus.Failed:
+                        run.failed(
+                            item,
+                            new vscode.TestMessage(outcome.message ?? 'Test failed (collecting traceback…)'),
+                            outcome.durationMs,
+                        );
+                        break;
+                    case TestOutcomeStatus.Errored:
+                        run.errored(
+                            item,
+                            new vscode.TestMessage(outcome.message ?? 'Test errored (collecting traceback…)'),
+                            outcome.durationMs,
+                        );
+                        break;
+                }
+            },
+        });
 
         const tmp = await this.prepareTempFiles(inv, useJunit);
         const args = buildRunTestsArgv({
@@ -1358,15 +1407,18 @@ export class FrappeTestController implements vscode.Disposable {
                     operation: 'run-tests',
                     executable: benchExe,
                     argv: args,
+                    env: { PYTHONUNBUFFERED: '1' },
                     alreadyConfirmed: true,
                     summary: inv.label,
                 },
                 abortController.signal,
                 (chunk) => {
                     streamedAny = true;
+                    liveStream.push(chunk);
                     run.appendOutput(chunk.replace(/\r?\n/g, '\r\n'));
                 },
             );
+            liveStream.flush();
 
             if (!streamedAny && outcome.output) {
                 run.appendOutput(outcome.output.replace(/\r?\n/g, '\r\n'));
@@ -1380,6 +1432,9 @@ export class FrappeTestController implements vscode.Disposable {
             if (outcome.status === 'rejected' || outcome.status === 'busy' || outcome.status === 'indeterminate') {
                 const msg = outcome.reason ?? `Test execution ${outcome.status}.`;
                 for (const item of vsItems) {
+                    if (liveStream.settledIds.has(item.id) || liveStream.liveFailedIds.has(item.id)) {
+                        continue;
+                    }
                     run.errored(item, new vscode.TestMessage(msg));
                 }
                 return;
@@ -1408,7 +1463,15 @@ export class FrappeTestController implements vscode.Disposable {
             }
 
             const parsed = await this.parseInvocationOutcome(outcome.output, tmp.junitXmlPath);
-            this.applyAttributedResults(run, inv, expectedLeaves, itemById, parsed, outcome.exitCode ?? null);
+            this.applyAttributedResults(
+                run,
+                inv,
+                expectedLeaves,
+                itemById,
+                parsed,
+                outcome.exitCode ?? null,
+                liveStream.settledIds,
+            );
         } finally {
             cancelSub.dispose();
             await tmp.cleanup();
