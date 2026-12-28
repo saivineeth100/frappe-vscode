@@ -6,13 +6,13 @@ APIs change between framework versions. A valid call must refer to the intended 
 
 ## Rules in this category
 
-- [FR-API-001 — API or hook unavailable in framework version](#fr-api-001)
-- [FR-API-002 — Deprecated API](#fr-api-002)
-- [FR-API-003 — Deprecated keyword argument](#fr-api-003)
-- [FR-API-004 — Invalid enqueue callable](#fr-api-004)
-- [FR-API-005 — Invalid JavaScript endpoint](#fr-api-005)
-- [FR-API-006 — Invalid other Python callable](#fr-api-006)
-- [FR-API-007 — Missing required call arguments](#fr-api-007)
+- [FR-API-001 - API or hook unavailable in framework version](#fr-api-001)
+- [FR-API-002 - Deprecated API](#fr-api-002)
+- [FR-API-003 - Deprecated keyword argument](#fr-api-003)
+- [FR-API-004 - Invalid enqueue callable](#fr-api-004)
+- [FR-API-005 - Invalid JavaScript endpoint](#fr-api-005)
+- [FR-API-006 - Invalid other Python callable](#fr-api-006)
+- [FR-API-007 - Missing required call arguments](#fr-api-007)
 
 ## How calls are validated
 
@@ -68,9 +68,9 @@ These are supported candidate shapes. Runtime forwarding, version applicability 
 
 | Rule ID | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|---|
-| `FR-API-001` | `python-api` | PYTHON | all | any | availability | — |
-| `FR-API-001` | `javascript-api` | JAVASCRIPT | all | any | availability | — |
-| `FR-API-001` | `hook-event` | HOOKS | all | hooks-file | availability | — |
+| `FR-API-001` | `python-api` | PYTHON | all | any | availability | - |
+| `FR-API-001` | `javascript-api` | JAVASCRIPT | all | any | availability | - |
+| `FR-API-001` | `hook-event` | HOOKS | all | hooks-file | availability | - |
 
 ### Examples and limits
 
@@ -97,7 +97,7 @@ Retained reference links (the current scoped contract above governs; mutable bra
 
 - [v16 migration guide](https://github.com/frappe/frappe/wiki/Migrating-to-version-16)
 - [Form Scripts](https://docs.frappe.io/framework/user/en/api/form)
-- [Hooks — Extend DocType Class](https://docs.frappe.io/framework/user/en/python-api/hooks)
+- [Hooks - Extend DocType Class](https://docs.frappe.io/framework/user/en/python-api/hooks)
 
 <a id="fr-api-002"></a>
 ## Deprecated API (FR-API-002)
@@ -110,8 +110,8 @@ Retained reference links (the current scoped contract above governs; mutable bra
 
 | Rule ID | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|---|
-| `FR-API-002` | `python-api` | PYTHON | all | any | deprecation | — |
-| `FR-API-002` | `javascript-api` | JAVASCRIPT | all | any | deprecation | — |
+| `FR-API-002` | `python-api` | PYTHON | all | any | deprecation | - |
+| `FR-API-002` | `javascript-api` | JAVASCRIPT | all | any | deprecation | - |
 
 ### Examples and limits
 
@@ -150,7 +150,7 @@ Retained reference links (the current scoped contract above governs; mutable bra
 
 | Rule ID | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|---|
-| `FR-API-003` | `python-keyword` | PYTHON | all | any | deprecation | — |
+| `FR-API-003` | `python-keyword` | PYTHON | all | any | deprecation | - |
 
 ### Examples and limits
 
@@ -197,7 +197,7 @@ Complete authorized index proves proces absent; process is the intended usable j
 
 **Source and rationale:** [Background Jobs](https://docs.frappe.io/framework/user/en/api/background_jobs) documents `enqueue` accepting a callable or dotted Python path and forwarding job kwargs. The custom job name is schematic; inspect actual target and argument compatibility. No whitelist is required simply for a background job.
 
-**What changes:** `my_app.jobs.proces` → **`my_app.jobs.process`** — use the intended, resolved job target.
+**What changes:** `my_app.jobs.proces` → **`my_app.jobs.process`** - use the intended, resolved job target.
 
 <details>
 <summary>View original code</summary>
@@ -230,7 +230,7 @@ Canonical directive: `frappe-ignore: FR-API-004` at a supported anchor. Actual t
 
 | Rule ID | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|---|
-| `FR-API-004` | `enqueue-target` | PYTHON | all | any | any | — |
+| `FR-API-004` | `enqueue-target` | PYTHON | all | any | any | - |
 
 <a id="fr-api-005"></a>
 ## Invalid JavaScript endpoint (FR-API-005)
@@ -243,9 +243,9 @@ A client request must resolve to a usable Python endpoint under the actual dispa
 
 Known RPC contract and complete index; missing is absent, fetch is usable and exposed.
 
-**Source and rationale:** [Server Calls — frappe.call](https://docs.frappe.io/framework/user/en/api/server-calls) documents the dotted whitelisted target and args payload; the intended custom function must exist and be authorized.
+**Source and rationale:** [Server Calls - frappe.call](https://docs.frappe.io/framework/user/en/api/server-calls) documents the dotted whitelisted target and args payload; the intended custom function must exist and be authorized.
 
-**What changes:** `my_app.api.missing` → **`my_app.api.fetch`** — choose the intended existing endpoint; the argument stays the same.
+**What changes:** `my_app.api.missing` → **`my_app.api.fetch`** - choose the intended existing endpoint; the argument stays the same.
 
 <details>
 <summary>View original code</summary>
@@ -272,7 +272,7 @@ private_helper is a proven private function; public_fetch is an existing intenti
 
 **Source and rationale:** [Frappe AJAX guide](https://docs.frappe.io/framework/user/en/guides/basics/frappe_ajax_call) documents whitelist requirements for server calls. [request.js implementation](https://github.com/frappe/frappe/blob/develop/frappe/public/js/frappe/request.js) is the source for `xcall` forwarding. Select an already intentionally exposed compatible endpoint; do not expose a private helper automatically.
 
-**What changes:** `my_app.api.private_helper` → **`my_app.api.public_fetch`** — choose the intended authorized whitelisted endpoint, not a private helper.
+**What changes:** `my_app.api.private_helper` → **`my_app.api.public_fetch`** - choose the intended authorized whitelisted endpoint, not a private helper.
 
 <details>
 <summary>View original code</summary>
@@ -329,8 +329,8 @@ Canonical directive: `frappe-ignore: FR-API-005` at a supported anchor. Target u
 
 | Rule ID | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|---|
-| `FR-API-005` | `endpoint-target` | JAVASCRIPT | all | any | any | — |
-| `FR-API-005` | `endpoint-whitelist` | JAVASCRIPT | all | any | any | — |
+| `FR-API-005` | `endpoint-target` | JAVASCRIPT | all | any | any | - |
+| `FR-API-005` | `endpoint-whitelist` | JAVASCRIPT | all | any | any | - |
 
 <a id="fr-api-006"></a>
 ## Invalid other Python callable (FR-API-006)
@@ -345,7 +345,7 @@ Verified frappe.call callable role; missing path is absent and fetch is the inte
 
 **Source and rationale:** [Python frappe.call implementation](https://github.com/frappe/frappe/blob/develop/frappe/__init__.py) resolves string targets and binds kwargs. This custom typo example changes only the intended verified target, not the exposure contract.
 
-**What changes:** `my_app.api.missing` → **`my_app.api.fetch`** — choose the intended resolved callable without changing its arguments.
+**What changes:** `my_app.api.missing` → **`my_app.api.fetch`** - choose the intended resolved callable without changing its arguments.
 
 <details>
 <summary>View original code</summary>
@@ -386,8 +386,8 @@ Canonical directive: `frappe-ignore: FR-API-006` at a supported anchor. Actual t
 
 | Rule ID | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|---|
-| `FR-API-006` | `callable-target` | PYTHON | all | any | any | — |
-| `FR-API-006` | `callable-whitelist` | PYTHON | all | any | any | — |
+| `FR-API-006` | `callable-target` | PYTHON | all | any | any | - |
+| `FR-API-006` | `callable-whitelist` | PYTHON | all | any | any | - |
 
 <a id="fr-api-007"></a>
 ## Missing required call arguments (FR-API-007)
@@ -400,8 +400,8 @@ Canonical directive: `frappe-ignore: FR-API-006` at a supported anchor. Actual t
 
 | Rule ID | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|---|
-| `FR-API-007` | `python-call` | PYTHON | all | any | any | — |
-| `FR-API-007` | `javascript-call` | JAVASCRIPT | all | any | any | — |
+| `FR-API-007` | `python-call` | PYTHON | all | any | any | - |
+| `FR-API-007` | `javascript-call` | JAVASCRIPT | all | any | any | - |
 
 ### Examples and limits
 
@@ -430,7 +430,7 @@ The v15 corpus supports these bounded conditions; unknown version, binding, sour
 Retained reference links (the current scoped contract above governs; mutable branches and upstream style selectors are not unconditional runtime rules):
 
 - [Background Jobs](https://docs.frappe.io/framework/user/en/api/background_jobs)
-- [Server Calls — frappe.call](https://docs.frappe.io/framework/user/en/api/server-calls)
+- [Server Calls - frappe.call](https://docs.frappe.io/framework/user/en/api/server-calls)
 
 ## Related documentation
 

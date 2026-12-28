@@ -94,7 +94,7 @@ Control behavior with `frappe-vscode.semanticHighlighting.enabled` (`true` by de
 
 ### Static SQL preview
 
-Run **Frappe: Preview Static SQL** (`frappe-vscode.previewSql`) on a supported `frappe.get_all(...)` or `frappe.qb` expression in Python to inspect the compiled SQL shape and separate redacted bound parameters statically — with **zero database connection, zero runtime `import frappe`, and zero query execution**.
+Run **Frappe: Preview Static SQL** (`frappe-vscode.previewSql`) on a supported `frappe.get_all(...)` or `frappe.qb` expression in Python to inspect the compiled SQL shape and separate redacted bound parameters statically - with **zero database connection, zero runtime `import frappe`, and zero query execution**.
 
 - Supports qualified literal `frappe.get_all` (DocType, field list, equality filters, bounded literal limit) and known DocType/field `frappe.qb` select/from/where equality chains.
 - Dynamic filters, shadowed bindings, mutation chains and unknown dialects return an explicit `unsupported` status instead of speculative SQL.

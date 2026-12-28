@@ -27,7 +27,7 @@ async function waitFor<T>(
     );
 }
 
-suite('Frappe VS Code — Real Extension Host E2E Integration Suite', () => {
+suite('Frappe VS Code - Real Extension Host E2E Integration Suite', () => {
     const benchDir = process.env.FRAPPE_E2E_BENCH!;
     const repoRoot = process.env.FRAPPE_E2E_REPO_ROOT!;
 

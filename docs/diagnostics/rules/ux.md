@@ -6,8 +6,8 @@ Read the explanation and example for the diagnostic code in your editor. Example
 
 ## On this page
 
-- [FR-UX-001 — Untranslated user-facing message](#fr-ux-001)
-- [FR-UX-002 — Untranslated custom button label](#fr-ux-002)
+- [FR-UX-001 - Untranslated user-facing message](#fr-ux-001)
+- [FR-UX-002 - Untranslated custom button label](#fr-ux-002)
 
 <a id="fr-ux-001"></a>
 ## Untranslated user-facing message (FR-UX-001)
@@ -22,7 +22,7 @@ Literal text shown to users should be localizable when it belongs to a supported
 
 For a Python dialog, `frappe.msgprint(_("Welcome"))` can localize the message when `_` is the verified translator. Keep exception types, titles and formatting roles intact.
 
-**What changes:** `"Welcome"` → **`_("Welcome")`** — translate the message, retaining the same call and assuming `_` is available.
+**What changes:** `"Welcome"` → **`_("Welcome")`** - translate the message, retaining the same call and assuming `_` is available.
 
 <details>
 <summary>View original code</summary>
@@ -58,7 +58,7 @@ A literal form button label may need localization.
 
 For an intended translated button, use `frm.add_custom_button(__("Refresh"), callback)` with the supported translator; keep the callback and button behavior unchanged.
 
-**What changes:** `"Refresh"` → **`__("Refresh")`** — translate only the button label; the callback stays the same.
+**What changes:** `"Refresh"` → **`__("Refresh")`** - translate only the button label; the callback stays the same.
 
 <details>
 <summary>View original code</summary>

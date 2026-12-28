@@ -4,7 +4,7 @@
 
 Standard Python, JavaScript, hooks and fixture templates (`F022`–`F033`) are provided as **native VS Code snippets** (`contributes.snippets`): start typing a Frappe snippet prefix inside any supported Python or JavaScript file and press `Tab` to expand inline with native editable tab stops, indentation and newline preservation.
 
-For multi-file and schema-driven code generation, run the explicit scaffold commands from the Command Palette or **Frappe: Show Quick Menu** — each shows VS Code's native Refactor Preview (`WorkspaceEdit` with confirmation) before writing:
+For multi-file and schema-driven code generation, run the explicit scaffold commands from the Command Palette or **Frappe: Show Quick Menu** - each shows VS Code's native Refactor Preview (`WorkspaceEdit` with confirmation) before writing:
 
 - **Frappe: New Patch** (`frappe-vscode.newPatch`)
 - **Frappe: New Whitelisted API / Background Job** (`frappe-vscode.newWhitelistedApi`)
@@ -31,7 +31,7 @@ Expansion or preview never executes code, runs a migration, installs an app, acc
 Select app, version/package, name and registration phase. Review the sanitized module identity, exact stub, directory/package prerequisites and registration diff before confirmation. The example normalizes ` Add status ` to `alpha.patches.v1.add_status`:
 
 ```python
-"""Patch: alpha.patches.v1.add_status — Add status."""
+"""Patch: alpha.patches.v1.add_status - Add status."""
 
 import frappe
 

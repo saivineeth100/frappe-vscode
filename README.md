@@ -1,60 +1,86 @@
 <div align="center">
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/saivineeth100/frappe-vscode/main/resources/frappe-vscode_dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/saivineeth100/frappe-vscode/main/resources/frappe-vscode.svg">
+  <img src="https://raw.githubusercontent.com/saivineeth100/frappe-vscode/main/resources/frappe-vscode.svg" alt="Frappe Framework Support for VS Code" width="140">
+</picture>
+
 # Frappe Framework Support for VS Code
 
-**Build Frappe and ERPNext apps faster. Catch mistakes while you code. Manage your Bench without leaving VS Code.**
+**Your all-in-one companion for building Frappe & ERPNext apps - faster, safer, and without leaving VS Code.**
 
 [![Visual Studio Marketplace Version](https://vsmarketplacebadges.dev/version/saivineeth.frappe-vscode.svg)](https://marketplace.visualstudio.com/items?itemName=saivineeth.frappe-vscode) [![Visual Studio Marketplace Installs](https://vsmarketplacebadges.dev/installs-short/saivineeth.frappe-vscode.svg)](https://marketplace.visualstudio.com/items?itemName=saivineeth.frappe-vscode) [![Visual Studio Marketplace Rating](https://vsmarketplacebadges.dev/rating-short/saivineeth.frappe-vscode.svg)](https://marketplace.visualstudio.com/items?itemName=saivineeth.frappe-vscode) [![License: MIT](https://img.shields.io/github/license/saivineeth100/frappe-vscode)](LICENSE)
 
-Deterministic language intelligence, **89 framework-aware diagnostics**, **56 quick fixes**, a **7-tab Bench Dashboard**, **native Test Explorer**, **Live-Site Workbench**, **embedded MCP server**, and **5 bundled AI Agent Skills** - powered by a fast static SQLite + FTS5 index with **zero runtime `import frappe`**.
+Smart IntelliSense, **89 Frappe-aware diagnostics**, **56 quick fixes**, **Bench CLI command explorer & runner**, a **7-tab Bench Dashboard**, **native Test Explorer**, **Live-Site Workbench**, **embedded MCP server**, and **5 AI Agent Skills** - with core IntelliSense, diagnostics, and exploration working offline.
 
-**[Install from Marketplace](https://marketplace.visualstudio.com/items?itemName=saivineeth.frappe-vscode)** · [Features](#whats-included) · [Getting Started](#get-started-in-3-steps) · [User Guide](docs/index.md) · [Diagnostics](docs/diagnostics/README.md) · [AI & MCP](docs/ai.md) · [Changelog](CHANGELOG.md) · [Report an Issue](https://github.com/saivineeth100/frappe-vscode/issues)
+[Quick Start](#get-started-in-3-steps) · [See It in Action](#see-it-in-action) · [Bench Commands](#bench-dashboard-commands--site-management) · [User Guide](docs/index.md) · [Diagnostics](docs/diagnostics/README.md) · [Changelog](CHANGELOG.md) · [Report an Issue](https://github.com/saivineeth100/frappe-vscode/issues)
 
 </div>
 
 ---
 
-## Why Use Frappe Framework Support?
+## Why Developers Love It
 
-| When you need to… | The extension gives you… |
+| What you're trying to do | How this extension helps |
 | --- | --- |
-| Write DocType & field names accurately | Context-aware IntelliSense, hover info, semantic tokens, and Go to Definition across Python, JS, JSON, hooks, patches, and Jinja. |
-| Catch Frappe bugs before runtime | **89 static diagnostics** and **56 native quick fixes** covering DocTypes, hooks, security, transactions, queries, patches, and translations. |
-| Understand an unfamiliar app | Native **Frappe Explorer**, **5-tab DocType Inspector**, **Relationship Graph**, **Report Explorer**, and **Static SQL Preview**. |
-| Work with AI coding assistants | An embedded **MCP server** (13 tools, 3 resources, 3 prompts) plus **5 Frappe/ERPNext Chat Skills** ready out of the box. |
-| Run everyday Bench & site tasks | A **7-tab Bench Dashboard**, active site switcher, **typed `bench execute` / Click command dialogs**, and tiered safety confirmations. |
-| Run tests, debug, and read logs | Native **VS Code Test Explorer** (`v14`/`v15`/`v16+`), one-click **`debugpy`**, and filtered, redacted **structured log streaming**. |
-| Inspect a live site safely | **`.frappenb` Site Notebooks**, **Quick Record Peeker**, **Live vs. Workspace Diff**, and **Endpoint HTTP Workbench** — strictly opt-in. |
-| Enforce rules in CI | Headless **NDJSON CLI validator** (`python/validate_ci.py`) running the exact same rule engine without VS Code. |
+| **Write DocType & field names without guessing** | Context-aware IntelliSense, hover info, semantic highlighting, and Go to Definition across Python, JS, JSON, hooks, patches, and Jinja. |
+| **Catch Frappe bugs before runtime** | **89 static diagnostics** and **56 native quick fixes** covering DocTypes, hooks, security, transactions, queries, patches, and translations. |
+| **Run & inspect Bench CLI commands** | Searchable catalog of **Bench CLI, installed-app, and custom-app Click commands** with full flags/options docs, `▶ bench <cmd>` CodeLens, and typed confirmation dialogs. |
+| **Manage your Bench & sites** | A **7-tab Bench Dashboard**, active site switcher, site modes, SHA-256 backups/restore/clone, health probes, and tiered safety confirmations. |
+| **Trace hooks & preview cron schedules** | `hooks.py` dotted-path completion & navigation, execution chains, traced `frappe.get_hooks()` call sites, and **human-readable cron hover previews with next UTC runs**. |
+| **Work with patches safely** | `patches.txt` phase header completion & outline, invalid/duplicate/unregistered patch diagnostics, and a previewed **New Patch** scaffold wizard. |
+| **Explore an unfamiliar app or bench** | Native **Frappe Explorer**, **5-tab DocType Inspector**, **Relationship Graph**, and **Report Source Explorer**. |
+| **Run tests, debug & read logs** | Native **VS Code Test Explorer** (`v14`/`v15`/`v16+`), one-click **`debugpy`**, and filtered, secret-redacted **live log streaming**. |
+| **Inspect a live site safely** | Opt-in **`.frappenb` Site Notebooks**, **Quick Record Peeker**, **Live vs. Workspace Diff**, and **Endpoint HTTP Workbench**. |
+| **Enforce standards in CI** | Headless CLI validator (`python/validate_ci.py`) running the exact same rule engine in your CI pipelines. |
+| **Code with AI assistants** | Built-in **MCP server** (13 tools, 3 resources, 3 prompts) plus **5 Frappe/ERPNext Chat Skills** ready out of the box. |
 
 ---
 
-## What's Included
+## See It in Action
 
-### Editor Intelligence & Source Navigation
+### Editor Intelligence, Hooks, Cron & Patches
 
 ![DocType completion, field completion, and cron hover preview in Frappe hooks.py](https://raw.githubusercontent.com/saivineeth100/frappe-vscode/main/docs/gif/doctype-field-cron-intellisense.gif)
 
-Work with your own custom DocTypes, Custom Fields, and standard Frappe/ERPNext definitions directly in the editor  without running your app or hitting the database.
+Work with your custom DocTypes, Custom Fields, and standard Frappe/ERPNext schemas directly in the editor - no running site or database needed.
 
-- **DocType & field completion:** Suggestions inside `frappe.get_doc`, `frappe.get_list`, `frappe.get_all`, `frappe.get_cached_doc`, `frappe.db.get_value`, `frappe.db.exists`, dict-doc calls, 4-tuple filter lists, `frappe.ui.form.on`, `frappe.db.*`, `frm.add_child`, `frm.set_value`, DocType JSON `fetch_from` and `eval:` expressions, `hooks.py` dotted paths, and `patches.txt` phase headers.
-- **Navigation, hovers & hints:** Go to Definition, Find All References, Peek, signature help, DocType binding inlay hints, and hover provenance distinguishing base vs. Custom Field definitions.
-- **Semantic highlighting:** Layered cleanly on top of Pylance and JavaScript tokens for `frappeDocType`, `frappeField`, `frappeEndpoint`, and `frappeHook` — with modifiers for Custom Fields, `@frappe.whitelist`, and `allow_guest=True`.
-- **Inline CodeLenses:** Clickable lenses on controllers, schemas, and form scripts for `Frappe Hooks`, `py usages`, `js usages`, `schema refs`, `custom`, `reports`, **`▶ bench execute`**, and **`▶ bench <cmd>`** for custom Click CLI commands.
-- **Static SQL Preview (read-only):** Preview compiled SQL shape and redacted bound parameters for supported `frappe.get_all` and `frappe.qb` expressions with zero database connection.
-- **Rename-Impact Preview (read-only):** Inspect known usages, uncertain dynamic candidates, generated artifacts, and migration impact before renaming a DocType or field.
-- **Jinja template intelligence:** Context-aware completion and navigation inside Print Formats and Web Views (`doc.*`, `doc.get_formatted(...)`, child-table nested loops, registered Jinja methods/filters, includes, and macros).
-- **Translation catalogue tools:** Look up source CSV keys, placeholders, duplicates, and contexts right from VS Code.
+- **Smart DocType & field completion:** Works inside `frappe.get_doc`, `frappe.get_list`, `frappe.get_all`, `frappe.get_cached_doc`, `frappe.db.get_value`, `frappe.db.exists`, dict-doc calls, 4-tuple filters, `frappe.ui.form.on`, `frappe.db.*`, `frm.add_child`, `frm.set_value`, and DocType JSON `fetch_from` / `eval:` expressions.
+- **Hooks & cron schedules:** Dotted-path completion and Go to Definition inside `hooks.py` (`doc_events`, `override_doctype_class`, `override_whitelisted_methods`, `scheduler_events`), traced `frappe.get_hooks()` call sites, invalid-cron warnings, and **cron hover previews** showing field breakdowns and next UTC run times.
+- **Patches (`patches.txt`):** Phase header completion (`[pre_model_sync]` / `[post_model_sync]`), outline navigation to module `execute()` targets, syntax/duplicate checks, and a guarded **New Patch** scaffold.
+- **Instant navigation & hovers:** Go to Definition, Find All References, Peek, signature help, DocType binding inlay hints, and hover cards that clearly distinguish base fields from Custom Fields.
+- **Semantic highlighting:** Cleanly layered on top of Pylance and JavaScript for `frappeDocType`, `frappeField`, `frappeEndpoint`, and `frappeHook` - with visual cues for Custom Fields, `@frappe.whitelist`, and `allow_guest=True`.
+- **Inline CodeLenses:** One-click lenses on controllers, schemas, and form scripts for `Frappe Hooks`, `py usages`, `js usages`, `schema refs`, `custom`, `reports`, **`▶ bench execute`**, and **`▶ bench <cmd>`**.
+- **Rename-Impact & literal SQL previews (read-only):** Check known usages + migration impact before renaming a DocType or field, plus an optional AST shape preview for simple literal `frappe.get_all` / `frappe.qb` queries (not runtime Frappe SQL).
+- **Jinja & Translation tools:** Context-aware completion in Print Formats and Web Views (`doc.*`, child-table loops, Jinja methods/filters, includes, macros), plus quick lookup for CSV translation keys.
 
-[Read the editor intelligence guide](docs/editor-intelligence.md) · [Jinja templates guide](docs/templates.md)
+[Read the Editor Intelligence Guide](docs/editor-intelligence.md) · [Jinja Templates Guide](docs/templates.md)
 
 ---
 
-### 89 Static Diagnostics & 56 Quick Fixes
+### <img src="https://raw.githubusercontent.com/saivineeth100/frappe-vscode/main/resources/frappe-precision-validator.svg" alt="" width="24" align="absmiddle"> 89 Static Diagnostics & 56 Quick Fixes
 
 ![Frappe static diagnostics in the Problems panel and native Quick Fix menu](https://raw.githubusercontent.com/saivineeth100/frappe-vscode/main/docs/gif/diagnostics-quick-fixes.gif)
 
-Catch framework-specific mistakes across Python, JavaScript, DocType JSON, `hooks.py`, `patches.txt`, and `modules.txt`. The catalog covers **89 canonical `FR-*` rules across 16 categories** (**103 detection branches** — **75 enabled by default**, including mandatory syntax checking, and **14 opt-in**).
+Spot framework-specific mistakes as you type across Python, JavaScript, DocType JSON, `hooks.py`, `patches.txt`, and `modules.txt`.
+
+For example, if you mistype a field name on `Sales Invoice`:
+
+```python
+# Before: misspelled field name
+frappe.db.get_value("Sales Invoice", name, "grand_totl")
+
+# After: one-click Quick Fix -> verified field name
+frappe.db.get_value("Sales Invoice", name, "grand_total")
+```
+
+- **56 native quick fixes**, including guided Refactor Previews for multi-file or behavior-sensitive edits.
+- **Safe bulk fixes:** **Fix All Safe Local Diagnostics** only applies certified behavior-preserving fixes in the active file - never silently rewriting your workspace.
+- **Your rules, your way:** Configure severity globally, per app, or per site, or disable diagnostics anytime with `frappe-vscode.diagnostics.enabled: false`.
+
+<details>
+<summary>Browse all 16 diagnostic categories (89 rules)</summary>
 
 | Category | Rules | Examples of what it checks |
 | --- | ---: | --- |
@@ -75,80 +101,26 @@ Catch framework-specific mistakes across Python, JavaScript, DocType JSON, `hook
 | [Module registration](docs/diagnostics/rules/modules.md) | 1 | DocTypes/Reports missing from `modules.txt` |
 | [Performance](docs/diagnostics/rules/performance.md) | 1 | Repeated queries inside loops |
 
-For example, when a field name is misspelled on `Sales Invoice`:
-
-**What changes:** `grand_totl` → **`grand_total`** — replace with a verified field on `Sales Invoice`.
-
-<details>
-<summary>View before and after example</summary>
-
-```python
-# Before: misspelled field name
-frappe.db.get_value("Sales Invoice", name, "grand_totl")
-
-# After: verified field name
-frappe.db.get_value("Sales Invoice", name, "grand_total")
-```
-
 </details>
-
-- **56 native quick actions** (`frappe.fix.*`), including guided Refactor Previews (`needsConfirmation`) for multi-file or behavior-sensitive edits.
-- **Fix All Safe Local Diagnostics** applies only 3 certified behavior-preserving fixes (`replace-compatible-api`, `replace-compatible-hook`, `rename-keyword`) in the active file — never silently rewriting workspace code.
-- **Granular control:** Configure rules globally, per app, or per site, or turn everything off with `frappe-vscode.diagnostics.enabled: false`.
 
 [Browse all 89 rules](docs/diagnostics/README.md) · [Configure rules & suppressions](docs/diagnostics/configuration.md) · [Quick actions reference](docs/diagnostics/quick-actions.md)
 
 ---
 
-### AI & Embedded MCP Server
-
-Give supported AI coding assistants structured, grounded access to your Frappe workspace via the embedded localhost **Model Context Protocol (MCP)** server (enabled by default, local and authenticated).
-
-- **11 read-only MCP tools:** `get_effective_doctype`, `trace_doctype_hooks`, `resolve_frappe_symbol`, `search_whitelisted_apis`, `find_doctype_references`, `find_field_usages`, `explain_permission_chain`, `list_bench_commands`, `list_scheduler_jobs`, `find_api_usages`, and `validate_frappe_file`.
-- **2 opt-in Bench tools** *(disabled by default via `frappe-vscode.mcp.allowBenchExecution`)*: `run_frappe_tests` and `inspect_live_customizations`.
-- **3 MCP resources:** `frappe://bench/overview`, `frappe://hooks/merged`, `frappe://hooks/traced`.
-- **3 MCP prompts:** `scaffold-safe-override`, `create-whitelisted-api`, `write-idempotent-patch`.
-- **5 bundled VS Code Chat Skills** (auto-activated in Frappe workspaces): `frappe-controllers`, `erpnext-safe-extensions`, `frappe-queries-and-perf`, `frappe-client-scripts`, and `frappe-patches-and-fixtures` — plus workspace instructions (`chatInstructions`).
-- **Works with external clients:** Run **Frappe: Extension: Copy / Generate MCP Config** for Claude Code, Cursor, and other MCP clients, or **Frappe: Extension: Sync AI Agent Skills to Workspace** to export skills with a full preview.
-
-*Example questions to ask your assistant:*
-> "Which fields does Sales Invoice have in my workspace, including custom fields?"
-> "Trace every hook and controller override attached to Delivery Note."
-> "Where is this whitelisted API called from JS, Python, and routes?"
-
-[Set up AI & MCP](docs/ai.md)
-
----
-
-### Native Explorer, DocType Inspector & Relationship Graph
-
-- **Frappe Explorer (`frappe_explorer`):** Native VS Code TreeView with category switching (**All**, **DocTypes**, **Reports**, **Hooks**), fast FTS5 search across 7 entity kinds (`doctype`, `field`, `symbol`, `endpoint`, `hook`, `report`, `command`), **Installed** vs. **Custom** badges, expandable **Commands** & **Hooks** (with human-readable cron descriptions and invalid-cron warnings), traced `frappe.get_hooks()` call sites, inline open actions (Controller, Client Script, JSON Schema, Copy Name), and **Desk Quick-Open**.
-- **5-tab DocType Inspector:** Inspect **Fields** (base vs. source-effective with Custom Fields & Property Setters), **Hooks** (execution chains), **Files**, **Tests**, and **Graph** in one read-only panel.
-- **Relationship Graph:** Visually trace `Link`, `Table`, `Table MultiSelect`, `Dynamic Link`, and incoming references — cycle-safe and searchable.
-- **Report Source Explorer:** Inspect report metadata, literal JS filter definitions, and Python/SQL source without executing queries.
-
-[Explore apps & inspect DocTypes](docs/explorer-and-doctype-inspector.md)
-
----
-
-### Bench Dashboard & Site Management
-
-Manage everyday Bench work inside VS Code with a **7-tab React Bench Dashboard** (`Overview`, `Sites`, `Apps`, `Processes`, `Maintenance`, `Commands`, `Health`) — plus keyboard-first Command Palette shortcuts and a Quick Menu (`Frappe: Extension: Show Quick Menu`).
+### Bench Dashboard, Commands & Site Management
 
 ![7-tab Frappe Bench Dashboard with active site, modes, sites, apps, commands, and live health probes](https://raw.githubusercontent.com/saivineeth100/frappe-vscode/main/docs/gif/bench-dashboard-commands.gif)
+
+Manage everyday Bench tasks and explore every Click CLI command from a clean **7-tab Bench Dashboard** (`Overview`, `Sites`, `Apps`, `Processes`, `Maintenance`, `Commands`, `Health`) - or use the keyboard-first **Quick Menu** (`Frappe: Extension: Show Quick Menu`).
 
 | Inspect any Bench command (`bench init`) | Run commands with typed inputs (`bench list-apps`) |
 | :---: | :---: |
 | ![Inspecting bench init options, types, defaults, and source location in the Commands tab](https://raw.githubusercontent.com/saivineeth100/frappe-vscode/main/docs/gif/bench-commands-init-info.gif) | ![Running bench list-apps through the typed approval dialog and viewing live output](https://raw.githubusercontent.com/saivineeth100/frappe-vscode/main/docs/gif/bench-run-list-apps.gif) |
 
-- **Sites & backups:** Inline **New Site** form with live validation, mode toggles (Developer Mode, Maintenance Mode, Scheduler), Backup with SHA-256 verification, Restore, Clone, `/etc/hosts` preview, and typed-confirmation Drop Site.
-- **Apps & scaffolding:** App inventory with branch/dirty status, install status, per-app editor feature toggles, inline **Get App** and **New App** forms.
-- **Processes & health:** Start/stop/restart extension-owned dev server and asset watcher groups, and run read-only probes for Python, Bench, Node/Yarn, database, Redis, workers, and scheduler.
-- **Typed CLI execution:** Click **`▶ bench execute`** above public Python callables or **`▶ bench <cmd>`** above Click commands (`Choice`, flags, `IntRange`, masked password inputs, `--site`, and terminal reuse).
-- **Tiered safety model:**
-  - *Direct (Tier 1):* Clear cache, clear website cache, build/watch assets, open Python/DB console, and manage extension-owned dev servers run right away against the visible active site.
-  - *Confirmed (Tier 2):* Mutating or destructive commands (`new-site`, `drop-site`, `migrate`, `reload-doc`, `export-fixtures`, `install-app`, backup/restore/clone, `bench execute`) show a **VS Code-themed confirmation card** with the exact host, site, and command preview first.
-- **Flexible scoping:** Switch the active editor site independently of `bench use`, and mute editor noise in specific apps via `frappe-vscode.lsp.disabledApps` / `disabledAppsBySite`.
+- **Bench CLI & custom Click commands:** Search **Bench CLI**, **installed-app**, and **custom-app** commands (ignoring case/spaces/`-`/`_`), inspect every argument, option, default, type, and source line, jump to source, copy usage, or run via typed dialogs (`--site`, `Choice` dropdowns, flag pairs, masked passwords, terminal reuse) - plus **`▶ bench <cmd>`** CodeLens and `FR-CMD-001` export checks.
+- **Sites & backups:** Inline **New Site** form, one-click mode toggles (Developer Mode, Maintenance Mode, Scheduler), SHA-256 verified Backups, Restore, Clone, `/etc/hosts` preview, and guarded Drop Site.
+- **Apps & processes:** App inventory with git branch/dirty status, inline **Get App** / **New App** forms, extension-owned dev server & asset watcher controls, and live health probes (Python, Bench, Node/Yarn, DB, Redis, workers, scheduler).
+- **Tiered safety confirmations:** Routine actions (clear cache, build/watch assets, open console) run immediately, while mutating or destructive commands (`new-site`, `drop-site`, `migrate`, `export-fixtures`, `bench execute`, etc.) always show a clear confirmation card with the exact host, site, and command preview first.
 
 [Manage your Bench and sites](docs/bench-and-sites.md)
 
@@ -158,73 +130,66 @@ Manage everyday Bench work inside VS Code with a **7-tab React Bench Dashboard**
 
 ![Running Frappe integration tests via the native Testing view with approval dialog and live pass/fail output](https://raw.githubusercontent.com/saivineeth100/frappe-vscode/main/docs/gif/test-explorer-run.gif)
 
-- **Native VS Code Test Explorer:** Static discovery (zero Python imports) supporting `FrappeTestCase`, `IntegrationTestCase`, `UnitTestCase`, `unittest.TestCase`, custom `*TestCase`/`*TestSuite`/`BaseTest*` bases, subclasses, `async def test_*`, and `@parameterized.expand` literal cases.
-  - Switch between **App → Module → File → Class → Method → Case** and **Flat File List** from the Testing toolbar.
-  - Version-aware CLI selectors across **Frappe `v14`, `v15`, and `v16+`** (`--app`, `--module-def`, `--module-list-path`, `--module`, `--case`, `--test`).
-  - Pre-run `allow_tests` & dev-dependency checks, live per-test pass/fail/skip streaming, failure peek locations, gutter ▶ icons, and **Rerun Failed**.
-- **One-click `debugpy` debugging:** Debug web, worker, or test selections while preserving your existing `launch.json` entries.
-- **Structured log streaming:** Bounded 1 MiB rings per stream with process/severity/static-asset filtering, secret redaction, and explicit rotation/gap markers.
+- **Native VS Code Test Explorer:** Discovers your tests automatically without running Python imports - supporting `FrappeTestCase`, `IntegrationTestCase`, `UnitTestCase`, `unittest.TestCase`, custom `*TestCase` subclasses, `async def test_*`, and `@parameterized.expand`.
+  - Works seamlessly across **Frappe `v14`, `v15`, and `v16+`** with version-aware CLI flags.
+  - Live pass/fail/skip streaming, inline failure peek locations, gutter ▶ icons, and **Rerun Failed**.
+- **One-click `debugpy` debugging:** Debug web, worker, or test runs without clobbering your existing `launch.json`.
+- **Structured log streaming:** Filter by process, severity, or static assets with automatic secret redaction and low memory usage.
 
 [Testing, debugging and logs guide](docs/testing-debugging-and-logs.md)
 
 ---
 
-### Live-Site Workbench (Opt-In & Explicit)
+### Explorer, Inspector, Live-Site Workbench & Snippets
 
-All live operations are strictly opt-in, site-scoped, and never run automatically on open or save:
+- **Frappe Explorer & 5-tab DocType Inspector:** Browse **All**, **DocTypes**, **Reports**, and **Hooks** with instant search, inspect effective fields & hook execution chains, visualize **Relationship Graphs**, expand **Commands** & **Hooks** (with cron descriptions), and open Desk directly.
+- **Live-Site Workbench (strictly opt-in):** Run isolated **`.frappenb` Site Notebooks**, peek records with server-enforced ACLs, diff live customizations against your workspace, and test endpoints with masked auth headers.
+- **22 Snippets & 5 Previewed Scaffolds:** Tab-complete common Python (`fwhitelist`, `fgetall`, `fqb`, `fdocevents`, `fscheduler`, `ffixtures`, …) and JS (`fform`, `fcall`, `fbtn`, …) patterns, or scaffold patches, APIs, scheduled jobs, and `.d.ts` interfaces with Refactor Preview.
+- **Headless CI Validation:** Run `python/validate_ci.py` in CI pipelines for machine-readable output and clear exit codes (`0` clean, `1` findings, `2` invalid).
 
-- **`.frappenb` Site Notebooks:** Run isolated Python cells against the active site with explicit confirmation; outputs are never written back to source files.
-- **Quick Record Peeker:** Read-only, server-enforced ACL previews with explicit field selection and pagination.
-- **Live vs. Workspace Diff:** Compare DocTypes, Custom Fields, Property Setters, Scripts, Print Formats, Reports, and Fixtures with typed diffs.
-- **Endpoint HTTP Workbench:** Override-aware request previews, per-request confirmation, masked auth headers, and zero automatic redirects or retries.
-
-[Live-site workbench guide](docs/live-site-workbench.md)
+[Explorer & Inspector](docs/explorer-and-doctype-inspector.md) · [Live-Site Workbench](docs/live-site-workbench.md) · [Snippets & Scaffolding](docs/snippets-and-scaffolding.md) · [Headless CI](docs/ci-validation.md)
 
 ---
 
-### Snippets, Scaffolding & Headless CI
+### AI & Embedded MCP Server
 
-- **22 native VS Code snippets** (expand with `Tab`):
-  - **Python (14):** `fwhitelist`, `fwhitelist_guest`, `fgetlist`, `fgetall`, `fqb`, `fdbget`, `fdbset`, `fdbsetsingle`, `fgetdoc`, `fnewdoc`, `fdocevents`, `fscheduler`, `foverride`, `ffixtures`
-  - **JavaScript (8):** `fform`, `fcall`, `fxcall`, `ffrmcall`, `fdbget`, `fdblist`, `fbtn`, `fbtng`
-- **5 previewed multi-file scaffolds** (Refactor Preview before writing): New Patch, New Whitelisted API / Background Job, New Scheduled Job, Generate TypeScript Interface (`.d.ts`), and Generate Fixture Filter Snippet.
-- **Headless CI validation (`python/validate_ci.py`):** Run the exact same diagnostic engine in CI pipelines and stream machine-readable NDJSON (schema v1) with deterministic exit codes (`0` clean, `1` findings, `2` incomplete/invalid).
+Give your AI coding assistants grounded, accurate knowledge of your Frappe workspace via the built-in localhost **Model Context Protocol (MCP)** server (local, authenticated, and enabled by default).
 
-[Snippets & scaffolding](docs/snippets-and-scaffolding.md) · [Headless CI validation](docs/ci-validation.md)
+- **11 read-only MCP tools:** `get_effective_doctype`, `trace_doctype_hooks`, `resolve_frappe_symbol`, `search_whitelisted_apis`, `find_doctype_references`, `find_field_usages`, `explain_permission_chain`, `list_bench_commands`, `list_scheduler_jobs`, `find_api_usages`, and `validate_frappe_file`.
+- **2 opt-in Bench tools** *(disabled by default)*: `run_frappe_tests` and `inspect_live_customizations`.
+- **3 MCP resources & 3 prompts:** Bench overview, merged/traced hooks, and guided prompts for safe overrides, whitelisted APIs, and idempotent patches.
+- **5 bundled VS Code Chat Skills:** `frappe-controllers`, `erpnext-safe-extensions`, `frappe-queries-and-perf`, `frappe-client-scripts`, and `frappe-patches-and-fixtures`.
+- **Works with external clients:** Run **Frappe: Extension: Copy / Generate MCP Config** for Claude Code, Cursor, or other MCP clients.
 
----
+> **Try asking your assistant:**
+> *"Which fields does Sales Invoice have in my workspace, including custom fields?"*
+> *"Trace every hook and controller override attached to Delivery Note."*
 
-## Fast, Local & Safe by Design
-
-- **Zero runtime `import frappe`:** Static analysis never imports or executes your workspace code.
-- **Fast incremental index:** Single normalized **SQLite + FTS5** cache using a `(dev, ino, mtime_ns, size)` fast-path — unchanged files are never re-hashed on warm startup.
-- **Works offline:** Source intelligence, diagnostics, Explorer, Inspector, and Static SQL Preview work even when no site or database is running.
-- **Low memory overhead:** On-demand tree loading, bounded log/output rings, and webviews that persist state without `retainContextWhenHidden: true`.
-- **Secrets stay redacted:** Sensitive values and tokens are redacted before buffering, logging, or display.
+[Set up AI & MCP](docs/ai.md)
 
 ---
 
 ## Get Started in 3 Steps
 
-1. **Install** **Frappe Framework Support for VS Code** from the Extensions view, or run:
+1. **Install** **Frappe Framework Support for VS Code** from the Marketplace, or run:
 
    ```bash
    code --install-extension saivineeth.frappe-vscode
    ```
 
-2. **Open** your Frappe Bench or app workspace in VS Code (local, WSL, SSH, or Dev Container) and select your bench's Python interpreter.
-3. **Start coding** — open any Python controller, JavaScript form script, or `hooks.py`. Use the **Frappe** sidebar for Explorer and AI & MCP, and the **Problems** panel for diagnostics.
+2. **Open** your Frappe Bench or app folder in VS Code (local, WSL, SSH, or Dev Container) and select your bench's Python interpreter.
+3. **Start coding!** Open any controller, form script, or `hooks.py`. Check the **Frappe** sidebar for Explorer and AI & MCP, open the **Bench Dashboard** via `Frappe: Bench: Dashboard` (or `Frappe: Extension: Show Quick Menu`), and use the **Problems** panel for live diagnostics.
 
 ### Requirements
 
 | Requirement | Details |
 | --- | --- |
-| VS Code | `1.109.0` or later |
-| Required dependency | Microsoft Python (`ms-python.python`) |
-| Python runtime | Standard 64-bit CPython `3.11`–`3.14` (required for native JS `tree-sitter` analysis; Python & DocType JSON work even if JS parsing is unavailable) |
-| Frappe versions | Versioned API & hooks registry for `v15` and `v16` (`auto` detected by default); Test Explorer also supports `v14` CLI selectors |
+| **VS Code** | `1.109.0` or later |
+| **Required Extension** | Microsoft Python (`ms-python.python`) |
+| **Python Runtime** | 64-bit CPython `3.11`–`3.14` (for full JS analysis; Python & DocType JSON work even without it) |
+| **Frappe Versions** | Versioned API & hooks registry for `v15` and `v16` (`auto` detected); Test Explorer also supports `v14` |
 
-### Common Settings
+### Popular Settings
 
 ```json
 {
@@ -236,7 +201,25 @@ All live operations are strictly opt-in, site-scoped, and never run automaticall
 }
 ```
 
-See the full [Commands and Settings Reference](docs/reference.md) for all 20 settings and 58 contributed commands (21 top-level in the Command Palette + Quick Menu and contextual menus).
+See the [Commands & Settings Reference](docs/reference.md) for all 20 settings and 58 contributed commands.
+
+---
+
+## Fast, Local & Safe by Design
+
+- **Core features work offline:** IntelliSense, hooks/cron previews, diagnostics, Explorer, and Inspector work even when your site or database is stopped.
+- **Never executes your code:** Static analysis inspects your workspace safely without running or importing your apps.
+- **Fast on large benches:** Unchanged files are skipped on warm startups so VS Code stays responsive.
+- **Secrets stay redacted:** Sensitive values and tokens are automatically redacted before buffering, logging, or display.
+
+<details>
+<summary>Under the hood (for curious developers)</summary>
+
+- Backed by a local incremental **SQLite + FTS5** index with zero runtime `import frappe`.
+- Native **JavaScript `tree-sitter`** parsing alongside Python AST and DocType JSON analysis.
+- Headless CI runner (`python/validate_ci.py`) streams **NDJSON (schema v1)** for automated pipelines.
+
+</details>
 
 ---
 
@@ -245,9 +228,8 @@ See the full [Commands and Settings Reference](docs/reference.md) for all 20 set
 | Guide | What it covers |
 | --- | --- |
 | [Getting Started](docs/getting-started.md) | Installation, bench detection, Python runtime, cache maintenance |
-| [Editor Intelligence](docs/editor-intelligence.md) | Completions, navigation, semantic highlighting, Static SQL, Rename Impact |
+| [Editor Intelligence](docs/editor-intelligence.md) | Completions, navigation, hooks/cron, semantic highlighting, Rename Impact |
 | [Diagnostics](docs/diagnostics/README.md) | All 89 `FR-*` rules, [configuration](docs/diagnostics/configuration.md), and [56 quick actions](docs/diagnostics/quick-actions.md) |
-| [AI & MCP](docs/ai.md) | Embedded MCP server, external clients, Chat Skills, validation tool |
 | [Bench & Sites](docs/bench-and-sites.md) | 7-tab dashboard, site/app lifecycle, Bench CLI commands, tiered safety |
 | [Explorer & Inspector](docs/explorer-and-doctype-inspector.md) | Native TreeView, 5-tab Inspector, Relationship Graph, Reports |
 | [Testing, Debugging & Logs](docs/testing-debugging-and-logs.md) | Test Explorer, `debugpy`, structured log streaming |
@@ -255,6 +237,7 @@ See the full [Commands and Settings Reference](docs/reference.md) for all 20 set
 | [Snippets & Scaffolding](docs/snippets-and-scaffolding.md) | Native snippets and previewed multi-file generators |
 | [Jinja Templates](docs/templates.md) | Template context, child-table loops, Jinja hooks |
 | [Headless CI Validation](docs/ci-validation.md) | `validate_ci.py`, NDJSON schema v1, exit codes |
+| [AI & MCP](docs/ai.md) | Embedded MCP server, external clients, Chat Skills, validation tool |
 | [Troubleshooting](docs/troubleshooting.md) | Common setup issues, parser checks, index cache tools |
 
 ---
@@ -263,6 +246,6 @@ See the full [Commands and Settings Reference](docs/reference.md) for all 20 set
 
 Frappe Framework Support for VS Code is open source under the [MIT License](LICENSE).
 
-If it saves you time on Frappe or ERPNext projects, please consider [leaving a Marketplace review](https://marketplace.visualstudio.com/items?itemName=saivineeth.frappe-vscode&ssr=false#review-details) or [starring the repository on GitHub](https://github.com/saivineeth100/frappe-vscode).
+Enjoying the extension? [Leave a quick review on the Marketplace](https://marketplace.visualstudio.com/items?itemName=saivineeth.frappe-vscode&ssr=false#review-details) or [star the repo on GitHub](https://github.com/saivineeth100/frappe-vscode) - it helps other Frappe & ERPNext developers find it!
 
 [Report a Bug](https://github.com/saivineeth100/frappe-vscode/issues/new?template=01-bug.yml) · [Diagnostic Feedback](https://github.com/saivineeth100/frappe-vscode/issues/new?template=02-diagnostic.yml) · [Suggest a Feature](https://github.com/saivineeth100/frappe-vscode/issues/new?template=03-feature.yml) · [Support](SUPPORT.md) · [Contribute](CONTRIBUTING.md) · [Security](SECURITY.md) · [Sponsor](https://github.com/sponsors/saivineeth100)

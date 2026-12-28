@@ -116,7 +116,7 @@ export function registerCacheCommands(deps: CacheCommandsDeps): vscode.Disposabl
                 `Coverage: ${stats.coverage}`,
                 `Tree-sitter JS: ${jsStatus}`,
             ].join(' · ');
-            await vscode.window.showInformationMessage(`Frappe Index Statistics — ${summary}`);
+            await vscode.window.showInformationMessage(`Frappe Index Statistics - ${summary}`);
         } catch (error) {
             vscode.window.showErrorMessage('Failed to read Frappe index statistics.');
             traceError(String(error));

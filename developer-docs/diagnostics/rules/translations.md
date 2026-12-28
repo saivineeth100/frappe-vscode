@@ -53,9 +53,9 @@ Examples illustrate documented localization patterns; they are not executed test
 | `FR-TR-003` | `whitespace-python` | PYTHON | all | any | any | `frappe-translation-trailing-spaces` |
 | `FR-TR-003` | `whitespace-js` | JAVASCRIPT | all | any | any | `frappe-translation-trailing-spaces` |
 | `FR-TR-003` | `whitespace-embedded` | EMBEDDED_JS | all | eligible-embedded-unit | any | `frappe-translation-trailing-spaces` |
-| `FR-TR-004` | `native-format` | PYTHON | all | any | any | — |
+| `FR-TR-004` | `native-format` | PYTHON | all | any | any | - |
 | `FR-TR-004` | `upstream-format` | PYTHON | all | any | any | `frappe-translation-python-formatting` |
-| `FR-TR-005` | `native-template` | JAVASCRIPT | all | any | any | — |
+| `FR-TR-005` | `native-template` | JAVASCRIPT | all | any | any | - |
 | `FR-TR-005` | `upstream-template` | JAVASCRIPT | all | any | any | `frappe-translation-js-formatting` |
 | `FR-TR-005` | `embedded-template` | EMBEDDED_JS | all | eligible-embedded-unit | any | `frappe-translation-js-formatting` |
 | `FR-TR-006` | `python-split` | PYTHON | all | any | any | `frappe-translation-python-splitting` |
@@ -213,7 +213,7 @@ Translate the stable message template first, then substitute values. This makes 
 
 Python examples use `from frappe import _`. `invoice_no` is an existing plain string. The Before/After pairs illustrate template-first translation, not guaranteed identical locale/catalogue behavior.
 
-### Before — Python
+### Before - Python
 
 **What changes:** Translate the static key **`"Invoice {0} is ready"`** first, then call `.format(invoice_no)` on the translated result instead of using an f-string.
 
@@ -226,13 +226,13 @@ message = _(f"Invoice {invoice_no} is ready")
 
 </details>
 
-### After — Python
+### After - Python
 
 ```python
 message = _("Invoice {0} is ready").format(invoice_no)
 ```
 
-### Before — Python
+### Before - Python
 
 **What changes:** Replace `%s` with **`{0}`** in the translation key and move substitution to `.format(invoice_no)` after translation.
 
@@ -245,15 +245,15 @@ message = _("Invoice %s is ready" % invoice_no)
 
 </details>
 
-### After — Python
+### After - Python
 
 ```python
 message = _("Invoice {0} is ready").format(invoice_no)
 ```
 
-### Before — Python
+### Before - Python
 
-**What changes:** Move **`.format(invoice_no)`** outside `_()` — translate the static key before formatting.
+**What changes:** Move **`.format(invoice_no)`** outside `_()` - translate the static key before formatting.
 
 <details>
 <summary>View original code</summary>
@@ -264,13 +264,13 @@ message = _("Invoice {0} is ready".format(invoice_no))
 
 </details>
 
-### After — Python
+### After - Python
 
 ```python
 message = _("Invoice {0} is ready").format(invoice_no)
 ```
 
-### Before — Python
+### Before - Python
 
 **What changes:** Pass **`"Invoice {0} is ready"`** directly to `_()` and format afterward instead of translating an already formatted `key`.
 
@@ -284,7 +284,7 @@ message = _(key)
 
 </details>
 
-### After — Python
+### After - Python
 
 ```python
 message = _("Invoice {0} is ready").format(invoice_no)
@@ -296,7 +296,7 @@ message = _("Invoice {0} is ready").format(invoice_no)
 
 **When reported and exclusions:** Native branch: interpolated f-string or proven string percent format, direct or unique reaching origin; verified first key role. Upstream branch: literal percent format or literal-receiver .format (including zero arguments), direct or reaching assignment, exactly one translation argument. Static f-string is not a native match; numeric modulo and unrelated .format are excluded. Unknown origins partial. Native and upstream percent matches coalesce. Highlight the key use; suppress at call start, not earlier assignment.
 
-**Quick action:** `frappe.fix.format-python-after-translation` — reviewed edit only with exact formatting equivalence and preserved evaluation/context. No guessed conversion for arbitrary percent/specifiers, side effects, shared assignments or catalogue collisions. All variants require explicit review; none participates in Fix All.
+**Quick action:** `frappe.fix.format-python-after-translation` - reviewed edit only with exact formatting equivalence and preserved evaluation/context. No guessed conversion for arbitrary percent/specifiers, side effects, shared assignments or catalogue collisions. All variants require explicit review; none participates in Fix All.
 
 **Suppression:** use the canonical ID `FR-TR-004` with the documented anchor. Upstream `nosemgrep` selector removes only its allocated support; it cannot remove independent native support. Use scoped policy for strict JSON where no actual inner comment can be safely used. See [suppression guidance](../configuration.md).
 
@@ -311,7 +311,7 @@ Use an ordinary quoted key with indexed placeholders and the translator’s repl
 
 JavaScript examples use the Frappe-provided `__` binding. `invoiceNo` is an existing plain string. The replacement array and cooked literal must be verified for the installed version.
 
-### Before — JavaScript
+### Before - JavaScript
 
 **What changes:** Use **`__("Invoice {0} is ready", [invoiceNo])`** instead of interpolating the template literal before translation.
 
@@ -324,13 +324,13 @@ const message = __(`Invoice ${invoiceNo} is ready`);
 
 </details>
 
-### After — JavaScript
+### After - JavaScript
 
 ```javascript
 const message = __("Invoice {0} is ready", [invoiceNo]);
 ```
 
-### Before — JavaScript
+### Before - JavaScript
 
 **What changes:** Replace the template-literal delimiters with double quotes: **`__("Ready")`**. The static message stays the same.
 
@@ -343,7 +343,7 @@ const message = __(`Ready`);
 
 </details>
 
-### After — JavaScript
+### After - JavaScript
 
 ```javascript
 const message = __("Ready");
@@ -355,11 +355,11 @@ const message = __("Ready");
 
 **When reported and exclusions:** Native standalone JS: direct untagged template with actual substitutions, including extra arguments. Upstream standalone/embedded: exactly one direct untagged template argument, including static backticks. Assigned/tagged templates, ordinary strings and unrelated translator shadows excluded. Escaped interpolation marker is not a substitution. Native branch not selected in JSON. Overlapping standalone matches coalesce. Highlight template; suppress at call start.
 
-**Quick action:** `frappe.fix.format-js-after-translation` — reviewed edit with exact cooked segments, coercion, placeholder mapping, context and replacement-array semantics; unknown Symbol/object/null conversions or extra arguments require review. All variants require explicit review; none participates in Fix All.
+**Quick action:** `frappe.fix.format-js-after-translation` - reviewed edit with exact cooked segments, coercion, placeholder mapping, context and replacement-array semantics; unknown Symbol/object/null conversions or extra arguments require review. All variants require explicit review; none participates in Fix All.
 
 **Suppression:** use the canonical ID `FR-TR-005` with the documented anchor. Upstream `nosemgrep` selector removes only its allocated support; it cannot remove independent native support. Use scoped policy for strict JSON where no actual inner comment can be safely used. See [suppression guidance](../configuration.md).
 
-### Before and After — embedded Client Script
+### Before and After - embedded Client Script
 
 **What changes:** Inside the embedded script, replace template interpolation with **`__("Invoice {0} is ready", [frm.doc.name])`**; retain the Client Script context and use only with supported substitution semantics.
 

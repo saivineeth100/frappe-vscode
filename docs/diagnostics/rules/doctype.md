@@ -6,14 +6,14 @@ Read the explanation and example for the diagnostic code in your editor. Example
 
 ## On this page
 
-- [FR-DT-001 — Unknown DocType](#fr-dt-001)
-- [FR-DT-002 — Unknown field](#fr-dt-002)
-- [FR-DT-003 — Invalid field relationship](#fr-dt-003)
-- [FR-DT-004 — Incompatible Single DocType read](#fr-dt-004)
-- [FR-DT-005 — Submit hook on a non-submittable DocType](#fr-dt-005)
-- [FR-DT-006 — Incompatible Single DocType write](#fr-dt-006)
-- [FR-DT-007 — Non-table field used as table](#fr-dt-007)
-- [FR-DT-008 — Non-DB field used in database query](#fr-dt-008)
+- [FR-DT-001 - Unknown DocType](#fr-dt-001)
+- [FR-DT-002 - Unknown field](#fr-dt-002)
+- [FR-DT-003 - Invalid field relationship](#fr-dt-003)
+- [FR-DT-004 - Incompatible Single DocType read](#fr-dt-004)
+- [FR-DT-005 - Submit hook on a non-submittable DocType](#fr-dt-005)
+- [FR-DT-006 - Incompatible Single DocType write](#fr-dt-006)
+- [FR-DT-007 - Non-table field used as table](#fr-dt-007)
+- [FR-DT-008 - Non-DB field used in database query](#fr-dt-008)
 
 <a id="fr-dt-001"></a>
 ## Unknown DocType (FR-DT-001)
@@ -28,7 +28,7 @@ Check a DocType name or the app that provides it. A missing reference is reporte
 
 If `frappe.get_doc("Custmer", name)` refers to Customer, use `frappe.get_doc("Customer", name)`. If the spelling is correct, check the active site and installed apps.
 
-**What changes:** `Custmer` → **`Customer`** — use the actual DocType name.
+**What changes:** `Custmer` → **`Customer`** - use the actual DocType name.
 
 <details>
 <summary>View original code</summary>
@@ -47,7 +47,7 @@ frappe.get_doc("Custmer", name)
 frappe.get_doc("Customer", name)
 ```
 
-Further reading: [Document API — get_doc](https://docs.frappe.io/framework/user/en/api/document) · [ERPNext Customer schema](https://github.com/frappe/erpnext/blob/develop/erpnext/selling/doctype/customer/customer.json) · [Bench commands](https://docs.frappe.io/framework/user/en/bench/frappe-commands).
+Further reading: [Document API - get_doc](https://docs.frappe.io/framework/user/en/api/document) · [ERPNext Customer schema](https://github.com/frappe/erpnext/blob/develop/erpnext/selling/doctype/customer/customer.json) · [Bench commands](https://docs.frappe.io/framework/user/en/bench/frappe-commands).
 
 **Quick fixes (when available):** [Replace DocType](../quick-actions.md#replace-doctype), [Install app](../quick-actions.md#install-app). Review before applying.
 
@@ -68,7 +68,7 @@ For a Sales Invoice with a `grand_total` field, correct a typo such as `grand_to
 
 Assuming `name` is the intended invoice identifier and `grand_total` exists:
 
-**What changes:** `grand_totl` → **`grand_total`** — correct just the field name to match the Sales Invoice schema.
+**What changes:** `grand_totl` → **`grand_total`** - correct just the field name to match the Sales Invoice schema.
 
 <details>
 <summary>View original code</summary>
@@ -87,7 +87,7 @@ frappe.db.get_value("Sales Invoice", name, "grand_totl")
 frappe.db.get_value("Sales Invoice", name, "grand_total")
 ```
 
-Further reading: [Database API — get_value](https://docs.frappe.io/framework/user/en/api/database) · [Sales Invoice schema](https://github.com/frappe/erpnext/blob/develop/erpnext/accounts/doctype/sales_invoice/sales_invoice.json) · [Document API — doc.append](https://docs.frappe.io/framework/user/en/api/document).
+Further reading: [Database API - get_value](https://docs.frappe.io/framework/user/en/api/database) · [Sales Invoice schema](https://github.com/frappe/erpnext/blob/develop/erpnext/accounts/doctype/sales_invoice/sales_invoice.json) · [Document API - doc.append](https://docs.frappe.io/framework/user/en/api/document).
 
 **Quick fixes (when available):** [Replace field](../quick-actions.md#replace-field). Review before applying.
 
@@ -121,7 +121,7 @@ Check that the read API and the target DocType are compatible for your framework
 
 For v15, supported `get_value` reads of Single settings are legitimate. Use `get_single_value` when it fits the intended scalar read; do not change result shape, cache behavior or filters merely to follow a convention.
 
-Further reading: [Database API — get_single_value](https://docs.frappe.io/framework/user/en/api/database) · [System Settings controller](https://github.com/frappe/frappe/blob/develop/frappe/core/doctype/system_settings/system_settings.py) · [Customer schema](https://github.com/frappe/erpnext/blob/develop/erpnext/selling/doctype/customer/customer.json).
+Further reading: [Database API - get_single_value](https://docs.frappe.io/framework/user/en/api/database) · [System Settings controller](https://github.com/frappe/frappe/blob/develop/frappe/core/doctype/system_settings/system_settings.py) · [Customer schema](https://github.com/frappe/erpnext/blob/develop/erpnext/selling/doctype/customer/customer.json).
 
 **Quick fixes (when available):** [Single read](../quick-actions.md#single-read). Review before applying.
 
@@ -155,7 +155,7 @@ Check whether the selected write API supports the target DocType. Version-specif
 
 If a regular DocType is passed to a Single-only write API, verify the actual record and choose a compatible operation. Do not replace a write automatically when persistence, permissions or effects may change.
 
-Further reading: [Frappe database implementation — set_single_value](https://github.com/frappe/frappe/blob/develop/frappe/database/database.py).
+Further reading: [Frappe database implementation - set_single_value](https://github.com/frappe/frappe/blob/develop/frappe/database/database.py).
 
 **Quick fixes (when available):** [Single write](../quick-actions.md#single-write). Review before applying.
 
@@ -172,7 +172,7 @@ A child-row operation needs a field that actually holds a child table.
 
 Assume Sales Invoice has a Link field `customer` and a Table field `items`. If you intend to append an invoice line, use `inv.append("items", {...})`, not `inv.append("customer", {...})`. Check the child row's fields and intended behavior.
 
-Further reading: [Document API — doc.append](https://docs.frappe.io/framework/user/en/api/document) · [Sales Invoice schema](https://github.com/frappe/erpnext/blob/develop/erpnext/accounts/doctype/sales_invoice/sales_invoice.json) · [Form Scripts — frm.add_child and frm.refresh_field](https://docs.frappe.io/framework/user/en/api/form).
+Further reading: [Document API - doc.append](https://docs.frappe.io/framework/user/en/api/document) · [Sales Invoice schema](https://github.com/frappe/erpnext/blob/develop/erpnext/accounts/doctype/sales_invoice/sales_invoice.json) · [Form Scripts - frm.add_child and frm.refresh_field](https://docs.frappe.io/framework/user/en/api/form).
 
 **Quick fixes (when available):** [Replace field](../quick-actions.md#replace-field). Review before applying.
 

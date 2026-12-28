@@ -6,14 +6,14 @@ Messages and action labels are part of the application's user interface. Keep th
 
 ## Rules in this category
 
-- [FR-UX-001 — Untranslated user-facing message](#fr-ux-001)
-- [FR-UX-002 — Untranslated button label](#fr-ux-002)
+- [FR-UX-001 - Untranslated user-facing message](#fr-ux-001)
+- [FR-UX-002 - Untranslated button label](#fr-ux-002)
 
 ## Applicability
 
 | Canonical ID | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|---|
-| `FR-UX-001` | `native-python-message` | PYTHON | all | any | any | — |
+| `FR-UX-001` | `native-python-message` | PYTHON | all | any | any | - |
 | `FR-UX-001` | `upstream-python-message` | PYTHON | all | any | any | `frappe-missing-translate-function-python` |
 | `FR-UX-001` | `upstream-js-message` | JAVASCRIPT | all | any | any | `frappe-missing-translate-function-js` |
 | `FR-UX-002` | `button-label` | JAVASCRIPT | all | any | any | `frappe-missing-translation-button-text` |
@@ -27,7 +27,7 @@ Both rules are enabled, configurable warnings. They apply to standalone source i
 
 Translate authored message text at the presentation boundary. Frappe's [translation guide](https://docs.frappe.io/framework/user/en/translations) describes literal keys and positional formatting. Its [Python dialog API](https://docs.frappe.io/framework/user/en/api/py-dialog) distinguishes message content, title and exception arguments. The v15 [server implementation](https://raw.githubusercontent.com/frappe/frappe/version-15/frappe/__init__.py) defines `msgprint` with `msg` and `title`, and `throw` forwards these to `msgprint` with the exception. These sources support the following original examples; they do not prove the planned detector has been executed.
 
-### Before — raw Python message
+### Before - raw Python message
 
 **What changes:** Import `_` from Frappe and wrap **`"Invalid reference"`** in `_()`; keep `frappe.throw` unchanged.
 
@@ -42,7 +42,7 @@ frappe.throw("Invalid reference")
 
 </details>
 
-### After — translate the literal
+### After - translate the literal
 
 ```python
 import frappe
@@ -53,7 +53,7 @@ frappe.throw(_("Invalid reference"))
 
 The same exception operation is retained. The text is a catalogue key; actual translation depends on the user's language and available entries. The official translation guide and upstream `frappe-missing-translate-function-python` support this direct-literal correction.
 
-### Before — explicit message keyword
+### Before - explicit message keyword
 
 **What changes:** Import `_` and change the message to **`msg=_("Changes saved")`**, preserving the keyword binding.
 
@@ -68,7 +68,7 @@ frappe.msgprint(msg="Changes saved")
 
 </details>
 
-### After — preserve argument binding
+### After - preserve argument binding
 
 ```python
 import frappe
@@ -79,9 +79,9 @@ frappe.msgprint(msg=_("Changes saved"))
 
 The v15 `msgprint` signature and official Python dialog documentation establish this keyword. The native branch covers it where the actual invocation contract verifies the message role; the upstream positional branch alone does not.
 
-### Before — independent untranslated title
+### Before - independent untranslated title
 
-**What changes:** `title="Validation failed"` → **`title=_("Validation failed")`** — translate the title independently.
+**What changes:** `title="Validation failed"` → **`title=_("Validation failed")`** - translate the title independently.
 
 <details>
 <summary>View original code</summary>
@@ -95,7 +95,7 @@ frappe.throw(_("Invalid reference"), title="Validation failed")
 
 </details>
 
-### After — translate the title separately
+### After - translate the title separately
 
 ```python
 import frappe
@@ -106,7 +106,7 @@ frappe.throw(_("Invalid reference"), title=_("Validation failed"))
 
 Both presentation roles can be localized without changing the exception class. The explicit `title=` pattern is present in the upstream YAML and its Python fixture. The server source confirms title forwarding. A raw body and raw title can each receive their own warning.
 
-### Before — concatenate a sentence from fragments
+### Before - concatenate a sentence from fragments
 
 **What changes:** Translate the complete sentence **`"Reference {0} is invalid"`** and call `.format(reference)` afterward; add the `_` import. Review the original string-expression intent.
 
@@ -122,7 +122,7 @@ frappe.throw("Reference " + reference + " is invalid")
 
 </details>
 
-### After — translate the complete sentence before substitution
+### After - translate the complete sentence before substitution
 
 ```python
 import frappe
@@ -133,7 +133,7 @@ frappe.throw(_("Reference {0} is invalid").format(reference))
 
 The [translation guide, Variables and Blocks](https://docs.frappe.io/framework/user/en/translations) supports a single sentence with positional substitution. Review argument type, evaluation order, escaping and catalogue impact before adapting this example. It is a manual correction for a dynamic expression, not a claim that the extension can safely convert arbitrary concatenations.
 
-### Before — raw JavaScript dialog and alert messages
+### Before - raw JavaScript dialog and alert messages
 
 **What changes:** Wrap **`"Changes saved"`** and **`"Export ready"`** with `__()`; the alert duration remains `5`.
 
@@ -147,7 +147,7 @@ frappe.show_alert("Export ready", 5);
 
 </details>
 
-### After — translate at the call boundary
+### After - translate at the call boundary
 
 ```javascript
 frappe.msgprint(__("Changes saved"));
@@ -156,9 +156,9 @@ frappe.show_alert(__("Export ready"), 5);
 
 The [JavaScript Dialog API](https://docs.frappe.io/framework/user/en/api/dialog) documents message display and the alert duration. The [v15 message implementation](https://raw.githubusercontent.com/frappe/frappe/version-15/frappe/public/js/frappe/ui/messages.js) accepts string messages and converts alerts into a message object. The upstream `frappe-missing-translate-function-js` covers these direct literal forms. Duration and other arguments are unchanged.
 
-### Before — raw JavaScript validation message
+### Before - raw JavaScript validation message
 
-**What changes:** `"Choose a reference"` → **`__("Choose a reference")`** — translate the message without changing the throw operation.
+**What changes:** `"Choose a reference"` → **`__("Choose a reference")`** - translate the message without changing the throw operation.
 
 <details>
 <summary>View original code</summary>
@@ -169,7 +169,7 @@ frappe.throw("Choose a reference");
 
 </details>
 
-### After — preserve the throw operation
+### After - preserve the throw operation
 
 ```javascript
 frappe.throw(__("Choose a reference"));
@@ -215,7 +215,7 @@ flowchart LR
 
 The diagram explains the intended literal-key and substitution workflow; not every message has placeholders, and the actual catalogue and runtime must be available.
 
-**Quick action:** `frappe.fix.wrap-user-message` — reviewed edit, no choices, no Fix All. It selects a single proven raw message or title, using a verified translator or a conflict-free authorized Python import. It cannot double-wrap, change unrelated arguments or infer an executable correction from a dynamic concatenation. A static plus expression can qualify only when the full expression is proven equivalent to one literal, with catalogue impact reviewed. Reject microtemplates, recovered/unknown bindings, changed evaluation or unsupported return semantics. Translating an empty message is not an unconditional useful correction; review intent and independent empty-key diagnostics. A JSON-encoded string passed to JS `msgprint` may have nonpresentation semantics (the v15 source parses strings beginning with `{`); review its role and do not blindly wrap it. No claim of universal semantic equivalence.
+**Quick action:** `frappe.fix.wrap-user-message` - reviewed edit, no choices, no Fix All. It selects a single proven raw message or title, using a verified translator or a conflict-free authorized Python import. It cannot double-wrap, change unrelated arguments or infer an executable correction from a dynamic concatenation. A static plus expression can qualify only when the full expression is proven equivalent to one literal, with catalogue impact reviewed. Reject microtemplates, recovered/unknown bindings, changed evaluation or unsupported return semantics. Translating an empty message is not an unconditional useful correction; review intent and independent empty-key diagnostics. A JSON-encoded string passed to JS `msgprint` may have nonpresentation semantics (the v15 source parses strings beginning with `{`); review its role and do not blindly wrap it. No claim of universal semantic equivalence.
 
 **Suppression:** anchor at the enclosing API call start, not an arbitrary literal line. `frappe-ignore: FR-UX-001` suppresses the canonical occurrence; `nosemgrep: frappe-missing-translate-function-python` or `nosemgrep: frappe-missing-translate-function-js` suppresses only the corresponding upstream support. The independent native Python support can survive. See [configuration](../configuration.md) for same-line/preceding-line comments and scoped policy.
 
@@ -226,9 +226,9 @@ The diagram explains the intended literal-key and substitution workflow; not eve
 
 Localize the label passed to the form toolbar without changing the callback. The official [custom-button guide](https://docs.frappe.io/framework/user/en/guides/app-development/adding-custom-button-to-form) demonstrates a translated button label inside a `frappe.ui.form.on` refresh handler. The [v15 form implementation](https://raw.githubusercontent.com/frappe/frappe/version-15/frappe/public/js/frappe/form/form.js) defines `add_custom_button(label, fn, group)` and passes the same label and callback to the page UI. It also indexes `custom_buttons` by label. These facts support the following reviewed correction, not a promise that all label rewrites are behavior-neutral.
 
-### Before — raw custom-button label
+### Before - raw custom-button label
 
-**What changes:** `"Show message"` → **`__("Show message")`** — translate only the custom-button label; keep the callback unchanged.
+**What changes:** `"Show message"` → **`__("Show message")`** - translate only the custom-button label; keep the callback unchanged.
 
 <details>
 <summary>View original code</summary>
@@ -245,7 +245,7 @@ frappe.ui.form.on("User", {
 
 </details>
 
-### After — translate only the button label
+### After - translate only the button label
 
 ```javascript
 frappe.ui.form.on("User", {
@@ -280,7 +280,7 @@ The `button-label` branch accepts a proven form-handler parameter of any spellin
 
 The same exact microtemplate predicate as `msgprint` and `throw` applies. There is no embedded JSON UX branch.
 
-**Quick action:** `frappe.fix.wrap-user-message` — reviewed edit, no choices, no Fix All. It wraps only the selected first argument after proving the form receiver, translator and current exact source. Preserve callback, group and other argument evaluation. If the label participates in application lookup or removal, review those uses and the catalogue effect; no automatic caller or data migration is authorized. Unknown form identity, template-like text, shadowed translation function or uncertain semantics mean guidance only.
+**Quick action:** `frappe.fix.wrap-user-message` - reviewed edit, no choices, no Fix All. It wraps only the selected first argument after proving the form receiver, translator and current exact source. Preserve callback, group and other argument evaluation. If the label participates in application lookup or removal, review those uses and the catalogue effect; no automatic caller or data migration is authorized. Unknown form identity, template-like text, shadowed translation function or uncertain semantics mean guidance only.
 
 **Suppression:** use `frappe-ignore: FR-UX-002` or `nosemgrep: frappe-missing-translation-button-text` at the call-start anchor according to [configuration](../configuration.md). Comments inside strings are not directives.
 

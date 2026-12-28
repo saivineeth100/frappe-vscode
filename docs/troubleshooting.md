@@ -20,8 +20,8 @@ Open View → Output and select **Frappe Framework Support for VS Code** (or run
 
 An incompatible cache, another unverified writer or insufficient disk space can prevent indexing and validation. Do not manually remove a live SQLite WAL/SHM file or site data. Use the built-in maintenance commands instead:
 
-- **Frappe: Show Index Statistics** (`frappe-vscode.showIndexStatistics`) — inspect indexed file/DocType/symbol counts, DB size, coverage status and parser availability.
-- **Frappe: Clear Diagnostic Cache** (`frappe-vscode.clearDiagnosticCache`) — clear cached diagnostic results without rebuilding the semantic index.
-- **Frappe: Reindex Bench Cache** (`frappe-vscode.reindexBench`) — force a full authorized reconciliation from disk.
+- **Frappe: Show Index Statistics** (`frappe-vscode.showIndexStatistics`) - inspect indexed file/DocType/symbol counts, DB size, coverage status and parser availability.
+- **Frappe: Clear Diagnostic Cache** (`frappe-vscode.clearDiagnosticCache`) - clear cached diagnostic results without rebuilding the semantic index.
+- **Frappe: Reindex Bench Cache** (`frappe-vscode.reindexBench`) - force a full authorized reconciliation from disk.
 
 Unknown coverage is not a clean validation result.

@@ -272,7 +272,7 @@ SMALL has 10 apps and 1,000 files. Preserve separate original 100k patch stress 
 
 Count index-stage and validation-stage acquisitions/parses independently. Reuse each retained prepared revision; eviction or a separate capture may require reacquisition. Do not retain 100,000 complete syntax trees to meet a global counter. One parse per capture or retained live revision, no per-rule parse, and no unrelated reparse on targeted changes remain controlling. Measure physical reads, digest bytes and logical captures separately. No semantic or coverage compromise to reach latency ceilings.
 
-### Target ceilings — not measurements
+### Target ceilings - not measurements
 
 | Metric on reference profile | release ceiling |
 |---|---|

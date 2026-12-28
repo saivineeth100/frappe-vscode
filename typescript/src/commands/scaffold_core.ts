@@ -61,7 +61,7 @@ export function insertPatchIntoPatchesTxt(
 
 export function buildPatchStub(dottedPatch: string, description: string): string {
     return [
-        `"""Patch: ${dottedPatch}${description ? ` — ${description}` : ''}."""`,
+        `"""Patch: ${dottedPatch}${description ? ` - ${description}` : ''}."""`,
         '',
         'import frappe',
         '',
@@ -184,7 +184,7 @@ export function formatStaticSqlPreviewMarkdown(dto: SqlPreviewDto): string {
             `# Static SQL Preview (${dto.dialect})`,
             '',
             `- **Dialect:** \`${dto.dialect}\``,
-            `- **Coverage:** Unsupported (static AST only — no live database query executed)`,
+            `- **Coverage:** Unsupported (static AST only - no live database query executed)`,
             '',
             `> **Unsupported:** ${dto.reason ?? 'Dynamic or non-literal query expression.'}`,
             '',
@@ -193,19 +193,18 @@ export function formatStaticSqlPreviewMarkdown(dto: SqlPreviewDto): string {
     const paramLines =
         dto.params.length > 0
             ? dto.params
-                  .map(
-                      (p) =>
-                          `- \`$${p.index}\`${p.field_name ? ` (\`${p.field_name}\`)` : ''}: \`${
-                              p.redacted ? '<redacted>' : JSON.stringify(p.value)
-                          }\``,
-                  )
-                  .join('\n')
+                .map(
+                    (p) =>
+                        `- \`$${p.index}\`${p.field_name ? ` (\`${p.field_name}\`)` : ''}: \`${p.redacted ? '<redacted>' : JSON.stringify(p.value)
+                        }\``,
+                )
+                .join('\n')
             : '- *(none)*';
     return [
         `# Static SQL Preview (${dto.dialect}${dto.source_kind ? ` · ${dto.source_kind}` : ''})`,
         '',
         `- **Dialect:** \`${dto.dialect}\``,
-        `- **Coverage:** Read-only static AST compilation — no live site or database query executed.`,
+        `- **Coverage:** Read-only static AST compilation - no live site or database query executed.`,
         '',
         '```sql',
         dto.sql,
@@ -226,14 +225,14 @@ export function formatRenameImpactMarkdown(dto: RenameImpactDto): string {
     const proven =
         dto.proven_usages.length > 0
             ? dto.proven_usages
-                  .map((u) => `- ${formatFileMarkdownLink(u.file_path, u.line)} (\`${u.provenance}\`)`)
-                  .join('\n')
+                .map((u) => `- ${formatFileMarkdownLink(u.file_path, u.line)} (\`${u.provenance}\`)`)
+                .join('\n')
             : '- *(none found)*';
     const uncertain =
         dto.uncertain_candidates.length > 0
             ? dto.uncertain_candidates
-                  .map((u) => `- ${formatFileMarkdownLink(u.file_path, u.line)} (\`${u.provenance}\`)`)
-                  .join('\n')
+                .map((u) => `- ${formatFileMarkdownLink(u.file_path, u.line)} (\`${u.provenance}\`)`)
+                .join('\n')
             : '- *(none)*';
     const generated =
         dto.generated_artifacts.length > 0

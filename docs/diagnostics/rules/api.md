@@ -6,13 +6,13 @@ Read the explanation and example for the diagnostic code in your editor. Example
 
 ## On this page
 
-- [FR-API-001 — API or hook unavailable in your version](#fr-api-001)
-- [FR-API-002 — Deprecated API](#fr-api-002)
-- [FR-API-003 — Deprecated keyword argument](#fr-api-003)
-- [FR-API-004 — Invalid background job target](#fr-api-004)
-- [FR-API-005 — Invalid client request endpoint](#fr-api-005)
-- [FR-API-006 — Invalid Python callable target](#fr-api-006)
-- [FR-API-007 — Missing required call arguments](#fr-api-007)
+- [FR-API-001 - API or hook unavailable in your version](#fr-api-001)
+- [FR-API-002 - Deprecated API](#fr-api-002)
+- [FR-API-003 - Deprecated keyword argument](#fr-api-003)
+- [FR-API-004 - Invalid background job target](#fr-api-004)
+- [FR-API-005 - Invalid client request endpoint](#fr-api-005)
+- [FR-API-006 - Invalid Python callable target](#fr-api-006)
+- [FR-API-007 - Missing required call arguments](#fr-api-007)
 
 <a id="fr-api-001"></a>
 ## API or hook unavailable in your version (FR-API-001)
@@ -27,7 +27,7 @@ A verified framework API or hook is unavailable in the selected version.
 
 Check the installed version's actual API contract. A missing registry entry alone does not establish unavailability; choose an available equivalent only when behavior is established.
 
-Further reading: [v16 migration guide](https://github.com/frappe/frappe/wiki/Migrating-to-version-16) · [Form Scripts](https://docs.frappe.io/framework/user/en/api/form) · [Hooks — Extend DocType Class](https://docs.frappe.io/framework/user/en/python-api/hooks).
+Further reading: [v16 migration guide](https://github.com/frappe/frappe/wiki/Migrating-to-version-16) · [Form Scripts](https://docs.frappe.io/framework/user/en/api/form) · [Hooks - Extend DocType Class](https://docs.frappe.io/framework/user/en/python-api/hooks).
 
 **Quick fixes (when available):** [Replace compatible API](../quick-actions.md#replace-compatible-api), [Replace compatible hook](../quick-actions.md#replace-compatible-hook). Review before applying.
 
@@ -95,7 +95,7 @@ A client call must point to a usable endpoint and meet its exposure requirements
 
 Check the Python function named by `frappe.call({method: "my_app.api.fetch"})`. A nonexistent target and an existing private function are different problems; do not automatically expose the latter.
 
-Further reading: [Server Calls — frappe.call](https://docs.frappe.io/framework/user/en/api/server-calls) · [Frappe AJAX guide](https://docs.frappe.io/framework/user/en/guides/basics/frappe_ajax_call) · [request.js implementation](https://github.com/frappe/frappe/blob/develop/frappe/public/js/frappe/request.js).
+Further reading: [Server Calls - frappe.call](https://docs.frappe.io/framework/user/en/api/server-calls) · [Frappe AJAX guide](https://docs.frappe.io/framework/user/en/guides/basics/frappe_ajax_call) · [request.js implementation](https://github.com/frappe/frappe/blob/develop/frappe/public/js/frappe/request.js).
 
 **Quick fixes (when available):** [Replace call target](../quick-actions.md#replace-call-target). Review before applying.
 
@@ -129,7 +129,7 @@ The callable cannot receive a required argument under the verified invocation co
 
 For a function requiring `name`, check whether the caller actually supplies it. In v15, `frappe.call` filters forwarded keyword arguments; direct Python calls do not apply that same filtering.
 
-Further reading: [Background Jobs](https://docs.frappe.io/framework/user/en/api/background_jobs) · [Server Calls — frappe.call](https://docs.frappe.io/framework/user/en/api/server-calls).
+Further reading: [Background Jobs](https://docs.frappe.io/framework/user/en/api/background_jobs) · [Server Calls - frappe.call](https://docs.frappe.io/framework/user/en/api/server-calls).
 
 **Quick fixes (when available):** [Supply required arguments](../quick-actions.md#supply-required-arguments). Review before applying.
 

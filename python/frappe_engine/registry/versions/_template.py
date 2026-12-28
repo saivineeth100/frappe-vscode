@@ -24,7 +24,7 @@ from ..types import (
     VersionDelta,
 )
 
-# Example backward delta (16 -> 15) — NOT registered by default.
+# Example backward delta (16 -> 15) - NOT registered by default.
 EXAMPLE_PREV_V15_DELTA = VersionDelta(
     from_version=16,
     to_version=15,
@@ -55,7 +55,7 @@ EXAMPLE_PREV_V15_DELTA = VersionDelta(
     },
 )
 
-# Example forward delta (16 -> 17) — NOT registered by default.
+# Example forward delta (16 -> 17) - NOT registered by default.
 EXAMPLE_NEXT_V17_DELTA = VersionDelta(
     from_version=16,
     to_version=17,

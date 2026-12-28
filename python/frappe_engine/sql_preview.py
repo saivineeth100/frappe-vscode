@@ -1,4 +1,4 @@
-"""Static SQL Preview (F068, C12/C07) — pure AST compiler for frappe.get_all & frappe.qb.
+"""Static SQL Preview (F068, C12/C07) - pure AST compiler for frappe.get_all & frappe.qb.
 
 Zero live-site dependency (never imports C15/C23) and zero code/SQL execution.
 Compiles qualified literal `frappe.get_all` / `frappe.get_list` / `frappe.db.get_all`

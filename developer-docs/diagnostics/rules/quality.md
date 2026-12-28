@@ -63,9 +63,9 @@ Prefer a native membership operation where the Frappe helper and native method h
 |---|---|---|---|---|---|
 | `in-list` | JAVASCRIPT | all | any | any | `use-vanilla-js-include` |
 
-### Before and After — conditional native replacement
+### Before and After - conditional native replacement
 
-**What changes:** `in_list([1, 2], 2)` → **`[1, 2].includes(2)`** — use the native membership operation only after confirming equivalent behavior.
+**What changes:** `in_list([1, 2], 2)` → **`[1, 2].includes(2)`** - use the native membership operation only after confirming equivalent behavior.
 
 <details>
 <summary>View original code</summary>
@@ -78,7 +78,7 @@ const found = in_list([1, 2], 2);
 
 </details>
 
-**After — proposed only after checking the installed helper**
+**After - proposed only after checking the installed helper**
 
 ```javascript
 const found = [1, 2].includes(2);

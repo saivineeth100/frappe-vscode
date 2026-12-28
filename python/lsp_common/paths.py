@@ -120,7 +120,7 @@ def _get_system_site_roots() -> frozenset[pathlib.Path]:
     Includes purelib/platlib from sysconfig plus every entry from
     ``site.getsitepackages()``.  On Windows Store Python the latter
     includes the base installation directory, which is a *parent* of
-    the stdlib root — the classifier handles this by checking stdlib
+    the stdlib root - the classifier handles this by checking stdlib
     first.
 
     The result is computed lazily on the first call, then cached for
@@ -153,7 +153,7 @@ def classify_python_file(file_path: str) -> PythonFileKind | None:
 
     1. User site-packages (most specific user path).
     2. Stdlib roots *excluding* ``site-packages``/``dist-packages``
-       subdirectories — checked before system site-packages because on
+       subdirectories - checked before system site-packages because on
        some platforms (Windows Store Python) ``site.getsitepackages()``
        includes the base installation directory, which is a parent of
        the stdlib root.
@@ -241,7 +241,7 @@ def normalize_path(file_path: str, resolve_symlinks: bool = True) -> str:
 
 # Conservative maximum length of a single path component.  POSIX NAME_MAX is
 # 255 *bytes* (ext4, APFS, …).  NTFS actually limits to 255 UTF-16 code units,
-# so this byte-oriented heuristic is stricter than necessary on Windows — but
+# so this byte-oriented heuristic is stricter than necessary on Windows - but
 # that is safe and keeps the logic simple across platforms.
 _NAME_MAX = 255
 
@@ -332,7 +332,7 @@ def sanitize_path_for_name_max(
     workspace:
         Optional workspace root path.  When provided and the overlong
         component is not the basename, the result is
-        ``<workspace>/<sub-path>`` — the portion of the path below
+        ``<workspace>/<sub-path>`` - the portion of the path below
         the overlong component is preserved so that downstream tools
         can still resolve config files and derive module names.
     limit_kind:

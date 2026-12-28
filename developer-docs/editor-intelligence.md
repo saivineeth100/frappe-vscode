@@ -104,7 +104,7 @@ Owned cleanly in `C12` (`editor_service.py` and `signature_help.py`) rather than
 
 ### Static SQL preview (`F068`)
 
-Owned strictly by Editor Intelligence (`C12` / `C07`, `python/frappe_engine/sql_preview.py`) via read-only `frappe/sqlPreview` — **never** routed through Live-Site Bridge (`C15`) or Live-Site Workbench (`C23`). Compiles qualified literal `frappe.get_all` and `frappe.qb` AST expressions statically into dialect-quoted SQL + redacted bound parameters, returning explicit `unsupported` for dynamic expressions or unknown dialects.
+Owned strictly by Editor Intelligence (`C12` / `C07`, `python/frappe_engine/sql_preview.py`) via read-only `frappe/sqlPreview` - **never** routed through Live-Site Bridge (`C15`) or Live-Site Workbench (`C23`). Compiles qualified literal `frappe.get_all` and `frappe.qb` AST expressions statically into dialect-quoted SQL + redacted bound parameters, returning explicit `unsupported` for dynamic expressions or unknown dialects.
 
 ### Role-qualified dotted-path completion
 

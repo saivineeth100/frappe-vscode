@@ -3,7 +3,7 @@ import { MAX_OUTPUT_RING_BYTES, RedactedOutputRing, redactSecrets } from '../com
 /**
  * Pure serializer and execution guard for `.frappenb` Site-Connected Notebooks (F066).
  * Security invariant:
- * - Persists ONLY cell id, language, and source — NEVER outputs, credentials, tokens, or site bindings.
+ * - Persists ONLY cell id, language, and source - NEVER outputs, credentials, tokens, or site bindings.
  * - Cell execution requires Workspace Trust and explicit Tier-2 confirmation per cell.
  * - Output is redacted before buffering and bounded to 1 MiB (SLA-6); never auto-retried.
  */

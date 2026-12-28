@@ -1,4 +1,4 @@
-# Frappe Framework Support for VS Code — Developer Guide
+# Frappe Framework Support for VS Code - Developer Guide
 
 This guide covers architecture, environment setup, building, debugging, testing, packaging, publishing to the Visual Studio Marketplace, and maintaining dependencies for `frappe-vscode`.
 
@@ -184,7 +184,7 @@ python -m nox
 ```
 
 > [!NOTE]
-> If you get `ModuleNotFoundError: No module named 'lsprotocol'` or `'pygls'` when launching the extension, `bundled/libs/` has not been populated yet—run the `pip install -t ./bundled/libs ...` command above.
+> If you get `ModuleNotFoundError: No module named 'lsprotocol'` or `'pygls'` when launching the extension, `bundled/libs/` has not been populated yet-run the `pip install -t ./bundled/libs ...` command above.
 
 ---
 
@@ -368,11 +368,11 @@ You can also run `nox --session update_packages` (which respects the `pinned` se
 GitHub Actions (`.github/workflows/ci.yml`) runs on Python `3.11` (matching Frappe v15) on every push and pull request to `main` / `master`, delegating directly to `noxfile.py`:
 
 1. Installs Node (`npm ci`) and Nox (`python -m pip install -r python/requirements-dev.txt`).
-2. `python -m nox -s setup` — populates `bundled/libs/` from `python/requirements.txt`, stages pinned native `tree-sitter` wheels into `bundled/native/`, and smoke-tests native resolution.
-3. `python -m nox -s lint` — runs `npm run lint`, `npm run typecheck`, `npm run format-check`, `python -m compileall -q python`, `build/verify_package.py`, and `build/verify_docs.py`.
-4. `python -m nox -s tests` — runs `npm test`, verifies bundled Python imports, and runs `unittest discover` with `PYTHONPATH="python:bundled/libs"`.
-5. `python -m nox -s e2e` — builds the production webpack bundle and runs the VS Code Extension Host E2E suite under `xvfb-run`.
-6. `python -m nox -s build_package` — builds `frappe-vscode.vsix`, verifies archive integrity and required entries, and uploads it as a CI artifact without publishing.
+2. `python -m nox -s setup` - populates `bundled/libs/` from `python/requirements.txt`, stages pinned native `tree-sitter` wheels into `bundled/native/`, and smoke-tests native resolution.
+3. `python -m nox -s lint` - runs `npm run lint`, `npm run typecheck`, `npm run format-check`, `python -m compileall -q python`, `build/verify_package.py`, and `build/verify_docs.py`.
+4. `python -m nox -s tests` - runs `npm test`, verifies bundled Python imports, and runs `unittest discover` with `PYTHONPATH="python:bundled/libs"`.
+5. `python -m nox -s e2e` - builds the production webpack bundle and runs the VS Code Extension Host E2E suite under `xvfb-run`.
+6. `python -m nox -s build_package` - builds `frappe-vscode.vsix`, verifies archive integrity and required entries, and uploads it as a CI artifact without publishing.
 
 ---
 

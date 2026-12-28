@@ -347,7 +347,7 @@ export function AppsTab({
                                 filteredApps.map((app) => {
                                     const gitLabel = app.gitBranch
                                         ? `${app.gitBranch}${app.gitDirty === true ? ' (dirty)' : app.gitDirty === false ? ' (clean)' : ''}`
-                                        : '—';
+                                        : '-';
                                     const installLabel =
                                         app.installedOnSite === true
                                             ? 'Installed'
@@ -362,7 +362,7 @@ export function AppsTab({
                                             <td className="fb-mono">
                                                 <strong>{app.name}</strong>
                                             </td>
-                                            <td className="fb-mono">{app.version ?? '—'}</td>
+                                            <td className="fb-mono">{app.version ?? '-'}</td>
                                             <td>
                                                 <span className="fb-mono">{gitLabel}</span>
                                             </td>

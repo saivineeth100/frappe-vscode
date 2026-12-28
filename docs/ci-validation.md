@@ -6,7 +6,7 @@
 
 - [Validate your source in CI](#validate-your-source-in-ci)
 - [Run validation with your settings](#run-validation-with-your-settings)
-- [CI example — capture without masking the exit](#ci-example--capture-without-masking-the-exit)
+- [CI example - capture without masking the exit](#ci-example--capture-without-masking-the-exit)
 - [Read the output and exit code](#read-the-output-and-exit-code)
 - [Shared verification and parity](#shared-verification-and-parity)
 - [Qualification and release limits](#qualification-and-release-limits)
@@ -34,7 +34,7 @@ Replace the example paths with your CI workspace and settings file. Resolve the 
 
 This CLI emits NDJSON, not SARIF, so do not pass `--format sarif`.
 
-## CI example — capture without masking the exit
+## CI example - capture without masking the exit
 
 Illustrative shell fragment using the example invocation; this is not a replacement for the independent consumer check. The output files must be approved job artifacts, never written to an arbitrary protected path. No automatic upload or release.
 

@@ -75,8 +75,8 @@ Failed or partial operations are not automatically retried or rolled back.
 
 Bench operations follow a **tiered safety model** so everyday development stays fast while mutating actions remain explicit:
 
-- **Direct execution (Tier 1 — routine non-destructive dev):** `bench clear-cache`, website cache clear, `bench build`, asset watch, opening an interactive Python/DB console, and starting/stopping/restarting extension-owned dev servers run directly against the visible active site shown in the status bar.
-- **Explicit confirmation (Tier 2 — mutating or destructive):** `new-site`, `drop-site`, `bench migrate`, `reload-doc`, `export-fixtures`, `install-app`/`uninstall-app`, backup/restore/clone, and CodeLens `bench execute` always show a confirmation preview with exact host, Bench, site and command before running.
+- **Direct execution (Tier 1 - routine non-destructive dev):** `bench clear-cache`, website cache clear, `bench build`, asset watch, opening an interactive Python/DB console, and starting/stopping/restarting extension-owned dev servers run directly against the visible active site shown in the status bar.
+- **Explicit confirmation (Tier 2 - mutating or destructive):** `new-site`, `drop-site`, `bench migrate`, `reload-doc`, `export-fixtures`, `install-app`/`uninstall-app`, backup/restore/clone, and CodeLens `bench execute` always show a confirmation preview with exact host, Bench, site and command before running.
 
 | Task | Safety | What to check |
 |---|---|---|
@@ -102,9 +102,9 @@ To mute Frappe editor noise in specific apps (for example, large upstream apps) 
 
 ### Index and diagnostic cache commands
 
-- **Frappe: Reindex Bench Cache** (`frappe-vscode.reindexBench`) — force a full SHA-256 reconciliation of the SQLite source index.
-- **Frappe: Clear Diagnostic Cache** (`frappe-vscode.clearDiagnosticCache`) — clear cached diagnostic results without wiping the semantic index.
-- **Frappe: Show Index Statistics** (`frappe-vscode.showIndexStatistics`) — view indexed file/DocType/symbol counts, DB+WAL size, coverage status and parser availability.
+- **Frappe: Reindex Bench Cache** (`frappe-vscode.reindexBench`) - force a full SHA-256 reconciliation of the SQLite source index.
+- **Frappe: Clear Diagnostic Cache** (`frappe-vscode.clearDiagnosticCache`) - clear cached diagnostic results without wiping the semantic index.
+- **Frappe: Show Index Statistics** (`frappe-vscode.showIndexStatistics`) - view indexed file/DocType/symbol counts, DB+WAL size, coverage status and parser availability.
 
 Use **Frappe: Show Quick Menu** (`frappe-vscode.showQuickMenu`) to reach routine Bench, site, explorer and cache actions without cluttering the Command Palette.
 

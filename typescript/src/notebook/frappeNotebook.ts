@@ -30,7 +30,7 @@ finally:
 
 /**
  * Native VS Code NotebookSerializer for `.frappenb` files (F066).
- * Persists only cell id, language, and source — never outputs or credentials.
+ * Persists only cell id, language, and source - never outputs or credentials.
  */
 export class FrappeNotebookSerializer implements vscode.NotebookSerializer {
     public deserializeNotebook(content: Uint8Array): vscode.NotebookData {

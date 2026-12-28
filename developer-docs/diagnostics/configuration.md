@@ -330,14 +330,14 @@ No substring approximations.
 
 | Profile | Include patterns (any) | Exclude patterns (any) | Deterministic match |
 |---|---|---|---|
-| all | — | — | true without path context |
-| not-test | — | `**/test_*.py` | reject basename matching case-sensitive `test_*.py` |
-| doctype-tree | `**/doctype/*` | — | require exact `doctype` ancestor segment and at least one descendant segment |
-| not-patch-demo | — | `**/patches/**`, `**/demo/**` | reject exact `patches` or `demo` ancestor directory segment |
-| test-or-helper | `**/test_*.py`, `**/frappe/tests/ui_test_helpers.py` | — | basename `test_*.py` OR suffix segments `frappe/tests/ui_test_helpers.py` |
-| hooks-file | `hooks.py` | — | basename equals `hooks.py`; HOOKS domain additionally requires verified hook role |
+| all | - | - | true without path context |
+| not-test | - | `**/test_*.py` | reject basename matching case-sensitive `test_*.py` |
+| doctype-tree | `**/doctype/*` | - | require exact `doctype` ancestor segment and at least one descendant segment |
+| not-patch-demo | - | `**/patches/**`, `**/demo/**` | reject exact `patches` or `demo` ancestor directory segment |
+| test-or-helper | `**/test_*.py`, `**/frappe/tests/ui_test_helpers.py` | - | basename `test_*.py` OR suffix segments `frappe/tests/ui_test_helpers.py` |
+| hooks-file | `hooks.py` | - | basename equals `hooks.py`; HOOKS domain additionally requires verified hook role |
 | report-python | `**/report`, `report.py` | `**/regional`, `**/test_*` | exact `report` ancestor directory OR basename `report.py`; reject exact `regional` ancestor directory OR any segment starting `test_` |
-| report-js | `**/report` | — | exact `report` ancestor directory |
+| report-js | `**/report` | - | exact `report` ancestor directory |
 
 Upstream filters are branch-local. For example, test-file exclusion does not remove native SQL checks, and patch/demo exclusion does not remove native lifecycle/event commit checks. `my_doctype`, `reports` and `test_a.py.bak` are not equivalent to the exact patterns. Use verified `context_path` for a snippet when path-dependent analysis is needed.
 

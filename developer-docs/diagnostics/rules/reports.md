@@ -6,8 +6,8 @@ Report labels are presentation text; filter values often form part of a business
 
 ## Rules in this category
 
-- [FR-RP-001 — Untranslated report label](#fr-rp-001)
-- [FR-RP-002 — Translated business logic values](#fr-rp-002)
+- [FR-RP-001 - Untranslated report label](#fr-rp-001)
+- [FR-RP-002 - Translated business logic values](#fr-rp-002)
 
 ## Applicability
 
@@ -25,9 +25,9 @@ Pathless snippets require authorized report context to establish applicability; 
 
 **Default:** Warning · enabled · configurable.
 
-Column headings should be localized while field identifiers remain stable. Frappe's [Script Report guide — Columns and Filters](https://docs.frappe.io/framework/user/en/desk/reports/script-report) demonstrates translated column labels in the `columns` returned by `execute`. The [translation guide](https://docs.frappe.io/framework/user/en/translations) explains marking literal source text for translation. The upstream selector `frappe-missing-translate-function-in-report-python` specifically flags raw string values in dictionary `label` entries and builtin `dict(label=...)` calls in report paths.
+Column headings should be localized while field identifiers remain stable. Frappe's [Script Report guide - Columns and Filters](https://docs.frappe.io/framework/user/en/desk/reports/script-report) demonstrates translated column labels in the `columns` returned by `execute`. The [translation guide](https://docs.frappe.io/framework/user/en/translations) explains marking literal source text for translation. The upstream selector `frappe-missing-translate-function-in-report-python` specifically flags raw string values in dictionary `label` entries and builtin `dict(label=...)` calls in report paths.
 
-### Before — raw column label
+### Before - raw column label
 
 **What changes:** Wrap the `"Amount"` label in **`_("Amount")`** and import `_` from Frappe. The fieldname and fieldtype stay unchanged.
 
@@ -42,7 +42,7 @@ columns = [
 
 </details>
 
-### After — translate the presentation label
+### After - translate the presentation label
 
 ```python
 from frappe import _
@@ -54,7 +54,7 @@ columns = [
 
 The field identifier and type stay unchanged. The literal label is passed to the framework translator so the catalogue can provide localized presentation text. This is an original teaching example of the column contract in the official Script Report guide; it does not require changing the report's query or data keys. A catalogue entry must actually exist to show a translation in the chosen language.
 
-### Before — builtin dictionary constructor
+### Before - builtin dictionary constructor
 
 **What changes:** `label="Amount"` → **`label=_("Amount")`** and import `_` from Frappe; keep the column definition otherwise unchanged.
 
@@ -67,7 +67,7 @@ column = dict(fieldname="amount", label="Amount", fieldtype="Currency")
 
 </details>
 
-### After — same column with translated label
+### After - same column with translated label
 
 ```python
 from frappe import _
@@ -85,7 +85,7 @@ Variables, computed keys, f-strings, bytes, `+` concatenation, formatting expres
 
 Unknown relevant syntax or binding may yield partial coverage; a helper dictionary in the selected path can be reported even if it is not actually a column. Review whether the label really is user-facing before changing it.
 
-**Quick action:** `frappe.fix.wrap-report-label` — reviewed edit, no Fix All. Requires a verified effective user-facing label and translator (or safely insertable import), exact current source and no ambiguous competing member. The action preserves literal spelling, comments and other arguments, previews catalogue impact and does not edit translation files. Unknown runtime, recovery-only evidence or unproven role means guidance only.
+**Quick action:** `frappe.fix.wrap-report-label` - reviewed edit, no Fix All. Requires a verified effective user-facing label and translator (or safely insertable import), exact current source and no ambiguous competing member. The action preserves literal spelling, comments and other arguments, previews catalogue impact and does not edit translation files. Unknown runtime, recovery-only evidence or unproven role means guidance only.
 
 **Suppression:** the anchor is the actual `label` key or keyword start, not necessarily the highlighted literal. Use `frappe-ignore: FR-RP-001` or `nosemgrep: frappe-missing-translate-function-in-report-python` in a real comment at the applicable same/preceding anchor line. See [suppression rules](../configuration.md).
 
@@ -96,7 +96,7 @@ Unknown relevant syntax or binding may yield partial coverage; a helper dictiona
 
 The upstream `frappe-translated-values-in-business-logic` selector explicitly recommends separate `label` and `value` members instead of translated strings as direct option values. The report code may use the selected value in a server comparison, a default, a saved filter or a URL. Localizing the business key itself creates a language-dependent interface.
 
-### Before — translating the option value itself
+### Before - translating the option value itself
 
 **What changes:** Separate translated **`label`** values from stable **`value`** strings (`"Open"`, `"Closed"`). Review the installed option contract and existing stored/filter values before migrating.
 
@@ -119,7 +119,7 @@ frappe.query_reports["Order Status"] = {
 
 </details>
 
-### After — stable value, localized label (reviewed migration)
+### After - stable value, localized label (reviewed migration)
 
 ```javascript
 frappe.query_reports["Order Status"] = {
@@ -145,7 +145,7 @@ The default, saved filters, URL parameters, client comparisons, server-side filt
 **Why the pattern is justified:**
 
 - [Upstream `rules/report.yml` at the supplied snapshot](https://github.com/frappe/semgrep-rules/blob/81a6e3d47a328249e8ddf04c586e493dd5553002/rules/report.yml) explicitly specifies the label/value object recommendation. The actual YAML was inspected from the supplied archive, not retrieved remotely.
-- [Official Script Report guide — Adding filters](https://docs.frappe.io/framework/user/en/desk/reports/script-report) documents JavaScript report filters and their availability in the Python `execute` filter dictionary. It also shows ordinary untranslated string options with a stable default. This is another candidate pattern to review when the installed control provides display localization automatically.
+- [Official Script Report guide - Adding filters](https://docs.frappe.io/framework/user/en/desk/reports/script-report) documents JavaScript report filters and their availability in the Python `execute` filter dictionary. It also shows ordinary untranslated string options with a stable default. This is another candidate pattern to review when the installed control provides display localization automatically.
 - [Frappe development-branch Select source](https://github.com/frappe/frappe/blob/develop/frappe/public/js/frappe/form/controls/select.js): `parse_option` separates object values from display labels; `add_options` assigns the option value and display text separately. Its primitive-option branch also keeps the value while translating the display label. This source was read directly, but a mutable development branch is not proof of support in a particular released version. The implementation can translate labels again, so verify actual locale/context/catalogue behavior rather than assuming a particular display string.
 - [Frappe v15 query-report source](https://github.com/frappe/frappe/blob/version-15/frappe/public/js/frappe/views/reports/query_report.js): `setup_filters` constructs the controls and sets defaults; `get_filter_values` is used by URL serialization, report generation and saving reports. This establishes why stable values matter, not support for every option object on v15.
 
@@ -177,7 +177,7 @@ Plain strings and label/value objects do not match. Unrelated nested options, si
 
 This direct-containment policy is narrower than a generic upstream nested pattern.
 
-**Quick action:** `frappe.fix.separate-report-option` — reviewed edit, no choices and no Fix All. It retains the original translation call as the label and uses the exact decoded source literal for the proposed stable value. The indexed report, effective property, installed control serialization, unique value, developer approval of the intended key, downstream behavior and current source must all be proven. If the intended value differs from the source literal, provide manual guidance, not an automatic different-key choice. Do not automatically migrate callers, saved filters, URLs, database data or catalogue entries. Unverified runtime, opaque spread, changed downstream contract or incomplete coverage means guidance only.
+**Quick action:** `frappe.fix.separate-report-option` - reviewed edit, no choices and no Fix All. It retains the original translation call as the label and uses the exact decoded source literal for the proposed stable value. The indexed report, effective property, installed control serialization, unique value, developer approval of the intended key, downstream behavior and current source must all be proven. If the intended value differs from the source literal, provide manual guidance, not an automatic different-key choice. Do not automatically migrate callers, saved filters, URLs, database data or catalogue entries. Unverified runtime, opaque spread, changed downstream contract or incomplete coverage means guidance only.
 
 **Suppression:** the anchor is the start of the direct translation element call. Use `frappe-ignore: FR-RP-002` or `nosemgrep: frappe-translated-values-in-business-logic` at the same/preceding anchor line according to [configuration](../configuration.md). Multiple occurrences on the same physical line may share a suppression line; comment-looking strings do not count.
 

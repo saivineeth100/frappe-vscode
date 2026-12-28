@@ -101,7 +101,7 @@ export function buildHostMappingPreview(siteName: string): HostMappingPreview {
         siteName: clean,
         previewLine: `127.0.0.1 ${clean}`,
         mutatesSystemHosts: false,
-        note: 'Preview only — the extension never runs sudo or edits /etc/hosts automatically.',
+        note: 'Preview only - the extension never runs sudo or edits /etc/hosts automatically.',
     };
 }
 
@@ -690,8 +690,8 @@ export async function probeEnvironmentHealth(options: {
         detectedDbType === 'postgres'
             ? 'Database (PostgreSQL)'
             : detectedDbType === 'sqlite'
-              ? 'Database (SQLite)'
-              : 'Database (MariaDB / Postgres)';
+                ? 'Database (SQLite)'
+                : 'Database (MariaDB / Postgres)';
 
     const allIds: Array<{ id: HealthCheckItem['id']; label: string }> = [
         { id: 'python', label: 'Python Interpreter' },

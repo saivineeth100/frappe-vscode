@@ -12,6 +12,7 @@
         "url": "https://github.com/sponsors/saivineeth100"
     },
     "publisher": "saivineeth",
+    "icon": "resources/icon.png",
     "license": "MIT",
     "homepage": "https://github.com/saivineeth100/frappe-vscode",
     "repository": {
@@ -22,7 +23,7 @@
         "url": "https://github.com/saivineeth100/frappe-vscode/issues"
     },
     "galleryBanner": {
-        "color": "#1e415e",
+        "color": "#0B0F17",
         "theme": "dark"
     },
     "keywords": [

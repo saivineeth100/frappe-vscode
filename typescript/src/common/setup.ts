@@ -8,8 +8,8 @@ import { IServerInfo } from './types';
 /**
  * Resolves the extension root directory from a `__dirname` value.
  *
- * Handles both development layout (`typescript/src/common/constants.ts` — 3 levels up)
- * and production layout (`dist/extension.js` — 1 level up).
+ * Handles both development layout (`typescript/src/common/constants.ts` - 3 levels up)
+ * and production layout (`dist/extension.js` - 1 level up).
  */
 export function resolveExtensionRoot(dirname: string): string {
     const folderName = path.basename(dirname);

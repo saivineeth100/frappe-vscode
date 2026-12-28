@@ -4,7 +4,7 @@ import type { DashboardObservedMode } from '../../../src/views/bench_dashboard/s
 
 export function formatBytes(bytes: number): string {
     if (!Number.isFinite(bytes) || bytes < 0) {
-        return '—';
+        return '-';
     }
     if (bytes < 1024) {
         return `${bytes} B`;
@@ -50,7 +50,7 @@ export function TierMarker({ tier }: { tier: 1 | 2 }) {
         return null;
     }
     return (
-        <span className="fb-tier-tag" title="Tier 2 operation — prompts for confirmation before running">
+        <span className="fb-tier-tag" title="Tier 2 operation - prompts for confirmation before running">
             confirms
         </span>
     );

@@ -1,5 +1,5 @@
 {
-  "Frappe Whitelisted Method — Authenticated (F026)": {
+  "Frappe Whitelisted Method - Authenticated (F026)": {
     "prefix": "fwhitelist",
     "description": "Create an authenticated @frappe.whitelist() API endpoint (F026)",
     "body": [
@@ -11,13 +11,13 @@
       "\treturn {}"
     ]
   },
-  "Frappe Whitelisted Method — Guest (F026)": {
+  "Frappe Whitelisted Method - Guest (F026)": {
     "prefix": "fwhitelist_guest",
-    "description": "Create an explicit public @frappe.whitelist(allow_guest=True) endpoint — review exposure carefully (F026)",
+    "description": "Create an explicit public @frappe.whitelist(allow_guest=True) endpoint - review exposure carefully (F026)",
     "body": [
       "@frappe.whitelist(allow_guest=True)",
       "def ${1:public_method}(${2:param}: str) -> dict:",
-      "\t\"\"\"Public guest endpoint — validate inputs and limit returned fields strictly.\"\"\"",
+      "\t\"\"\"Public guest endpoint - validate inputs and limit returned fields strictly.\"\"\"",
       "\t$0",
       "\treturn {}"
     ]
@@ -74,7 +74,7 @@
   },
   "Frappe DB set_value (F028)": {
     "prefix": "fdbset",
-    "description": "Direct database update via frappe.db.set_value — bypasses document events & permissions (F028)",
+    "description": "Direct database update via frappe.db.set_value - bypasses document events & permissions (F028)",
     "body": [
       "# Note: frappe.db.set_value bypasses document lifecycle hooks and permission checks.",
       "frappe.db.set_value(\"${1:DocType}\", ${2:docname}, \"${3:fieldname}\", ${4:value})",

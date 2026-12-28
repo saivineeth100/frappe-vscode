@@ -6,22 +6,22 @@ Frappe hooks connect application code to document events, permission checks, web
 
 ## Rules in this category
 
-- [FR-HK-001 — Unresolved hook target](#fr-hk-001)
-- [FR-HK-002 — Invalid permission query signature](#fr-hk-002)
-- [FR-HK-003 — Invalid permission handler signature](#fr-hk-003)
-- [FR-HK-004 — Invalid document event signature](#fr-hk-004)
-- [FR-HK-005 — Unknown document event](#fr-hk-005)
-- [FR-HK-006 — Invalid website/social hook signature](#fr-hk-006)
-- [FR-HK-007 — Invalid override or mixin target kind](#fr-hk-007)
-- [FR-HK-008 — Conflicting app overrides](#fr-hk-008)
-- [FR-HK-009 — Non-whitelisted override target](#fr-hk-009)
-- [FR-HK-010 — Unknown hook name](#fr-hk-010)
-- [FR-HK-011 — Unknown scheduler event](#fr-hk-011)
-- [FR-HK-012 — Deprecated hook or event](#fr-hk-012)
-- [FR-HK-013 — Missing hook asset](#fr-hk-013)
-- [FR-HK-014 — Opaque hook expression](#fr-hk-014)
-- [FR-HK-015 — Controller replacement policy](#fr-hk-015)
-- [FR-HK-016 — Invalid controller lifecycle method](#fr-hk-016)
+- [FR-HK-001 - Unresolved hook target](#fr-hk-001)
+- [FR-HK-002 - Invalid permission query signature](#fr-hk-002)
+- [FR-HK-003 - Invalid permission handler signature](#fr-hk-003)
+- [FR-HK-004 - Invalid document event signature](#fr-hk-004)
+- [FR-HK-005 - Unknown document event](#fr-hk-005)
+- [FR-HK-006 - Invalid website/social hook signature](#fr-hk-006)
+- [FR-HK-007 - Invalid override or mixin target kind](#fr-hk-007)
+- [FR-HK-008 - Conflicting app overrides](#fr-hk-008)
+- [FR-HK-009 - Non-whitelisted override target](#fr-hk-009)
+- [FR-HK-010 - Unknown hook name](#fr-hk-010)
+- [FR-HK-011 - Unknown scheduler event](#fr-hk-011)
+- [FR-HK-012 - Deprecated hook or event](#fr-hk-012)
+- [FR-HK-013 - Missing hook asset](#fr-hk-013)
+- [FR-HK-014 - Opaque hook expression](#fr-hk-014)
+- [FR-HK-015 - Controller replacement policy](#fr-hk-015)
+- [FR-HK-016 - Invalid controller lifecycle method](#fr-hk-016)
 
 ## How hook validation works
 
@@ -93,14 +93,14 @@ Check each actual Python registration, including original and replacement endpoi
 
 Static re-exports can resolve without executing package initialization; cycles, binary exports, denied roots and incomplete indexing remain uncertain.
 
-**Source and rationale:** [Hooks — Install Hooks](https://docs.frappe.io/framework/user/en/python-api/hooks) documents module-path registrations and corresponding Python functions; [Bench commands](https://docs.frappe.io/framework/user/en/bench/frappe-commands) distinguishes site app installation. The custom target is illustrative; inspect its actual definition and site before replacing it.
+**Source and rationale:** [Hooks - Install Hooks](https://docs.frappe.io/framework/user/en/python-api/hooks) documents module-path registrations and corresponding Python functions; [Bench commands](https://docs.frappe.io/framework/user/en/bench/frappe-commands) distinguishes site app installation. The custom target is illustrative; inspect its actual definition and site before replacing it.
 
-**What changes:** `app_one.events.missing` → **`app_one.events.install`** — choose the intended indexed hook callable.
+**What changes:** `app_one.events.missing` → **`app_one.events.install`** - choose the intended indexed hook callable.
 
 <details>
 <summary>View original code</summary>
 
-**Before** — `app_one.events.missing` is absent in the complete index.
+**Before** - `app_one.events.missing` is absent in the complete index.
 
 ```python
 after_install = "app_one.events.missing"
@@ -108,7 +108,7 @@ after_install = "app_one.events.missing"
 
 </details>
 
-**After** — assume the intended, indexed callable is `app_one.events.install`.
+**After** - assume the intended, indexed callable is `app_one.events.install`.
 
 ```python
 after_install = "app_one.events.install"
@@ -120,13 +120,13 @@ Do not replace a valid target solely because its app is not installed; confirm t
 
 | Canonical ID | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|---|
-| `FR-HK-001` | `python-target` | HOOKS | all | hooks-file | any | — |
+| `FR-HK-001` | `python-target` | HOOKS | all | hooks-file | any | - |
 
 ### Quick actions and suppression
 
 A reviewed `replace-hook-target` action may offer a compatible indexed path. It requires explicit selection, correct role, binding, invocation and whitelist where relevant. It cannot create a target or install an app. No computed/shared-origin edits. Use `frappe-ignore: FR-HK-001` at the matching anchor described below, or configure the rule via [policy](../configuration.md).
 
-### Example — suppress only one registration occurrence
+### Example - suppress only one registration occurrence
 
 In actual `hooks.py`, assume `Customer` is present and both registered target paths are proven absent in the complete authorized index.
 
@@ -154,7 +154,7 @@ Assuming both targets are proven missing, only the second occurrence is suppress
 
 | Canonical ID | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|---|
-| `FR-HK-002` | `permission-query` | HOOKS | all | hooks-file | any | — |
+| `FR-HK-002` | `permission-query` | HOOKS | all | hooks-file | any | - |
 
 ### Examples and limits
 
@@ -174,14 +174,14 @@ No signature edits; review only. All original action safety gates still apply. S
 
 ### Source and rationale
 
-- `F:frappe/model/db_query.py:1516-1522` — supplied v15 source snapshot.
-- `F:frappe/desk/doctype/notification_log/notification_log.py:103` — supplied v15 source snapshot.
+- `F:frappe/model/db_query.py:1516-1522` - supplied v15 source snapshot.
+- `F:frappe/desk/doctype/notification_log/notification_log.py:103` - supplied v15 source snapshot.
 
 The v15 corpus supports these bounded conditions; unknown version, binding, source role or required proof cannot be replaced by assumptions. Runtime acceptance remains pending.
 
 Retained reference links (the current scoped contract above governs; mutable branches and upstream style selectors are not unconditional runtime rules):
 
-- [Hooks — Modify List Query](https://docs.frappe.io/framework/user/en/python-api/hooks)
+- [Hooks - Modify List Query](https://docs.frappe.io/framework/user/en/python-api/hooks)
 
 <a id="fr-hk-003"></a>
 ## Invalid permission handler signature (FR-HK-003)
@@ -194,7 +194,7 @@ Retained reference links (the current scoped contract above governs; mutable bra
 
 | Canonical ID | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|---|
-| `FR-HK-003` | `has-permission` | HOOKS | all | hooks-file | any | — |
+| `FR-HK-003` | `has-permission` | HOOKS | all | hooks-file | any | - |
 
 ### Examples and limits
 
@@ -214,8 +214,8 @@ No signature edits; review only. All original action safety gates still apply. S
 
 ### Source and rationale
 
-- `F:frappe/permissions.py:455-473` — supplied v15 source snapshot.
-- `F:frappe/__init__.py:1766-1812` — supplied v15 source snapshot.
+- `F:frappe/permissions.py:455-473` - supplied v15 source snapshot.
+- `F:frappe/__init__.py:1766-1812` - supplied v15 source snapshot.
 
 The v15 corpus supports these bounded conditions; unknown version, binding, source role or required proof cannot be replaced by assumptions. Runtime acceptance remains pending.
 
@@ -237,7 +237,7 @@ Retained reference links (the current scoped contract above governs; mutable bra
 
 | Canonical ID | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|---|
-| `FR-HK-004` | `doc-event` | HOOKS | all | hooks-file | any | — |
+| `FR-HK-004` | `doc-event` | HOOKS | all | hooks-file | any | - |
 
 ### Examples and limits
 
@@ -257,14 +257,14 @@ No signature edits; review only. All original action safety gates still apply. S
 
 ### Source and rationale
 
-- `F:frappe/model/document.py:1513-1533` — supplied v15 source snapshot.
-- `F:frappe/core/doctype/file/utils.py:313` — supplied v15 source snapshot.
+- `F:frappe/model/document.py:1513-1533` - supplied v15 source snapshot.
+- `F:frappe/core/doctype/file/utils.py:313` - supplied v15 source snapshot.
 
 The v15 corpus supports these bounded conditions; unknown version, binding, source role or required proof cannot be replaced by assumptions. Runtime acceptance remains pending.
 
 Retained reference links (the current scoped contract above governs; mutable branches and upstream style selectors are not unconditional runtime rules):
 
-- [Hooks — CRUD Events](https://docs.frappe.io/framework/user/en/python-api/hooks)
+- [Hooks - CRUD Events](https://docs.frappe.io/framework/user/en/python-api/hooks)
 
 <a id="fr-hk-005"></a>
 ## Unknown document event (FR-HK-005)
@@ -277,14 +277,14 @@ A misspelled event key can prevent the handler from running at the intended docu
 
 Validate only direct event keys inside effective `doc_events` mappings against the exact supported registry. A DocType key is not an event key. `validate`, `after_save` and `*` are recognized in the supplied registry (subject to captured availability). A recognized deprecated event belongs to HK-012; a removed event belongs to API-001. Unknown version or dynamic key remains incomplete.
 
-**Source and rationale:** [Hooks — CRUD Events](https://docs.frappe.io/framework/user/en/python-api/hooks) and [controller lifecycle table](https://docs.frappe.io/framework/user/en/basics/doctypes/controllers) establish document event registration and `validate`. Verify the intended lifecycle rather than selecting a similar spelling when it changes timing.
+**Source and rationale:** [Hooks - CRUD Events](https://docs.frappe.io/framework/user/en/python-api/hooks) and [controller lifecycle table](https://docs.frappe.io/framework/user/en/basics/doctypes/controllers) establish document event registration and `validate`. Verify the intended lifecycle rather than selecting a similar spelling when it changes timing.
 
-**What changes:** `valdate` → **`validate`** — correct the intended document event key.
+**What changes:** `valdate` → **`validate`** - correct the intended document event key.
 
 <details>
 <summary>View original code</summary>
 
-**Before** — assume the intended event is `validate`.
+**Before** - assume the intended event is `validate`.
 
 ```python
 doc_events = {"Customer": {"valdate": "app_one.events.check"}}
@@ -304,7 +304,7 @@ Do not choose a similar spelling without confirming when the business logic shou
 
 | Canonical ID | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|---|
-| `FR-HK-005` | `event-key` | HOOKS | all | hooks-file | known-hook-registry | — |
+| `FR-HK-005` | `event-key` | HOOKS | all | hooks-file | known-hook-registry | - |
 
 ### Quick actions and suppression
 
@@ -321,9 +321,9 @@ A reviewed `replace-hook-key` choice may be offered for an available event with 
 
 | Canonical ID | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|---|
-| `FR-HK-006` | `website-context` | HOOKS | all | hooks-file | any | — |
-| `FR-HK-006` | `website-cache` | HOOKS | all | hooks-file | any | — |
-| `FR-HK-006` | `social-login` | HOOKS | all | hooks-file | any | — |
+| `FR-HK-006` | `website-context` | HOOKS | all | hooks-file | any | - |
+| `FR-HK-006` | `website-cache` | HOOKS | all | hooks-file | any | - |
+| `FR-HK-006` | `social-login` | HOOKS | all | hooks-file | any | - |
 
 ### Examples and limits
 
@@ -352,8 +352,8 @@ The v15 corpus supports these bounded conditions; unknown version, binding, sour
 
 Retained reference links (the current scoped contract above governs; mutable branches and upstream style selectors are not unconditional runtime rules):
 
-- [Hooks — Website Context](https://docs.frappe.io/framework/user/en/python-api/hooks)
-- [Hooks — Website Clear Cache](https://docs.frappe.io/framework/user/en/python-api/hooks)
+- [Hooks - Website Context](https://docs.frappe.io/framework/user/en/python-api/hooks)
+- [Hooks - Website Clear Cache](https://docs.frappe.io/framework/user/en/python-api/hooks)
 - [Frappe OAuth implementation](https://github.com/frappe/frappe/blob/develop/frappe/utils/oauth.py)
 
 <a id="fr-hk-007"></a>
@@ -367,14 +367,14 @@ An override or mixin must resolve to the kind of target the hook actually expect
 
 `override_doctype_class` and `extend_doctype_class` require a proven class; they do not impose an additional speculative inheritance test. `override_whitelisted_methods` checks both original and replacement as functions or proven callable methods. A known instance-unbound method is invalid for an endpoint; a verified static or class-bound method can be valid. Unknown binding and opaque values are indeterminate; missing path is HK-001. Whitelist status is checked separately by HK-009.
 
-**Source and rationale:** [Hooks — Extend DocType Class](https://docs.frappe.io/framework/user/en/python-api/hooks) documents v16+ class mixins. The target is a real class in the example application, not an arbitrary function; check inheritance and cooperative behavior. [Hooks — Override Whitelisted Methods](https://docs.frappe.io/framework/user/en/python-api/hooks) separately requires a compatible callable signature for endpoint overrides.
+**Source and rationale:** [Hooks - Extend DocType Class](https://docs.frappe.io/framework/user/en/python-api/hooks) documents v16+ class mixins. The target is a real class in the example application, not an arbitrary function; check inheritance and cooperative behavior. [Hooks - Override Whitelisted Methods](https://docs.frappe.io/framework/user/en/python-api/hooks) separately requires a compatible callable signature for endpoint overrides.
 
-**What changes:** `add_fields` → **`CustomerMixin`** — choose a compatible class rather than a function, on a version supporting the hook.
+**What changes:** `add_fields` → **`CustomerMixin`** - choose a compatible class rather than a function, on a version supporting the hook.
 
 <details>
 <summary>View original code</summary>
 
-**Before** — assume `add_fields` resolves to a function, not a class.
+**Before** - assume `add_fields` resolves to a function, not a class.
 
 ```python
 extend_doctype_class = {"Customer": ["app_one.customer.add_fields"]}
@@ -382,7 +382,7 @@ extend_doctype_class = {"Customer": ["app_one.customer.add_fields"]}
 
 </details>
 
-**After** — use the intended compatible class, on a version supporting this hook.
+**After** - use the intended compatible class, on a version supporting this hook.
 
 ```python
 extend_doctype_class = {"Customer": ["app_one.customer.CustomerMixin"]}
@@ -394,7 +394,7 @@ For an endpoint, select an actual compatible callable with the required whitelis
 
 | Canonical ID | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|---|
-| `FR-HK-007` | `target-kind` | HOOKS | all | hooks-file | any | — |
+| `FR-HK-007` | `target-kind` | HOOKS | all | hooks-file | any | - |
 
 ### Quick actions and suppression
 
@@ -428,14 +428,14 @@ flowchart TD
 
 Unknown additional contributions may make coverage partial without erasing a proven conflict. Report once per effective local key, not once per replacement list item. An unknown effective local list entry can be described using its proven candidates without calling any candidate the winner.
 
-**Source and rationale:** [Hooks — conflict resolution and Extend DocType Class](https://docs.frappe.io/framework/user/en/python-api/hooks) describes override precedence and cumulative extensions; the supplied `override-doctype-class` rule in `rules/hooks.yml` explicitly recommends events or class extension. [Upstream hooks rules](https://github.com/frappe/semgrep-rules/blob/develop/rules/hooks.yml) is the repository location (remote rendering could not be verified; the supplied YAML was read directly). Use events only when both apps need independent event callbacks.
+**Source and rationale:** [Hooks - conflict resolution and Extend DocType Class](https://docs.frappe.io/framework/user/en/python-api/hooks) describes override precedence and cumulative extensions; the supplied `override-doctype-class` rule in `rules/hooks.yml` explicitly recommends events or class extension. [Upstream hooks rules](https://github.com/frappe/semgrep-rules/blob/develop/rules/hooks.yml) is the repository location (remote rendering could not be verified; the supplied YAML was read directly). Use events only when both apps need independent event callbacks.
 
 **What changes:** Replace the competing `override_doctype_class` registrations with **`doc_events`** registrations only if both requirements can be expressed as compatible document events. This is a redesign, not an automatic substitution.
 
 <details>
 <summary>View original code</summary>
 
-**Before** — controller replacements in two installed apps
+**Before** - controller replacements in two installed apps
 
 ```python
 # app_one/hooks.py
@@ -447,7 +447,7 @@ override_doctype_class = {"Customer": "app_two.customer.Customer"}
 
 </details>
 
-**After** — illustrative redesign, only if both requirements can be expressed as compatible document events; remove the competing replacements.
+**After** - illustrative redesign, only if both requirements can be expressed as compatible document events; remove the competing replacements.
 
 ```python
 # app_one/hooks.py
@@ -459,14 +459,14 @@ doc_events = {"Customer": {"validate": "app_two.customer.validate"}}
 
 If class extension is necessary, review supported mixins, their ordering and method resolution, or explicitly consolidate ownership. The example is not a semantics-preserving automatic conversion.
 
-**Source and rationale:** [Hooks — conflict resolution and Override Whitelisted Methods](https://docs.frappe.io/framework/user/en/python-api/hooks) documents last-effective endpoint override and signature compatibility. Consolidation is an application design choice, not a framework-mandated rewrite; preserve both apps’ required behavior.
+**Source and rationale:** [Hooks - conflict resolution and Override Whitelisted Methods](https://docs.frappe.io/framework/user/en/python-api/hooks) documents last-effective endpoint override and signature compatibility. Consolidation is an application design choice, not a framework-mandated rewrite; preserve both apps’ required behavior.
 
 **What changes:** Retain the intended `app_one` replacement; **remove the competing `app_two` registration** only after integrating and testing its required behavior.
 
 <details>
 <summary>View original code</summary>
 
-**Before** — endpoint replacements in two installed apps
+**Before** - endpoint replacements in two installed apps
 
 ```python
 # app_one/hooks.py
@@ -478,7 +478,7 @@ override_whitelisted_methods = {"frappe.api.example": "app_two.api.example"}
 
 </details>
 
-**After** — one intentionally owned compatible replacement, with the other app's required behavior integrated and tested by the developer.
+**After** - one intentionally owned compatible replacement, with the other app's required behavior integrated and tested by the developer.
 
 ```python
 # app_one/hooks.py
@@ -493,8 +493,8 @@ The endpoint paths in this example are schematic; assume they resolve to authori
 
 | Canonical ID | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|---|
-| `FR-HK-008` | `controller-conflict` | HOOKS | all | hooks-file | any | — |
-| `FR-HK-008` | `endpoint-conflict` | HOOKS | all | hooks-file | any | — |
+| `FR-HK-008` | `controller-conflict` | HOOKS | all | hooks-file | any | - |
+| `FR-HK-008` | `endpoint-conflict` | HOOKS | all | hooks-file | any | - |
 
 ### Quick actions and suppression
 
@@ -511,14 +511,14 @@ Endpoint overrides must respect the existing callable exposure contract. Replaci
 
 Inspect original and replacement roles of `override_whitelisted_methods` independently. Report only when a proven callable endpoint has a proven absent canonical whitelist decorator. Alias recognition requires lexical binding. Unknown wrappers, binary targets and incomplete decorator knowledge are not false whitelist facts. Missing targets and wrong kinds are separate HK-001/HK-007 findings. Guest access is a different security concern.
 
-**Source and rationale:** [Server Calls (AJAX)](https://docs.frappe.io/framework/user/en/api/server-calls) documents RPC to whitelisted methods, and [Hooks — Override Whitelisted Methods](https://docs.frappe.io/framework/user/en/python-api/hooks) requires a compatible replacement signature. The corrected custom endpoint must already be intentionally exposed and enforce suitable authorization; never add a decorator simply to satisfy the diagnostic.
+**Source and rationale:** [Server Calls (AJAX)](https://docs.frappe.io/framework/user/en/api/server-calls) documents RPC to whitelisted methods, and [Hooks - Override Whitelisted Methods](https://docs.frappe.io/framework/user/en/python-api/hooks) requires a compatible replacement signature. The corrected custom endpoint must already be intentionally exposed and enforce suitable authorization; never add a decorator simply to satisfy the diagnostic.
 
-**What changes:** `private_handler` → **`public_handler`** — select an existing authorized compatible whitelisted replacement when genuinely intended.
+**What changes:** `private_handler` → **`public_handler`** - select an existing authorized compatible whitelisted replacement when genuinely intended.
 
 <details>
 <summary>View original code</summary>
 
-**Before** — assume `frappe.api.example` is an illustrative existing whitelisted endpoint, and the replacement is proven private.
+**Before** - assume `frappe.api.example` is an illustrative existing whitelisted endpoint, and the replacement is proven private.
 
 ```python
 override_whitelisted_methods = {"frappe.api.example": "app_one.api.private_handler"}
@@ -526,7 +526,7 @@ override_whitelisted_methods = {"frappe.api.example": "app_one.api.private_handl
 
 </details>
 
-**After** — choose an already authorized, compatible whitelisted endpoint when replacement is genuinely intended.
+**After** - choose an already authorized, compatible whitelisted endpoint when replacement is genuinely intended.
 
 ```python
 override_whitelisted_methods = {"frappe.api.example": "app_one.api.public_handler"}
@@ -538,7 +538,7 @@ If the original endpoint is not whitelisted, reconsider the registration rather 
 
 | Canonical ID | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|---|
-| `FR-HK-009` | `override-whitelist` | HOOKS | all | hooks-file | any | — |
+| `FR-HK-009` | `override-whitelist` | HOOKS | all | hooks-file | any | - |
 
 ### Quick actions and suppression
 
@@ -555,7 +555,7 @@ Navigation and security review only. No automatic whitelist insertion, guest cha
 
 | Canonical ID | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|---|
-| `FR-HK-010` | `unknown-hook` | HOOKS | all | hooks-file | known-hook-registry | — |
+| `FR-HK-010` | `unknown-hook` | HOOKS | all | hooks-file | known-hook-registry | - |
 
 ### Examples and limits
 
@@ -581,7 +581,7 @@ The v15 corpus supports these bounded conditions; unknown version, binding, sour
 
 Retained reference links (the current scoped contract above governs; mutable branches and upstream style selectors are not unconditional runtime rules):
 
-- [Hooks — CRUD Events and list of available hooks](https://docs.frappe.io/framework/user/en/python-api/hooks)
+- [Hooks - CRUD Events and list of available hooks](https://docs.frappe.io/framework/user/en/python-api/hooks)
 
 <a id="fr-hk-011"></a>
 ## Unknown scheduler event (FR-HK-011)
@@ -594,14 +594,14 @@ A scheduler registration must use a frequency recognized by the selected framewo
 
 Only check the direct keys in `scheduler_events`. Nested strings under the recognized `cron` frequency are cron expressions, not frequency names; this rule does not validate cron grammar. Known removed frequency belongs to API-001; an available deprecated frequency belongs to HK-012 if metadata declares it. Uncertain version or dynamic key remains incomplete.
 
-**Source and rationale:** [Hooks — Scheduler Events](https://docs.frappe.io/framework/user/en/python-api/hooks) documents `daily` and other supported frequencies, separate from nested cron expressions. Verify the intended frequency and follow the documented migration procedure after changing scheduler registrations.
+**Source and rationale:** [Hooks - Scheduler Events](https://docs.frappe.io/framework/user/en/python-api/hooks) documents `daily` and other supported frequencies, separate from nested cron expressions. Verify the intended frequency and follow the documented migration procedure after changing scheduler registrations.
 
-**What changes:** `daliy` → **`daily`** — correct the intended scheduler frequency.
+**What changes:** `daliy` → **`daily`** - correct the intended scheduler frequency.
 
 <details>
 <summary>View original code</summary>
 
-**Before** — assume a daily schedule is intended.
+**Before** - assume a daily schedule is intended.
 
 ```python
 scheduler_events = {"daliy": ["app_one.jobs.refresh"]}
@@ -621,7 +621,7 @@ Review frequency, timing and idempotency before changing the registration. The d
 
 | Canonical ID | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|---|
-| `FR-HK-011` | `scheduler-event` | HOOKS | all | hooks-file | known-hook-registry | — |
+| `FR-HK-011` | `scheduler-event` | HOOKS | all | hooks-file | known-hook-registry | - |
 
 ### Quick actions and suppression
 
@@ -638,7 +638,7 @@ Reviewed `replace-hook-key` choice for a verified available direct frequency, pr
 
 | Canonical ID | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|---|
-| `FR-HK-012` | `deprecated-hook` | HOOKS | all | hooks-file | deprecation | — |
+| `FR-HK-012` | `deprecated-hook` | HOOKS | all | hooks-file | deprecation | - |
 
 ### Examples and limits
 
@@ -663,8 +663,8 @@ The v15 corpus supports these bounded conditions; unknown version, binding, sour
 Retained reference links (the current scoped contract above governs; mutable branches and upstream style selectors are not unconditional runtime rules):
 
 - [maintainer v14 migration guide](https://github.com/frappe/frappe/wiki/Migrating-to-Version-14/eb7ddf02014594a99120eded99084322e24c97a9)
-- [Maintainer v14 migration guide — jenv to jinja](https://github.com/frappe/frappe/wiki/Migrating-to-Version-14/eb7ddf02014594a99120eded99084322e24c97a9)
-- [Hooks — Jinja Customization](https://docs.frappe.io/framework/user/en/python-api/hooks)
+- [Maintainer v14 migration guide - jenv to jinja](https://github.com/frappe/frappe/wiki/Migrating-to-Version-14/eb7ddf02014594a99120eded99084322e24c97a9)
+- [Hooks - Jinja Customization](https://docs.frappe.io/framework/user/en/python-api/hooks)
 
 <a id="fr-hk-013"></a>
 ## Missing hook asset (FR-HK-013)
@@ -689,14 +689,14 @@ flowchart LR
     I --> E[Exists or proven absent or unknown]
 ```
 
-**Source and rationale:** [Hooks — Override Form Scripts](https://docs.frappe.io/framework/user/en/python-api/hooks) documents `doctype_js` with package-relative `public/js/...` paths. `main.js` is a custom illustrative existing file. The extension’s authorized same-app lookup and traversal restrictions are its safety policy.
+**Source and rationale:** [Hooks - Override Form Scripts](https://docs.frappe.io/framework/user/en/python-api/hooks) documents `doctype_js` with package-relative `public/js/...` paths. `main.js` is a custom illustrative existing file. The extension’s authorized same-app lookup and traversal restrictions are its safety policy.
 
-**What changes:** `public/js/mian.js` → **`public/js/main.js`** — use the asset that actually exists in the owning package.
+**What changes:** `public/js/mian.js` → **`public/js/main.js`** - use the asset that actually exists in the owning package.
 
 <details>
 <summary>View original code</summary>
 
-**Before** — the owning package contains `public/js/main.js`, not `mian.js`.
+**Before** - the owning package contains `public/js/main.js`, not `mian.js`.
 
 ```python
 doctype_js = {"Sales Invoice": "public/js/mian.js"}
@@ -716,7 +716,7 @@ Do not select a similarly named file from another app, manufacture a URL or crea
 
 | Canonical ID | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|---|
-| `FR-HK-013` | `asset-path` | HOOKS | all | hooks-file | any | — |
+| `FR-HK-013` | `asset-path` | HOOKS | all | hooks-file | any | - |
 
 ### Quick actions and suppression
 
@@ -733,7 +733,7 @@ Reviewed `replace-asset` choice only from the complete same-app authorized index
 
 | Canonical ID | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|---|
-| `FR-HK-014` | `opaque-expression` | HOOKS | all | hooks-file | any | — |
+| `FR-HK-014` | `opaque-expression` | HOOKS | all | hooks-file | any | - |
 
 ### Examples and limits
 
@@ -756,7 +756,7 @@ The v15 corpus supports these bounded conditions; unknown version, binding, sour
 
 Retained reference links (the current scoped contract above governs; mutable branches and upstream style selectors are not unconditional runtime rules):
 
-- [Hooks — CRUD Events](https://docs.frappe.io/framework/user/en/python-api/hooks)
+- [Hooks - CRUD Events](https://docs.frappe.io/framework/user/en/python-api/hooks)
 
 <a id="fr-hk-015"></a>
 ## Controller replacement policy (FR-HK-015)
@@ -789,14 +789,14 @@ No automatic hook/mixin migration. All original action safety gates still apply.
 
 ### Source and rationale
 
-- `E:erpnext/hooks.py:47` — supplied v15 source snapshot.
-- `E:erpnext/accounts/custom/address.py:14-20` — supplied v15 source snapshot.
+- `E:erpnext/hooks.py:47` - supplied v15 source snapshot.
+- `E:erpnext/accounts/custom/address.py:14-20` - supplied v15 source snapshot.
 
 The v15 corpus supports these bounded conditions; unknown version, binding, source role or required proof cannot be replaced by assumptions. Runtime acceptance remains pending.
 
 Retained reference links (the current scoped contract above governs; mutable branches and upstream style selectors are not unconditional runtime rules):
 
-- [Hooks — Override DocType Class and Extend DocType Class](https://docs.frappe.io/framework/user/en/python-api/hooks)
+- [Hooks - Override DocType Class and Extend DocType Class](https://docs.frappe.io/framework/user/en/python-api/hooks)
 - [upstream file](https://github.com/frappe/semgrep-rules/blob/develop/rules/hooks.yml)
 
 <a id="fr-hk-016"></a>

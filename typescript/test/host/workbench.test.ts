@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { deserializeFrappeNotebook, serializeFrappeNotebook } from '../../src/notebook/frappeNotebookCore.ts';
 
-test('F066 .frappenb serializer persists only id, language, and source — never outputs, credentials, or site binding', () => {
+test('F066 .frappenb serializer persists only id, language, and source - never outputs, credentials, or site binding', () => {
     const rawInput = [
         {
             id: 'c1',

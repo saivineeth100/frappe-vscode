@@ -53,7 +53,7 @@ export function OverviewTab({
                     <div className="fb-card-header">
                         <h2 className="fb-card-title">Dev Server</h2>
                         {ownedServer ? (
-                            <StatusBadge status="healthy" label={`Running · PID ${ownedServer.pid ?? '—'}`} />
+                            <StatusBadge status="healthy" label={`Running · PID ${ownedServer.pid ?? '-'}`} />
                         ) : state.externalServerDetected ? (
                             <StatusBadge status="neutral" label={`External (unowned) · port ${port}`} />
                         ) : (
@@ -109,7 +109,7 @@ export function OverviewTab({
                     <div className="fb-card-header">
                         <h2 className="fb-card-title">Asset Watcher</h2>
                         {ownedWatch ? (
-                            <StatusBadge status="healthy" label={`Running · PID ${ownedWatch.pid ?? '—'}`} />
+                            <StatusBadge status="healthy" label={`Running · PID ${ownedWatch.pid ?? '-'}`} />
                         ) : (
                             <StatusBadge status="neutral" label="Stopped" />
                         )}

@@ -1,4 +1,4 @@
-# Snippets and scaffolding — developer contract reference
+# Snippets and scaffolding - developer contract reference
 
 Scaffolding and snippets own insertion and generation; the shared source-edit planner, parser and semantic lookups prepare reviewed edits, and the host effect gateway applies authorized operations.
 
@@ -18,7 +18,7 @@ Standard boilerplate templates (`F022`–`F033`) are contributed as **native dec
 - [Version-qualified call/xcall templates](#version-qualified-callxcall-templates)
 - [Version-qualified database query templates](#version-qualified-database-query-templates)
 - [Custom button templates with translation](#custom-button-templates-with-translation)
-- [Whitelist boilerplate — retain explicit authenticated/guest variants](#whitelist-boilerplate--retain-explicit-authenticatedguest-variants)
+- [Whitelist boilerplate - retain explicit authenticated/guest variants](#whitelist-boilerplate--retain-explicit-authenticatedguest-variants)
 - [Python ORM and Query Builder templates](#python-orm-and-query-builder-templates)
 - [Database value read/write templates](#database-value-readwrite-templates)
 
@@ -119,7 +119,7 @@ No automatic event registration, click, form save, network request or Desk actio
 
 No duplicate insertion via provider or stale action; preserve user source outside exact selection.
 
-### Whitelist boilerplate — retain explicit authenticated/guest variants
+### Whitelist boilerplate - retain explicit authenticated/guest variants
 
 Retain existing command and exact qualified stub for valid reviewed new function names (including Python keyword rejection beyond existing ASCII regex). Authenticated variant is recommended/default; guest is separately explicit, labeled exposure review, never automatic or inferred. Stub type annotation is an editable example, not inferred caller contract; authenticated ToDo permission check is existing example, not proof of authorization for arbitrary endpoint/data.
 

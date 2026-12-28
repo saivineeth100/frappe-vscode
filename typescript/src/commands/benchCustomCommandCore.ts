@@ -506,7 +506,7 @@ function buildSingleParamFields(
                 param.nargs > 1
                     ? `Enter ${param.nargs} space- or newline-separated values`
                     : (param.promptText ??
-                      (param.default !== undefined ? `default: ${param.default}` : `Enter ${param.name}`)),
+                        (param.default !== undefined ? `default: ${param.default}` : `Enter ${param.name}`)),
             kind: ApprovalInputKind.Text,
             required: effectiveRequired,
             value: val ?? '',
@@ -543,7 +543,7 @@ export function buildClickApprovalInputFields(
         fields.push({
             name: CLICK_PREFIX_FIELD_NAME,
             label: 'Command prefix / group',
-            hint: `External group "${spec.parentGroupName ?? 'group'}" — adjust if its CLI name differs`,
+            hint: `External group "${spec.parentGroupName ?? 'group'}" - adjust if its CLI name differs`,
             kind: ApprovalInputKind.Text,
             value: existingValues[CLICK_PREFIX_FIELD_NAME] ?? spec.parentGroupName ?? '',
         });
@@ -691,12 +691,12 @@ export interface BuildCustomCommandInput {
 
 export type BuildCustomCommandResult =
     | {
-          readonly ok: true;
-          readonly argv: string[];
-          readonly redactedPreview: string;
-          readonly secretValues: string[];
-          readonly omittedSecretFlags: string[];
-      }
+        readonly ok: true;
+        readonly argv: string[];
+        readonly redactedPreview: string;
+        readonly secretValues: string[];
+        readonly omittedSecretFlags: string[];
+    }
     | { readonly ok: false; readonly error: string };
 
 function finalizeCustomArgv(

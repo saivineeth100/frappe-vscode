@@ -6,10 +6,10 @@ Read the explanation and example for the diagnostic code in your editor. Example
 
 ## On this page
 
-- [FR-TX-001 — Manual commit in a framework-owned transaction](#fr-tx-001)
-- [FR-TX-002 — Post-save changes not persisted](#fr-tx-002)
-- [FR-TX-003 — Background job timing review](#fr-tx-003)
-- [FR-TX-004 — External side effects during transaction hooks](#fr-tx-004)
+- [FR-TX-001 - Manual commit in a framework-owned transaction](#fr-tx-001)
+- [FR-TX-002 - Post-save changes not persisted](#fr-tx-002)
+- [FR-TX-003 - Background job timing review](#fr-tx-003)
+- [FR-TX-004 - External side effects during transaction hooks](#fr-tx-004)
 
 <a id="fr-tx-001"></a>
 ## Manual commit in a framework-owned transaction (FR-TX-001)
@@ -41,7 +41,7 @@ An in-memory field change after the normal document write may not reach the data
 
 If a post-save method assigns `self.status`, check whether that update is actually persisted. Choose the appropriate lifecycle point or persistence operation after considering recursion, events and transaction behavior.
 
-Further reading: [Frappe controller lifecycle](https://docs.frappe.io/framework/user/en/basics/doctypes/controllers#controller-hooks) · [ERPNext issue #33252](https://github.com/frappe/erpnext/issues/33252) · [Document API — `doc.db_set`](https://docs.frappe.io/framework/user/en/api/document#docdb_set).
+Further reading: [Frappe controller lifecycle](https://docs.frappe.io/framework/user/en/basics/doctypes/controllers#controller-hooks) · [ERPNext issue #33252](https://github.com/frappe/erpnext/issues/33252) · [Document API - `doc.db_set`](https://docs.frappe.io/framework/user/en/api/document#docdb_set).
 
 **Quick fix:** Review manually; settings actions may be available.
 

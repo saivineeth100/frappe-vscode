@@ -6,7 +6,7 @@ The performance category identifies repeated database-access patterns that deser
 
 ## Rule in this category
 
-- [FR-PF-001 — N+1 query in loop](#fr-pf-001)
+- [FR-PF-001 - N+1 query in loop](#fr-pf-001)
 
 <a id="fr-pf-001"></a>
 ## N+1 query in loop (FR-PF-001)
@@ -19,7 +19,7 @@ The performance category identifies repeated database-access patterns that deser
 
 | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|
-| `query-loop` | PYTHON | not-test | any | any | — |
+| `query-loop` | PYTHON | not-test | any | any | - |
 
 ### Examples and limits
 
@@ -43,11 +43,11 @@ The v15 corpus supports these bounded conditions; unknown version, binding, sour
 Retained reference links (the current scoped contract above governs; mutable branches and upstream style selectors are not unconditional runtime rules):
 
 - [code-review guidance, Performance section](https://github.com/frappe/skills/blob/main/skills/frappe-code-review/SKILL.md)
-- [Frappe Database API — get_value](https://docs.frappe.io/framework/user/en/api/database#frappedbget_value)
-- [Frappe Database API — get_all](https://docs.frappe.io/framework/user/en/api/database#frappedbget_all)
+- [Frappe Database API - get_value](https://docs.frappe.io/framework/user/en/api/database#frappedbget_value)
+- [Frappe Database API - get_all](https://docs.frappe.io/framework/user/en/api/database#frappedbget_all)
 - [get_list](https://docs.frappe.io/framework/user/en/api/database#frappedbget_list)
 - [Frappe installer source](https://github.com/frappe/frappe/blob/develop/frappe/installer.py)
-- [Frappe code-review checklist — Performance](https://github.com/frappe/skills/blob/main/skills/frappe-code-review/SKILL.md)
+- [Frappe code-review checklist - Performance](https://github.com/frappe/skills/blob/main/skills/frappe-code-review/SKILL.md)
 - [Frappe Recorder](https://docs.frappe.io/framework/user/en/profiling)
 - [Document API](https://docs.frappe.io/framework/user/en/api/document)
 

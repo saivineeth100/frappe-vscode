@@ -43,7 +43,7 @@ def returns_permission():
   return frappe.has_permission("DocType", "read")
 
 
-# value used as a comprehension predicate — not a discarded call
+# value used as a comprehension predicate - not a discarded call
 
 # ok: unchecked-frappe-permission-call
 permitted_list = [d for d in doctypes if frappe.has_permission(d, "read")]

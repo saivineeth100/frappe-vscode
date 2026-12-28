@@ -6,10 +6,10 @@ Read the explanation and example for the diagnostic code in your editor. Example
 
 ## On this page
 
-- [FR-PT-001 — Invalid registered patch](#fr-pt-001)
-- [FR-PT-002 — Duplicate patch registration](#fr-pt-002)
-- [FR-PT-003 — Possible unregistered patch module](#fr-pt-003)
-- [FR-PT-004 — Invalid patch entry syntax](#fr-pt-004)
+- [FR-PT-001 - Invalid registered patch](#fr-pt-001)
+- [FR-PT-002 - Duplicate patch registration](#fr-pt-002)
+- [FR-PT-003 - Possible unregistered patch module](#fr-pt-003)
+- [FR-PT-004 - Invalid patch entry syntax](#fr-pt-004)
 
 <a id="fr-pt-001"></a>
 ## Invalid registered patch (FR-PT-001)

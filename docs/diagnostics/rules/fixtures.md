@@ -6,7 +6,7 @@ Read the explanation and example for the diagnostic code in your editor. Example
 
 ## On this page
 
-- [FR-FX-001 — Broad fixture export](#fr-fx-001)
+- [FR-FX-001 - Broad fixture export](#fr-fx-001)
 
 <a id="fr-fx-001"></a>
 ## Broad fixture export (FR-FX-001)

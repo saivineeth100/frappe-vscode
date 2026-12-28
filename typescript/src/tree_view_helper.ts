@@ -288,7 +288,7 @@ export class TreeViewHelper {
         const mcpEnabled = vscode.workspace.getConfiguration('frappe-vscode').get<boolean>('mcp.enabled', true);
         const mcpLabel = !mcpEnabled ? 'MCP Off' : this.mcpReadyUrl ? 'MCP Ready' : 'MCP Starting';
         this.statusBarItem.text = `$(database) Frappe: ${versionTag} | ${mcpLabel}`;
-        this.statusBarItem.tooltip = `${this._lastAppCount} app(s) · ${this._lastDocTypeCount} DocTypes — Click for Frappe AI & Bench actions`;
+        this.statusBarItem.tooltip = `${this._lastAppCount} app(s) · ${this._lastDocTypeCount} DocTypes - Click for Frappe AI & Bench actions`;
         this.statusBarItem.command = 'frappe-vscode.showQuickMenu';
     }
 
@@ -309,12 +309,12 @@ export class TreeViewHelper {
         cursor?: string;
     }): Promise<
         | {
-              items: T[];
-              nextCursor?: string | null;
-              generation?: number;
-              coverage?: string;
-              totals?: { apps?: number; doctypes?: number; reports?: number; hooks?: number };
-          }
+            items: T[];
+            nextCursor?: string | null;
+            generation?: number;
+            coverage?: string;
+            totals?: { apps?: number; doctypes?: number; reports?: number; hooks?: number };
+        }
         | undefined
     > {
         if (!this.client || !this.client.isRunning() || !this.serverInitialized) {

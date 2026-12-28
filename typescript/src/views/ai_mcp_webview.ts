@@ -4,213 +4,213 @@ import { WebviewRegistry, WebviewSession } from './webview_session';
 import { createWebviewCsp } from './webview_utils';
 
 interface OpaqueHookViewItem {
-    app: string;
-    hook: string;
-    line: number;
-    raw: string;
-    token: string;
+  app: string;
+  hook: string;
+  line: number;
+  raw: string;
+  token: string;
 }
 
 interface WebviewStatePayload {
-    ready: boolean;
-    error?: string;
-    mode: string;
-    coverage: string;
-    pythonVersion: string;
-    mcpRunning: boolean;
-    mcpPort?: number | null;
-    mcpToolCount: number;
-    mcpResourceCount: number;
-    mcpPromptCount: number;
-    mcpEnabled: boolean;
-    hooks?: {
-        docEventCount: number;
-        overrideCount: number;
-        opaqueCount: number;
-        opaqueHooks: OpaqueHookViewItem[];
-    };
+  ready: boolean;
+  error?: string;
+  mode: string;
+  coverage: string;
+  pythonVersion: string;
+  mcpRunning: boolean;
+  mcpPort?: number | null;
+  mcpToolCount: number;
+  mcpResourceCount: number;
+  mcpPromptCount: number;
+  mcpEnabled: boolean;
+  hooks?: {
+    docEventCount: number;
+    overrideCount: number;
+    opaqueCount: number;
+    opaqueHooks: OpaqueHookViewItem[];
+  };
 }
 
 const AI_ALLOWED_MESSAGES: ReadonlySet<string> = new Set(['ready', 'openLogs', 'openFile', 'command']);
 
 const ALLOWED_ACTION_COMMANDS: Record<string, string> = {
-    exportMcp: 'frappe-vscode.copyMcpConfig',
-    syncSkills: 'frappe-vscode.syncSkills',
-    reindexBench: 'frappe-vscode.reindexBench',
+  exportMcp: 'frappe-vscode.copyMcpConfig',
+  syncSkills: 'frappe-vscode.syncSkills',
+  reindexBench: 'frappe-vscode.reindexBench',
 };
 
 export class FrappeAiWebviewProvider implements vscode.WebviewViewProvider, vscode.Disposable {
-    private static readonly viewId = 'frappe_ai_mcp';
-    private view?: vscode.WebviewView;
-    private session?: WebviewSession;
-    private readonly stateSubscription: vscode.Disposable;
+  private static readonly viewId = 'frappe_ai_mcp';
+  private view?: vscode.WebviewView;
+  private session?: WebviewSession;
+  private readonly stateSubscription: vscode.Disposable;
 
-    constructor(
-        private readonly treeViewHelper: TreeViewHelper,
-        private readonly onShowMcpLogs: () => void,
-        private readonly webviewRegistry?: WebviewRegistry,
-    ) {
-        this.stateSubscription = this.treeViewHelper.onDidChangeAiState(() => {
-            void this.postState();
-        });
+  constructor(
+    private readonly treeViewHelper: TreeViewHelper,
+    private readonly onShowMcpLogs: () => void,
+    private readonly webviewRegistry?: WebviewRegistry,
+  ) {
+    this.stateSubscription = this.treeViewHelper.onDidChangeAiState(() => {
+      void this.postState();
+    });
+  }
+
+  resolveWebviewView(webviewView: vscode.WebviewView): void {
+    this.view = webviewView;
+    webviewView.webview.options = {
+      enableScripts: true,
+    };
+    const session = new WebviewSession({
+      viewId: FrappeAiWebviewProvider.viewId,
+      allowedMessageTypes: AI_ALLOWED_MESSAGES,
+      postMessage: (msg) => webviewView.webview.postMessage(msg),
+    });
+    this.session = session;
+    try {
+      this.webviewRegistry?.register(session);
+    } catch {
+      // Keep sidebar functional even if panel registry is saturated.
     }
+    webviewView.webview.html = this.buildHtml(webviewView.webview);
 
-    resolveWebviewView(webviewView: vscode.WebviewView): void {
-        this.view = webviewView;
-        webviewView.webview.options = {
-            enableScripts: true,
-        };
-        const session = new WebviewSession({
-            viewId: FrappeAiWebviewProvider.viewId,
-            allowedMessageTypes: AI_ALLOWED_MESSAGES,
-            postMessage: (msg) => webviewView.webview.postMessage(msg),
-        });
-        this.session = session;
-        try {
-            this.webviewRegistry?.register(session);
-        } catch {
-            // Keep sidebar functional even if panel registry is saturated.
-        }
-        webviewView.webview.html = this.buildHtml(webviewView.webview);
-
-        session.registerDisposable(
-            webviewView.webview.onDidReceiveMessage(async (raw: unknown) => {
-                await session.handleBoundedMessage(raw, async (validated) => {
-                    const payload =
-                        typeof validated.payload === 'object' && validated.payload !== null
-                            ? (validated.payload as Record<string, unknown>)
-                            : {};
-                    if (validated.type === 'ready') {
-                        await this.postState();
-                        return;
-                    }
-                    if (validated.type === 'openLogs') {
-                        this.onShowMcpLogs();
-                        return;
-                    }
-                    if (validated.type === 'openFile' && typeof payload.token === 'string') {
-                        const target = session.resolveNavigationToken(payload.token);
-                        if (target) {
-                            await vscode.commands.executeCommand(
-                                'frappe-vscode.openFileAtLine',
-                                target.filePath,
-                                target.line ?? 1,
-                            );
-                        }
-                        return;
-                    }
-                    if (validated.type === 'command' && typeof payload.action === 'string') {
-                        const targetCommand = ALLOWED_ACTION_COMMANDS[payload.action];
-                        if (targetCommand) {
-                            await vscode.commands.executeCommand(targetCommand);
-                        }
-                    }
-                });
-            }),
-        );
-
-        session.registerDisposable(
-            webviewView.onDidChangeVisibility(() => {
-                session.handleVisibilityChange(webviewView.visible);
-                if (webviewView.visible) {
-                    void this.postState();
-                }
-            }),
-        );
-
-        webviewView.onDidDispose(() => {
-            this.webviewRegistry?.unregister(FrappeAiWebviewProvider.viewId);
-            session.dispose();
-            if (this.session === session) {
-                this.session = undefined;
+    session.registerDisposable(
+      webviewView.webview.onDidReceiveMessage(async (raw: unknown) => {
+        await session.handleBoundedMessage(raw, async (validated) => {
+          const payload =
+            typeof validated.payload === 'object' && validated.payload !== null
+              ? (validated.payload as Record<string, unknown>)
+              : {};
+          if (validated.type === 'ready') {
+            await this.postState();
+            return;
+          }
+          if (validated.type === 'openLogs') {
+            this.onShowMcpLogs();
+            return;
+          }
+          if (validated.type === 'openFile' && typeof payload.token === 'string') {
+            const target = session.resolveNavigationToken(payload.token);
+            if (target) {
+              await vscode.commands.executeCommand(
+                'frappe-vscode.openFileAtLine',
+                target.filePath,
+                target.line ?? 1,
+              );
             }
-            if (this.view === webviewView) {
-                this.view = undefined;
+            return;
+          }
+          if (validated.type === 'command' && typeof payload.action === 'string') {
+            const targetCommand = ALLOWED_ACTION_COMMANDS[payload.action];
+            if (targetCommand) {
+              await vscode.commands.executeCommand(targetCommand);
             }
+          }
         });
+      }),
+    );
+
+    session.registerDisposable(
+      webviewView.onDidChangeVisibility(() => {
+        session.handleVisibilityChange(webviewView.visible);
+        if (webviewView.visible) {
+          void this.postState();
+        }
+      }),
+    );
+
+    webviewView.onDidDispose(() => {
+      this.webviewRegistry?.unregister(FrappeAiWebviewProvider.viewId);
+      session.dispose();
+      if (this.session === session) {
+        this.session = undefined;
+      }
+      if (this.view === webviewView) {
+        this.view = undefined;
+      }
+    });
+  }
+
+  async postState(): Promise<void> {
+    if (!this.view || !this.view.visible || !this.session || this.session.isDisposed) {
+      return;
+    }
+    const session = this.session;
+    const gen = session.nextGeneration();
+    const signal = session.createReadSignal();
+    const mcpEnabled = vscode.workspace.getConfiguration('frappe-vscode').get<boolean>('mcp.enabled', true);
+
+    if (!this.treeViewHelper.serverInitialized) {
+      session.postProjection(gen, {
+        type: 'state',
+        generation: gen,
+        payload: {
+          ready: false,
+          error: this.treeViewHelper.lastErrorMessage,
+          mode: this.treeViewHelper.benchInfo?.mode ?? 'bench',
+          coverage: 'initializing',
+          pythonVersion: this.treeViewHelper.benchInfo?.pythonVersion ?? '?',
+          mcpRunning: false,
+          mcpPort: null,
+          mcpToolCount: 0,
+          mcpResourceCount: 0,
+          mcpPromptCount: 0,
+          mcpEnabled,
+        } satisfies WebviewStatePayload,
+      });
+      return;
     }
 
-    async postState(): Promise<void> {
-        if (!this.view || !this.view.visible || !this.session || this.session.isDisposed) {
-            return;
-        }
-        const session = this.session;
-        const gen = session.nextGeneration();
-        const signal = session.createReadSignal();
-        const mcpEnabled = vscode.workspace.getConfiguration('frappe-vscode').get<boolean>('mcp.enabled', true);
+    const [mcpStatus, hooksSummary]: [IMcpStatusSummary | undefined, IHooksSummary | undefined] = await Promise.all(
+      [this.treeViewHelper.getMcpStatus(), this.treeViewHelper.getHooksSummary()],
+    );
 
-        if (!this.treeViewHelper.serverInitialized) {
-            session.postProjection(gen, {
-                type: 'state',
-                generation: gen,
-                payload: {
-                    ready: false,
-                    error: this.treeViewHelper.lastErrorMessage,
-                    mode: this.treeViewHelper.benchInfo?.mode ?? 'bench',
-                    coverage: 'initializing',
-                    pythonVersion: this.treeViewHelper.benchInfo?.pythonVersion ?? '?',
-                    mcpRunning: false,
-                    mcpPort: null,
-                    mcpToolCount: 0,
-                    mcpResourceCount: 0,
-                    mcpPromptCount: 0,
-                    mcpEnabled,
-                } satisfies WebviewStatePayload,
-            });
-            return;
-        }
-
-        const [mcpStatus, hooksSummary]: [IMcpStatusSummary | undefined, IHooksSummary | undefined] = await Promise.all(
-            [this.treeViewHelper.getMcpStatus(), this.treeViewHelper.getHooksSummary()],
-        );
-
-        if (signal.aborted || !this.view || session.isDisposed || session.currentGeneration !== gen) {
-            return;
-        }
-
-        const tokenizedHooks = hooksSummary
-            ? {
-                  docEventCount: hooksSummary.docEventCount,
-                  overrideCount: hooksSummary.overrideCount,
-                  opaqueCount: hooksSummary.opaqueCount,
-                  opaqueHooks: (hooksSummary.opaqueHooks ?? []).map((item) => ({
-                      app: item.app,
-                      hook: item.hook,
-                      line: item.line,
-                      raw: item.raw,
-                      token: session.registerNavigationToken({ filePath: item.file, line: item.line }),
-                  })),
-              }
-            : undefined;
-
-        session.postProjection(gen, {
-            type: 'state',
-            generation: gen,
-            payload: {
-                ready: true,
-                mode: this.treeViewHelper.benchInfo?.mode ?? mcpStatus?.mode ?? 'bench',
-                coverage: hooksSummary && hooksSummary.opaqueCount > 0 ? 'partial (opaque hooks)' : 'complete',
-                pythonVersion: this.treeViewHelper.benchInfo?.pythonVersion ?? '?',
-                mcpRunning: Boolean(mcpStatus?.running),
-                mcpPort: mcpStatus?.port ?? null,
-                mcpToolCount: mcpStatus?.toolCount ?? 0,
-                mcpResourceCount: mcpStatus?.resourceCount ?? 0,
-                mcpPromptCount: mcpStatus?.promptCount ?? 0,
-                mcpEnabled,
-                hooks: tokenizedHooks,
-            } satisfies WebviewStatePayload,
-        });
+    if (signal.aborted || !this.view || session.isDisposed || session.currentGeneration !== gen) {
+      return;
     }
 
-    dispose(): void {
-        this.stateSubscription.dispose();
-        this.session?.dispose();
-    }
+    const tokenizedHooks = hooksSummary
+      ? {
+        docEventCount: hooksSummary.docEventCount,
+        overrideCount: hooksSummary.overrideCount,
+        opaqueCount: hooksSummary.opaqueCount,
+        opaqueHooks: (hooksSummary.opaqueHooks ?? []).map((item) => ({
+          app: item.app,
+          hook: item.hook,
+          line: item.line,
+          raw: item.raw,
+          token: session.registerNavigationToken({ filePath: item.file, line: item.line }),
+        })),
+      }
+      : undefined;
 
-    private buildHtml(webview: vscode.Webview): string {
-        const { nonce, csp } = createWebviewCsp(webview);
+    session.postProjection(gen, {
+      type: 'state',
+      generation: gen,
+      payload: {
+        ready: true,
+        mode: this.treeViewHelper.benchInfo?.mode ?? mcpStatus?.mode ?? 'bench',
+        coverage: hooksSummary && hooksSummary.opaqueCount > 0 ? 'partial (opaque hooks)' : 'complete',
+        pythonVersion: this.treeViewHelper.benchInfo?.pythonVersion ?? '?',
+        mcpRunning: Boolean(mcpStatus?.running),
+        mcpPort: mcpStatus?.port ?? null,
+        mcpToolCount: mcpStatus?.toolCount ?? 0,
+        mcpResourceCount: mcpStatus?.resourceCount ?? 0,
+        mcpPromptCount: mcpStatus?.promptCount ?? 0,
+        mcpEnabled,
+        hooks: tokenizedHooks,
+      } satisfies WebviewStatePayload,
+    });
+  }
 
-        return `<!DOCTYPE html>
+  dispose(): void {
+    this.stateSubscription.dispose();
+    this.session?.dispose();
+  }
+
+  private buildHtml(webview: vscode.Webview): string {
+    const { nonce, csp } = createWebviewCsp(webview);
+
+    return `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -475,7 +475,7 @@ export class FrappeAiWebviewProvider implements vscode.WebviewViewProvider, vsco
         const a = document.createElement('a');
         a.className = 'opaque-item';
         a.textContent = item.app + ': ' + item.hook + ' (L' + item.line + ')';
-        a.title = item.app + ' · ' + item.hook + ' (L' + item.line + ') — ' + item.raw;
+        a.title = item.app + ' · ' + item.hook + ' (L' + item.line + ') - ' + item.raw;
         a.addEventListener('click', (ev) => {
           ev.preventDefault();
           vscode.postMessage({ type: 'openFile', generation: latestGeneration, payload: { token: item.token } });
@@ -494,5 +494,5 @@ export class FrappeAiWebviewProvider implements vscode.WebviewViewProvider, vsco
 </script>
 </body>
 </html>`;
-    }
+  }
 }

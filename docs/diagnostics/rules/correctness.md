@@ -6,18 +6,18 @@ Read the explanation and example for the diagnostic code in your editor. Example
 
 ## On this page
 
-- [FR-CR-001 — Site-specific state evaluated at import time](#fr-cr-001)
-- [FR-CR-002 — Raw cache access review](#fr-cr-002)
-- [FR-CR-003 — Child table changed during iteration](#fr-cr-003)
-- [FR-CR-004 — Duplicate dictionary key](#fr-cr-004)
-- [FR-CR-005 — Global Redis flush](#fr-cr-005)
-- [FR-CR-006 — Overwriting a Frappe local proxy](#fr-cr-006)
-- [FR-CR-007 — Query ordering compatibility](#fr-cr-007)
-- [FR-CR-008 — Global current form review](#fr-cr-008)
-- [FR-CR-009 — Debounce lifetime review](#fr-cr-009)
-- [FR-CR-010 — Runtime monkey patch review](#fr-cr-010)
-- [FR-CR-011 — Cached document mutation](#fr-cr-011)
-- [FR-CR-012 — Child table script placement](#fr-cr-012)
+- [FR-CR-001 - Site-specific state evaluated at import time](#fr-cr-001)
+- [FR-CR-002 - Raw cache access review](#fr-cr-002)
+- [FR-CR-003 - Child table changed during iteration](#fr-cr-003)
+- [FR-CR-004 - Duplicate dictionary key](#fr-cr-004)
+- [FR-CR-005 - Global Redis flush](#fr-cr-005)
+- [FR-CR-006 - Overwriting a Frappe local proxy](#fr-cr-006)
+- [FR-CR-007 - Query ordering compatibility](#fr-cr-007)
+- [FR-CR-008 - Global current form review](#fr-cr-008)
+- [FR-CR-009 - Debounce lifetime review](#fr-cr-009)
+- [FR-CR-010 - Runtime monkey patch review](#fr-cr-010)
+- [FR-CR-011 - Cached document mutation](#fr-cr-011)
+- [FR-CR-012 - Child table script placement](#fr-cr-012)
 
 <a id="fr-cr-001"></a>
 ## Site-specific state evaluated at import time (FR-CR-001)

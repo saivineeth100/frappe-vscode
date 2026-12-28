@@ -342,9 +342,9 @@ def _plan_whitelisted_api(engine: FrappeEngine, params: dict[str, Any]) -> Scaff
 
     decorator = "@frappe.whitelist(allow_guest=True)" if allow_guest else "@frappe.whitelist()"
     doc_note = (
-        "Public guest endpoint — validate inputs and restrict returned fields strictly."
+        "Public guest endpoint - validate inputs and restrict returned fields strictly."
         if allow_guest
-        else "Authenticated endpoint — verify document permissions before reading or mutating data."
+        else "Authenticated endpoint - verify document permissions before reading or mutating data."
     )
     stub_block = (
         f"{decorator}\n"

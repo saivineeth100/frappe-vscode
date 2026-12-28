@@ -56,7 +56,7 @@ def configured_country():
 
 </details>
 
-**After — review the stated intent**
+**After - review the stated intent**
 
 ```python
 import frappe
@@ -108,9 +108,9 @@ replace-cache-method retains reviewed risk; require same key prefix, encoding/se
 
 ### Source and rationale
 
-- `F:frappe/rate_limiter.py:55-61` — supplied v15 source snapshot.
-- `F:frappe/rate_limiter.py:155-158` — supplied v15 source snapshot.
-- `F:frappe/utils/redis_wrapper.py:41-74` — supplied v15 source snapshot.
+- `F:frappe/rate_limiter.py:55-61` - supplied v15 source snapshot.
+- `F:frappe/rate_limiter.py:155-158` - supplied v15 source snapshot.
+- `F:frappe/utils/redis_wrapper.py:41-74` - supplied v15 source snapshot.
 
 The v15 corpus supports these bounded conditions; unknown version, binding, source role or required proof cannot be replaced by assumptions. Runtime acceptance remains pending.
 
@@ -148,7 +148,7 @@ for row in self.items:
 
 </details>
 
-**After — review the stated intent**
+**After - review the stated intent**
 
 ```python
 # Select the rows first; then remove them using the parent API.
@@ -195,7 +195,7 @@ filters = {"status": "Open", "status": "Closed"}
 
 </details>
 
-**After — review the stated intent**
+**After - review the stated intent**
 
 ```python
 # If the intended final filter is Closed:
@@ -223,7 +223,7 @@ A global Redis flush removes unrelated keys as well as the application’s cache
 
 ### Before and After
 
-**What changes:** `flushall()` → **`delete_value("my_app:summary")`** — invalidate only the identified application-owned entry if that is the intended effect. Do not execute the original global flush.
+**What changes:** `flushall()` → **`delete_value("my_app:summary")`** - invalidate only the identified application-owned entry if that is the intended effect. Do not execute the original global flush.
 
 <details>
 <summary>View original code</summary>
@@ -237,7 +237,7 @@ frappe.cache.flushall()
 
 </details>
 
-**After — review the stated intent**
+**After - review the stated intent**
 
 ```python
 # If only this known application-owned cache entry needs invalidation:
@@ -267,7 +267,7 @@ Replacing a module-level proxy breaks its connection to site-local state. If rep
 
 ### Before and After
 
-**What changes:** `frappe.flags` → **`frappe.local.flags`** — review the actual mapping and lifetime before intentionally replacing it.
+**What changes:** `frappe.flags` → **`frappe.local.flags`** - review the actual mapping and lifetime before intentionally replacing it.
 
 <details>
 <summary>View original code</summary>
@@ -281,7 +281,7 @@ frappe.flags = prepared_flags
 
 </details>
 
-**After — review the stated intent**
+**After - review the stated intent**
 
 ```python
 # Only after validating the actual flags mapping and lifetime:
@@ -455,11 +455,11 @@ A document obtained through the cache may be reused by other reads. Treat it as 
 
 | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|
-| `cached-doc-mutation` | PYTHON | all | any | any | — |
+| `cached-doc-mutation` | PYTHON | all | any | any | - |
 
 ### Before and After
 
-**What changes:** `get_cached_doc` → **`get_doc`** — obtain a fresh document for the proposed mutation; retain the other statements.
+**What changes:** `get_cached_doc` → **`get_doc`** - obtain a fresh document for the proposed mutation; retain the other statements.
 
 <details>
 <summary>View original code</summary>
@@ -475,7 +475,7 @@ def prepare_description(name, description):
 
 </details>
 
-**After — review the stated intent**
+**After - review the stated intent**
 
 ```python
 def prepare_description(name, description):
@@ -503,7 +503,7 @@ Child-table handlers execute in the parent form context. Put a handler in the sc
 
 | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|
-| `child-form-script` | JAVASCRIPT | all | doctype-script | any | — |
+| `child-form-script` | JAVASCRIPT | all | doctype-script | any | - |
 
 ### Before and After
 
@@ -525,7 +525,7 @@ frappe.ui.form.on("Sales Invoice Item", {
 
 </details>
 
-**After — review the stated intent**
+**After - review the stated intent**
 
 ```javascript
 // Example: sales_invoice.js (verified parent form script)

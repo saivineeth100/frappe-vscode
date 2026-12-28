@@ -71,7 +71,7 @@ A qualified native Desk link remains a separate explicit action.
 
 ## Static SQL preview
 
-Static `frappe.get_all` / `frappe.qb` SQL preview (`frappe-vscode.previewStaticSql`) is a **purely static editor feature** — it never connects to a live site, imports user code or runs SQL. See [Editor intelligence — Static SQL preview](editor-intelligence.md#static-sql-preview) for supported expressions, dialect quoting and safety boundaries.
+Static `frappe.get_all` / `frappe.qb` SQL preview (`frappe-vscode.previewStaticSql`) is a **purely static editor feature** - it never connects to a live site, imports user code or runs SQL. See [Editor intelligence - Static SQL preview](editor-intelligence.md#static-sql-preview) for supported expressions, dialect quoting and safety boundaries.
 
 ## Compare active site metadata with workspace source
 

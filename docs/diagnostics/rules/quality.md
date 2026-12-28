@@ -6,12 +6,12 @@ Read the explanation and example for the diagnostic code in your editor. Example
 
 ## On this page
 
-- [FR-QL-001 — Single parameter named args](#fr-ql-001)
-- [FR-QL-002 — Legacy in_list helper](#fr-ql-002)
-- [FR-QL-003 — Redundant get_doc dict construction](#fr-ql-003)
-- [FR-QL-004 — Print statement review](#fr-ql-004)
-- [FR-QL-005 — Map or filter coding style](#fr-ql-005)
-- [FR-QL-006 — Query debug argument review](#fr-ql-006)
+- [FR-QL-001 - Single parameter named args](#fr-ql-001)
+- [FR-QL-002 - Legacy in_list helper](#fr-ql-002)
+- [FR-QL-003 - Redundant get_doc dict construction](#fr-ql-003)
+- [FR-QL-004 - Print statement review](#fr-ql-004)
+- [FR-QL-005 - Map or filter coding style](#fr-ql-005)
+- [FR-QL-006 - Query debug argument review](#fr-ql-006)
 
 <a id="fr-ql-001"></a>
 ## Single parameter named args (FR-QL-001)

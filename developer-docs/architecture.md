@@ -24,7 +24,7 @@ Debugger/application processes remain outside the static semantic engine. A work
 
 ```mermaid
 flowchart LR
-  subgraph H[VS Code extension host — local or remote workspace authority]
+  subgraph H[VS Code extension host - local or remote workspace authority]
     ACT[Activation and session Host session manager] --> RPC[Protocol client Host protocol client]
     UI[Native editor, tree, Testing, webviews] --> RPC
     UI --> EFFECT[Explicit host effect gateway Host effect gateway]

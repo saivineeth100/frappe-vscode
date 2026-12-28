@@ -188,11 +188,11 @@ function CommandDetailView({
                                             {p.defaultValue !== undefined ? (
                                                 <span className="fb-cmd-table-code">{p.defaultValue}</span>
                                             ) : (
-                                                <span className="fb-muted">—</span>
+                                                <span className="fb-muted">-</span>
                                             )}
                                         </td>
                                         <td style={{ lineHeight: 1.45 }}>
-                                            <div>{p.help || <span className="fb-muted">—</span>}</div>
+                                            <div>{p.help || <span className="fb-muted">-</span>}</div>
                                             {p.envvar ? (
                                                 <div className="fb-muted" style={{ fontSize: '11.5px', marginTop: 2 }}>
                                                     Env: <span className="fb-cmd-table-code">{p.envvar}</span>

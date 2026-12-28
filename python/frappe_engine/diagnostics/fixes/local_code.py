@@ -16,7 +16,7 @@ _RAW_CACHE_TO_SCOPED = {
 
 
 def _plan_replace_compatible_api(ctx: FixContext) -> ActionPlan | None:
-    """frappe.fix.replace-compatible-api (FR-API-001, FR-API-002) — certified Fix All."""
+    """frappe.fix.replace-compatible-api (FR-API-001, FR-API-002) - certified Fix All."""
     callee = ctx.evidence_fields.get("callee")
     replacement = ctx.evidence_fields.get("replacement")
     if not callee or not replacement or callee == replacement:
@@ -44,7 +44,7 @@ def _plan_replace_compatible_api(ctx: FixContext) -> ActionPlan | None:
 
 
 def _plan_rename_keyword(ctx: FixContext) -> ActionPlan | None:
-    """frappe.fix.rename-keyword (FR-API-003) — certified Fix All."""
+    """frappe.fix.rename-keyword (FR-API-003) - certified Fix All."""
     old_kw = ctx.evidence_fields.get("target")
     new_kw = ctx.evidence_fields.get("replacement")
     if not old_kw or not new_kw or old_kw == new_kw:

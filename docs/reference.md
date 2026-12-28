@@ -70,7 +70,7 @@ Commands marked **Tier 1** run directly against the visible active site; **Tier 
 | `frappe-vscode.restart` | Frappe: Extension: Restart Language Server | [Troubleshooting](troubleshooting.md) |
 | `frappe-vscode.showLogs` | Frappe: Extension: Show Language Server Logs | [Troubleshooting](troubleshooting.md) |
 
-*(Explorer inline/context-menu item actions: `frappe-vscode.openDocTypeController` — Frappe: Open Python Controller; `frappe-vscode.openDocTypeClientScript` — Frappe: Open Client Script (.js); `frappe-vscode.openDocTypeSchema` — Frappe: Open JSON Schema; `frappe-vscode.copyName` — Frappe: Copy Name.)*
+*(Explorer inline/context-menu item actions: `frappe-vscode.openDocTypeController` - Frappe: Open Python Controller; `frappe-vscode.openDocTypeClientScript` - Frappe: Open Client Script (.js); `frappe-vscode.openDocTypeSchema` - Frappe: Open JSON Schema; `frappe-vscode.copyName` - Frappe: Copy Name.)*
 
 ### Bench, Sites, Testing, Debugging & Cache
 | Command ID | Title | Safety | Guide |

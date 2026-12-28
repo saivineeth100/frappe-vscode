@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <!-- Ring & Arc Gradients -->
+    <linearGradient id="pv-ring" x1="64" y1="48" x2="448" y2="464" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0066FF"/>
+      <stop offset="50%" stop-color="#00B4FF"/>
+      <stop offset="100%" stop-color="#00D4FF"/>
+    </linearGradient>
+    <linearGradient id="pv-ring-accent" x1="280" y1="320" x2="444" y2="430" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#10B981"/>
+      <stop offset="100%" stop-color="#22D3EE"/>
+    </linearGradient>
+
+    <!-- Frappe F Gradients -->
+    <linearGradient id="pv-f-top" x1="168" y1="142" x2="344" y2="190" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0066FF"/>
+      <stop offset="100%" stop-color="#00D4FF"/>
+    </linearGradient>
+    <linearGradient id="pv-f-body" x1="168" y1="212" x2="316" y2="376" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0088FF"/>
+      <stop offset="55%" stop-color="#0066FF"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
+    </linearGradient>
+    <linearGradient id="pv-f-mid" x1="168" y1="212" x2="324" y2="264" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0077FF"/>
+      <stop offset="100%" stop-color="#00D4FF"/>
+    </linearGradient>
+    <linearGradient id="pv-highlight" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.5"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Outer Segmented Hexagonal Analyzer Ring -->
+  <!-- Top-Left & Top-Right Primary Structural Arc -->
+  <path d="M90 342 L90 160 L256 64 L422 160 L422 250" fill="none" stroke="url(#pv-ring)" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Bottom-Left Structural Segment -->
+  <path d="M126 376 L256 450 L282 435" fill="none" stroke="url(#pv-ring)" stroke-width="16" stroke-linecap="round" stroke-linejoin="round" opacity="0.85"/>
+
+  <!-- Inner Precision Diagnostic Track (Dashed CI/Lint Ring) -->
+  <path d="M256 96 L394 176 V246 M118 334 V176 L256 96" fill="none" stroke="#00B4FF" stroke-opacity="0.32" stroke-width="3" stroke-dasharray="10 8" stroke-linecap="round"/>
+
+  <!-- Modular Scaffolding Vertex Nodes -->
+  <g>
+    <circle cx="256" cy="64" r="10" fill="#00D4FF"/>
+    <circle cx="256" cy="64" r="4.5" fill="#0B1220"/>
+
+    <circle cx="90" cy="160" r="9" fill="#0077FF"/>
+    <circle cx="90" cy="160" r="4" fill="#0B1220"/>
+
+    <circle cx="422" cy="160" r="9" fill="#00D4FF"/>
+    <circle cx="422" cy="160" r="4" fill="#0B1220"/>
+
+    <circle cx="256" cy="450" r="9" fill="#0077FF"/>
+    <circle cx="256" cy="450" r="4" fill="#0B1220"/>
+  </g>
+
+  <!-- Centerpiece: Bold Layered Frappe "F" -->
+  <g>
+    <!-- Detached Top Bar -->
+    <path d="M172 150 H340 L328 194 H172 Z" fill="url(#pv-f-top)"/>
+    <path d="M172 150 H340 L336 162 H172 Z" fill="url(#pv-highlight)"/>
+
+    <!-- Vertical Stem -->
+    <path d="M172 216 H226 V362 L172 376 Z" fill="url(#pv-f-body)"/>
+    <!-- Stem Depth Facet -->
+    <path d="M214 216 H226 V362 L214 366 Z" fill="#003B99" opacity="0.45"/>
+
+    <!-- Middle Bar -->
+    <path d="M172 216 H316 L304 260 H172 Z" fill="url(#pv-f-mid)"/>
+    <path d="M172 216 H316 L312 228 H172 Z" fill="url(#pv-highlight)" opacity="0.8"/>
+    <!-- Fold Triangle -->
+    <path d="M172 216 L226 260 H172 Z" fill="#0044CC" opacity="0.35"/>
+  </g>
+
+  <!-- Lower-Right Facet: Diagnostic Waveform & Verification Checkmark Lockup -->
+  <g>
+    <!-- Hexagonal Emerald Pill Frame -->
+    <path d="M306 322 L372 284 L438 322 V398 L372 436 L306 398 Z" fill="#0B1220" stroke="url(#pv-ring-accent)" stroke-width="5" stroke-linejoin="round"/>
+    <!-- Inner Subtle Tint -->
+    <path d="M314 327 L372 293 L430 327 V393 L372 427 L314 393 Z" fill="url(#pv-ring-accent)" opacity="0.14"/>
+    <!-- Diagnostic Checkmark + Pulse -->
+    <path d="M336 362 H348 L362 378 L404 336" fill="none" stroke="url(#pv-ring-accent)" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M336 362 H348 L362 378 L404 336" fill="none" stroke="#CCFBF1" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.85"/>
+  </g>
+</svg>

@@ -13,112 +13,112 @@ import { buildStrictCsp, escapeHtml, validateClosedMessage } from '../views/webv
  */
 
 export const ApprovalDialogAction = {
-    Approve: 'approve',
-    Cancel: 'cancel',
-    Terminal: 'terminal',
-    Info: 'info',
+  Approve: 'approve',
+  Cancel: 'cancel',
+  Terminal: 'terminal',
+  Info: 'info',
 } as const;
 export type ApprovalDialogAction = (typeof ApprovalDialogAction)[keyof typeof ApprovalDialogAction];
 
 export const ApprovalInputKind = {
-    Text: 'text',
-    Password: 'password',
-    Checkbox: 'checkbox',
-    Select: 'select',
-    Number: 'number',
-    Textarea: 'textarea',
+  Text: 'text',
+  Password: 'password',
+  Checkbox: 'checkbox',
+  Select: 'select',
+  Number: 'number',
+  Textarea: 'textarea',
 } as const;
 export type ApprovalInputKind = (typeof ApprovalInputKind)[keyof typeof ApprovalInputKind];
 
 export interface ApprovalInputOption {
-    readonly label: string;
-    readonly value: string;
+  readonly label: string;
+  readonly value: string;
 }
 
 export interface ApprovalExtraAction {
-    readonly id: typeof ApprovalDialogAction.Terminal;
-    readonly label: string;
+  readonly id: typeof ApprovalDialogAction.Terminal;
+  readonly label: string;
 }
 
 export interface ApprovalContextFact {
-    readonly label: string;
-    readonly value: string;
+  readonly label: string;
+  readonly value: string;
 }
 
 export interface ApprovalPreviewItem {
-    readonly label: string;
-    readonly description?: string;
-    readonly detail?: string;
+  readonly label: string;
+  readonly description?: string;
+  readonly detail?: string;
 }
 
 export interface ApprovalInputField {
-    readonly name: string;
-    readonly label: string;
-    readonly hint?: string;
-    readonly placeholder?: string;
-    readonly required?: boolean;
-    readonly value?: string;
-    readonly kind?: ApprovalInputKind;
-    readonly options?: readonly ApprovalInputOption[];
-    readonly checked?: boolean;
-    readonly min?: number;
-    readonly max?: number;
-    readonly step?: string;
+  readonly name: string;
+  readonly label: string;
+  readonly hint?: string;
+  readonly placeholder?: string;
+  readonly required?: boolean;
+  readonly value?: string;
+  readonly kind?: ApprovalInputKind;
+  readonly options?: readonly ApprovalInputOption[];
+  readonly checked?: boolean;
+  readonly min?: number;
+  readonly max?: number;
+  readonly step?: string;
 }
 
 export interface ThemedApprovalOptions {
-    readonly title: string;
-    readonly confirmLabel: string;
-    readonly confirmIcon?: string;
-    readonly cancelLabel?: string;
-    readonly extraAction?: ApprovalExtraAction;
-    readonly infoActionLabel?: string;
-    readonly summary?: string;
-    readonly contextFacts?: readonly ApprovalContextFact[];
-    readonly commandPreview?: string;
-    readonly inputs?: readonly ApprovalInputField[];
-    readonly validationError?: string;
-    readonly previewItems?: readonly ApprovalPreviewItem[];
-    readonly previewSectionTitle?: string;
-    readonly maxPreviewItems?: number;
+  readonly title: string;
+  readonly confirmLabel: string;
+  readonly confirmIcon?: string;
+  readonly cancelLabel?: string;
+  readonly extraAction?: ApprovalExtraAction;
+  readonly infoActionLabel?: string;
+  readonly summary?: string;
+  readonly contextFacts?: readonly ApprovalContextFact[];
+  readonly commandPreview?: string;
+  readonly inputs?: readonly ApprovalInputField[];
+  readonly validationError?: string;
+  readonly previewItems?: readonly ApprovalPreviewItem[];
+  readonly previewSectionTitle?: string;
+  readonly maxPreviewItems?: number;
 }
 
 export interface ApprovalProgressOptions {
-    readonly title: string;
-    readonly statusText: string;
-    readonly commandPreview?: string;
-    readonly initialLog?: string;
-    readonly cancellable?: boolean;
+  readonly title: string;
+  readonly statusText: string;
+  readonly commandPreview?: string;
+  readonly initialLog?: string;
+  readonly cancellable?: boolean;
 }
 
 export interface ApprovalErrorOptions {
-    readonly title: string;
-    readonly message: string;
-    readonly logTail?: string;
-    readonly closeLabel?: string;
+  readonly title: string;
+  readonly message: string;
+  readonly logTail?: string;
+  readonly closeLabel?: string;
 }
 
 export interface ApprovalResultOptions {
-    readonly title: string;
-    readonly summary?: string;
-    readonly contextFacts?: readonly ApprovalContextFact[];
-    readonly commandPreview?: string;
-    readonly output?: string;
-    readonly emptyOutputText?: string;
-    readonly omittedBytes?: number;
-    readonly closeLabel?: string;
+  readonly title: string;
+  readonly summary?: string;
+  readonly contextFacts?: readonly ApprovalContextFact[];
+  readonly commandPreview?: string;
+  readonly output?: string;
+  readonly emptyOutputText?: string;
+  readonly omittedBytes?: number;
+  readonly closeLabel?: string;
 }
 
 export interface ParsedApprovalFormMessage {
-    readonly action: ApprovalDialogAction;
-    readonly values?: Record<string, string>;
+  readonly action: ApprovalDialogAction;
+  readonly values?: Record<string, string>;
 }
 
 const ALLOWED_ACTIONS: ReadonlySet<string> = new Set([
-    ApprovalDialogAction.Approve,
-    ApprovalDialogAction.Cancel,
-    ApprovalDialogAction.Terminal,
-    ApprovalDialogAction.Info,
+  ApprovalDialogAction.Approve,
+  ApprovalDialogAction.Cancel,
+  ApprovalDialogAction.Terminal,
+  ApprovalDialogAction.Info,
 ]);
 const DEFAULT_MAX_PREVIEW_ITEMS = 10;
 
@@ -436,65 +436,65 @@ const SHARED_STYLES = `
 `;
 
 function renderAccentIconSvg(icon?: string): string {
-    switch (icon) {
-        case 'play':
-            return '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2.5v11l9-5.5-9-5.5z"/></svg>';
-        case 'debug-alt':
-            return '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1a3 3 0 0 0-3 3v1H3v1.5h1.5v2H3V10h1.5v1a3.5 3.5 0 0 0 7 0v-1H13V8.5h-1.5v-2H13V5h-2V4a3 3 0 0 0-3-3zm-1.5 3a1.5 1.5 0 1 1 3 0v1h-3V4z"/></svg>';
-        case 'unlock':
-            return '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M11 1a3 3 0 0 0-3 3v3H4a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V8a1 1 0 0 0-1-1H9.5V4a1.5 1.5 0 1 1 3 0v1H14V4a3 3 0 0 0-3-3z"/></svg>';
-        case 'error':
-            return '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zm-.75 3.5h1.5v4.25h-1.5V5zm0 5.5h1.5V12h-1.5v-1.5z"/></svg>';
-        case 'check':
-            return '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.75.75 0 0 1 1.06-1.06L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0z"/></svg>';
-        default:
-            return '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1.2 2.5 3.5v4.3c0 3.4 2.3 6.2 5.5 7 3.2-.8 5.5-3.6 5.5-7V3.5L8 1.2zm0 1.6 4 1.7v3.3c0 2.6-1.7 4.7-4 5.4-2.3-.7-4-2.8-4-5.4V4.5l4-1.7z"/></svg>';
-    }
+  switch (icon) {
+    case 'play':
+      return '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2.5v11l9-5.5-9-5.5z"/></svg>';
+    case 'debug-alt':
+      return '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1a3 3 0 0 0-3 3v1H3v1.5h1.5v2H3V10h1.5v1a3.5 3.5 0 0 0 7 0v-1H13V8.5h-1.5v-2H13V5h-2V4a3 3 0 0 0-3-3zm-1.5 3a1.5 1.5 0 1 1 3 0v1h-3V4z"/></svg>';
+    case 'unlock':
+      return '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M11 1a3 3 0 0 0-3 3v3H4a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V8a1 1 0 0 0-1-1H9.5V4a1.5 1.5 0 1 1 3 0v1H14V4a3 3 0 0 0-3-3z"/></svg>';
+    case 'error':
+      return '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zm-.75 3.5h1.5v4.25h-1.5V5zm0 5.5h1.5V12h-1.5v-1.5z"/></svg>';
+    case 'check':
+      return '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.75.75 0 0 1 1.06-1.06L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0z"/></svg>';
+    default:
+      return '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1.2 2.5 3.5v4.3c0 3.4 2.3 6.2 5.5 7 3.2-.8 5.5-3.6 5.5-7V3.5L8 1.2zm0 1.6 4 1.7v3.3c0 2.6-1.7 4.7-4 5.4-2.3-.7-4-2.8-4-5.4V4.5l4-1.7z"/></svg>';
+  }
 }
 
 function renderFactsHtml(facts: readonly ApprovalContextFact[]): string {
-    const clean = facts.filter((f) => f.value.trim().length > 0);
-    if (clean.length === 0) {
-        return '';
-    }
-    const cards = clean
-        .map(
-            (fact) =>
-                `<div class="fact"><span class="fact-label">${escapeHtml(fact.label)}</span><span class="fact-value">${escapeHtml(fact.value)}</span></div>`,
-        )
-        .join('');
-    return `<div class="facts-grid">${cards}</div>`;
+  const clean = facts.filter((f) => f.value.trim().length > 0);
+  if (clean.length === 0) {
+    return '';
+  }
+  const cards = clean
+    .map(
+      (fact) =>
+        `<div class="fact"><span class="fact-label">${escapeHtml(fact.label)}</span><span class="fact-value">${escapeHtml(fact.value)}</span></div>`,
+    )
+    .join('');
+  return `<div class="facts-grid">${cards}</div>`;
 }
 
 function renderCommandHtml(commandPreview?: string): string {
-    if (!commandPreview?.trim()) {
-        return '';
-    }
-    return `<div class="section"><div class="section-title">Command</div><pre class="cmd"><code>$ ${escapeHtml(commandPreview.trim())}</code></pre></div>`;
+  if (!commandPreview?.trim()) {
+    return '';
+  }
+  return `<div class="section"><div class="section-title">Command</div><pre class="cmd"><code>$ ${escapeHtml(commandPreview.trim())}</code></pre></div>`;
 }
 
 function renderPreviewListHtml(options: ThemedApprovalOptions): string {
-    const items = options.previewItems ?? [];
-    if (items.length === 0) {
-        return '';
-    }
-    const limit = Math.max(1, options.maxPreviewItems ?? DEFAULT_MAX_PREVIEW_ITEMS);
-    const title = options.previewSectionTitle ?? `Targets (${items.length})`;
-    const rows = items
-        .slice(0, limit)
-        .map((entry) => {
-            const desc = entry.description ? `<span class="target-desc">${escapeHtml(entry.description)}</span>` : '';
-            return `<li class="target-row"><span class="target-label">${escapeHtml(entry.label)}</span>${desc}</li>`;
-        })
-        .join('');
-    const remaining = items.length - limit;
-    const more = remaining > 0 ? `<li class="target-more">… and ${remaining} more target(s)</li>` : '';
-    return `<div class="section"><div class="section-title">${escapeHtml(title)}</div><ul class="target-list">${rows}${more}</ul></div>`;
+  const items = options.previewItems ?? [];
+  if (items.length === 0) {
+    return '';
+  }
+  const limit = Math.max(1, options.maxPreviewItems ?? DEFAULT_MAX_PREVIEW_ITEMS);
+  const title = options.previewSectionTitle ?? `Targets (${items.length})`;
+  const rows = items
+    .slice(0, limit)
+    .map((entry) => {
+      const desc = entry.description ? `<span class="target-desc">${escapeHtml(entry.description)}</span>` : '';
+      return `<li class="target-row"><span class="target-label">${escapeHtml(entry.label)}</span>${desc}</li>`;
+    })
+    .join('');
+  const remaining = items.length - limit;
+  const more = remaining > 0 ? `<li class="target-more">… and ${remaining} more target(s)</li>` : '';
+  return `<div class="section"><div class="section-title">${escapeHtml(title)}</div><ul class="target-list">${rows}${more}</ul></div>`;
 }
 
 function wrapDocument(title: string, csp: string, content: string, script: string, nonce: string): string {
-    const safeCsp = csp.replace(/"/g, '');
-    return `<!DOCTYPE html>
+  const safeCsp = csp.replace(/"/g, '');
+  return `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
@@ -513,102 +513,102 @@ function wrapDocument(title: string, csp: string, content: string, script: strin
 }
 
 function renderSingleInputControl(field: ApprovalInputField, inputId: string): string {
-    const nameAttr = `name="${escapeHtml(field.name)}"`;
-    const placeholderAttr = field.placeholder ? ` placeholder="${escapeHtml(field.placeholder)}"` : '';
-    const valueAttr = field.value ? ` value="${escapeHtml(field.value)}"` : '';
-    const kind = field.kind ?? ApprovalInputKind.Text;
+  const nameAttr = `name="${escapeHtml(field.name)}"`;
+  const placeholderAttr = field.placeholder ? ` placeholder="${escapeHtml(field.placeholder)}"` : '';
+  const valueAttr = field.value ? ` value="${escapeHtml(field.value)}"` : '';
+  const kind = field.kind ?? ApprovalInputKind.Text;
 
-    switch (kind) {
-        case ApprovalInputKind.Checkbox: {
-            const checkedAttr = field.checked ? ' checked' : '';
-            return `<input id="${inputId}" ${nameAttr} type="checkbox" class="field-checkbox"${checkedAttr} />`;
-        }
-        case ApprovalInputKind.Select: {
-            const selectedValue = field.value ?? '';
-            const emptyOpt = field.required
-                ? ''
-                : `<option value=""${selectedValue === '' ? ' selected' : ''}>— default / omit —</option>`;
-            const opts = (field.options ?? [])
-                .map((opt) => {
-                    const sel = selectedValue === opt.value ? ' selected' : '';
-                    return `<option value="${escapeHtml(opt.value)}"${sel}>${escapeHtml(opt.label)}</option>`;
-                })
-                .join('');
-            return `<select id="${inputId}" ${nameAttr} class="field-input">${emptyOpt}${opts}</select>`;
-        }
-        case ApprovalInputKind.Password:
-            return `<input id="${inputId}" ${nameAttr} type="password" class="field-input" autocomplete="off" spellcheck="false"${placeholderAttr}${valueAttr} />`;
-        case ApprovalInputKind.Number: {
-            const minAttr = field.min !== undefined ? ` min="${field.min}"` : '';
-            const maxAttr = field.max !== undefined ? ` max="${field.max}"` : '';
-            const stepAttr = field.step ? ` step="${escapeHtml(field.step)}"` : '';
-            return `<input id="${inputId}" ${nameAttr} type="number" class="field-input" autocomplete="off"${minAttr}${maxAttr}${stepAttr}${placeholderAttr}${valueAttr} />`;
-        }
-        case ApprovalInputKind.Textarea:
-            return `<textarea id="${inputId}" ${nameAttr} class="field-input field-textarea" spellcheck="false"${placeholderAttr}>${escapeHtml(field.value ?? '')}</textarea>`;
-        default:
-            return `<input id="${inputId}" ${nameAttr} type="text" class="field-input" autocomplete="off" spellcheck="false"${placeholderAttr}${valueAttr} />`;
+  switch (kind) {
+    case ApprovalInputKind.Checkbox: {
+      const checkedAttr = field.checked ? ' checked' : '';
+      return `<input id="${inputId}" ${nameAttr} type="checkbox" class="field-checkbox"${checkedAttr} />`;
     }
+    case ApprovalInputKind.Select: {
+      const selectedValue = field.value ?? '';
+      const emptyOpt = field.required
+        ? ''
+        : `<option value=""${selectedValue === '' ? ' selected' : ''}>- default / omit -</option>`;
+      const opts = (field.options ?? [])
+        .map((opt) => {
+          const sel = selectedValue === opt.value ? ' selected' : '';
+          return `<option value="${escapeHtml(opt.value)}"${sel}>${escapeHtml(opt.label)}</option>`;
+        })
+        .join('');
+      return `<select id="${inputId}" ${nameAttr} class="field-input">${emptyOpt}${opts}</select>`;
+    }
+    case ApprovalInputKind.Password:
+      return `<input id="${inputId}" ${nameAttr} type="password" class="field-input" autocomplete="off" spellcheck="false"${placeholderAttr}${valueAttr} />`;
+    case ApprovalInputKind.Number: {
+      const minAttr = field.min !== undefined ? ` min="${field.min}"` : '';
+      const maxAttr = field.max !== undefined ? ` max="${field.max}"` : '';
+      const stepAttr = field.step ? ` step="${escapeHtml(field.step)}"` : '';
+      return `<input id="${inputId}" ${nameAttr} type="number" class="field-input" autocomplete="off"${minAttr}${maxAttr}${stepAttr}${placeholderAttr}${valueAttr} />`;
+    }
+    case ApprovalInputKind.Textarea:
+      return `<textarea id="${inputId}" ${nameAttr} class="field-input field-textarea" spellcheck="false"${placeholderAttr}>${escapeHtml(field.value ?? '')}</textarea>`;
+    default:
+      return `<input id="${inputId}" ${nameAttr} type="text" class="field-input" autocomplete="off" spellcheck="false"${placeholderAttr}${valueAttr} />`;
+  }
 }
 
 function renderInputsHtml(inputs: readonly ApprovalInputField[] | undefined): string {
-    if (!inputs || inputs.length === 0) {
-        return '';
-    }
-    const rows = inputs
-        .map((field, idx) => {
-            const inputId = `dlg-input-${idx}`;
-            const reqMark = field.required ? '<span class="field-req" aria-hidden="true">*</span>' : '';
-            const hintHtml = field.hint?.trim()
-                ? `<span class="field-hint">${escapeHtml(field.hint.trim())}</span>`
-                : '';
-            const control = renderSingleInputControl(field, inputId);
-            if ((field.kind ?? ApprovalInputKind.Text) === ApprovalInputKind.Checkbox) {
-                return `<div class="field-group">
+  if (!inputs || inputs.length === 0) {
+    return '';
+  }
+  const rows = inputs
+    .map((field, idx) => {
+      const inputId = `dlg-input-${idx}`;
+      const reqMark = field.required ? '<span class="field-req" aria-hidden="true">*</span>' : '';
+      const hintHtml = field.hint?.trim()
+        ? `<span class="field-hint">${escapeHtml(field.hint.trim())}</span>`
+        : '';
+      const control = renderSingleInputControl(field, inputId);
+      if ((field.kind ?? ApprovalInputKind.Text) === ApprovalInputKind.Checkbox) {
+        return `<div class="field-group">
               <div class="field-check-row">
                 ${control}
                 <label class="field-label" for="${inputId}">${escapeHtml(field.label)}${reqMark}</label>
               </div>
               ${hintHtml}
             </div>`;
-            }
-            return `<div class="field-group">
+      }
+      return `<div class="field-group">
               <div class="field-header">
                 <label class="field-label" for="${inputId}">${escapeHtml(field.label)}${reqMark}</label>
                 ${hintHtml}
               </div>
               ${control}
             </div>`;
-        })
-        .join('');
-    return `<div class="section"><div class="section-title">Parameters</div><div class="inputs-list">${rows}</div></div>`;
+    })
+    .join('');
+  return `<div class="section"><div class="section-title">Parameters</div><div class="inputs-list">${rows}</div></div>`;
 }
 
 export function renderApprovalDialogHtml(options: ThemedApprovalOptions, cspSource: string): string {
-    const { nonce, csp } = buildStrictCsp(cspSource);
-    const title = escapeHtml(options.title);
-    const summaryHtml = options.summary?.trim() ? `<p class="summary">${escapeHtml(options.summary.trim())}</p>` : '';
-    const confirmLabel = escapeHtml(options.confirmLabel);
-    const cancelLabel = escapeHtml(options.cancelLabel ?? 'Cancel');
-    const extraActionHtml = options.extraAction
-        ? `<button id="btn-terminal" type="button" class="btn-secondary">${escapeHtml(options.extraAction.label)}</button>`
-        : '';
-    const infoActionHtml = options.infoActionLabel?.trim()
-        ? `<button id="btn-info" type="button" class="btn-secondary" style="padding:3px 8px;font-size:12px;margin-top:6px;">${escapeHtml(options.infoActionLabel.trim())}</button>`
-        : '';
-    const factsHtml = renderFactsHtml(options.contextFacts ?? []);
-    const commandHtml = renderCommandHtml(options.commandPreview);
-    const inputsHtml = renderInputsHtml(options.inputs);
-    const hasForm = Boolean(
-        (options.inputs && options.inputs.length > 0) || options.extraAction || options.infoActionLabel,
-    );
-    const validationHtml = options.validationError?.trim()
-        ? `<div class="error-banner" role="alert">${escapeHtml(options.validationError.trim())}</div>`
-        : '';
-    const previewHtml = renderPreviewListHtml(options);
-    const iconSvg = renderAccentIconSvg(options.confirmIcon);
+  const { nonce, csp } = buildStrictCsp(cspSource);
+  const title = escapeHtml(options.title);
+  const summaryHtml = options.summary?.trim() ? `<p class="summary">${escapeHtml(options.summary.trim())}</p>` : '';
+  const confirmLabel = escapeHtml(options.confirmLabel);
+  const cancelLabel = escapeHtml(options.cancelLabel ?? 'Cancel');
+  const extraActionHtml = options.extraAction
+    ? `<button id="btn-terminal" type="button" class="btn-secondary">${escapeHtml(options.extraAction.label)}</button>`
+    : '';
+  const infoActionHtml = options.infoActionLabel?.trim()
+    ? `<button id="btn-info" type="button" class="btn-secondary" style="padding:3px 8px;font-size:12px;margin-top:6px;">${escapeHtml(options.infoActionLabel.trim())}</button>`
+    : '';
+  const factsHtml = renderFactsHtml(options.contextFacts ?? []);
+  const commandHtml = renderCommandHtml(options.commandPreview);
+  const inputsHtml = renderInputsHtml(options.inputs);
+  const hasForm = Boolean(
+    (options.inputs && options.inputs.length > 0) || options.extraAction || options.infoActionLabel,
+  );
+  const validationHtml = options.validationError?.trim()
+    ? `<div class="error-banner" role="alert">${escapeHtml(options.validationError.trim())}</div>`
+    : '';
+  const previewHtml = renderPreviewListHtml(options);
+  const iconSvg = renderAccentIconSvg(options.confirmIcon);
 
-    const card = `<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
+  const card = `<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
       <div class="header">
         <div class="icon-badge">${iconSvg}</div>
         <div class="title-wrap">
@@ -634,8 +634,8 @@ export function renderApprovalDialogHtml(options: ThemedApprovalOptions, cspSour
       </div>
     </div>`;
 
-    const script = hasForm
-        ? `
+  const script = hasForm
+    ? `
     (function () {
       const vscode = acquireVsCodeApi();
       const approveBtn = document.getElementById('btn-approve');
@@ -692,7 +692,7 @@ export function renderApprovalDialogHtml(options: ThemedApprovalOptions, cspSour
         approveBtn.focus();
       }
     })();`
-        : `
+    : `
     (function () {
       const vscode = acquireVsCodeApi();
       const approveBtn = document.getElementById('btn-approve');
@@ -717,19 +717,19 @@ export function renderApprovalDialogHtml(options: ThemedApprovalOptions, cspSour
       approveBtn.focus();
     })();`;
 
-    return wrapDocument(options.title, csp, card, script, nonce);
+  return wrapDocument(options.title, csp, card, script, nonce);
 }
 
 export function renderApprovalProgressHtml(options: ApprovalProgressOptions, cspSource: string): string {
-    const { nonce, csp } = buildStrictCsp(cspSource);
-    const title = escapeHtml(options.title);
-    const statusText = escapeHtml(options.statusText);
-    const commandHtml = renderCommandHtml(options.commandPreview);
-    const initialLog = escapeHtml(options.initialLog ?? '');
-    const cancellable = options.cancellable !== false;
-    const cancelBtn = cancellable ? '<button id="btn-cancel" type="button" class="btn-secondary">Cancel</button>' : '';
+  const { nonce, csp } = buildStrictCsp(cspSource);
+  const title = escapeHtml(options.title);
+  const statusText = escapeHtml(options.statusText);
+  const commandHtml = renderCommandHtml(options.commandPreview);
+  const initialLog = escapeHtml(options.initialLog ?? '');
+  const cancellable = options.cancellable !== false;
+  const cancelBtn = cancellable ? '<button id="btn-cancel" type="button" class="btn-secondary">Cancel</button>' : '';
 
-    const card = `<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
+  const card = `<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
       <div class="header">
         <div class="icon-badge"><div class="spinner" aria-hidden="true"></div></div>
         <div class="title-wrap">
@@ -751,7 +751,7 @@ export function renderApprovalProgressHtml(options: ApprovalProgressOptions, csp
       </div>
     </div>`;
 
-    const script = `
+  const script = `
     (function () {
       const vscode = acquireVsCodeApi();
       const logEl = document.getElementById('progress-log');
@@ -790,19 +790,19 @@ export function renderApprovalProgressHtml(options: ApprovalProgressOptions, csp
       }
     })();`;
 
-    return wrapDocument(options.title, csp, card, script, nonce);
+  return wrapDocument(options.title, csp, card, script, nonce);
 }
 
 export function renderApprovalErrorHtml(options: ApprovalErrorOptions, cspSource: string): string {
-    const { nonce, csp } = buildStrictCsp(cspSource);
-    const title = escapeHtml(options.title);
-    const message = escapeHtml(options.message);
-    const closeLabel = escapeHtml(options.closeLabel ?? 'Close');
-    const logHtml = options.logTail?.trim()
-        ? `<div class="section"><div class="section-title">Output</div><pre class="log-box">${escapeHtml(options.logTail.trim())}</pre></div>`
-        : '';
+  const { nonce, csp } = buildStrictCsp(cspSource);
+  const title = escapeHtml(options.title);
+  const message = escapeHtml(options.message);
+  const closeLabel = escapeHtml(options.closeLabel ?? 'Close');
+  const logHtml = options.logTail?.trim()
+    ? `<div class="section"><div class="section-title">Output</div><pre class="log-box">${escapeHtml(options.logTail.trim())}</pre></div>`
+    : '';
 
-    const card = `<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
+  const card = `<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
       <div class="header">
         <div class="icon-badge error">${renderAccentIconSvg('error')}</div>
         <div class="title-wrap">
@@ -821,7 +821,7 @@ export function renderApprovalErrorHtml(options: ApprovalErrorOptions, cspSource
       </div>
     </div>`;
 
-    const script = `
+  const script = `
     (function () {
       const vscode = acquireVsCodeApi();
       const closeBtn = document.getElementById('btn-close');
@@ -841,25 +841,25 @@ export function renderApprovalErrorHtml(options: ApprovalErrorOptions, cspSource
       closeBtn.focus();
     })();`;
 
-    return wrapDocument(options.title, csp, card, script, nonce);
+  return wrapDocument(options.title, csp, card, script, nonce);
 }
 
 export function renderApprovalResultHtml(options: ApprovalResultOptions, cspSource: string): string {
-    const { nonce, csp } = buildStrictCsp(cspSource);
-    const title = escapeHtml(options.title);
-    const summaryHtml = options.summary?.trim() ? `<p class="summary">${escapeHtml(options.summary.trim())}</p>` : '';
-    const factsHtml = renderFactsHtml(options.contextFacts ?? []);
-    const commandHtml = renderCommandHtml(options.commandPreview);
-    const closeLabel = escapeHtml(options.closeLabel ?? 'Close');
-    const outputText = options.output?.trim()
-        ? escapeHtml(options.output.trim())
-        : escapeHtml(options.emptyOutputText ?? '(no output returned)');
-    const omittedNote =
-        options.omittedBytes && options.omittedBytes > 0
-            ? `<div class="omitted-note">${options.omittedBytes} bytes omitted from output buffer.</div>`
-            : '';
+  const { nonce, csp } = buildStrictCsp(cspSource);
+  const title = escapeHtml(options.title);
+  const summaryHtml = options.summary?.trim() ? `<p class="summary">${escapeHtml(options.summary.trim())}</p>` : '';
+  const factsHtml = renderFactsHtml(options.contextFacts ?? []);
+  const commandHtml = renderCommandHtml(options.commandPreview);
+  const closeLabel = escapeHtml(options.closeLabel ?? 'Close');
+  const outputText = options.output?.trim()
+    ? escapeHtml(options.output.trim())
+    : escapeHtml(options.emptyOutputText ?? '(no output returned)');
+  const omittedNote =
+    options.omittedBytes && options.omittedBytes > 0
+      ? `<div class="omitted-note">${options.omittedBytes} bytes omitted from output buffer.</div>`
+      : '';
 
-    const card = `<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
+  const card = `<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
       <div class="header">
         <div class="icon-badge success">${renderAccentIconSvg('check')}</div>
         <div class="title-wrap">
@@ -884,7 +884,7 @@ export function renderApprovalResultHtml(options: ApprovalResultOptions, cspSour
       </div>
     </div>`;
 
-    const script = `
+  const script = `
     (function () {
       const vscode = acquireVsCodeApi();
       const closeBtn = document.getElementById('btn-close');
@@ -904,62 +904,62 @@ export function renderApprovalResultHtml(options: ApprovalResultOptions, cspSour
       closeBtn.focus();
     })();`;
 
-    return wrapDocument(options.title, csp, card, script, nonce);
+  return wrapDocument(options.title, csp, card, script, nonce);
 }
 
 export function parseApprovalDialogMessage(raw: unknown): ApprovalDialogAction | undefined {
-    const validated = validateClosedMessage(raw, ALLOWED_ACTIONS);
-    if (!validated.ok || !validated.message) {
-        return undefined;
-    }
-    switch (validated.message.type) {
-        case ApprovalDialogAction.Approve:
-            return ApprovalDialogAction.Approve;
-        case ApprovalDialogAction.Cancel:
-            return ApprovalDialogAction.Cancel;
-        case ApprovalDialogAction.Terminal:
-            return ApprovalDialogAction.Terminal;
-        case ApprovalDialogAction.Info:
-            return ApprovalDialogAction.Info;
-        default:
-            return undefined;
-    }
+  const validated = validateClosedMessage(raw, ALLOWED_ACTIONS);
+  if (!validated.ok || !validated.message) {
+    return undefined;
+  }
+  switch (validated.message.type) {
+    case ApprovalDialogAction.Approve:
+      return ApprovalDialogAction.Approve;
+    case ApprovalDialogAction.Cancel:
+      return ApprovalDialogAction.Cancel;
+    case ApprovalDialogAction.Terminal:
+      return ApprovalDialogAction.Terminal;
+    case ApprovalDialogAction.Info:
+      return ApprovalDialogAction.Info;
+    default:
+      return undefined;
+  }
 }
 
 export function parseApprovalFormMessage(
-    raw: unknown,
-    allowedNames: ReadonlySet<string>,
+  raw: unknown,
+  allowedNames: ReadonlySet<string>,
 ): ParsedApprovalFormMessage | undefined {
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-        return undefined;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return undefined;
+  }
+  const obj = raw as Record<string, unknown>;
+  const keys = Object.keys(obj);
+  if (obj.type === ApprovalDialogAction.Cancel) {
+    return keys.length === 1 ? { action: ApprovalDialogAction.Cancel } : undefined;
+  }
+  if (obj.type === ApprovalDialogAction.Info) {
+    return keys.length === 1 ? { action: ApprovalDialogAction.Info } : undefined;
+  }
+  if (obj.type !== ApprovalDialogAction.Approve && obj.type !== ApprovalDialogAction.Terminal) {
+    return undefined;
+  }
+  const action: ApprovalDialogAction = obj.type;
+  if (keys.some((k) => k !== 'type' && k !== 'values')) {
+    return undefined;
+  }
+  if (obj.values === undefined) {
+    return { action, values: {} };
+  }
+  if (!obj.values || typeof obj.values !== 'object' || Array.isArray(obj.values)) {
+    return undefined;
+  }
+  const values: Record<string, string> = {};
+  for (const [k, v] of Object.entries(obj.values as Record<string, unknown>)) {
+    if (!allowedNames.has(k) || typeof v !== 'string') {
+      return undefined;
     }
-    const obj = raw as Record<string, unknown>;
-    const keys = Object.keys(obj);
-    if (obj.type === ApprovalDialogAction.Cancel) {
-        return keys.length === 1 ? { action: ApprovalDialogAction.Cancel } : undefined;
-    }
-    if (obj.type === ApprovalDialogAction.Info) {
-        return keys.length === 1 ? { action: ApprovalDialogAction.Info } : undefined;
-    }
-    if (obj.type !== ApprovalDialogAction.Approve && obj.type !== ApprovalDialogAction.Terminal) {
-        return undefined;
-    }
-    const action: ApprovalDialogAction = obj.type;
-    if (keys.some((k) => k !== 'type' && k !== 'values')) {
-        return undefined;
-    }
-    if (obj.values === undefined) {
-        return { action, values: {} };
-    }
-    if (!obj.values || typeof obj.values !== 'object' || Array.isArray(obj.values)) {
-        return undefined;
-    }
-    const values: Record<string, string> = {};
-    for (const [k, v] of Object.entries(obj.values as Record<string, unknown>)) {
-        if (!allowedNames.has(k) || typeof v !== 'string') {
-            return undefined;
-        }
-        values[k] = v;
-    }
-    return { action, values };
+    values[k] = v;
+  }
+  return { action, values };
 }

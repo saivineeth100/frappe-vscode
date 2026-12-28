@@ -76,7 +76,7 @@ export type ToolDefinition<TSettings extends object & CompatibleSettings<TSettin
 export type ToolSettings<TSettings extends object> = IBaseSettings & Omit<TSettings, keyof ICommonSettings>;
 
 /**
- * Canonical resolved Python environment — API-agnostic.
+ * Canonical resolved Python environment - API-agnostic.
  */
 export interface IResolvedPythonEnvironment {
     executablePath: string;

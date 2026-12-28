@@ -6,8 +6,8 @@ Read the explanation and example for the diagnostic code in your editor. Example
 
 ## On this page
 
-- [FR-SYS-001 — Invalid source syntax](#fr-sys-001)
-- [FR-SYS-002 — Framework core source review](#fr-sys-002)
+- [FR-SYS-001 - Invalid source syntax](#fr-sys-001)
+- [FR-SYS-002 - Framework core source review](#fr-sys-002)
 
 <a id="fr-sys-001"></a>
 ## Invalid source syntax (FR-SYS-001)
@@ -22,7 +22,7 @@ A confirmed syntax error prevents the affected source from being interpreted. Th
 
 For example, a trailing comma in strict JSON is invalid: remove it if that is the intended object. An unsupported grammar or incomplete metadata is not automatically a syntax error.
 
-**What changes:** Remove the **trailing comma** after `"Example"` — strict JSON does not allow it.
+**What changes:** Remove the **trailing comma** after `"Example"` - strict JSON does not allow it.
 
 <details>
 <summary>View original code</summary>

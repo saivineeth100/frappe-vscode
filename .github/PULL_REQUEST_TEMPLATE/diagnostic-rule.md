@@ -9,7 +9,7 @@
 ## Contract & scope checklist
 
 - [ ] Registered in its own category module (`rules/<category>.py`) with no cross-layer or `C04 ↔ C05` imports.
-- [ ] Static analysis only — does not `import frappe` or execute workspace code.
+- [ ] Static analysis only - does not `import frappe` or execute workspace code.
 - [ ] Canonical `FR-*` / `frappe.fix.*` IDs preserved (no retired aliases reintroduced).
 - [ ] Quick fix safety reviewed: multi-file or risky edits use `needsConfirmation` Refactor Preview; `Fix All` eligibility unchanged unless explicitly approved.
 - [ ] Stable lowercase HTML anchors (`<a id="fr-..."></a>`) added/preserved for diagnostic help links.

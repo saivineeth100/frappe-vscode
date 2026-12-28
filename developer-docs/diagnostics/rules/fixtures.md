@@ -17,7 +17,7 @@ Fixtures let an app distribute selected database records as version-controlled J
 
 | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|
-| `unfiltered-export` | HOOKS | all | hooks-file | any | — |
+| `unfiltered-export` | HOOKS | all | hooks-file | any | - |
 
 ### Examples and limits
 

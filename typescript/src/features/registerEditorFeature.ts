@@ -305,22 +305,22 @@ export function registerEditorFeature(deps: EditorFeatureDeps): vscode.Disposabl
                 '',
                 ...(mismatches.length > 0
                     ? [
-                          '## Placeholder Mismatches',
-                          ...mismatches.map(
-                              (m) =>
-                                  `- [${m.locale}] \`${m.source_text}\` — ${m.reason} (${formatFileMarkdownLink(m.file_path, m.line)})`,
-                          ),
-                          '',
-                      ]
+                        '## Placeholder Mismatches',
+                        ...mismatches.map(
+                            (m) =>
+                                `- [${m.locale}] \`${m.source_text}\` - ${m.reason} (${formatFileMarkdownLink(m.file_path, m.line)})`,
+                        ),
+                        '',
+                    ]
                     : []),
                 '## Matches',
                 ...(matches.length > 0
                     ? matches
-                          .slice(0, 100)
-                          .map(
-                              (m) =>
-                                  `- [${m.locale}] \`${m.source_text}\` → \`${m.translated_text}\` (${formatFileMarkdownLink(m.file_path, m.line)})`,
-                          )
+                        .slice(0, 100)
+                        .map(
+                            (m) =>
+                                `- [${m.locale}] \`${m.source_text}\` → \`${m.translated_text}\` (${formatFileMarkdownLink(m.file_path, m.line)})`,
+                        )
                     : ['- No matching translation entries found.']),
             ];
             const doc = await vscode.workspace.openTextDocument({
@@ -340,8 +340,8 @@ export function registerEditorFeature(deps: EditorFeatureDeps): vscode.Disposabl
                 dialectArg === 'mariadb' || dialectArg === 'postgres'
                     ? dialectArg
                     : await vscode.window.showQuickPick(['mariadb', 'postgres'], {
-                          title: 'Static SQL Preview — Select Dialect',
-                      });
+                        title: 'Static SQL Preview - Select Dialect',
+                    });
             if (!dialect) {
                 return;
             }
@@ -431,12 +431,12 @@ export function registerEditorFeature(deps: EditorFeatureDeps): vscode.Disposabl
                 dataType: 'app-summary',
             });
             const appNames = appItems.map((a) => String(a.name ?? '')).filter(Boolean);
-            const app = await vscode.window.showQuickPick(appNames, { title: 'New Scheduled Job — Select App' });
+            const app = await vscode.window.showQuickPick(appNames, { title: 'New Scheduled Job - Select App' });
             if (!app) {
                 return;
             }
             const functionName = await vscode.window.showInputBox({
-                title: 'New Scheduled Job — Function Name',
+                title: 'New Scheduled Job - Function Name',
                 prompt: 'Python function name (snake_case)',
             });
             if (!functionName) {
@@ -444,7 +444,7 @@ export function registerEditorFeature(deps: EditorFeatureDeps): vscode.Disposabl
             }
             const frequency = await vscode.window.showQuickPick(
                 ['daily', 'hourly', 'weekly', 'monthly', 'all', 'daily_long', 'cron'],
-                { title: 'New Scheduled Job — Frequency' },
+                { title: 'New Scheduled Job - Frequency' },
             );
             if (!frequency) {
                 return;
@@ -452,7 +452,7 @@ export function registerEditorFeature(deps: EditorFeatureDeps): vscode.Disposabl
             let cronExpression: string | undefined;
             if (frequency === 'cron') {
                 cronExpression = await vscode.window.showInputBox({
-                    title: 'New Scheduled Job — Cron Expression',
+                    title: 'New Scheduled Job - Cron Expression',
                     prompt: '5-field cron expression (e.g. 0 0 * * * for midnight daily)',
                     value: '0 0 * * *',
                 });
@@ -496,7 +496,7 @@ export function registerEditorFeature(deps: EditorFeatureDeps): vscode.Disposabl
                 return;
             }
             const outputPath = await vscode.window.showInputBox({
-                title: 'Generate TypeScript Interface (.d.ts) — Optional Output File',
+                title: 'Generate TypeScript Interface (.d.ts) - Optional Output File',
                 prompt: 'Optional .d.ts file path to write via WorkspaceEdit preview (leave blank to open read-only preview)',
             });
             if (outputPath === undefined) {

@@ -17,7 +17,7 @@ Before editing a controller or `doc_events` handler, inspect the effective schem
 ## Non-Negotiable Rules
 
 - **Never call `frappe.db.commit()` inside document hooks:** Frappe manages request/job transactions atomically; manual commits break rollback on downstream validation errors.
-- **Mutate `self` before DB write:** Set/normalize fields in `before_validate` or `validate`. In `on_update` or `on_submit` (post-write), mutating `self.field = x` does **not** persist—use `self.db_set("field", value, update_modified=False)` only when necessary.
+- **Mutate `self` before DB write:** Set/normalize fields in `before_validate` or `validate`. In `on_update` or `on_submit` (post-write), mutating `self.field = x` does **not** persist-use `self.db_set("field", value, update_modified=False)` only when necessary.
 - **Fail loudly with translations:** Use `frappe.throw(_("Clear message"))` (imported from `frappe import _`) rather than silent `return` or bare exceptions.
 - **Guard `self.flags` carefully:** Only set `ignore_permissions`, `ignore_validate`, or `ignore_mandatory` when strictly intentional and scoped.
 - **Validate before finishing:** Run `validate_frappe_file` on the controller or hook handler to catch lifecycle commits and invalid fieldnames.

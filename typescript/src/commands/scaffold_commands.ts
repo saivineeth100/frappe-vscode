@@ -88,7 +88,7 @@ export async function newPatchCommand(
     const phasePick = await vscode.window.showQuickPick(
         [
             {
-                label: 'post_model_sync (Recommended — runs after DocType schema sync)',
+                label: 'post_model_sync (Recommended - runs after DocType schema sync)',
                 phase: 'post_model_sync' as const,
             },
             { label: 'pre_model_sync (runs before DocType schema sync)', phase: 'pre_model_sync' as const },

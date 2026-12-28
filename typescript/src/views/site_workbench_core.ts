@@ -627,7 +627,7 @@ export function renderSiteWorkbenchHtml(state: SiteWorkbenchInitialState, cspSou
         const cells = [
           String(d.kind || ''),
           String(d.fieldname || ''),
-          String(d.property_name || '—'),
+          String(d.property_name || '-'),
           d.workspace_present ? JSON.stringify(d.workspace_value) : '(absent)',
           d.live_present ? JSON.stringify(d.live_value) : '(absent)',
         ];

@@ -38,7 +38,7 @@ export function renderBenchDashboardHtml(
 <meta charset="UTF-8" />
 <meta http-equiv="Content-Security-Policy" content="${escapeHtml(security.csp)}" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Frappe Bench Dashboard — ${benchLabel}</title>
+<title>Frappe Bench Dashboard - ${benchLabel}</title>
 ${styleLink}
 </head>
 <body>

@@ -6,13 +6,13 @@ Read the explanation and example for the diagnostic code in your editor. Example
 
 ## On this page
 
-- [FR-TR-001 — Empty translation key](#fr-tr-001)
-- [FR-TR-002 — Placeholder-only translation key](#fr-tr-002)
-- [FR-TR-003 — Boundary whitespace in translation key](#fr-tr-003)
-- [FR-TR-004 — Python formatting before translation](#fr-tr-004)
-- [FR-TR-005 — JavaScript formatting before translation](#fr-tr-005)
-- [FR-TR-006 — Split translation key review](#fr-tr-006)
-- [FR-TR-007 — Untranslated field label in translated message](#fr-tr-007)
+- [FR-TR-001 - Empty translation key](#fr-tr-001)
+- [FR-TR-002 - Placeholder-only translation key](#fr-tr-002)
+- [FR-TR-003 - Boundary whitespace in translation key](#fr-tr-003)
+- [FR-TR-004 - Python formatting before translation](#fr-tr-004)
+- [FR-TR-005 - JavaScript formatting before translation](#fr-tr-005)
+- [FR-TR-006 - Split translation key review](#fr-tr-006)
+- [FR-TR-007 - Untranslated field label in translated message](#fr-tr-007)
 
 <a id="fr-tr-001"></a>
 ## Empty translation key (FR-TR-001)

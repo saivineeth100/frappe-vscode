@@ -10,20 +10,20 @@ Patches change existing site data or schema during migration. The extension insp
 
 | Diagnostic | Default severity | Enabled | Configurable |
 |---|---|---|---|
-| [FR-PT-001 — Invalid registered patch entry](#fr-pt-001) | Error | Yes | Yes |
-| [FR-PT-002 — Duplicate registered patch](#fr-pt-002) | Warning | Yes | Yes |
-| [FR-PT-003 — Unregistered Python patch](#fr-pt-003) | Information | No | Yes |
-| [FR-PT-004 — Invalid patch section or entry syntax](#fr-pt-004) | Error | Yes | Yes |
+| [FR-PT-001 - Invalid registered patch entry](#fr-pt-001) | Error | Yes | Yes |
+| [FR-PT-002 - Duplicate registered patch](#fr-pt-002) | Warning | Yes | Yes |
+| [FR-PT-003 - Unregistered Python patch](#fr-pt-003) | Information | No | Yes |
+| [FR-PT-004 - Invalid patch section or entry syntax](#fr-pt-004) | Error | Yes | Yes |
 
 ## Applicability
 
 | Canonical ID | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|---|
-| `FR-PT-001` | `target-module` | PATCHES | all | patches-source | any | — |
-| `FR-PT-001` | `execute-function` | PATCHES | all | patches-source | any | — |
-| `FR-PT-002` | `duplicate-entry` | PATCHES | all | patches-source | any | — |
-| `FR-PT-003` | `unregistered-module` | PYTHON | all | patch-module | any | — |
-| `FR-PT-004` | `section-entry` | PATCHES | all | patches-source | any | — |
+| `FR-PT-001` | `target-module` | PATCHES | all | patches-source | any | - |
+| `FR-PT-001` | `execute-function` | PATCHES | all | patches-source | any | - |
+| `FR-PT-002` | `duplicate-entry` | PATCHES | all | patches-source | any | - |
+| `FR-PT-003` | `unregistered-module` | PYTHON | all | patch-module | any | - |
+| `FR-PT-004` | `section-entry` | PATCHES | all | patches-source | any | - |
 
 The role `patches-source` means the verified app-package registration file or an explicitly typed patch-list snippet. Ordinary text files are not patch lists. `patch-module` requires a uniquely identified Python module inside the owning app's top-level `patches/` package. Syntax and duplication can be checked on a pathless patch-list snippet, but authoritative target resolution requires verified application context. Version profile `any` does not remove the need for version-specific evidence for a particular runtime format.
 
@@ -70,7 +70,7 @@ Do not assume that a custom field delivered by a fixture is already available du
 
 A registration must identify a real module with an effective callable entry point that can be invoked without arguments. Failing either prerequisite can prevent a pending patch from running successfully. The two branches share the same configurable diagnostic ID.
 
-### Example context — app layout
+### Example context - app layout
 
 The illustrative app package contains the registration file and the intended patch module:
 
@@ -87,12 +87,12 @@ my_app/                  # Repository root
 
 ### Target-module
 
-**What changes:** `backfill_task_priorty` → **`backfill_task_priority`** — match the verified module path in the unreleased patch list.
+**What changes:** `backfill_task_priorty` → **`backfill_task_priority`** - match the verified module path in the unreleased patch list.
 
 <details>
 <summary>View original code</summary>
 
-**Before — misspelled registered module**
+**Before - misspelled registered module**
 
 The app has the file `my_app/patches/v1_0/backfill_task_priority.py` shown above. Its intended registration has been misspelled in an unreleased patch list.
 
@@ -104,7 +104,7 @@ my_app.patches.v1_0.backfill_task_priorty
 
 </details>
 
-**After — use the verified module path**
+**After - use the verified module path**
 
 ```text
 [pre_model_sync]
@@ -123,7 +123,7 @@ Detection requires a structurally valid module token and a complete authorized l
 <details>
 <summary>View original code</summary>
 
-**Before — incompatible mandatory parameter**
+**Before - incompatible mandatory parameter**
 
 `my_app/patches/v1_0/backfill_task_priority.py` is a verified registered module. The project has an existing helper `backfill_priority` that accepts a default priority, and its migration design specifies Medium for this backfill.
 
@@ -136,7 +136,7 @@ def execute(default_priority):
 
 </details>
 
-**After — supply the application-selected value within a zero-argument entry point**
+**After - supply the application-selected value within a zero-argument entry point**
 
 ```python
 from my_app.migrations.task_priority import backfill_priority
@@ -181,7 +181,7 @@ Repeated registrations need review because the same module can be scheduled more
 <details>
 <summary>View original code</summary>
 
-**Before — accidental duplicate in an unreleased list**
+**Before - accidental duplicate in an unreleased list**
 
 ```text
 [pre_model_sync]
@@ -192,7 +192,7 @@ my_app.patches.v1_0.backfill_task_priority
 
 </details>
 
-**After — keep a single intended registration**
+**After - keep a single intended registration**
 
 ```text
 [pre_model_sync]
@@ -202,7 +202,7 @@ my_app.patches.v1_0.backfill_task_priority
 
 **Basis:** The migration reference's unique-line requirement and the [v16 handler's `parse_as_configfile`](https://raw.githubusercontent.com/frappe/frappe/version-16/frappe/modules/patch_handler.py) establish the rationale for removing this accidental duplicate. This example is restricted to an unreleased list with no intention to run twice. Do not apply the same deletion mechanically to existing deployed history.
 
-**Review-only example — intentional rerun**
+**Review-only example - intentional rerun**
 
 ```text
 [pre_model_sync]
@@ -230,7 +230,7 @@ The detector compares exact case-sensitive module identities within one document
 
 There is no automatic deletion, suffix normalization, relocation or deduplication. Review the first and later entries, actual release history and intended phase. The later dotted token or inline payload is highlighted. Occurrence suppression associates with the first token of the later registration, not the first occurrence. Use [safe suppression](#safe-suppression-for-patch-lists).
 
-### Example — suppress an intentional repeated module
+### Example - suppress an intentional repeated module
 
 Only use this if both registrations are intentionally retained; the standalone directive does not alter their execution keys.
 
@@ -288,12 +288,12 @@ Frappe supports a sectionless registration format and a sectioned format, as wel
 
 ### Section-entry
 
-**What changes:** `[post_model_syn]` → **`[post_model_sync]`** — correct the intended phase header without moving the patch.
+**What changes:** `[post_model_syn]` → **`[post_model_sync]`** - correct the intended phase header without moving the patch.
 
 <details>
 <summary>View original code</summary>
 
-**Before — incorrect phase header**
+**Before - incorrect phase header**
 
 ```text
 [pre_model_sync]
@@ -303,7 +303,7 @@ my_app.patches.v1_0.backfill_task_priority
 
 </details>
 
-**After — select and spell the intended phase correctly**
+**After - select and spell the intended phase correctly**
 
 ```text
 [pre_model_sync]
@@ -313,12 +313,12 @@ my_app.patches.v1_0.backfill_task_priority
 
 **Basis:** The [v15 patch handler's `PatchType` and `parse_as_configfile`](https://raw.githubusercontent.com/frappe/frappe/version-15/frappe/modules/patch_handler.py) and [Frappe's documented sectioned format](https://docs.frappe.io/framework/user/en/database-migrations) establish the two valid phase identifiers. Correction is appropriate only when the developer confirms the intended post-sync phase and the whole list remains valid. An unrecognized name alone does not establish which phase was intended.
 
-**What changes:** `execute:` → **`execute:print("Migration marker")`** — illustrates a complete inline statement only if that statement is actually intended; review the migration.
+**What changes:** `execute:` → **`execute:print("Migration marker")`** - illustrates a complete inline statement only if that statement is actually intended; review the migration.
 
 <details>
 <summary>View original code</summary>
 
-**Before — empty inline statement**
+**Before - empty inline statement**
 
 ```text
 execute:
@@ -326,7 +326,7 @@ execute:
 
 </details>
 
-**After — review the intended migration; use a complete statement if one is genuinely required**
+**After - review the intended migration; use a complete statement if one is genuinely required**
 
 ```text
 execute:print("Migration marker")
@@ -369,10 +369,10 @@ This is an extension-specific suppression syntax documented in [configuration](.
 
 ## Related documentation
 
-- [Transaction diagnostics](transactions.md) — review transaction boundaries for migration code.
-- [DocType and field diagnostics](doctype.md) — check the effective schema used by application code.
-- [API diagnostics](api.md) — verify callable contracts and availability.
-- [Configuration and suppression](../configuration.md) — enablement, severity and policy.
+- [Transaction diagnostics](transactions.md) - review transaction boundaries for migration code.
+- [DocType and field diagnostics](doctype.md) - check the effective schema used by application code.
+- [API diagnostics](api.md) - verify callable contracts and availability.
+- [Configuration and suppression](../configuration.md) - enablement, severity and policy.
 
 ## Source and verification scope
 

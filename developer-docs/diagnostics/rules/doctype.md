@@ -6,14 +6,14 @@ These diagnostics check references to Frappe DocTypes, effective fields, schema 
 
 ## Rules in this category
 
-- [FR-DT-001 — Unknown DocType](#fr-dt-001)
-- [FR-DT-002 — Unknown field](#fr-dt-002)
-- [FR-DT-003 — Invalid schema link/table/fetch reference](#fr-dt-003)
-- [FR-DT-004 — Incorrect Single DocType read API](#fr-dt-004)
-- [FR-DT-005 — Non-submittable lifecycle hook](#fr-dt-005)
-- [FR-DT-006 — Incorrect Single DocType write API](#fr-dt-006)
-- [FR-DT-007 — Non-table field used as table](#fr-dt-007)
-- [FR-DT-008 — Non-DB field used in database query](#fr-dt-008)
+- [FR-DT-001 - Unknown DocType](#fr-dt-001)
+- [FR-DT-002 - Unknown field](#fr-dt-002)
+- [FR-DT-003 - Invalid schema link/table/fetch reference](#fr-dt-003)
+- [FR-DT-004 - Incorrect Single DocType read API](#fr-dt-004)
+- [FR-DT-005 - Non-submittable lifecycle hook](#fr-dt-005)
+- [FR-DT-006 - Incorrect Single DocType write API](#fr-dt-006)
+- [FR-DT-007 - Non-table field used as table](#fr-dt-007)
+- [FR-DT-008 - Non-DB field used in database query](#fr-dt-008)
 - [Runtime field extraction logic](#runtime-field-extraction-logic)
 
 ## How effective schema validation works
@@ -139,21 +139,21 @@ A shadowed `frappe`, arbitrary object property or unrelated literal does not bec
 
 | Canonical ID | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|---|
-| `FR-DT-001` | `python-reference` | PYTHON | not-test | any | any | — |
-| `FR-DT-001` | `javascript-reference` | JAVASCRIPT | not-test | any | any | — |
-| `FR-DT-001` | `hook-key` | HOOKS | all | hooks-file | any | — |
-| `FR-DT-001` | `fixture-doctype` | HOOKS | all | hooks-file | any | — |
+| `FR-DT-001` | `python-reference` | PYTHON | not-test | any | any | - |
+| `FR-DT-001` | `javascript-reference` | JAVASCRIPT | not-test | any | any | - |
+| `FR-DT-001` | `hook-key` | HOOKS | all | hooks-file | any | - |
+| `FR-DT-001` | `fixture-doctype` | HOOKS | all | hooks-file | any | - |
 
 ### Before and After
 
-**Source and rationale:** [Document API — get_doc](https://docs.frappe.io/framework/user/en/api/document) identifies the first operand as a DocType; [ERPNext Customer schema](https://github.com/frappe/erpnext/blob/develop/erpnext/selling/doctype/customer/customer.json) confirms the corrected target. `C-1` is an example record identifier; choose the actual record. [Bench commands](https://docs.frappe.io/framework/user/en/bench/frappe-commands) documents list-apps and install-app; verify site membership and review migration impact before installation.
+**Source and rationale:** [Document API - get_doc](https://docs.frappe.io/framework/user/en/api/document) identifies the first operand as a DocType; [ERPNext Customer schema](https://github.com/frappe/erpnext/blob/develop/erpnext/selling/doctype/customer/customer.json) confirms the corrected target. `C-1` is an example record identifier; choose the actual record. [Bench commands](https://docs.frappe.io/framework/user/en/bench/frappe-commands) documents list-apps and install-app; verify site membership and review migration impact before installation.
 
-**What changes:** `Custmer` → **`Customer`** — use the actual indexed DocType.
+**What changes:** `Custmer` → **`Customer`** - use the actual indexed DocType.
 
 <details>
 <summary>View original code</summary>
 
-**Before** — misspelled DocType in the example schema.
+**Before** - misspelled DocType in the example schema.
 
 ```python
 frappe.get_doc("Custmer", "C-1")
@@ -161,7 +161,7 @@ frappe.get_doc("Custmer", "C-1")
 
 </details>
 
-**After** — refer to the actual indexed DocType.
+**After** - refer to the actual indexed DocType.
 
 ```python
 frappe.get_doc("Customer", "C-1")
@@ -173,7 +173,7 @@ A JavaScript form registration and a Python hook mapping must also use the corre
 
 **Source and rationale:** [Form Scripts](https://docs.frappe.io/framework/user/en/api/form) defines registration against the DocType name; [ERPNext Sales Invoice schema](https://github.com/frappe/erpnext/blob/develop/erpnext/accounts/doctype/sales_invoice/sales_invoice.json) is the corresponding schema. No claim is made that the sample handler performs business logic.
 
-**What changes:** `Sales Invoce` → **`Sales Invoice`** — correct the form-handler DocType name.
+**What changes:** `Sales Invoce` → **`Sales Invoice`** - correct the form-handler DocType name.
 
 <details>
 <summary>View original code</summary>
@@ -192,9 +192,9 @@ frappe.ui.form.on("Sales Invoce", { refresh(frm) {} });
 frappe.ui.form.on("Sales Invoice", { refresh(frm) {} });
 ```
 
-**Source and rationale:** [Hooks — Fixtures](https://docs.frappe.io/framework/user/en/python-api/hooks) documents DocType names and filtered fixture definitions. Limit the export to intended records; the example does not recommend exporting all Customer records.
+**Source and rationale:** [Hooks - Fixtures](https://docs.frappe.io/framework/user/en/python-api/hooks) documents DocType names and filtered fixture definitions. Limit the export to intended records; the example does not recommend exporting all Customer records.
 
-**What changes:** `Custmer` → **`Customer`** — correct the fixture DocType; keep its filter unchanged.
+**What changes:** `Custmer` → **`Customer`** - correct the fixture DocType; keep its filter unchanged.
 
 <details>
 <summary>View original code</summary>
@@ -213,7 +213,7 @@ fixtures = [{"dt": "Custmer", "filters": [["name", "=", "C-1"]]}]
 fixtures = [{"dt": "Customer", "filters": [["name", "=", "C-1"]]}]
 ```
 
-[Hooks — CRUD Events](https://docs.frappe.io/framework/user/en/python-api/hooks) also documents DocType keys in `doc_events`; replace a misspelled key only when the intended owner is proven. For example, change `{"Custmer": {"validate": "my_app.events.check"}}` to `{"Customer": {"validate": "my_app.events.check"}}` for an existing compatible handler.
+[Hooks - CRUD Events](https://docs.frappe.io/framework/user/en/python-api/hooks) also documents DocType keys in `doc_events`; replace a misspelled key only when the intended owner is proven. For example, change `{"Custmer": {"validate": "my_app.events.check"}}` to `{"Customer": {"validate": "my_app.events.check"}}` for an existing compatible handler.
 
 The diagnostic only treats these as DocType references when the registration or fixture role is proven.
 
@@ -288,16 +288,16 @@ Valid document member, known method, ordinary runtime/onload key and arbitrary n
 
 | Canonical ID | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|---|
-| `FR-DT-002` | `python-reference` | PYTHON | not-test | any | any | — |
-| `FR-DT-002` | `javascript-reference` | JAVASCRIPT | not-test | any | any | — |
-| `FR-DT-002` | `expression-reference` | EMBEDDED_JS | all | eligible-embedded-unit | any | — |
-| `FR-DT-002` | `fixture-filter` | HOOKS | all | hooks-file | any | — |
+| `FR-DT-002` | `python-reference` | PYTHON | not-test | any | any | - |
+| `FR-DT-002` | `javascript-reference` | JAVASCRIPT | not-test | any | any | - |
+| `FR-DT-002` | `expression-reference` | EMBEDDED_JS | all | eligible-embedded-unit | any | - |
+| `FR-DT-002` | `fixture-filter` | HOOKS | all | hooks-file | any | - |
 
 ### Before and After
 
-**Source and rationale:** [Database API — get_value](https://docs.frappe.io/framework/user/en/api/database) specifies the field-name operand; [Sales Invoice schema](https://github.com/frappe/erpnext/blob/develop/erpnext/accounts/doctype/sales_invoice/sales_invoice.json) includes `grand_total`.
+**Source and rationale:** [Database API - get_value](https://docs.frappe.io/framework/user/en/api/database) specifies the field-name operand; [Sales Invoice schema](https://github.com/frappe/erpnext/blob/develop/erpnext/accounts/doctype/sales_invoice/sales_invoice.json) includes `grand_total`.
 
-**What changes:** `grand_totl` → **`grand_total`** — use the existing Sales Invoice field.
+**What changes:** `grand_totl` → **`grand_total`** - use the existing Sales Invoice field.
 
 <details>
 <summary>View original code</summary>
@@ -318,9 +318,9 @@ frappe.db.get_value("Sales Invoice", "SI-1", "grand_total")
 
 Child-row example (assume `inv` is a bound Sales Invoice):
 
-**Source and rationale:** [Document API — doc.append](https://docs.frappe.io/framework/user/en/api/document) uses a child table field and row mapping; [Sales Invoice schema](https://github.com/frappe/erpnext/blob/develop/erpnext/accounts/doctype/sales_invoice/sales_invoice.json) maps `items` to Sales Invoice Item and [the child schema](https://github.com/frappe/erpnext/blob/develop/erpnext/accounts/doctype/sales_invoice_item/sales_invoice_item.json) declares `qty`. These are row fragments, not sufficient fields for submitting an invoice.
+**Source and rationale:** [Document API - doc.append](https://docs.frappe.io/framework/user/en/api/document) uses a child table field and row mapping; [Sales Invoice schema](https://github.com/frappe/erpnext/blob/develop/erpnext/accounts/doctype/sales_invoice/sales_invoice.json) maps `items` to Sales Invoice Item and [the child schema](https://github.com/frappe/erpnext/blob/develop/erpnext/accounts/doctype/sales_invoice_item/sales_invoice_item.json) declares `qty`. These are row fragments, not sufficient fields for submitting an invoice.
 
-**What changes:** `quantty` → **`qty`** — use the field from the child DocType.
+**What changes:** `quantty` → **`qty`** - use the field from the child DocType.
 
 <details>
 <summary>View original code</summary>
@@ -341,14 +341,14 @@ inv.append("items", {"qty": 1})
 
 Use the actual Sales Invoice Item field, not a similarly named parent field.
 
-**Source and rationale:** [Form Scripts — frm.set_value](https://docs.frappe.io/framework/user/en/api/form) describes field-change handling and [Customer schema](https://github.com/frappe/erpnext/blob/develop/erpnext/selling/doctype/customer/customer.json) defines `customer_name`. This is a deliberately invoked custom handler, not a recommendation to overwrite a name on refresh or bypass validation.
+**Source and rationale:** [Form Scripts - frm.set_value](https://docs.frappe.io/framework/user/en/api/form) describes field-change handling and [Customer schema](https://github.com/frappe/erpnext/blob/develop/erpnext/selling/doctype/customer/customer.json) defines `customer_name`. This is a deliberately invoked custom handler, not a recommendation to overwrite a name on refresh or bypass validation.
 
-**What changes:** `customer_nam` → **`customer_name`** — use the verified Customer field; retain the assigned value.
+**What changes:** `customer_nam` → **`customer_name`** - use the verified Customer field; retain the assigned value.
 
 <details>
 <summary>View original code</summary>
 
-**Before** — verified form handler.
+**Before** - verified form handler.
 
 ```javascript
 frappe.ui.form.on("Customer", {
@@ -372,12 +372,12 @@ frappe.ui.form.on("Customer", {
 
 **Source and rationale:** [DocField](https://docs.frappe.io/framework/user/en/basics/doctypes/docfield) illustrates `depends_on` using `eval: doc.<field>`; [Sales Invoice schema](https://github.com/frappe/erpnext/blob/develop/erpnext/accounts/doctype/sales_invoice/sales_invoice.json) supplies the corrected field. The extension limits which embedded expression roles it can analyze.
 
-**What changes:** `doc.grand_totl` → **`doc.grand_total`** — correct the embedded expression field, not the comparison.
+**What changes:** `doc.grand_totl` → **`doc.grand_total`** - correct the embedded expression field, not the comparison.
 
 <details>
 <summary>View original code</summary>
 
-**Before** — eligible embedded field expression in verified Sales Invoice schema.
+**Before** - eligible embedded field expression in verified Sales Invoice schema.
 
 ```json
 {"depends_on": "eval:doc.grand_totl > 0"}
@@ -391,14 +391,14 @@ frappe.ui.form.on("Customer", {
 {"depends_on": "eval:doc.grand_total > 0"}
 ```
 
-**Source and rationale:** [Hooks — Fixtures](https://docs.frappe.io/framework/user/en/python-api/hooks) defines filter lists and [Customer schema](https://github.com/frappe/erpnext/blob/develop/erpnext/selling/doctype/customer/customer.json) identifies the filter field. Check intended record scope before export.
+**Source and rationale:** [Hooks - Fixtures](https://docs.frappe.io/framework/user/en/python-api/hooks) defines filter lists and [Customer schema](https://github.com/frappe/erpnext/blob/develop/erpnext/selling/doctype/customer/customer.json) identifies the filter field. Check intended record scope before export.
 
-**What changes:** `custmer_name` → **`customer_name`** — correct the fixture filter field, preserving operator and value.
+**What changes:** `custmer_name` → **`customer_name`** - correct the fixture filter field, preserving operator and value.
 
 <details>
 <summary>View original code</summary>
 
-**Before** — actual fixture filter in `hooks.py`.
+**Before** - actual fixture filter in `hooks.py`.
 
 ```python
 fixtures = [{"dt": "Customer", "filters": [["custmer_name", "=", "Example"]]}]
@@ -487,19 +487,19 @@ These are illustrative static-analysis examples, not a complete live ERPNext sch
 
 | Canonical ID | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|---|
-| `FR-DT-003` | `link-table` | JSON | all | schema-json | any | — |
-| `FR-DT-003` | `fetch-from` | JSON | all | schema-json | any | — |
+| `FR-DT-003` | `link-table` | JSON | all | schema-json | any | - |
+| `FR-DT-003` | `fetch-from` | JSON | all | schema-json | any | - |
 
 ### Before and After
 
 **Source and rationale:** [Child / Table DocType](https://docs.frappe.io/framework/user/en/basics/doctypes/child-doctype) requires the table options to name the child DocType; [Sales Invoice schema](https://github.com/frappe/erpnext/blob/develop/erpnext/accounts/doctype/sales_invoice/sales_invoice.json) actually pairs `items` with Sales Invoice Item.
 
-**What changes:** `Customer` → **`Sales Invoice Item`** in `options` — point the Table field at the intended child DocType.
+**What changes:** `Customer` → **`Sales Invoice Item`** in `options` - point the Table field at the intended child DocType.
 
 <details>
 <summary>View original code</summary>
 
-**Before** — a table incorrectly targets a regular DocType.
+**Before** - a table incorrectly targets a regular DocType.
 
 ```json
 {"fieldname":"items","fieldtype":"Table","options":"Customer"}
@@ -507,7 +507,7 @@ These are illustrative static-analysis examples, not a complete live ERPNext sch
 
 </details>
 
-**After** — the intended child DocType in the example schema.
+**After** - the intended child DocType in the example schema.
 
 ```json
 {"fieldname":"items","fieldtype":"Table","options":"Sales Invoice Item"}
@@ -515,12 +515,12 @@ These are illustrative static-analysis examples, not a complete live ERPNext sch
 
 **Source and rationale:** [Updating a field from a linked DocType](https://docs.frappe.io/framework/guides-app-development/updating-a-field-from-a-linked-doctype) describes Fetch From. [Sales Invoice schema](https://github.com/frappe/erpnext/blob/develop/erpnext/accounts/doctype/sales_invoice/sales_invoice.json) contains `customer.customer_name`; [Customer schema](https://github.com/frappe/erpnext/blob/develop/erpnext/selling/doctype/customer/customer.json) defines the target. The two-token static check is an extension scope restriction.
 
-**What changes:** `customer.name.value` → **`customer.customer_name`** — use the verified direct Link fetch path.
+**What changes:** `customer.name.value` → **`customer.customer_name`** - use the verified direct Link fetch path.
 
 <details>
 <summary>View original code</summary>
 
-**Before** — invalid multi-hop fetch.
+**Before** - invalid multi-hop fetch.
 
 ```json
 {"fieldname":"customer_label","fieldtype":"Data","fetch_from":"customer.name.value"}
@@ -546,12 +546,12 @@ Choose the target based on intended data model, not similarity of names. Strict 
 
 **Source and rationale:** [Field Types](https://docs.frappe.io/framework/user/en/basics/doctypes/fieldtypes) describes Link fields; [Sales Invoice schema](https://github.com/frappe/erpnext/blob/develop/erpnext/accounts/doctype/sales_invoice/sales_invoice.json) uses `customer` with `options: Customer`. The target must exist in the selected schema.
 
-**What changes:** `Custmer` → **`Customer`** in `options` — refer to the existing Link target.
+**What changes:** `Custmer` → **`Customer`** in `options` - refer to the existing Link target.
 
 <details>
 <summary>View original code</summary>
 
-**Before** — Link options refer to a missing name.
+**Before** - Link options refer to a missing name.
 
 ```json
 {"fieldname":"customer","fieldtype":"Link","options":"Custmer"}
@@ -580,8 +580,8 @@ A reviewed schema-reference replacement is eligible only for `missing-target`, `
 
 | Canonical ID | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|---|
-| `FR-DT-004` | `single-read-api` | PYTHON | all | any | any | — |
-| `FR-DT-004` | `single-read-js` | JAVASCRIPT | all | any | any | — |
+| `FR-DT-004` | `single-read-api` | PYTHON | all | any | any | - |
+| `FR-DT-004` | `single-read-js` | JAVASCRIPT | all | any | any | - |
 | `FR-DT-004` | `structural-single-read` | PYTHON | all | any | any | `frappe-single-value-type-safety` |
 
 ### Example context
@@ -610,21 +610,21 @@ single-read only if independently proven same result shape, cache behavior, filt
 
 ### Source and rationale
 
-- `F:frappe/database/database.py:628-672` — supplied v15 source snapshot.
-- `F:frappe/www/login.py:99` — supplied v15 source snapshot.
+- `F:frappe/database/database.py:628-672` - supplied v15 source snapshot.
+- `F:frappe/www/login.py:99` - supplied v15 source snapshot.
 
 The v15 corpus supports these bounded conditions; unknown version, binding, source role or required proof cannot be replaced by assumptions. Runtime acceptance remains pending.
 
 Retained reference links (the current scoped contract above governs; mutable branches and upstream style selectors are not unconditional runtime rules):
 
-- [Database API — get_single_value](https://docs.frappe.io/framework/user/en/api/database)
+- [Database API - get_single_value](https://docs.frappe.io/framework/user/en/api/database)
 - [upstream correctness rules](https://github.com/frappe/semgrep-rules/blob/develop/rules/frappe_correctness.yml)
 - [System Settings controller](https://github.com/frappe/frappe/blob/develop/frappe/core/doctype/system_settings/system_settings.py)
 - [Database API](https://docs.frappe.io/framework/user/en/api/database)
 - [Customer schema](https://github.com/frappe/erpnext/blob/develop/erpnext/selling/doctype/customer/customer.json)
-- [Server Calls — get_value and get_single_value](https://docs.frappe.io/framework/user/en/api/server-calls)
+- [Server Calls - get_value and get_single_value](https://docs.frappe.io/framework/user/en/api/server-calls)
 
-### Suppression example — independent evidence
+### Suppression example - independent evidence
 
 A supported v15 legacy Single read has no DT-004 finding to suppress. For a *proven incompatible* read with both native and upstream structural support, `nosemgrep: frappe-single-value-type-safety` removes only upstream support. A canonical `frappe-ignore: FR-DT-004` removes both supports at that occurrence. These outcomes require the current source compatibility-04 applicability proof; they do not turn supported legacy reads into errors.
 
@@ -645,7 +645,7 @@ frappe.db.set_single_value("Customer", "customer_name", "X")  # nosemgrep: frapp
 
 | Canonical ID | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|---|
-| `FR-DT-005` | `controller-lifecycle` | PYTHON | all | controller-candidate | any | — |
+| `FR-DT-005` | `controller-lifecycle` | PYTHON | all | controller-candidate | any | - |
 
 ### Example context
 
@@ -717,7 +717,7 @@ Match canonical `frappe.db.set_value($DOCTYPE,None,...)` or equal first/second e
 
 ### Before and After
 
-**Source and rationale:** [Frappe database implementation — set_single_value](https://github.com/frappe/frappe/blob/develop/frappe/database/database.py) explicitly illustrates this field and boolean value on System Settings. The [upstream correctness rules](https://github.com/frappe/semgrep-rules/blob/develop/rules/frappe_correctness.yml) selector `frappe-set-value-semantics` recommends the Single API for this structural pattern. This is a direct database update in a deliberately authorized administrative context, not an instruction to change a live security setting or bypass controller checks.
+**Source and rationale:** [Frappe database implementation - set_single_value](https://github.com/frappe/frappe/blob/develop/frappe/database/database.py) explicitly illustrates this field and boolean value on System Settings. The [upstream correctness rules](https://github.com/frappe/semgrep-rules/blob/develop/rules/frappe_correctness.yml) selector `frappe-set-value-semantics` recommends the Single API for this structural pattern. This is a direct database update in a deliberately authorized administrative context, not an instruction to change a live security setting or bypass controller checks.
 
 **What changes:** `set_value` → **`set_single_value`** and remove the `None` record argument, only when the scalar write contract is compatible.
 
@@ -732,7 +732,7 @@ frappe.db.set_value("System Settings", None, "deny_multiple_sessions", True)
 
 </details>
 
-**After** — when the scalar write contract is compatible.
+**After** - when the scalar write contract is compatible.
 
 ```python
 frappe.db.set_single_value("System Settings", "deny_multiple_sessions", True)
@@ -787,19 +787,19 @@ Use actual receiver binding, not a same-named method of an unrelated object. No 
 
 | Canonical ID | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|---|
-| `FR-DT-007` | `python-table-operation` | PYTHON | all | any | any | — |
-| `FR-DT-007` | `javascript-table-operation` | JAVASCRIPT | all | any | any | — |
+| `FR-DT-007` | `python-table-operation` | PYTHON | all | any | any | - |
+| `FR-DT-007` | `javascript-table-operation` | JAVASCRIPT | all | any | any | - |
 
 ### Before and After
 
-**Source and rationale:** [Document API — doc.append](https://docs.frappe.io/framework/user/en/api/document) specifies child-table operations; [Sales Invoice schema](https://github.com/frappe/erpnext/blob/develop/erpnext/accounts/doctype/sales_invoice/sales_invoice.json) establishes `customer` as Link and `items` as Table. This row fragment is for an intentional line addition only.
+**Source and rationale:** [Document API - doc.append](https://docs.frappe.io/framework/user/en/api/document) specifies child-table operations; [Sales Invoice schema](https://github.com/frappe/erpnext/blob/develop/erpnext/accounts/doctype/sales_invoice/sales_invoice.json) establishes `customer` as Link and `items` as Table. This row fragment is for an intentional line addition only.
 
-**What changes:** `customer` → **`items`** — append to the Table field, not the Link, when adding a line item.
+**What changes:** `customer` → **`items`** - append to the Table field, not the Link, when adding a line item.
 
 <details>
 <summary>View original code</summary>
 
-**Before** — `customer` is a Link, not a table.
+**Before** - `customer` is a Link, not a table.
 
 ```python
 inv.append("customer", {"qty": 1})
@@ -807,7 +807,7 @@ inv.append("customer", {"qty": 1})
 
 </details>
 
-**After** — when the intention is to add a line item.
+**After** - when the intention is to add a line item.
 
 ```python
 inv.append("items", {"qty": 1})
@@ -815,14 +815,14 @@ inv.append("items", {"qty": 1})
 
 If the intention is to assign the customer, assign the Link value instead. Do not change the field type merely to silence a diagnostic.
 
-**Source and rationale:** [Form Scripts — frm.add_child and frm.refresh_field](https://docs.frappe.io/framework/user/en/api/form) documents adding a child row and refreshing the table field. [Sales Invoice schema](https://github.com/frappe/erpnext/blob/develop/erpnext/accounts/doctype/sales_invoice/sales_invoice.json) confirms the table operand. The sample custom handler adds an illustrative row fragment only when requested; supply mandatory item fields before saving. The clear-table detector contract is retained, but no version-independent clear-table recommendation is made.
+**Source and rationale:** [Form Scripts - frm.add_child and frm.refresh_field](https://docs.frappe.io/framework/user/en/api/form) documents adding a child row and refreshing the table field. [Sales Invoice schema](https://github.com/frappe/erpnext/blob/develop/erpnext/accounts/doctype/sales_invoice/sales_invoice.json) confirms the table operand. The sample custom handler adds an illustrative row fragment only when requested; supply mandatory item fields before saving. The clear-table detector contract is retained, but no version-independent clear-table recommendation is made.
 
 **What changes:** `add_child("customer", …)` → **`add_child("items", …)`**; add `frm.refresh_field("items")` to refresh that table. Use only for the stated line-item intent.
 
 <details>
 <summary>View original code</summary>
 
-**Before** — a verified Sales Invoice form uses a Link as a table.
+**Before** - a verified Sales Invoice form uses a Link as a table.
 
 ```javascript
 frappe.ui.form.on("Sales Invoice", {
@@ -834,7 +834,7 @@ frappe.ui.form.on("Sales Invoice", {
 
 </details>
 
-**After** — if the explicitly intended operation is to add a line item.
+**After** - if the explicitly intended operation is to add a line item.
 
 ```javascript
 frappe.ui.form.on("Sales Invoice", {
@@ -860,8 +860,8 @@ Reports runtime-only controller fields and non-DB DocField types (`NON_DB_FIELD_
 
 | Rule ID | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|---|
-| `FR-DT-008` | `python-non-db-query-field` | PYTHON | not-test | any | any | — |
-| `FR-DT-008` | `js-non-db-query-field` | JAVASCRIPT | not-test | any | any | — |
+| `FR-DT-008` | `python-non-db-query-field` | PYTHON | not-test | any | any | - |
+| `FR-DT-008` | `js-non-db-query-field` | JAVASCRIPT | not-test | any | any | - |
 
 When `FR-DT-008` applies, `FR-DT-002` defers that field so users receive one accurate diagnostic on the exact offending field/key span instead of duplicate findings.
 
@@ -892,9 +892,9 @@ Because `self.get("...")` inside a controller is itself validated by `FR-DT-002`
 | `self.<k> = self.get("<k>", ...)` (incl. `or ...`, `bool(...)`, ternary) | Yes | `init_self_get` | LHS attribute name must match RHS key literal |
 | `self.<k> = self.pop("<k>", ...)` | Yes | `init_self_get` | LHS attribute name must match RHS key literal |
 | `kwargs.get("<k>", ...)` / `kwargs.pop("<k>", ...)` when `**kwargs` is declared | Yes | `init_kwargs` | Explicit constructor kwarg consumption |
-| `self.get("descriptin")` in `validate()` / `on_update()` / other methods | No | — | Prevents self-whitelisting controller typos |
-| `self.other = self.get("contnt")` in `__init__` | No | — | Mismatched LHS/RHS identifier |
-| `self.x = self.get(key_var)` | No | — | Dynamic key |
+| `self.get("descriptin")` in `validate()` / `on_update()` / other methods | No | - | Prevents self-whitelisting controller typos |
+| `self.other = self.get("contnt")` in `__init__` | No | - | Mismatched LHS/RHS identifier |
+| `self.x = self.get(key_var)` | No | - | Dynamic key |
 
 ### Context-aware validation matrix
 

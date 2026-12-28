@@ -6,8 +6,8 @@ Read the explanation and example for the diagnostic code in your editor. Example
 
 ## On this page
 
-- [FR-RP-001 — Untranslated report label](#fr-rp-001)
-- [FR-RP-002 — Translated values used as business values](#fr-rp-002)
+- [FR-RP-001 - Untranslated report label](#fr-rp-001)
+- [FR-RP-002 - Translated values used as business values](#fr-rp-002)
 
 <a id="fr-rp-001"></a>
 ## Untranslated report label (FR-RP-001)
@@ -22,7 +22,7 @@ User-facing report column or filter labels should use the supported translator w
 
 For a Python report column with a literal label such as `"Customer"`, use the supported `_()` translator when the label is meant to be localized. Leave business keys unchanged.
 
-Further reading: [Script Report guide — Columns and Filters](https://docs.frappe.io/framework/user/en/desk/reports/script-report) · [translation guide](https://docs.frappe.io/framework/user/en/translations).
+Further reading: [Script Report guide - Columns and Filters](https://docs.frappe.io/framework/user/en/desk/reports/script-report) · [translation guide](https://docs.frappe.io/framework/user/en/translations).
 
 **Quick fixes (when available):** [Wrap report label](../quick-actions.md#wrap-report-label). Review before applying.
 
@@ -39,7 +39,7 @@ A report option's translated display text may be confused with its stable busine
 
 For an option such as Open, keep the stored/filter value stable and localize the label using a supported label/value option form. Verify the control's API before changing the option shape.
 
-Further reading: [Official Script Report guide — Adding filters](https://docs.frappe.io/framework/user/en/desk/reports/script-report) · [Frappe development-branch Select source](https://github.com/frappe/frappe/blob/develop/frappe/public/js/frappe/form/controls/select.js) · [Frappe v15 query-report source](https://github.com/frappe/frappe/blob/version-15/frappe/public/js/frappe/views/reports/query_report.js).
+Further reading: [Official Script Report guide - Adding filters](https://docs.frappe.io/framework/user/en/desk/reports/script-report) · [Frappe development-branch Select source](https://github.com/frappe/frappe/blob/develop/frappe/public/js/frappe/form/controls/select.js) · [Frappe v15 query-report source](https://github.com/frappe/frappe/blob/version-15/frappe/public/js/frappe/views/reports/query_report.js).
 
 **Quick fixes (when available):** [Separate report option](../quick-actions.md#separate-report-option). Review before applying.
 

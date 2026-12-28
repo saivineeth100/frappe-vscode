@@ -6,10 +6,10 @@ Frappe normally manages the database transaction for the surrounding request or 
 
 ## Rules in this category
 
-- [FR-TX-001 — Manual database commit](#fr-tx-001)
-- [FR-TX-002 — Unpersisted post-save mutations](#fr-tx-002)
-- [FR-TX-003 — Enqueue before commit](#fr-tx-003)
-- [FR-TX-004 — Transaction-hook side effects](#fr-tx-004)
+- [FR-TX-001 - Manual database commit](#fr-tx-001)
+- [FR-TX-002 - Unpersisted post-save mutations](#fr-tx-002)
+- [FR-TX-003 - Enqueue before commit](#fr-tx-003)
+- [FR-TX-004 - Transaction-hook side effects](#fr-tx-004)
 
 ## Transaction boundaries
 
@@ -65,7 +65,7 @@ The v15 corpus supports these bounded conditions; unknown version, binding, sour
 Retained reference links (the current scoped contract above governs; mutable branches and upstream style selectors are not unconditional runtime rules):
 
 - [Frappe database transaction model](https://docs.frappe.io/framework/user/en/api/database#database-transaction-model)
-- [Frappe Semgrep correctness rules — `frappe-manual-commit`](https://github.com/frappe/semgrep-rules/blob/develop/rules/frappe_correctness.yml)
+- [Frappe Semgrep correctness rules - `frappe-manual-commit`](https://github.com/frappe/semgrep-rules/blob/develop/rules/frappe_correctness.yml)
 - [v16 migration guide](https://github.com/frappe/frappe/wiki/Migrating-to-version-16#frappedbcommit-is-not-supported-from-document-hooks)
 - [controller hook table](https://docs.frappe.io/framework/user/en/basics/doctypes/controllers#controller-hooks)
 - [REST API](https://docs.frappe.io/framework/user/en/api/rest)
@@ -85,7 +85,7 @@ Assignments to an in-memory document after its normal write do not by themselves
 
 ### Direct-mutation
 
-**Scenario:** a custom `custom_processed` stored field on Sales Order must reflect a completed submission operation. The value is set in `on_submit`; if it must be determined after the normal write, a deliberate direct field write can persist it. See [Document API — `doc.db_set`](https://docs.frappe.io/framework/user/en/api/document#docdb_set) and the direct-mutation Semgrep rule above.
+**Scenario:** a custom `custom_processed` stored field on Sales Order must reflect a completed submission operation. The value is set in `on_submit`; if it must be determined after the normal write, a deliberate direct field write can persist it. See [Document API - `doc.db_set`](https://docs.frappe.io/framework/user/en/api/document#docdb_set) and the direct-mutation Semgrep rule above.
 
 **What changes:** Add **`self.db_set("custom_processed", self.custom_processed)`** after the assignment, only for the reviewed persistence intent.
 
@@ -319,13 +319,13 @@ The following declaration table is the permanent reference for intrinsic branch 
 
 | Canonical ID | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|---|
-| `FR-TX-001` | `controller-commit` | PYTHON | all | any | any | — |
-| `FR-TX-001` | `event-handler-commit` | PYTHON | all | any | any | — |
+| `FR-TX-001` | `controller-commit` | PYTHON | all | any | any | - |
+| `FR-TX-001` | `event-handler-commit` | PYTHON | all | any | any | - |
 | `FR-TX-001` | `general-commit` | PYTHON | not-patch-demo | any | any | `frappe-manual-commit` |
 | `FR-TX-002` | `direct-mutation` | PYTHON | all | any | any | `frappe-modifying-but-not-comitting` |
 | `FR-TX-002` | `helper-mutation` | PYTHON | all | any | any | `frappe-modifying-but-not-comitting-other-method` |
 | `FR-TX-003` | `enqueue-timing` | PYTHON | not-test | any | any | `frappe-enqueue-without-after-commit` |
-| `FR-TX-004` | `hook-side-effect` | PYTHON | all | any | any | — |
+| `FR-TX-004` | `hook-side-effect` | PYTHON | all | any | any | - |
 
 ## Source provenance and example boundaries
 

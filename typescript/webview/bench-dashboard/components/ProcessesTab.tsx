@@ -77,7 +77,7 @@ export function ProcessesTab({ state, onAction }: { state: BenchDashboardState; 
                                 <td>
                                     <StatusBadge status={p.status} />
                                 </td>
-                                <td className="fb-mono">{p.pid !== undefined ? String(p.pid) : '—'}</td>
+                                <td className="fb-mono">{p.pid !== undefined ? String(p.pid) : '-'}</td>
                                 <td>
                                     {p.owned === false ? (
                                         <span className="fb-muted">Read-only</span>
@@ -130,7 +130,7 @@ export function ProcessesTab({ state, onAction }: { state: BenchDashboardState; 
                                 <td>
                                     <StatusBadge status="healthy" label="listening" />
                                 </td>
-                                <td className="fb-mono">—</td>
+                                <td className="fb-mono">-</td>
                                 <td>
                                     <span className="fb-muted">Not owned by extension</span>
                                 </td>

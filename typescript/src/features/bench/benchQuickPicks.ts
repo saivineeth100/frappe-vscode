@@ -41,12 +41,12 @@ export async function runServerControlQuickPick(ctx: BenchQuickPickContext): Pro
             { label: '$(debug-restart) Restart Extension-Owned Dev Server', action: 'restart' as const },
             ...(running.length > 0
                 ? [
-                      {
-                          label: '$(output) Show Managed Process Output',
-                          description: `${running.length} active process group(s)`,
-                          action: 'output' as const,
-                      },
-                  ]
+                    {
+                        label: '$(output) Show Managed Process Output',
+                        description: `${running.length} active process group(s)`,
+                        action: 'output' as const,
+                    },
+                ]
                 : []),
         ],
         { placeHolder: 'Manage extension-owned Bench dev server process group' },
@@ -177,7 +177,7 @@ export async function runManageSiteQuickPick(ctx: BenchQuickPickContext): Promis
         const preview = buildHostMappingPreview(target);
         const cmdHint = `bench --site ${preview.siteName} add-to-hosts`;
         const action = await vscode.window.showInformationMessage(
-            `${preview.previewLine} — ${preview.note} Run "${cmdHint}" manually if desired.`,
+            `${preview.previewLine} - ${preview.note} Run "${cmdHint}" manually if desired.`,
             'Copy /etc/hosts Line',
             'Copy bench add-to-hosts Command',
         );
@@ -213,8 +213,8 @@ export async function runManageSiteQuickPick(ctx: BenchQuickPickContext): Promis
     const sourceSite =
         picked.action === 'clone'
             ? await vscode.window.showQuickPick([...ctx.getAvailableSites()], {
-                  placeHolder: 'Select source site containing backup',
-              })
+                placeHolder: 'Select source site containing backup',
+            })
             : activeSite;
     if (!sourceSite) {
         void vscode.window.showWarningMessage('Select a source Frappe site first.');
@@ -239,9 +239,9 @@ export async function runManageSiteQuickPick(ctx: BenchQuickPickContext): Promis
     const targetSite =
         picked.action === 'clone'
             ? await vscode.window.showQuickPick(
-                  ctx.getAvailableSites().filter((s) => s !== sourceSite),
-                  { placeHolder: 'Select distinct disposable target site for clone' },
-              )
+                ctx.getAvailableSites().filter((s) => s !== sourceSite),
+                { placeHolder: 'Select distinct disposable target site for clone' },
+            )
             : activeSite;
     if (!targetSite) {
         return;
@@ -340,7 +340,7 @@ export async function runManageAppsQuickPick(ctx: BenchQuickPickContext): Promis
         let targetPath = '';
         while (true) {
             const appName = await vscode.window.showInputBox({
-                title: 'New App Wizard (1/6) — App Identifier',
+                title: 'New App Wizard (1/6) - App Identifier',
                 prompt: 'Enter new app identifier (lowercase snake_case)',
                 value: meta.appName,
                 validateInput: (val) => {
@@ -362,7 +362,7 @@ export async function runManageAppsQuickPick(ctx: BenchQuickPickContext): Promis
                 .map((s) => (s ? s[0].toUpperCase() + s.slice(1) : ''))
                 .join(' ');
             const appTitle = await vscode.window.showInputBox({
-                title: 'New App Wizard (2/6) — App Title',
+                title: 'New App Wizard (2/6) - App Title',
                 prompt: 'Human-readable app title',
                 value: meta.appTitle || defaultTitle,
             });
@@ -370,7 +370,7 @@ export async function runManageAppsQuickPick(ctx: BenchQuickPickContext): Promis
                 return;
             }
             const appDescription = await vscode.window.showInputBox({
-                title: 'New App Wizard (3/6) — Description',
+                title: 'New App Wizard (3/6) - Description',
                 prompt: 'Short description of the app',
                 value: meta.appDescription || `${appTitle || defaultTitle} Frappe application`,
             });
@@ -378,7 +378,7 @@ export async function runManageAppsQuickPick(ctx: BenchQuickPickContext): Promis
                 return;
             }
             const publisher = await vscode.window.showInputBox({
-                title: 'New App Wizard (4/6) — Publisher',
+                title: 'New App Wizard (4/6) - Publisher',
                 prompt: 'Publisher or organization name',
                 value: meta.publisher || 'Frappe Developer',
             });
@@ -386,7 +386,7 @@ export async function runManageAppsQuickPick(ctx: BenchQuickPickContext): Promis
                 return;
             }
             const email = await vscode.window.showInputBox({
-                title: 'New App Wizard (5/6) — Publisher Email',
+                title: 'New App Wizard (5/6) - Publisher Email',
                 prompt: 'Contact email address',
                 value: meta.email || 'developer@example.com',
             });
@@ -395,7 +395,7 @@ export async function runManageAppsQuickPick(ctx: BenchQuickPickContext): Promis
             }
             const license = await vscode.window.showQuickPick(
                 ['MIT', 'GPL-3.0', 'AGPL-3.0', 'Apache-2.0', 'Proprietary'],
-                { title: 'New App Wizard (6/6) — License', placeHolder: meta.license },
+                { title: 'New App Wizard (6/6) - License', placeHolder: meta.license },
             );
             if (!license) {
                 return;
@@ -428,7 +428,7 @@ export async function runManageAppsQuickPick(ctx: BenchQuickPickContext): Promis
                         choice: 'cancel' as const,
                     },
                 ],
-                { title: `New App Wizard — Preview "${meta.appName}"` },
+                { title: `New App Wizard - Preview "${meta.appName}"` },
             );
             if (!previewPick || previewPick.choice === 'cancel') {
                 return;
@@ -569,8 +569,8 @@ export async function runBenchMaintenanceQuickPick(ctx: BenchQuickPickContext): 
         const app =
             appNames.length > 0
                 ? await vscode.window.showQuickPick(['All Apps', ...appNames], {
-                      placeHolder: 'Select app owner for export-fixtures',
-                  })
+                    placeHolder: 'Select app owner for export-fixtures',
+                })
                 : 'All Apps';
         if (!app) {
             return;
@@ -590,8 +590,8 @@ export async function runBenchBuildQuickPick(ctx: BenchQuickPickContext): Promis
     const pickedApp =
         appNames.length > 0
             ? await vscode.window.showQuickPick(['All Apps', ...appNames], {
-                  placeHolder: 'Select app to build assets for',
-              })
+                placeHolder: 'Select app to build assets for',
+            })
             : 'All Apps';
     if (!pickedApp) {
         return;

@@ -1,4 +1,4 @@
-# Headless CI validation — developer reference
+# Headless CI validation - developer reference
 
 [User guide](../docs/ci-validation.md) · [Protocols](protocols.md) · [Verification](verification-and-release.md)
 

@@ -697,7 +697,7 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
                         const target = commandLookup.get(action.commandId);
                         if (!target) {
                             void vscode.window.showWarningMessage(
-                                'Command metadata is stale — refresh the Bench Dashboard and try again.',
+                                'Command metadata is stale - refresh the Bench Dashboard and try again.',
                             );
                             return;
                         }
@@ -765,10 +765,10 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
             advisory.recipe === 'clear-cache'
                 ? 'Clear Cache'
                 : advisory.recipe === 'clear-website-cache'
-                  ? 'Clear Website Cache'
-                  : advisory.recipe === 'build'
-                    ? 'Build Assets'
-                    : 'Migrate Site';
+                    ? 'Clear Website Cache'
+                    : advisory.recipe === 'build'
+                        ? 'Build Assets'
+                        : 'Migrate Site';
         void vscode.window
             .showInformationMessage(advisory.message, actionLabel, 'Dismiss for Session')
             .then(async (choice) => {
@@ -819,8 +819,8 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
                         typeof arg === 'object' &&
                         'commandId' in arg &&
                         typeof (arg as { commandId?: unknown }).commandId === 'string'
-                      ? (arg as { commandId: string }).commandId
-                      : undefined;
+                        ? (arg as { commandId: string }).commandId
+                        : undefined;
             if (
                 !commandId &&
                 arg &&
@@ -916,7 +916,7 @@ export function registerBenchFeature(deps: BenchFeatureDeps): {
                 title: 'Frappe Environment Health Check',
                 placeHolder: report.trusted
                     ? `Observed at ${report.observedAt}`
-                    : 'Workspace is untrusted — probes disabled',
+                    : 'Workspace is untrusted - probes disabled',
             });
             if (healthPick?.extraPathsJson) {
                 await vscode.env.clipboard.writeText(healthPick.extraPathsJson);

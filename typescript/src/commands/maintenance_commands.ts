@@ -88,7 +88,7 @@ export function classifySavedFileNudge(
             recipe: 'clear-cache',
             app,
             filePath: resolvedFile,
-            message: `Saved ${app}/hooks.py — consider running Bench: Clear Cache (bench clear-cache) to refresh hook definitions.`,
+            message: `Saved ${app}/hooks.py - consider running Bench: Clear Cache (bench clear-cache) to refresh hook definitions.`,
         };
     }
 
@@ -98,7 +98,7 @@ export function classifySavedFileNudge(
             recipe: 'migrate',
             app,
             filePath: resolvedFile,
-            message: `Saved ${app}/patches.txt — consider running Migrate when ready.`,
+            message: `Saved ${app}/patches.txt - consider running Migrate when ready.`,
         };
     }
 
@@ -108,7 +108,7 @@ export function classifySavedFileNudge(
             recipe: 'migrate',
             app,
             filePath: resolvedFile,
-            message: `Saved DocType schema in ${app} — consider running Migrate or Reload Doc.`,
+            message: `Saved DocType schema in ${app} - consider running Migrate or Reload Doc.`,
         };
     }
 
@@ -122,7 +122,7 @@ export function classifySavedFileNudge(
             recipe: 'build',
             app,
             filePath: resolvedFile,
-            message: `Saved frontend asset in ${app} — consider running Bench Build.`,
+            message: `Saved frontend asset in ${app} - consider running Bench Build.`,
         };
     }
 
@@ -132,7 +132,7 @@ export function classifySavedFileNudge(
             recipe: 'clear-website-cache',
             app,
             filePath: resolvedFile,
-            message: `Saved website template in ${app} — consider clearing Website Cache.`,
+            message: `Saved website template in ${app} - consider clearing Website Cache.`,
         };
     }
 

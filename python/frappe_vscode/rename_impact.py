@@ -1,4 +1,4 @@
-"""Safe Source Rename-Impact Preview (F076, C12/C07) — strictly read-only analysis.
+"""Safe Source Rename-Impact Preview (F076, C12/C07) - strictly read-only analysis.
 
 Never mutates files, never performs blind text replacement, and never runs schema migrations.
 Reuses :class:`NavigationService` to partition owner-scoped proven usages, uncertain dynamic

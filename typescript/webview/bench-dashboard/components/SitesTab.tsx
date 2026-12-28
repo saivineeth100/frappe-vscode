@@ -382,7 +382,7 @@ export function SitesTab({
                                 </div>
                             </div>
 
-                            {/* Site Quick Actions — explicitly targeting selectedSiteRow.name */}
+                            {/* Site Quick Actions - explicitly targeting selectedSiteRow.name */}
                             <div>
                                 <div className="fb-section-title">Quick actions ({selectedSiteRow.name})</div>
                                 <div className="fb-row">
@@ -698,7 +698,7 @@ export function SitesTab({
                         <div className="fb-card">
                             <h3 className="fb-card-title">Host Mapping Preview (Read-Only)</h3>
                             <div className="fb-muted">
-                                Preview only — the extension never modifies <span className="fb-mono">/etc/hosts</span>{' '}
+                                Preview only - the extension never modifies <span className="fb-mono">/etc/hosts</span>{' '}
                                 automatically.
                             </div>
                             <div className="fb-space-between">

@@ -74,7 +74,7 @@ def setup_debugpy(port: int = 5678, *, require_opt_in: bool = True) -> None:
     require_opt_in:
         When ``True`` (default), the ``USE_DEBUGPY`` environment variable
         must also be set to a truthy value (``True``, ``TRUE``, ``1``, or
-        ``T``).  Set to ``False`` to skip this check — useful for
+        ``T``).  Set to ``False`` to skip this check - useful for
         extensions that don't gate on ``USE_DEBUGPY`` (e.g. flake8, mypy).
     """
     if require_opt_in and os.getenv("USE_DEBUGPY", None) not in (

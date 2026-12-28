@@ -118,7 +118,7 @@ export async function createServer(options: CreateServerOptions): Promise<Langua
             traceInfo(`Python debugpy enabled (DEBUGPY_PATH=${debuggerPath})`);
         } else {
             traceInfo(
-                'USE_DEBUGPY is set but debuggerPath is unavailable from ms-python.python/ms-python.debugpy — falling back to environment/extension scan.',
+                'USE_DEBUGPY is set but debuggerPath is unavailable from ms-python.python/ms-python.debugpy - falling back to environment/extension scan.',
             );
         }
     } else {
@@ -142,7 +142,7 @@ export async function createServer(options: CreateServerOptions): Promise<Langua
     if (toolConfig.extraEnvVars) {
         for (const [key, val] of Object.entries(toolConfig.extraEnvVars)) {
             if (BUILT_IN_ENV_KEYS.has(key)) {
-                traceInfo(`extraEnvVars: "${key}" overrides built-in value — this may cause unexpected behavior.`);
+                traceInfo(`extraEnvVars: "${key}" overrides built-in value - this may cause unexpected behavior.`);
             }
             newEnv[key] = val;
         }
@@ -172,8 +172,8 @@ export async function createServer(options: CreateServerOptions): Promise<Langua
     traceInfo(`Server CWD: ${cwd}`);
     traceVerbose(
         `Server environment: LS_IMPORT_STRATEGY=${newEnv.LS_IMPORT_STRATEGY}, ` +
-            `LS_SHOW_NOTIFICATION=${newEnv.LS_SHOW_NOTIFICATION}` +
-            (newEnv.PYTHONUTF8 ? `, PYTHONUTF8=${newEnv.PYTHONUTF8}` : ''),
+        `LS_SHOW_NOTIFICATION=${newEnv.LS_SHOW_NOTIFICATION}` +
+        (newEnv.PYTHONUTF8 ? `, PYTHONUTF8=${newEnv.PYTHONUTF8}` : ''),
     );
 
     const serverOptions: ServerOptions = {

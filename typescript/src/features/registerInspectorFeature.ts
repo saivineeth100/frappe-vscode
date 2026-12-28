@@ -309,11 +309,11 @@ async function runBenchCustomCommandWithDialog(opts: {
         let validationError: string | undefined;
         let resolved:
             | {
-                  argv: string[];
-                  redactedPreview: string;
-                  secretValues: string[];
-                  omittedSecretFlags: string[];
-              }
+                argv: string[];
+                redactedPreview: string;
+                secretValues: string[];
+                omittedSecretFlags: string[];
+            }
             | undefined;
         let runInTerminal = false;
 
@@ -685,7 +685,7 @@ export function registerInspectorFeature(deps: InspectorFeatureDeps): vscode.Dis
                 if (!launchFileCheck.ok) {
                     void vscode.window.showWarningMessage(
                         launchFileCheck.reason ??
-                            'Refusing to overwrite symlinked .vscode/launch.json outside workspace.',
+                        'Refusing to overwrite symlinked .vscode/launch.json outside workspace.',
                     );
                     return;
                 }
@@ -961,7 +961,7 @@ export function registerInspectorFeature(deps: InspectorFeatureDeps): vscode.Dis
             }
             if (hasSql && detail.sql_path) {
                 candidates.push({
-                    label: '$(database) SQL Query (.sql — read-only source)',
+                    label: '$(database) SQL Query (.sql - read-only source)',
                     description: path.basename(detail.sql_path),
                     filePath: detail.sql_path,
                 });
@@ -1011,20 +1011,20 @@ export function registerInspectorFeature(deps: InspectorFeatureDeps): vscode.Dis
                 const filterTable =
                     filters.length > 0
                         ? [
-                              '| Fieldname | Label | Type | Options |',
-                              '| --- | --- | --- | --- |',
-                              ...filters.map(
-                                  (f) =>
-                                      `| \`${f.fieldname ?? ''}\` | ${f.label ?? ''} | \`${f.fieldtype ?? ''}\` | ${f.options ?? ''} |`,
-                              ),
-                          ]
+                            '| Fieldname | Label | Type | Options |',
+                            '| --- | --- | --- | --- |',
+                            ...filters.map(
+                                (f) =>
+                                    `| \`${f.fieldname ?? ''}\` | ${f.label ?? ''} | \`${f.fieldtype ?? ''}\` | ${f.options ?? ''} |`,
+                            ),
+                        ]
                         : ['_No static client filters parsed._'];
                 const md = [
                     `# Report: ${detail.name ?? 'Report'}`,
                     '',
                     `- **Type:** ${reportType}`,
                     `- **Module:** ${detail.module ?? 'Unknown'}`,
-                    `- **Ref DocType:** ${detail.ref_doctype ?? '—'}`,
+                    `- **Ref DocType:** ${detail.ref_doctype ?? '-'}`,
                     `- **Coverage:** ${missingBackend ? 'Partial (expected backend source file missing)' : 'Complete (read-only static inspection)'}`,
                     ...(deskUrl ? [`- **Desk:** ${deskUrl}`] : []),
                     '',
@@ -1058,8 +1058,8 @@ export function registerInspectorFeature(deps: InspectorFeatureDeps): vscode.Dis
                             typeof callableArg === 'object' &&
                             'targetCallable' in callableArg &&
                             typeof (callableArg as { targetCallable?: unknown }).targetCallable === 'string'
-                          ? (callableArg as { targetCallable: string }).targetCallable.trim()
-                          : '';
+                            ? (callableArg as { targetCallable: string }).targetCallable.trim()
+                            : '';
                 const callable =
                     extracted ||
                     (await vscode.window.showInputBox({
@@ -1101,16 +1101,16 @@ export function registerInspectorFeature(deps: InspectorFeatureDeps): vscode.Dis
             }
             const resolvedSpec =
                 specArg &&
-                typeof specArg === 'object' &&
-                'commandSpec' in specArg &&
-                (specArg as { commandSpec?: unknown }).commandSpec
+                    typeof specArg === 'object' &&
+                    'commandSpec' in specArg &&
+                    (specArg as { commandSpec?: unknown }).commandSpec
                     ? (specArg as { commandSpec?: unknown }).commandSpec
                     : specArg;
             const resolvedCommandId =
                 specArg &&
-                typeof specArg === 'object' &&
-                'commandId' in specArg &&
-                typeof (specArg as { commandId?: unknown }).commandId === 'string'
+                    typeof specArg === 'object' &&
+                    'commandId' in specArg &&
+                    typeof (specArg as { commandId?: unknown }).commandId === 'string'
                     ? (specArg as { commandId: string }).commandId
                     : undefined;
             await runBenchCustomCommandWithDialog({

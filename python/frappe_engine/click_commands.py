@@ -1082,8 +1082,8 @@ def format_click_command_hover_markdown(
             if p.multiple:
                 type_label += " (multi)"
             req_text = "Yes" if p.required else "No"
-            def_text = f"`{p.default}`" if p.default is not None else "—"
-            help_text = (p.help or "—").replace("|", "\\|").replace("\n", " ")
+            def_text = f"`{p.default}`" if p.default is not None else "-"
+            help_text = (p.help or "-").replace("|", "\\|").replace("\n", " ")
             lines.append(f"| {p.kind.value} | {display_flag} | `{type_label}` | {req_text} | {def_text} | {help_text} |")
 
     site_part = "[--site <site>] " if spec.uses_site_context else ""

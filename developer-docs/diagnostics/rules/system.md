@@ -6,19 +6,19 @@ System diagnostics distinguish a confirmed source syntax error from a project-sp
 
 ## Rules in this category
 
-- [FR-SYS-001 — Invalid source syntax](#fr-sys-001)
-- [FR-SYS-002 — Framework core file advisory](#fr-sys-002)
+- [FR-SYS-001 - Invalid source syntax](#fr-sys-001)
+- [FR-SYS-002 - Framework core file advisory](#fr-sys-002)
 
 ## Applicability
 
 | Canonical ID | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|---|
-| `FR-SYS-001` | `python` | PYTHON | all | any | any | — |
-| `FR-SYS-001` | `javascript` | JAVASCRIPT | all | any | any | — |
-| `FR-SYS-001` | `json` | JSON | all | any | any | — |
-| `FR-SYS-001` | `embedded-expression` | EMBEDDED_JS | all | eligible-embedded-unit | any | — |
-| `FR-SYS-001` | `patches` | PATCHES | all | any | any | — |
-| `FR-SYS-002` | `protected-core` | SUPPORTED | all | core-edit | any | — |
+| `FR-SYS-001` | `python` | PYTHON | all | any | any | - |
+| `FR-SYS-001` | `javascript` | JAVASCRIPT | all | any | any | - |
+| `FR-SYS-001` | `json` | JSON | all | any | any | - |
+| `FR-SYS-001` | `embedded-expression` | EMBEDDED_JS | all | eligible-embedded-unit | any | - |
+| `FR-SYS-001` | `patches` | PATCHES | all | any | any | - |
+| `FR-SYS-002` | `protected-core` | SUPPORTED | all | core-edit | any | - |
 
 Both rules are native extension diagnostics. Neither has an upstream Semgrep selector. The language grammar sources below justify syntax corrections; Frappe's documented customization mechanisms justify the recommended alternative to editing core source. The specific warning predicate is an extension policy, not a universal Frappe restriction.
 
@@ -29,14 +29,14 @@ Both rules are native extension diagnostics. Neither has an upstream Semgrep sel
 
 A syntax error prevents a source region from being interpreted according to its grammar. Report only a trustworthy, confirmed error at an actual source region or verified missing-token insertion boundary. Parser recovery, unsupported grammar, incomplete semantic information and access denial are distinct states; none alone establishes invalid syntax.
 
-### Python — missing statement delimiter
+### Python - missing statement delimiter
 
-**What changes:** Add **`:`** after `if order_name` — complete the Python statement header.
+**What changes:** Add **`:`** after `if order_name` - complete the Python statement header.
 
 <details>
 <summary>View original code</summary>
 
-**Before** — the compound statement lacks its required colon.
+**Before** - the compound statement lacks its required colon.
 
 ```python
 if order_name
@@ -45,7 +45,7 @@ if order_name
 
 </details>
 
-**After** — restore the statement header delimiter.
+**After** - restore the statement header delimiter.
 
 ```python
 if order_name:
@@ -56,14 +56,14 @@ The [Python language reference, compound statements](https://docs.python.org/3/r
 
 If CPython accepts a region that Parso cannot represent, the structural analysis may be partial rather than erroneous. No semantic parser fallback or project execution is implied.
 
-### JavaScript — missing closing parenthesis
+### JavaScript - missing closing parenthesis
 
-**What changes:** Add **`)`** after `isReady` — close the JavaScript condition; leave its body unchanged.
+**What changes:** Add **`)`** after `isReady` - close the JavaScript condition; leave its body unchanged.
 
 <details>
 <summary>View original code</summary>
 
-**Before** — the condition is not closed.
+**Before** - the condition is not closed.
 
 ```javascript
 if (isReady {
@@ -73,7 +73,7 @@ if (isReady {
 
 </details>
 
-**After** — close the condition, retaining the body.
+**After** - close the condition, retaining the body.
 
 ```javascript
 if (isReady) {
@@ -83,14 +83,14 @@ if (isReady) {
 
 [MDN's missing-parenthesis explanation](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Errors/Missing_parenthesis_after_condition) supports the correction. [Tree-sitter's ERROR and MISSING node documentation](https://tree-sitter.github.io/tree-sitter/using-parsers/queries/1-syntax.html) describes structural recovery evidence. The extension uses confirmed regions from its selected JavaScript grammar, not every possible ECMAScript early error, runtime exception or TypeScript construct. It cannot promise that a syntactically valid program is executable or logically correct.
 
-### Strict JSON — trailing comma
+### Strict JSON - trailing comma
 
-**What changes:** Remove the **trailing comma** after `"Data"` — make the JSON valid.
+**What changes:** Remove the **trailing comma** after `"Data"` - make the JSON valid.
 
 <details>
 <summary>View original code</summary>
 
-**Before** — invalid JSON document.
+**Before** - invalid JSON document.
 
 ```json
 {"fieldname": "status", "fieldtype": "Data",}
@@ -98,7 +98,7 @@ if (isReady) {
 
 </details>
 
-**After** — remove the trailing comma.
+**After** - remove the trailing comma.
 
 ```json
 {"fieldname": "status", "fieldtype": "Data"}
@@ -106,14 +106,14 @@ if (isReady) {
 
 [RFC 8259, sections 2 and 4](https://www.rfc-editor.org/rfc/rfc8259.html#section-4) defines the separators and object grammar; a comma must separate members, not terminate the final member. Strict JSON also rejects comments, unquoted keys, nonfinite numeric literals, invalid escapes and trailing non-whitespace. The example illustrates syntax only, not a complete DocType schema. Duplicate keys are syntactically permitted by the grammar but can cause interoperability problems; duplication itself is not a JSON syntax error. The separate [FR-CR-004](correctness.md#fr-cr-004) rule checks Python dictionary keys, not JSON member duplication.
 
-### Embedded JavaScript — malformed dependency expression
+### Embedded JavaScript - malformed dependency expression
 
-**What changes:** Add **`)`** after `'Closed'` inside the `depends_on` string — close the expression without changing the outer JSON or comparison.
+**What changes:** Add **`)`** after `'Closed'` inside the `depends_on` string - close the expression without changing the outer JSON or comparison.
 
 <details>
 <summary>View original code</summary>
 
-**Before** — the outer JSON is valid, but the condition is incomplete inside a recognized DocType field.
+**Before** - the outer JSON is valid, but the condition is incomplete inside a recognized DocType field.
 
 ```json
 {
@@ -129,7 +129,7 @@ if (isReady) {
 
 </details>
 
-**After** — close the expression without changing the JSON structure or comparison operator.
+**After** - close the expression without changing the JSON structure or comparison operator.
 
 ```json
 {

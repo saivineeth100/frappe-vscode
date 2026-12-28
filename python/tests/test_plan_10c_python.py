@@ -154,7 +154,7 @@ def _make_mini_bench(tmp: pathlib.Path) -> pathlib.Path:
 
 
 class TestPlan10c1PythonRuntime(unittest.TestCase):
-    """Task 10c.1 — Critical Python runtime, SQLite overlay, and lookup fixes."""
+    """Task 10c.1 - Critical Python runtime, SQLite overlay, and lookup fixes."""
 
     def test_live_lsp_server_preserves_custom_params_and_defaults_omitted_params(self) -> None:
         import lsp_server
@@ -364,7 +364,7 @@ class TestPlan10c1PythonRuntime(unittest.TestCase):
 
 
 class TestPlan10c3Contracts(unittest.TestCase):
-    """Task 10c.3 — Cross-layer LSP contracts & DocType Inspector completeness."""
+    """Task 10c.3 - Cross-layer LSP contracts & DocType Inspector completeness."""
 
     def test_update_host_config_enforces_monotonic_revision_and_rejects_stale_updates(self) -> None:
         from frappe_lsp.diagnostics import LspDiagnosticsController
@@ -449,7 +449,7 @@ class TestPlan10c3Contracts(unittest.TestCase):
 
 
 class TestPlan10c4PythonFixes(unittest.TestCase):
-    """Task 10c.4 — Python diagnostics, quick fixes, live bridge, concurrency & StrEnum polish."""
+    """Task 10c.4 - Python diagnostics, quick fixes, live bridge, concurrency & StrEnum polish."""
 
     def test_prospective_overlay_shadows_hooks_and_symbols_and_respects_app_scope(self) -> None:
         from frappe_engine.bench_graph import FrappeEngine

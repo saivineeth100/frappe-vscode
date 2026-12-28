@@ -29,7 +29,7 @@ flowchart TD
 
 | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|
-| `native-sql` | PYTHON | all | any | any | — |
+| `native-sql` | PYTHON | all | any | any | - |
 | `upstream-sql` | PYTHON | not-test | any | any | `frappe-sql-format-injection` |
 
 ### Examples and limits
@@ -54,7 +54,7 @@ The v15 corpus supports these bounded conditions; unknown version, binding, sour
 
 Retained reference links (the current scoped contract above governs; mutable branches and upstream style selectors are not unconditional runtime rules):
 
-- [`frappe-sql-format-injection` — supplied upstream YAML](https://github.com/frappe/semgrep-rules/blob/81a6e3d47a328249e8ddf04c586e493dd5553002/rules/security/sql.yml)
+- [`frappe-sql-format-injection` - supplied upstream YAML](https://github.com/frappe/semgrep-rules/blob/81a6e3d47a328249e8ddf04c586e493dd5553002/rules/security/sql.yml)
 - [Database API](https://docs.frappe.io/framework/user/en/api/database#frappedbsql)
 
 <a id="fr-sec-002"></a>
@@ -68,7 +68,7 @@ Retained reference links (the current scoped contract above governs; mutable bra
 
 | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|
-| `guest-safeguards` | PYTHON | all | any | any | — |
+| `guest-safeguards` | PYTHON | all | any | any | - |
 | `guest-exposure` | PYTHON | all | any | any | `guest-whitelisted-method` |
 
 ### Examples and limits
@@ -93,7 +93,7 @@ The v15 corpus supports these bounded conditions; unknown version, binding, sour
 
 Retained reference links (the current scoped contract above governs; mutable branches and upstream style selectors are not unconditional runtime rules):
 
-- [`guest-whitelisted-method` — supplied upstream YAML](https://github.com/frappe/semgrep-rules/blob/81a6e3d47a328249e8ddf04c586e493dd5553002/rules/security/whitelisted.yml)
+- [`guest-whitelisted-method` - supplied upstream YAML](https://github.com/frappe/semgrep-rules/blob/81a6e3d47a328249e8ddf04c586e493dd5553002/rules/security/whitelisted.yml)
 - [v15 whitelist implementation](https://github.com/frappe/frappe/blob/version-15/frappe/__init__.py)
 - [v15 rate limiter source](https://github.com/frappe/frappe/blob/version-15/frappe/rate_limiter.py)
 - [rate-limiting guide](https://docs.frappe.io/framework/deployment/rate-limiting)
@@ -109,7 +109,7 @@ Retained reference links (the current scoped contract above governs; mutable bra
 
 | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|
-| `unfiltered-delete` | PYTHON | all | any | any | — |
+| `unfiltered-delete` | PYTHON | all | any | any | - |
 
 ### Examples and limits
 
@@ -144,7 +144,7 @@ A permission check with a discarded Boolean may not enforce access.
 |---|---|---|---|---|---|
 | `ignored-permission` | PYTHON | not-test | any | any | `unchecked-frappe-permission-call` |
 
-**Upstream basis:** [`unchecked-frappe-permission-call` — supplied upstream YAML](https://github.com/frappe/semgrep-rules/blob/81a6e3d47a328249e8ddf04c586e493dd5553002/rules/code_quality.yml).
+**Upstream basis:** [`unchecked-frappe-permission-call` - supplied upstream YAML](https://github.com/frappe/semgrep-rules/blob/81a6e3d47a328249e8ddf04c586e493dd5553002/rules/code_quality.yml).
 
 ### Before and After
 
@@ -161,7 +161,7 @@ frappe.has_permission("ToDo", "read")
 
 </details>
 
-**After — conditional on the stated intent**
+**After - conditional on the stated intent**
 
 ```python
 frappe.has_permission("ToDo", "read", throw=True)
@@ -184,7 +184,7 @@ Avoid bypassing document permissions from a whitelisted endpoint.
 
 | Branch | Domain | Path profile | Verified role | Version profile | Upstream selector |
 |---|---|---|---|---|---|
-| `permission-bypass` | PYTHON | all | any | any | — |
+| `permission-bypass` | PYTHON | all | any | any | - |
 
 **Source ownership:** Native extension rule; no upstream selector.
 
@@ -207,7 +207,7 @@ def update_todo(name: str, description: str):
 
 </details>
 
-**After — conditional on the stated intent**
+**After - conditional on the stated intent**
 
 ```python
 @frappe.whitelist(methods=["POST"])
@@ -266,13 +266,13 @@ scope-realtime-event retains reviewed scope selection only for new effective-sit
 
 ### Source and rationale
 
-- `F:frappe/realtime.py:45-77` — supplied v15 source snapshot.
+- `F:frappe/realtime.py:45-77` - supplied v15 source snapshot.
 
 The v15 corpus supports these bounded conditions; unknown version, binding, source role or required proof cannot be replaced by assumptions. Runtime acceptance remains pending.
 
 Retained reference links (the current scoped contract above governs; mutable branches and upstream style selectors are not unconditional runtime rules):
 
-- [`frappe-realtime-pick-room` — supplied upstream YAML](https://github.com/frappe/semgrep-rules/blob/81a6e3d47a328249e8ddf04c586e493dd5553002/rules/frappe_correctness.yml)
+- [`frappe-realtime-pick-room` - supplied upstream YAML](https://github.com/frappe/semgrep-rules/blob/81a6e3d47a328249e8ddf04c586e493dd5553002/rules/frappe_correctness.yml)
 - [v15 realtime implementation](https://github.com/frappe/frappe/blob/version-15/frappe/realtime.py)
 
 <a id="fr-sec-007"></a>
@@ -286,7 +286,7 @@ Keep test-only endpoints inaccessible in normal operation.
 |---|---|---|---|---|---|
 | `test-whitelist` | PYTHON | test-or-helper | any | any | `frappe-test-whitelist-missing-protection` |
 
-**Upstream basis:** [`frappe-test-whitelist-missing-protection` — supplied upstream YAML](https://github.com/frappe/semgrep-rules/blob/81a6e3d47a328249e8ddf04c586e493dd5553002/rules/frappe_correctness.yml).
+**Upstream basis:** [`frappe-test-whitelist-missing-protection` - supplied upstream YAML](https://github.com/frappe/semgrep-rules/blob/81a6e3d47a328249e8ddf04c586e493dd5553002/rules/frappe_correctness.yml).
 
 ### Before and review
 
@@ -299,7 +299,7 @@ def test_endpoint():
     return "test"
 ```
 
-**After — manual review required; no universal replacement.**
+**After - manual review required; no universal replacement.**
 
 The upstream test-whitelist rule recommends its test-only decorator. Verify the actual installed `whitelist_for_tests` helper, import, supported arguments and test-mode guard before replacing. The retrieved [v15 tests utils file](https://github.com/frappe/frappe/blob/version-15/frappe/tests/utils.py) did not establish the helper body, so no unconditional import or code replacement is offered. If no HTTP access is required, use a non-whitelisted test helper instead; review the test callers.
 
@@ -344,7 +344,7 @@ The v15 corpus supports these bounded conditions; unknown version, binding, sour
 
 Retained reference links (the current scoped contract above governs; mutable branches and upstream style selectors are not unconditional runtime rules):
 
-- [`relaxed-permissions` — supplied upstream YAML](https://github.com/frappe/semgrep-rules/blob/81a6e3d47a328249e8ddf04c586e493dd5553002/rules/security/authorization.yml)
+- [`relaxed-permissions` - supplied upstream YAML](https://github.com/frappe/semgrep-rules/blob/81a6e3d47a328249e8ddf04c586e493dd5553002/rules/security/authorization.yml)
 - [Users and Permissions guide](https://docs.frappe.io/framework/user/en/basics/users-and-permissions#automatic-roles)
 
 <a id="fr-sec-009"></a>
@@ -381,7 +381,7 @@ The v15 corpus supports these bounded conditions; unknown version, binding, sour
 
 Retained reference links (the current scoped contract above governs; mutable branches and upstream style selectors are not unconditional runtime rules):
 
-- [`frappe-setuser` — supplied upstream YAML](https://github.com/frappe/semgrep-rules/blob/81a6e3d47a328249e8ddf04c586e493dd5553002/rules/security/authorization.yml)
+- [`frappe-setuser` - supplied upstream YAML](https://github.com/frappe/semgrep-rules/blob/81a6e3d47a328249e8ddf04c586e493dd5553002/rules/security/authorization.yml)
 - [v15 set_user implementation](https://github.com/frappe/frappe/blob/version-15/frappe/__init__.py)
 
 <a id="fr-sec-010"></a>
@@ -418,7 +418,7 @@ The v15 corpus supports these bounded conditions; unknown version, binding, sour
 
 Retained reference links (the current scoped contract above governs; mutable branches and upstream style selectors are not unconditional runtime rules):
 
-- [`frappe-security-file-traversal` — supplied upstream YAML](https://github.com/frappe/semgrep-rules/blob/81a6e3d47a328249e8ddf04c586e493dd5553002/rules/security/filesystem.yml)
+- [`frappe-security-file-traversal` - supplied upstream YAML](https://github.com/frappe/semgrep-rules/blob/81a6e3d47a328249e8ddf04c586e493dd5553002/rules/security/filesystem.yml)
 - [ERPNext filesystem security guidance](https://github.com/frappe/erpnext/wiki/Code-Security-Guidelines#unauthorized-readwrites-to-file-system)
 
 <a id="fr-sec-011"></a>
@@ -455,7 +455,7 @@ The v15 corpus supports these bounded conditions; unknown version, binding, sour
 
 Retained reference links (the current scoped contract above governs; mutable branches and upstream style selectors are not unconditional runtime rules):
 
-- [`frappe-format-string-injection` — supplied upstream YAML](https://github.com/frappe/semgrep-rules/blob/81a6e3d47a328249e8ddf04c586e493dd5553002/rules/security/format_string_injection.yml)
+- [`frappe-format-string-injection` - supplied upstream YAML](https://github.com/frappe/semgrep-rules/blob/81a6e3d47a328249e8ddf04c586e493dd5553002/rules/security/format_string_injection.yml)
 
 <a id="fr-sec-012"></a>
 ## Dynamic execution review (FR-SEC-012)
@@ -488,14 +488,14 @@ Guidance only; no automatic rewrite or claimed safe_eval safety. All original ac
 
 ### Source and rationale
 
-- `F:frappe/automation/doctype/assignment_rule/assignment_rule.py:203-206` — supplied v15 source snapshot.
-- `F:frappe/__init__.py:1766-1773` — supplied v15 source snapshot.
+- `F:frappe/automation/doctype/assignment_rule/assignment_rule.py:203-206` - supplied v15 source snapshot.
+- `F:frappe/__init__.py:1766-1773` - supplied v15 source snapshot.
 
 The v15 corpus supports these bounded conditions; unknown version, binding, source role or required proof cannot be replaced by assumptions. Runtime acceptance remains pending.
 
 Retained reference links (the current scoped contract above governs; mutable branches and upstream style selectors are not unconditional runtime rules):
 
-- [`frappe-codeinjection-eval` — supplied upstream YAML](https://github.com/frappe/semgrep-rules/blob/81a6e3d47a328249e8ddf04c586e493dd5553002/rules/security/rce.yml)
+- [`frappe-codeinjection-eval` - supplied upstream YAML](https://github.com/frappe/semgrep-rules/blob/81a6e3d47a328249e8ddf04c586e493dd5553002/rules/security/rce.yml)
 
 <a id="fr-sec-013"></a>
 ## Template injection review (FR-SEC-013)
@@ -528,14 +528,14 @@ Review only. All original action safety gates still apply. See [quick actions](.
 
 ### Source and rationale
 
-- `F:frappe/utils/jinja.py:88-117` — supplied v15 source snapshot.
-- `F:frappe/automation/doctype/assignment_rule/assignment_rule.py:92` — supplied v15 source snapshot.
+- `F:frappe/utils/jinja.py:88-117` - supplied v15 source snapshot.
+- `F:frappe/automation/doctype/assignment_rule/assignment_rule.py:92` - supplied v15 source snapshot.
 
 The v15 corpus supports these bounded conditions; unknown version, binding, source role or required proof cannot be replaced by assumptions. Runtime acceptance remains pending.
 
 Retained reference links (the current scoped contract above governs; mutable branches and upstream style selectors are not unconditional runtime rules):
 
-- [`frappe-ssti` — supplied upstream YAML](https://github.com/frappe/semgrep-rules/blob/81a6e3d47a328249e8ddf04c586e493dd5553002/rules/security/rce.yml)
+- [`frappe-ssti` - supplied upstream YAML](https://github.com/frappe/semgrep-rules/blob/81a6e3d47a328249e8ddf04c586e493dd5553002/rules/security/rce.yml)
 - [v15 render_template](https://github.com/frappe/frappe/blob/version-15/frappe/utils/jinja.py)
 
 <a id="fr-sec-014"></a>
@@ -574,7 +574,7 @@ The v15 corpus supports these bounded conditions; unknown version, binding, sour
 
 Retained reference links (the current scoped contract above governs; mutable branches and upstream style selectors are not unconditional runtime rules):
 
-- [`missing-argument-type-hint` — supplied upstream YAML](https://github.com/frappe/semgrep-rules/blob/81a6e3d47a328249e8ddf04c586e493dd5553002/rules/security/whitelisted.yml)
+- [`missing-argument-type-hint` - supplied upstream YAML](https://github.com/frappe/semgrep-rules/blob/81a6e3d47a328249e8ddf04c586e493dd5553002/rules/security/whitelisted.yml)
 - [ERPNext security guidelines](https://github.com/frappe/erpnext/wiki/Code-Security-Guidelines#check-parameter-types)
 - [v15 whitelist source](https://github.com/frappe/frappe/blob/version-15/frappe/__init__.py)
 
@@ -589,11 +589,11 @@ Restrict side-effecting endpoints to intended unsafe HTTP methods.
 |---|---|---|---|---|---|
 | `safe-http-side-effect` | PYTHON | not-test | any | any | `whitelisted-side-effect-on-get` |
 
-**Upstream basis:** [`whitelisted-side-effect-on-get` — supplied upstream YAML](https://github.com/frappe/semgrep-rules/blob/81a6e3d47a328249e8ddf04c586e493dd5553002/rules/security/whitelisted.yml).
+**Upstream basis:** [`whitelisted-side-effect-on-get` - supplied upstream YAML](https://github.com/frappe/semgrep-rules/blob/81a6e3d47a328249e8ddf04c586e493dd5553002/rules/security/whitelisted.yml).
 
 ### Before and After
 
-**What changes:** `@frappe.whitelist()` → **`@frappe.whitelist(methods=["POST"])`** — restrict the endpoint to the intended POST method after checking callers and supported semantics.
+**What changes:** `@frappe.whitelist()` → **`@frappe.whitelist(methods=["POST"])`** - restrict the endpoint to the intended POST method after checking callers and supported semantics.
 
 <details>
 <summary>View original code</summary>
@@ -608,7 +608,7 @@ def queue_refresh():
 
 </details>
 
-**After — conditional on the stated intent**
+**After - conditional on the stated intent**
 
 ```python
 @frappe.whitelist(methods=["POST"])

@@ -1,4 +1,4 @@
-# Frappe API, Hooks & Version Registry — Developer Guide
+# Frappe API, Hooks & Version Registry - Developer Guide
 
 This guide explains how `frappe-vscode` manages Frappe Python APIs, Document instance (`doc.*`) methods, JavaScript client APIs, `hooks.py` entries, lifecycle events, and multi-version Frappe support inside `python/frappe_engine/registry/`.
 
@@ -20,7 +20,7 @@ This guide explains how `frappe-vscode` manages Frappe Python APIs, Document ins
 
 ## 1. Architecture Overview
 
-The registry is the **single source of truth** for deterministic language intelligence across the extension — including the version-qualified method completion inventory (`F021`) and diagnostic metadata. Consumers never maintain hardcoded method lists, hook names, or version checks—instead, they resolve a cached, immutable `VersionedRegistry` via `engine.get_registry()`.
+The registry is the **single source of truth** for deterministic language intelligence across the extension - including the version-qualified method completion inventory (`F021`) and diagnostic metadata. Consumers never maintain hardcoded method lists, hook names, or version checks-instead, they resolve a cached, immutable `VersionedRegistry` via `engine.get_registry()`.
 
 ```mermaid
 flowchart TD
@@ -173,7 +173,7 @@ JSArgSpec(ArgRole.FIELDS, pos=1, object_prop="fields"),
 JSArgSpec(ArgRole.FILTERS, pos=1, object_prop="filters"),
 ```
 
-`js_analyzer.py`, `semantic_tokens.py`, `diagnostics/rules/`, and `lsp_server.py` are all driven directly by `reg.js_methods`—no hardcoded callee checks are needed.
+`js_analyzer.py`, `semantic_tokens.py`, `diagnostics/rules/`, and `lsp_server.py` are all driven directly by `reg.js_methods`-no hardcoded callee checks are needed.
 
 ---
 
