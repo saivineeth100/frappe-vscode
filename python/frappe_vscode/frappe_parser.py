@@ -289,6 +289,8 @@ class FrappeParser:
                     "defaultSite": disc.default_site,
                     "availableSites": self.engine.get_available_sites(),
                     "pythonVersion": f"{disc.python_version[0]}.{disc.python_version[1]}",
+                    "frappeVersion": self.engine.get_frappe_version(),
+                    "frappeMajorVersion": self.engine.get_frappe_major_version(),
                     "resolvedRegistryVersion": self.engine.get_registry().resolved_major,
                     "apps": [
                         {

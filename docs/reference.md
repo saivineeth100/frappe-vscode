@@ -88,7 +88,10 @@ Commands marked **Tier 1** run directly against the visible active site; **Tier 
 | `frappe-vscode.benchConsole` | Frappe: Bench: Open Console | Tier 1 | [Bench and sites](bench-and-sites.md) |
 | `frappe-vscode.benchMigrate` | Frappe: Bench: Migrate Active Site | Tier 2 (confirm) | [Bench and sites](bench-and-sites.md) |
 | `frappe-vscode.benchExecuteCallable` | Frappe: Bench Execute Callable | Tier 2 (confirm) | [Explorer and Inspector](explorer-and-doctype-inspector.md) |
-| `frappe-vscode.debugFrappe` | Frappe: Debug Frappe (debugpy) | Tier 1 / Tier 2 | [Testing, debugging and logs](testing-debugging-and-logs.md) |
+| `frappe-vscode.debugFrappe` | Frappe: Bench: Debug Frappe (debugpy) | Tier 1 / Tier 2 | [Testing, debugging and logs](testing-debugging-and-logs.md) |
+| `frappe-vscode.runAppTests` | Frappe: Bench: Run App Tests… | Tier 2 (themed approval) | [Testing, debugging and logs](testing-debugging-and-logs.md) |
+| `frappe-vscode.groupTestsByModule` | Frappe: Tests: Group by Module | Tier 0 (Testing view toolbar) | [Testing, debugging and logs](testing-debugging-and-logs.md) |
+| `frappe-vscode.ungroupTestsByModule` | Frappe: Tests: Show Flat File List | Tier 0 (Testing view toolbar) | [Testing, debugging and logs](testing-debugging-and-logs.md) |
 | `frappe-vscode.streamBenchLogs` | Frappe: Stream Bench Logs | Tier 0 | [Testing, debugging and logs](testing-debugging-and-logs.md) |
 | `frappe-vscode.reindexBench` | Frappe: Reindex Bench Cache | Tier 0 | [Troubleshooting](troubleshooting.md) |
 | `frappe-vscode.clearDiagnosticCache` | Frappe: Clear Diagnostic Cache | Tier 0 | [Troubleshooting](troubleshooting.md) |

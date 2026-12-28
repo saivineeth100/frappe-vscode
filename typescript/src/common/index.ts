@@ -78,3 +78,9 @@ export {
     validateMcpReadyPayload,
     validatePagedResponse,
 } from './protocol';
+export {
+    ApprovalContextFact,
+    ApprovalPreviewItem,
+    requestThemedApproval,
+    ThemedApprovalOptions,
+} from './approvalPrompt';

@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { EffectGateway, redactSecrets } from '../src/commands/effects';
 import { isVerifiedMethodUrl } from '../src/views/site_workbench_core';
 import { buildDeskUrl } from '../src/explorer/frappeExplorerCore';
-import { planTestInvocations } from '../src/testing/frappeTestCore';
+import { FrappeMajorVersion, TestNodeKind } from '../src/testing/frappeTestCore';
+import { planTestRun, RunSelectorKind } from '../src/testing/testSelectionPlanner';
 import { probeDebugpyImportable } from '../src/commands/debug_commands';
 
 const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -122,32 +123,83 @@ test('10c.2 #5: EffectGateway.executeFinite honours pre-aborted and mid-modal ab
     assert.equal(runCalls, 0);
 });
 
-test('10c.2 #7: planTestInvocations does not widen parameterized case subset to full module', () => {
-    const totalMethodsByModule = new Map<string, number>([['my_app::my_app.tests.test_calc', 2]]);
-    const invocations = planTestInvocations(
-        [
-            {
-                id: 'f::TestCalc::test_add[case1]',
-                appName: 'my_app',
-                moduleDotted: 'my_app.tests.test_calc',
-                methodName: 'test_add',
-                caseName: 'case1',
-            },
-            {
-                id: 'f::TestCalc::test_add[case2]',
-                appName: 'my_app',
-                moduleDotted: 'my_app.tests.test_calc',
-                methodName: 'test_add',
-                caseName: 'case2',
-            },
-        ],
-        totalMethodsByModule,
+test('10c.2 #7: planTestRun does not widen parameterized case subset to full module', () => {
+    const tree = [
+        {
+            id: 'app:my_app',
+            kind: TestNodeKind.App,
+            appName: 'my_app',
+            children: [
+                {
+                    id: 'file:calc',
+                    kind: TestNodeKind.File,
+                    appName: 'my_app',
+                    moduleDotted: 'my_app.tests.test_calc',
+                    children: [
+                        {
+                            id: 'cls:TestCalc',
+                            kind: TestNodeKind.Class,
+                            appName: 'my_app',
+                            moduleDotted: 'my_app.tests.test_calc',
+                            className: 'TestCalc',
+                            children: [
+                                {
+                                    id: 'f::TestCalc::test_add',
+                                    kind: TestNodeKind.Method,
+                                    appName: 'my_app',
+                                    moduleDotted: 'my_app.tests.test_calc',
+                                    className: 'TestCalc',
+                                    runtimeNames: ['test_add_0_case1', 'test_add_1_case2'],
+                                    children: [
+                                        {
+                                            id: 'f::TestCalc::test_add[case1]',
+                                            kind: TestNodeKind.Case,
+                                            appName: 'my_app',
+                                            moduleDotted: 'my_app.tests.test_calc',
+                                            className: 'TestCalc',
+                                            runtimeNames: ['test_add_0_case1'],
+                                            children: [],
+                                        },
+                                        {
+                                            id: 'f::TestCalc::test_add[case2]',
+                                            kind: TestNodeKind.Case,
+                                            appName: 'my_app',
+                                            moduleDotted: 'my_app.tests.test_calc',
+                                            className: 'TestCalc',
+                                            runtimeNames: ['test_add_1_case2'],
+                                            children: [],
+                                        },
+                                    ],
+                                },
+                                {
+                                    id: 'f::TestCalc::test_other',
+                                    kind: TestNodeKind.Method,
+                                    appName: 'my_app',
+                                    moduleDotted: 'my_app.tests.test_calc',
+                                    className: 'TestCalc',
+                                    runtimeNames: ['test_other'],
+                                    children: [],
+                                },
+                            ],
+                        },
+                    ],
+                },
+            ],
+        },
+    ];
+    const plan = planTestRun(
+        tree,
+        ['f::TestCalc::test_add[case1]', 'f::TestCalc::test_add[case2]'],
+        new Set(),
+        FrappeMajorVersion.V15,
     );
-    assert.ok(invocations.length >= 1);
-    assert.ok(
-        invocations.every((inv) => inv.methodName === 'test_add'),
-        `Parameterized case subset widened to full module: ${JSON.stringify(invocations)}`,
-    );
+    assert.equal(plan.invocations.length, 1);
+    const sel = plan.invocations[0].selector;
+    assert.equal(sel.kind, RunSelectorKind.Case);
+    if (sel.kind === RunSelectorKind.Case) {
+        assert.equal(sel.caseName, 'TestCalc');
+        assert.deepEqual(sel.tests, ['test_add_0_case1', 'test_add_1_case2']);
+    }
 });
 
 test('10c.2 #8: probeDebugpyImportable is async (no spawnSync)', async () => {

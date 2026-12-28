@@ -216,6 +216,30 @@ export function buildQuickMenuEntries(serverId: string, capabilities: { isBenchW
             { label: '$(table) Bench: Quick Record Peeker (Active Site)', command: `${serverId}.peekRecords` },
             { label: '$(diff) Bench: Compare Site Metadata with Workspace', command: `${serverId}.compareSiteMetadata` },
             { label: '$(radio-tower) Bench: Open Endpoint HTTP Workbench', command: `${serverId}.openEndpointWorkbench` },
+            {
+                label: '$(beaker) Tests: Run Test at Cursor',
+                description: 'Runs Frappe test at current cursor position',
+                command: 'testing.runAtCursor',
+            },
+            {
+                label: '$(file-code) Tests: Run Tests in Current File',
+                description: 'Runs all Frappe tests in active test file',
+                command: 'testing.runCurrentFile',
+            },
+            {
+                label: '$(package) Tests: Run App Tests…',
+                description: 'Pick an app to run its Frappe test suite',
+                command: `${serverId}.runAppTests`,
+            },
+            {
+                label: '$(debug-rerun) Tests: Rerun Failed Tests',
+                description: 'Reruns previously failed tests in Testing view',
+                command: 'testing.reRunFailTests',
+            },
+            {
+                label: '$(testing-show-as-list-icon) Tests: Open Testing View',
+                command: 'workbench.view.testing.focus',
+            },
         );
     }
 

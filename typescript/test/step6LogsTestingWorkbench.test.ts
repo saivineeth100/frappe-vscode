@@ -73,20 +73,24 @@ test('Step 6: debugpy multi-target selectors, import probe, and TCP port availab
         site: 'site1.local',
         pythonPath: '/bench/env/bin/python',
         moduleDotted: 'erpnext.tests.test_inv',
-        testSelectors: ['TestInv.test_a', 'TestInv.test_b'],
+        testClass: 'TestInv',
+        testMethods: ['test_a', 'test_b'],
     });
     assert.equal(built.ok, true);
     assert.deepEqual(built.config?.args, [
         'frappe',
         '--site',
         'site1.local',
+        '--verbose',
         'run-tests',
         '--module',
         'erpnext.tests.test_inv',
+        '--case',
+        'TestInv',
         '--test',
-        'TestInv.test_a',
+        'test_a',
         '--test',
-        'TestInv.test_b',
+        'test_b',
     ]);
 
     const okProbe = await probeDebugpyImportable('/bench/env/bin/python', () => ({ status: 0 }));
@@ -112,11 +116,15 @@ test('Step 6: debugpy multi-target selectors, import probe, and TCP port availab
     assert.equal(free.available, true);
 });
 
-test('Step 6: EffectGateway alreadyConfirmed skips repeat modal and tryAcquireBenchLock prevents overlapping mutating effects', async () => {
+test('Step 6: EffectGateway alreadyConfirmed skips repeat modal, streams redacted live output, and tryAcquireBenchLock prevents overlapping mutating effects', async () => {
     let confirmCalls = 0;
+    const streamed: string[] = [];
     const gateway = new EffectGateway(
         {
-            runFinite: async () => ({ exitCode: 0 }),
+            runFinite: async (_req, _sig, onChunk) => {
+                onChunk('line 1 api_secret=topsecret123\nline 2 ok\n');
+                return { exitCode: 0 };
+            },
             spawnProcessGroup: () => {
                 throw new Error('unused');
             },
@@ -130,17 +138,23 @@ test('Step 6: EffectGateway alreadyConfirmed skips repeat modal and tryAcquireBe
         },
     );
 
-    const res = await gateway.executeFinite({
-        hostId: 'local',
-        benchRoot: '/tmp/bench-step6',
-        site: 'site1.local',
-        operation: 'run-tests',
-        executable: 'bench',
-        argv: ['--site', 'site1.local', 'run-tests', '--app', 'demo'],
-        alreadyConfirmed: true,
-    });
+    const res = await gateway.executeFinite(
+        {
+            hostId: 'local',
+            benchRoot: '/tmp/bench-step6',
+            site: 'site1.local',
+            operation: 'run-tests',
+            executable: 'bench',
+            argv: ['--site', 'site1.local', 'run-tests', '--app', 'demo'],
+            alreadyConfirmed: true,
+        },
+        undefined,
+        (chunk) => streamed.push(chunk),
+    );
     assert.equal(res.status, 'succeeded');
     assert.equal(confirmCalls, 0);
+    assert.ok(streamed.join('').includes('line 2 ok'));
+    assert.ok(!streamed.join('').includes('topsecret123'), 'Streamed live output must redact secrets');
 
     const release = gateway.tryAcquireBenchLock('local', '/tmp/bench-step6');
     assert.ok(release);

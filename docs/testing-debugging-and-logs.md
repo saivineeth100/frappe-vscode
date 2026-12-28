@@ -22,9 +22,11 @@ Opening source, the Test Explorer, the Inspector, a configuration preview or log
 
 ## Discover tests in the native Testing view
 
-Open VS Code’s Testing view. Tests are grouped by workspace/app, module, file, class and method. Parameterized instances appear only when the runner can enumerate them. The Inspector's Tests tab shows the same identity and status, not a second runner. The tree organizes tests by verified source associations.
+Open VS Code's **Testing** view (`workbench.view.testing.focus`) or use the Testing shortcuts in the **Frappe Quick Menu**. Tests are discovered statically across all indexed apps without importing or executing workspace Python code:
 
-A matching file name does not establish a DocType association. Static discovery does not import or execute the module. Inherited cases, helper methods and dynamic declarations are separate observations; an unproven test is not advertised as runnable. A qualified runtime enumeration, where needed, is an explicit isolated runner operation rather than automatic discovery.
+- **Static class & method detection:** Discovers `FrappeTestCase`, `IntegrationTestCase`, `UnitTestCase`, `unittest.TestCase`, custom `*TestCase` / `*TestSuite` / `BaseTest*` bases (such as `ERPNextTestSuite` and `BaseTestCommands`), transitive same-file subclasses, multi-line class headers, `async def test_*` methods, and `@parameterized.expand` literal cases (mapped to their exact runtime method names, e.g. `test_values_0_zero`).
+- **Two tree layouts (toolbar toggle):** By default, tests are grouped as **App → Module → File → Class → Method → Case** (mapping `modules.txt` and DocType JSON `"module"` metadata to Frappe `Module Def` names). Click the **Show Flat File List / Group by Module** toggle icon in the Testing view title bar to switch between grouped modules and a flat **App → File** list. Every level is directly runnable and debuggable.
+- **Refresh & live updates:** Click the native refresh icon (⟳) in the Testing view to re-scan all apps, or save/create/delete any `test_*.py` file for immediate tree updates. Boilerplate directories, `test_runner.py`, `public/`, `locals/`, `node_modules/`, and hidden directories are excluded, matching Frappe's own test discovery walker.
 
 For example, a test module contains two classes with a method called `test_ok`, a failing method, a skipped method and a parameter candidate. Their leaf identities are distinct:
 
@@ -42,42 +44,32 @@ class B(unittest.TestCase):
     def test_ok(self): self.assertTrue(False)
 ```
 
-The static test inventory includes `A.test_ok`, `A.test_fail`, `A.test_skip`, `A.test_param` and `B.test_ok`. In this example, verified runner enumeration would additionally reveal `A.test_shared` and the two parameter instances `A.test_param[p0]` and `A.test_param[p1]`; this code does not itself demonstrate parameterized unittest support. A comment or `helper()` is not a discovered test.
-
-When a test is deleted or renamed, stale runnable entries must be retired. The observed existing 250-file per-app discovery cap is not proof that discovery is complete; the native view must indicate incomplete coverage or support continuation without silently omitting eligible tests. Custom apps may receive priority without excluding eligible core tests.
+The static test inventory includes `A.test_ok`, `A.test_fail`, `A.test_skip`, `A.test_param` and `B.test_ok`. A comment or `helper()` is not a discovered test. When a test is deleted or renamed, stale runnable entries are automatically pruned.
 
 ## Reveal the tests relevant to your editor
 
-Open a known test declaration or a controller with a proven test association. The native tree reveals the relevant ancestors, preferring exact method, then class/file. It does not steal editor focus, change site, run tests or expand unrelated nodes. Explicit collapse is respected until explicit reveal or genuinely changed context.
-
-If two modules claim the same DocType, select the intended association; no unique association is guessed. Untitled, unsafe, stale or ambiguous sources do not trigger a guessed reveal. Exact native reveal behavior requires host qualification.
+Open a test file (`test_*.py`) or a DocType controller with a sibling `test_<doctype>.py` file to refresh its entries without stealing focus or executing code. From any test file you can run tests directly via the editor gutter ▶ icons, **Test: Run Test at Cursor** (`testing.runAtCursor`), **Test: Run Tests in Current File** (`testing.runCurrentFile`), or **Frappe: Bench: Run App Tests…** (`frappe-vscode.runAppTests`).
 
 ## Run a selected scope
 
-1. Select the intended app, module, DocType, class, method or qualified parameter instance in the native Testing surface. Use exclusions where relevant. Overlapping selections are deduplicated.
-2. Review the captured site, runner profile, current source and selection. A qualified selector must represent the exact selected leaf set. If it cannot, the action is unavailable or rejected rather than expanded to the whole module.
-3. Explicitly authorize the run in the qualified isolated target. Use Run, Debug or Rerun Failed where supported. Rerun failed re-resolves only previously proven failed leaves against current source and capability.
-4. Inspect actual attributable results. Cancel requests termination of the owned verified process tree; not-yet-started tests are not marked passed. A remote interruption or partial run may leave outcomes unknown. No automatic retry or cleanup of user data.
-
-For example, selecting `A.test_ok` and `A.test_fail` excludes `B.test_ok` and `A.test_skip`. A runner that supports method-level selection can express exactly those leaves. A module-only adapter must reject the subset, not run all of `test_invoice.py`. Selecting one `p0` instance cannot run `p1` unless that was also explicitly selected.
-
-The runner must support and execute exactly the selected tests.
+1. Select any **App**, **Module**, **File**, **Class**, **Method**, or **Parameterized Case** in the native Testing view (or click the gutter ▶ icon in a test file). Exclusions and overlapping selections are handled cleanly without silently broadening a subset.
+2. **Exact Frappe CLI mapping (version-aware):**
+   - **App:** `bench --site <site> --verbose run-tests --app <app>`
+   - **Module (`Module Def` of non-child DocTypes):** `--app <app> --module-def "<Module Def>"`
+   - **Module folder (standalone `tests/` or mixed files):** single `--app <app> --module-list-path <file>` on Frappe v16+, or per-file `--module <dotted>` on Frappe v14/v15
+   - **File:** `--app <app> --module <dotted.module>`
+   - **Class:** `--app <app> --module <dotted.module> --case <ClassName>`
+   - **Method(s) / Parameterized Case(s) in a class:** single `--app <app> --module <dotted.module> --case <ClassName> --test <name1> [--test <name2> …]`
+3. **Explicit VS Code-themed approval:** Before any run (or if `allow_tests` is disabled on the active site and needs `bench --site <site> set-config allow_tests true`), a theme-native VS Code QuickPick displays the Host, Site, detected Frappe version, Bench root, and planned command(s) for explicit confirmation.
+4. **Live streaming & native Rerun Failed:** Redacted stdout/stderr streams live into VS Code's **Test Results** terminal. Use VS Code's native **Rerun Failed Tests** (`testing.reRunFailTests`) or **Debug** profile (which passes Frappe-valid `--case` / `--test` selectors to `debugpy`).
 
 ## Interpret inline results and output
 
-The status beside each test belongs to that particular run, site, source revision, class and parameter instance. It separates queued, started, passed, failed/error, skipped with observed reason, canceled/not-run, unknown/incomplete and historical stale outcomes. A successful process exit alone cannot mark every selected leaf passed. A truncated report cannot supply missing events.
+Results are parsed with **version-aware attribution** keyed by full `<module>.<Class>.<method>` identity (never conflating `A.test_ok` with `B.test_ok`):
 
-Duplicate events are idempotent; contradictory terminal evidence remains ambiguous rather than overwritten. Coverage requires actual runner-supplied qualified coverage data; unavailable is different from zero.
-
-For example, run R1 on `test-a.example.test`, revision r1, yields:
-
-| Leaf | Observed result |
-|---|---|
-| `A.test_ok` | Passed |
-| `B.test_ok` | Failed |
-| `A.test_skip` | Skipped, fixture skip |
-
-Results from an earlier run must not overwrite a newer run or an edited file. They may appear as history, clearly marked as belonging to the earlier run. Output is bounded and redacted, and a source link opens only a verified current path/range.
+- **JUnit XML (preferred on v14/v15/v16):** When `xmlrunner` (`unittest-xml-reporting`, installed via `bench setup requirements --dev`) is importable in the bench interpreter, the controller passes `--junit-xml-output` to a temporary file for exact pass/fail/error/skip status, skip reasons, tracebacks, and millisecond durations.
+- **Version-aware text parsing (`--verbose`):** When `xmlrunner` is not installed, the controller parses Frappe v14/v15 `unittest` verbose output (Python 3.10 and 3.11+ formats, correctly marking failures even when v14/v15 exits `0` locally) and Frappe v16+ `FrappeTestResult` ANSI output (`✔`, `✖`, `=`, slow-test durations, and ` FAIL ` / ` ERROR ` blocks).
+- **Failure peek locations & conservative safety:** Failing assertions link directly to the deepest matching traceback line in your test file. An exit code of `0` with `Ran 0 tests` or unattributed skips is reported as an error rather than a false green pass. Output is bounded to 1 MiB and secrets are redacted before streaming or retention.
 
 ## One-click application debugging
 

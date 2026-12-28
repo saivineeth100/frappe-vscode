@@ -353,7 +353,11 @@ export class EffectGateway {
         };
     }
 
-    public async executeFinite(request: EffectRequest, signal?: AbortSignal): Promise<EffectOutcome> {
+    public async executeFinite(
+        request: EffectRequest,
+        signal?: AbortSignal,
+        onOutput?: (redactedChunk: string) => void,
+    ): Promise<EffectOutcome> {
         const tier = classifyEffectTier(request.operation);
         if (signal?.aborted) {
             return {
@@ -471,17 +475,43 @@ export class EffectGateway {
             signal?.addEventListener('abort', onExternalAbort, { once: true });
         }
 
+        let pendingOut = '';
+        const flushStreamChunk = (chunk: string) => {
+            if (!onOutput) {
+                return;
+            }
+            const combined = pendingOut + chunk;
+            const lastNl = combined.lastIndexOf('\n');
+            if (lastNl >= 0) {
+                pendingOut = combined.slice(lastNl + 1);
+                onOutput(redactSecrets(combined.slice(0, lastNl + 1)));
+            } else if (combined.length >= MAX_READ_CHUNK_BYTES) {
+                pendingOut = '';
+                onOutput(redactSecrets(combined));
+            } else {
+                pendingOut = combined;
+            }
+        };
+
         try {
             const result = await this.executor.runFinite(request, controller.signal, (chunk) => {
                 // Enforce 64 KiB read chunking semantics.
                 if (chunk.length <= MAX_READ_CHUNK_BYTES) {
                     ring.append(chunk);
+                    flushStreamChunk(chunk);
                 } else {
                     for (let i = 0; i < chunk.length; i += MAX_READ_CHUNK_BYTES) {
-                        ring.append(chunk.slice(i, i + MAX_READ_CHUNK_BYTES));
+                        const slice = chunk.slice(i, i + MAX_READ_CHUNK_BYTES);
+                        ring.append(slice);
+                        flushStreamChunk(slice);
                     }
                 }
             });
+            if (pendingOut && onOutput) {
+                const tail = pendingOut;
+                pendingOut = '';
+                onOutput(redactSecrets(tail));
+            }
 
             if (signal?.aborted) {
                 return {

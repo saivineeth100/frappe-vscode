@@ -133,57 +133,35 @@ flowchart TD
 Persistent process groups process-group limits, Finite subprocess output finite output, Log stream lifetime and output stream limits, Credential and telemetry retention redaction, Host metrics and event history local event limits, Additional metadata/renderer lifecycle qualification measurement and Shutdown and cleanup shutdown remain separate controls. The original / clauses below define the exact applicable limits and witnesses. No UI filter changes authority or byte accounting.
 
 ## Feature behavior
+### Modular testing architecture & version reuse
+
+The native `FrappeTestController` (`typescript/src/testing/frappeTestController.ts`) delegates pure logic to four VS Code-free modules under `typescript/src/testing/` (tested in `< 2s` via `node --test`):
+
+- **`frappeTestCore.ts`:** Static discovery (multi-line class headers, custom `*TestCase`/`*TestSuite`/`BaseTest*` bases + transitive same-file subclasses, `async def test_*`, multi-line `@parameterized.expand` runtime-name computation), `modules.txt` + DocType JSON classification, Frappe-parity path filtering (`isDiscoverableTestPath`), and `normalizeFrappeMajorVersion` reusing the Frappe version already detected by `BenchGraph` (`frappe/benchDetected` payload `frappeMajorVersion` / `resolvedRegistryVersion` in `python/frappe_vscode/frappe_parser.py` and `typescript/src/common/protocol.ts`).
+- **`testSelectionPlanner.ts`:** Tree-based exact selector planner (`planTestRun`, `buildRunTestsArgv`) mapping `App → --app`, pure non-child-table `Module Def → --module-def`, standalone/mixed module folder (`--module-list-path` on v16+, per-file `--module` on v14/v15), `File → --module`, `Class → --case`, and multi-method/parameterized subsets within a class into a single `--case <Class> --test <m1> --test <m2>` invocation. Rejects dynamic non-literal `@parameterized.expand` methods when targeted individually rather than widening.
+- **`testResultParser.ts`:** Version-aware output parsing (`parseJUnitXml` for `--junit-xml-output`, `parseBenchTestOutput` dispatching v14/v15 `unittest` verbose/text vs v16+ `FrappeTestResult` ANSI symbols), class-qualified conservative attribution (`attributeTestOutcomes`), runner notice detection (`TestingDisabled`, `XmlRunnerMissing`, `ZeroTestsRan`), and deepest traceback line extraction (`extractFailureLine`).
+- **`siteTestGate.ts`:** Safely inspects only the `allow_tests` flag in `sites/<site>/site_config.json` and `sites/common_site_config.json` (with path-traversal rejection and immediate disposal of parsed JSON).
+- **Reusable VS Code-themed approval (`typescript/src/common/approvalPrompt.ts` + `approvalPromptCore.ts`):** All Tier-2 confirmations (both `EffectGateway.confirmTier2` in `extension.ts` and consolidated test runs / `allow_tests` enablement / test debugging in `FrappeTestController`) use a theme-native QuickPick (`requestThemedApproval`) rather than native OS modal dialogs.
+
 ### Native test discovery
 
-Reuse Testing, debugger and logs native VS Code Testing controller and existing FrappeTestController/Core paths, Host protocol client generation-bound protocol and Host effect gateway effects.
+Reuse Testing, debugger and logs native VS Code Testing controller and `FrappeTestController` + pure cores, Host protocol client generation-bound protocol (`BenchDetectedDto`), and Host effect gateway effects (`EffectGateway.executeFinite` with live redacted `onOutput` streaming).
 
-No second panel, index, independent Inspector runner or dynamic module import for discovery. Candidate discovery identity is canonical host/Bench/root/app/module/file/class/method and declaration provenance; parameter instance ID belongs to qualified runner enumeration, not fabricated from a display label. Static declarations, inherited tests with proven concrete test class and qualified inheritance, known non-tests/helpers and dynamic/unknown cases are distinct.
+No second panel, index, independent Inspector runner or dynamic module import for discovery. Supports toggleable `TestTreeLayout.ByModule` (`App → Module → File → Class → Method → Case`) and `TestTreeLayout.FlatFiles` (`App → File → Class → Method → Case`) via Testing view title-bar toggle commands (`frappe-vscode.groupTestsByModule` / `frappe-vscode.ungroupTestsByModule`, context key `frappe-vscode.testsGroupedByModule`), plus `controller.refreshHandler` for native refresh.
 
-Keep source revision/overlay, site context and qualified runner capability separate; a test file alone proves no runnable leaf. App/module/DocType hierarchy uses actual source association; missing or ambiguous DocType association remains unbound. Incremental discovery must reconcile deletion, renaming, parse errors, duplicate names and out-of-order generations; never retain stale runnable selections.
-
-Existing observed 250-file per-app discovery cap is not a completeness guarantee; no silent truncation, expose coverage/continuation and qualify native Testing representation; prioritize custom apps without excluding eligible core tests. Native profiles reflect exact qualified capability (Run, Debug via One-Click Debug Configurations (`debugpy`), rerun via Granular Execution), not mere presence of a file.
-
-Discovery never runs tests or imports application code; any actual runtime enumeration requires separate explicit authorized runner action, disposable target and Host effect gateway admission, not auto discovery. Additional semantic query queue Tests reveals the same identities and status; no live acquisition or effect when opened.
-
-Respect workspace trust and path checks, and release observers on disposal. Apply the paged-result limits only to supported new paged views; native Testing must not silently truncate. The shared subprocess-output, metadata, renderer and shutdown limits also apply.
+Discovery never runs tests or imports application code. Respect workspace trust and path checks, and release observers on disposal.
 
 ### Reveal tests for the active editor
 
-Reuse Separate Test Panel current native tree and proven source-role navigation. Active editor source identity and cursor range resolve to nearest proven test declaration or uniquely correlated DocType/test file; prefer exact method then class/file; multiple eligible candidates remain ambiguous and offer explicit user selection, not automatic guesses. Reveal only relevant ancestors without stealing editor focus, selecting a different site, triggering runs or expanding unrelated nodes.
-
-Preserve explicit user collapse; automatic reveal does not fight it until explicit reveal or a genuinely new context. No match, untitled, excluded/unsafe paths, parse uncertainty and stale generation cause no reveal; user command can use current authorized result only. Coalesce replaceable editor events; discard late results by context/revision/sequence, detach on close/dispose, no new watcher or polling owner.
-
-Native API reveal/expand feasibility and accessibility require qualification; if host cannot support precise no-focus semantics, explicitly unavailable rather than simulated unsafe UI. Additional semantic query queue Tests uses same reveal mechanism. Existing Host metrics and event history/Additional metadata/renderer lifecycle qualification/New source navigation and CodeLens work/Shutdown and cleanup applicable ownership/cleanup; no new numerical cap or native result truncation.
+Opening a `test_*.py` file or DocType controller with a sibling `test_<doctype>.py` refreshes its items without stealing editor focus, switching sites, or executing tests.
 
 ### Exact test selection and execution
 
-Reuse Testing, debugger and logs controller/run handles and Host effect gateway authorization/process gateway, Resident host analysis sessions site capture and Per-engine worker admission process ownership; One-Click Debug Configurations (`debugpy`) owns debug transport/configuration. An explicit run request captures canonical Bench/root/app/site, runner version and capability, source revision, profile, selection and exclusions, run identity.
-
-Normalize app/module/DocType/class/method/parameter selection to exact qualified selectors and independently enumerated leaf set where known; deduplicate overlapping selection, preserve exclusions; never broaden a subset to whole module or app because runner lacks an exact selector.
-
-If exact selection cannot be expressed using one invocation or a qualified series of disjoint invocations, reject with reason; no generic shell fallback or silent all-tests run. Parameterized or inherited leaves require runner-proven concrete IDs/selectors; unsupported granular level unavailable rather than guessed. App-level selection may legitimately cover actual app tests, but no cross-site mixed request or implicit site switch.
-
-Require disposable test site or independently verified isolation and explicit authorization; production/unknown isolation denied, no automatic enable-test flag, migration or cleanup of user data. Capture qualified command arguments as argv and target; recheck before dispatch.
-
-Do not invent CLI flags, debug/coverage capability or test database guarantees. Run, Debug and rerun failed are native Testing intents; Debug delegates One-Click Debug Configurations (`debugpy`), rerun selects only prior proven failed IDs re-resolved at current source/capability, stale/missing excluded with explicit reason. Skip reasons, failures and coverage come only from actual attributable runner output, no assertion-based coverage or exit-only per-test success. Testing, debugger and logs/Inline Status own correlation.
-
-Bench effects conflicting effects, Persistent process groups four owned groups/host and one test/debug group/site by default, Finite subprocess output caps and redaction, Credential and telemetry retention no durable secrets, Shutdown and cleanup actual child exit before release.
-
-Cancellation stops admission and requests qualified owned-tree termination; not-yet-started leaves not reported passed, ambiguous external effects remain indeterminate until reconciliation. Output loss, unsupported flags, spawn failure, remote loss and partial runs report observed status without retry or hidden execution.
-
-No new runner, duplicate test panel, automatic live profiling, production testing or source changes. and preserved.
+Every run (including `frappe-vscode.runAppTests`) and debug session requires explicit user approval via `requestThemedApproval`, revalidates active bench/site after approval, routes execution through `EffectGateway.executeFinite` (per-bench mutating lock, 1 MiB redacted ring, live redacted `onOutput` streaming), and cleans up temporary JUnit XML and v16 `--module-list-path` files in `finally`. Rerun Failed relies on VS Code's native `testing.reRunFailTests` reusing the default Run profile. Debug builds Frappe-valid `--case` / `--test` selectors via `buildDebugpyConfig` + `buildRunTestsArgv`.
 
 ### Result attribution
 
-Reuse Granular Execution native run handle and Testing, debugger and logs exact event correlation. Project each item by captured run identity plus qualified leaf identity (including class and parameter instance), selected site/root, source revision and event ordering; no method-name-only matching. Separate queued/started, observed pass/fail/error/skip with reason, canceled/not-run, unknown/incomplete and stale history. Terminal outcome requires attributable evidence; exit code alone or a truncated prefix never marks every selected leaf passed/failed.
-
-Duplicate events idempotent; contradictory terminal observations explicit ambiguous/error, not silently overwritten; out-of-order events buffered only within existing bounded output ownership, unresolved outcome unknown. Rerun creates a new run identity; late previous events cannot replace newer current status, nor may old source spans be applied to changed source.
-
-Preserve proven historical results tied to original snapshot where host supports, do not label them current. No false skip reason or fabricated coverage; coverage only actual runner-supplied qualified data via Granular Execution, distinguish unavailable from zero.
-
-Use native Testing results/inline affordances and Additional semantic query queue Inspector same status projection; redacted bounded output and authorized exact source links, no diagnostic publication changes or duplicate decorators with own result authority. Cancellation, transport loss and session disposal preserve actual proven outcomes while preventing late publication; release process and listeners only on actual ownership reconciliation.
-
-The shared subprocess-output, credential, telemetry, metrics, metadata and lifecycle limits apply. Do not add durable or unbounded per-test history.
+Results are attributed by full `<module>.<Class>.<runtimeMethod>` key (falling back to unique `<Class>.<runtimeMethod>`), preserving per-test durations, skip reasons, failure peek locations, and unmatched failures (such as `setUpClass` or inherited test failures attached to the invocation root). Exit code `0` alone never marks leaves passed when `testsRan === 0`, failures are recorded (v14/v15 non-CI exit `0`), or unnamed skips occur.
 
 ### Debug session integration
 

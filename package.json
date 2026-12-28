@@ -678,6 +678,24 @@
                 "title": "Extension: Lookup Translation Catalogue",
                 "category": "Frappe",
                 "command": "frappe-vscode.lookupTranslations"
+            },
+            {
+                "title": "Bench: Run App Tests…",
+                "category": "Frappe",
+                "command": "frappe-vscode.runAppTests",
+                "icon": "$(beaker)"
+            },
+            {
+                "title": "Tests: Group by Module",
+                "category": "Frappe",
+                "command": "frappe-vscode.groupTestsByModule",
+                "icon": "$(list-tree)"
+            },
+            {
+                "title": "Tests: Show Flat File List",
+                "category": "Frappe",
+                "command": "frappe-vscode.ungroupTestsByModule",
+                "icon": "$(list-flat)"
             }
         ],
         "menus": {
@@ -813,6 +831,18 @@
                 {
                     "command": "frappe-vscode.lookupTranslations",
                     "when": "false"
+                },
+                {
+                    "command": "frappe-vscode.runAppTests",
+                    "when": "frappe-vscode.isBenchWorkspace"
+                },
+                {
+                    "command": "frappe-vscode.groupTestsByModule",
+                    "when": "false"
+                },
+                {
+                    "command": "frappe-vscode.ungroupTestsByModule",
+                    "when": "false"
                 }
             ],
             "view/title": [
@@ -840,6 +870,16 @@
                     "command": "frappe-vscode.refreshApps",
                     "when": "view == frappe_explorer",
                     "group": "navigation@5"
+                },
+                {
+                    "command": "frappe-vscode.groupTestsByModule",
+                    "when": "view == workbench.view.testing && frappe-vscode.isBenchWorkspace && !frappe-vscode.testsGroupedByModule",
+                    "group": "navigation@9"
+                },
+                {
+                    "command": "frappe-vscode.ungroupTestsByModule",
+                    "when": "view == workbench.view.testing && frappe-vscode.isBenchWorkspace && frappe-vscode.testsGroupedByModule",
+                    "group": "navigation@9"
                 }
             ],
             "view/item/context": [

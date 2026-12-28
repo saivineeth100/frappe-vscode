@@ -1,29 +1,78 @@
+import * as crypto from 'node:crypto';
 import * as fs from 'fs-extra';
+import * as os from 'node:os';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { buildDebugpyConfig, probeDebugpyImportable } from '../commands/debug_commands';
+import { requestThemedApproval } from '../common/approvalPrompt';
+import {
+    buildDebugpyConfig,
+    probeDebugpyImportable,
+    probePythonModuleImportable,
+} from '../commands/debug_commands';
 import { EffectGateway } from '../commands/effects';
 import { loadAllPaginatedItems } from '../explorer/frappeExplorerCore';
 import { TreeViewHelper } from '../tree_view_helper';
 import {
-    attributeTestOutcomes,
-    inferAppAndModule,
-    parseBenchTestOutput,
+    classifyTestFile,
+    DocTypeMetaHint,
+    FrappeMajorVersion,
+    isDiscoverableTestPath,
     parseFrappeTestFile,
-    PlannedTestItem,
-    planTestInvocations,
-    pruneStaleTestIds,
+    parseModulesTxt,
+    TestNodeKind,
+    TestTreeLayout,
 } from './frappeTestCore';
+import { checkSiteAllowTests, SiteAllowTestsState } from './siteTestGate';
+import {
+    attributeTestOutcomes,
+    detectRunnerNotice,
+    ExpectedTestLeaf,
+    extractFailureLine,
+    parseBenchTestOutput,
+    parseJUnitXml,
+    ParsedTestRun,
+    RunnerNoticeKind,
+    TestOutcomeStatus,
+} from './testResultParser';
+import {
+    buildRunTestsArgv,
+    describeSelectorArgs,
+    PlannedInvocation,
+    PlanNode,
+    planTestRun,
+    RunSelectorKind,
+} from './testSelectionPlanner';
 
 interface TestNodeMeta {
-    kind: 'file' | 'class' | 'method' | 'case';
-    appName: string;
-    moduleDotted: string;
-    className?: string;
-    methodName?: string;
-    caseName?: string;
-    totalModuleMethods?: number;
+    readonly kind: TestNodeKind;
+    readonly appName: string;
+    readonly moduleFolder?: string;
+    readonly moduleDefName?: string;
+    readonly moduleDotted?: string;
+    readonly doctypeName?: string;
+    readonly isChildTableDocType?: boolean;
+    readonly className?: string;
+    readonly methodName?: string;
+    readonly runtimeNames?: readonly string[];
+    readonly casesUnknown?: boolean;
+    readonly filePath?: string;
 }
+
+interface DiscoveredFileRecord {
+    readonly uri: vscode.Uri;
+    readonly appName: string;
+    readonly moduleFolder: string;
+    readonly moduleDefName?: string;
+    readonly moduleDotted: string;
+    readonly relativeFileLabel: string;
+    readonly doctypeName?: string;
+    readonly isChildTableDocType?: boolean;
+    readonly classes: ReturnType<typeof parseFrappeTestFile>;
+}
+
+const TEST_LAYOUT_STATE_KEY = 'frappe-vscode.testTreeLayout';
+const GROUPED_CONTEXT_KEY = 'frappe-vscode.testsGroupedByModule';
+const TEMP_DIR_NAME = 'frappe-vscode-tests';
 
 export async function resolveBenchExecutable(benchRoot?: string): Promise<string | undefined> {
     const configured = vscode.workspace.getConfiguration('frappe-vscode').get<string>('benchExecutable', '').trim();
@@ -44,13 +93,31 @@ export async function resolveBenchExecutable(benchRoot?: string): Promise<string
     return 'bench';
 }
 
+function formatFrappeVersionLabel(major: FrappeMajorVersion): string {
+    switch (major) {
+        case FrappeMajorVersion.V14:
+            return 'v14';
+        case FrappeMajorVersion.V15:
+            return 'v15';
+        case FrappeMajorVersion.V16:
+            return 'v16+';
+        default:
+            return 'auto';
+    }
+}
+
 export class FrappeTestController implements vscode.Disposable {
     private readonly controller: vscode.TestController;
+    private readonly runProfile: vscode.TestRunProfile;
     private readonly metaByItem = new WeakMap<vscode.TestItem, TestNodeMeta>();
+    private readonly discoveredFiles = new Map<string, DiscoveredFileRecord>();
+    private readonly modulesByApp = new Map<string, Map<string, string>>();
+    private readonly xmlrunnerCache = new Map<string, boolean>();
     private readonly disposables: vscode.Disposable[] = [];
-    private lastFailedItems: vscode.TestItem[] = [];
     private activeSite?: string;
     private benchRoot?: string;
+    private frappeMajorVersion: FrappeMajorVersion = FrappeMajorVersion.Unknown;
+    private layout: TestTreeLayout;
     private discoverInFlight = false;
     private discoverPending = false;
 
@@ -59,24 +126,28 @@ export class FrappeTestController implements vscode.Disposable {
         private readonly getActiveSite: () => string | undefined,
         private readonly gateway: EffectGateway,
         private readonly getActiveInterpreterPath: () => string | undefined,
+        private readonly workspaceState?: vscode.Memento,
     ) {
+        const savedLayout = this.workspaceState?.get<string>(TEST_LAYOUT_STATE_KEY);
+        this.layout =
+            savedLayout === TestTreeLayout.FlatFiles ? TestTreeLayout.FlatFiles : TestTreeLayout.ByModule;
+        void vscode.commands.executeCommand('setContext', GROUPED_CONTEXT_KEY, this.layout === TestTreeLayout.ByModule);
+
         this.controller = vscode.tests.createTestController('frappe-vscode.tests', 'Frappe Tests');
         this.controller.resolveHandler = async (item) => {
             if (!item) {
                 await this.discoverAllTests();
             }
         };
-        this.controller.createRunProfile(
+        this.controller.refreshHandler = async () => {
+            await this.discoverAllTests();
+        };
+
+        this.runProfile = this.controller.createRunProfile(
             'Run Frappe Tests',
             vscode.TestRunProfileKind.Run,
             (request, token) => this.runTests(request, token),
             true,
-        );
-        this.controller.createRunProfile(
-            'Rerun Failed Frappe Tests',
-            vscode.TestRunProfileKind.Run,
-            (request, token) => this.rerunFailed(request, token),
-            false,
         );
         this.controller.createRunProfile(
             'Debug Frappe Tests (debugpy)',
@@ -98,7 +169,7 @@ export class FrappeTestController implements vscode.Disposable {
                     void this.refreshFile(doc.uri);
                 }
             }),
-            // F046: Non-stealing active-editor test discovery for test files AND DocType controller siblings.
+            // Non-stealing active-editor test discovery for test files AND DocType controller siblings.
             vscode.window.onDidChangeActiveTextEditor((editor) => {
                 if (!editor || editor.document.uri.scheme !== 'file' || !editor.document.fileName.endsWith('.py')) {
                     return;
@@ -123,9 +194,85 @@ export class FrappeTestController implements vscode.Disposable {
         );
     }
 
-    public setBenchContext(benchRoot: string | undefined, activeSite: string | undefined): void {
+    public setBenchContext(
+        benchRoot: string | undefined,
+        activeSite: string | undefined,
+        frappeMajorVersion?: FrappeMajorVersion,
+    ): void {
         this.benchRoot = benchRoot;
         this.activeSite = activeSite;
+        if (frappeMajorVersion !== undefined) {
+            this.frappeMajorVersion = frappeMajorVersion;
+        }
+    }
+
+    public async setTreeLayout(layout: TestTreeLayout): Promise<void> {
+        if (this.layout === layout) {
+            return;
+        }
+        this.layout = layout;
+        await this.workspaceState?.update(TEST_LAYOUT_STATE_KEY, layout);
+        await vscode.commands.executeCommand(
+            'setContext',
+            GROUPED_CONTEXT_KEY,
+            this.layout === TestTreeLayout.ByModule,
+        );
+        this.rebuildTree();
+    }
+
+    public async runAppTests(appName?: string): Promise<void> {
+        if (this.controller.items.size === 0) {
+            await this.discoverAllTests();
+        }
+        const appItems: vscode.TestItem[] = [];
+        this.controller.items.forEach((item) => appItems.push(item));
+        if (appItems.length === 0) {
+            void vscode.window.showInformationMessage('No Frappe tests were discovered in the current workspace.');
+            return;
+        }
+
+        let chosen: vscode.TestItem | undefined;
+        if (appName) {
+            chosen = appItems.find((item) => this.metaByItem.get(item)?.appName === appName);
+        } else {
+            const picked = await vscode.window.showQuickPick(
+                appItems.map((item) => {
+                    const meta = this.metaByItem.get(item);
+                    const fileCount = this.countFilesForApp(meta?.appName ?? item.label);
+                    return {
+                        label: `$(package) ${meta?.appName ?? item.label}`,
+                        description: `${fileCount} test file(s)`,
+                        item,
+                    };
+                }),
+                {
+                    title: 'Frappe: Run App Tests',
+                    placeHolder: 'Select a Frappe app to run its test suite',
+                },
+            );
+            chosen = picked?.item;
+        }
+
+        if (!chosen) {
+            return;
+        }
+        const cts = new vscode.CancellationTokenSource();
+        try {
+            const req = new vscode.TestRunRequest([chosen], undefined, this.runProfile);
+            await this.runTests(req, cts.token);
+        } finally {
+            cts.dispose();
+        }
+    }
+
+    private countFilesForApp(appName: string): number {
+        let count = 0;
+        for (const rec of this.discoveredFiles.values()) {
+            if (rec.appName === appName) {
+                count += 1;
+            }
+        }
+        return count;
     }
 
     private async getIndexedApps(): Promise<Array<{ name: string; path: string }>> {
@@ -138,6 +285,46 @@ export class FrappeTestController implements vscode.Disposable {
                 (s): s is { name: string; path: string } => typeof s.name === 'string' && typeof s.path === 'string',
             )
             .map((s) => ({ name: s.name, path: s.path }));
+    }
+
+    private async loadAppModules(apps: ReadonlyArray<{ name: string; path: string }>): Promise<void> {
+        for (const app of apps) {
+            const modulesPath = path.join(app.path, app.name, 'modules.txt');
+            try {
+                const raw = await fs.readFile(modulesPath, 'utf8');
+                this.modulesByApp.set(app.name, parseModulesTxt(raw));
+            } catch {
+                this.modulesByApp.delete(app.name);
+            }
+        }
+    }
+
+    private async readDocTypeHint(filePath: string): Promise<DocTypeMetaHint | undefined> {
+        const dir = path.dirname(filePath);
+        const parentDir = path.basename(path.dirname(dir));
+        if (parentDir !== 'doctype') {
+            return undefined;
+        }
+        const slug = path.basename(dir);
+        const base = path.basename(filePath);
+        if (base !== `test_${slug}.py`) {
+            return undefined;
+        }
+        const jsonPath = path.join(dir, `${slug}.json`);
+        try {
+            const raw = await fs.readFile(jsonPath, 'utf8');
+            const parsed = JSON.parse(raw) as Record<string, unknown>;
+            if (!parsed || typeof parsed !== 'object') {
+                return undefined;
+            }
+            return {
+                doctypeName: typeof parsed.name === 'string' ? parsed.name : undefined,
+                moduleDef: typeof parsed.module === 'string' ? parsed.module : undefined,
+                isChildTable: parsed.istable === 1 || parsed.istable === true,
+            };
+        } catch {
+            return undefined;
+        }
     }
 
     public async discoverAllTests(): Promise<void> {
@@ -161,137 +348,543 @@ export class FrappeTestController implements vscode.Disposable {
         if (apps.length === 0) {
             return;
         }
+        await this.loadAppModules(apps);
 
-        const existingIds: string[] = [];
-        this.controller.items.forEach((item) => existingIds.push(item.id));
-        const discoveredIds = new Set<string>();
-
+        const nextFiles = new Map<string, DiscoveredFileRecord>();
         for (const app of apps) {
             const pkgDir = path.join(app.path, app.name);
             if (!(await fs.pathExists(pkgDir))) {
                 continue;
             }
             const pattern = new vscode.RelativePattern(pkgDir, '**/test_*.py');
-            const files = await vscode.workspace.findFiles(pattern, '**/{node_modules,.git,__pycache__,env}/**');
+            const files = await vscode.workspace.findFiles(
+                pattern,
+                '**/{node_modules,.git,__pycache__,env,venv,public,locals}/**',
+            );
             for (const uri of files) {
-                const kept = await this.refreshFile(uri, apps);
-                if (kept) {
-                    discoveredIds.add(uri.toString());
+                const rel = path.relative(pkgDir, uri.fsPath);
+                if (!isDiscoverableTestPath(rel)) {
+                    continue;
+                }
+                const rec = await this.parseFileRecord(uri, apps);
+                if (rec) {
+                    nextFiles.set(uri.toString(), rec);
                 }
             }
         }
 
-        // Prune stale file leaves that no longer exist or no longer define tests.
-        for (const staleId of pruneStaleTestIds(existingIds, discoveredIds)) {
-            this.controller.items.delete(staleId);
+        this.discoveredFiles.clear();
+        for (const [k, v] of nextFiles.entries()) {
+            this.discoveredFiles.set(k, v);
         }
+        this.rebuildTree();
     }
 
-    private removeFile(uri: vscode.Uri): void {
-        this.controller.items.delete(uri.toString());
-    }
-
-    private async refreshFile(uri: vscode.Uri, knownApps?: Array<{ name: string; path: string }>): Promise<boolean> {
+    private async parseFileRecord(
+        uri: vscode.Uri,
+        apps: ReadonlyArray<{ name: string; path: string }>,
+    ): Promise<DiscoveredFileRecord | undefined> {
         if (uri.scheme !== 'file') {
-            return false;
+            return undefined;
         }
-        const apps = knownApps ?? (await this.getIndexedApps());
-        const info = inferAppAndModule(uri.fsPath, apps);
-        if (!info) {
-            return false;
+        const doctypeHint = await this.readDocTypeHint(uri.fsPath);
+        const info = classifyTestFile(uri.fsPath, apps, this.modulesByApp, doctypeHint);
+        if (!info || !isDiscoverableTestPath(info.relativeFileLabel)) {
+            return undefined;
         }
         let text: string;
         try {
             text = await fs.readFile(uri.fsPath, 'utf8');
         } catch {
-            this.controller.items.delete(uri.toString());
-            return false;
+            return undefined;
         }
-        const parsedClasses = parseFrappeTestFile(text);
-        if (parsedClasses.length === 0) {
-            this.controller.items.delete(uri.toString());
-            return false;
+        const classes = parseFrappeTestFile(text);
+        if (classes.length === 0) {
+            return undefined;
         }
-
-        const totalModuleMethods = parsedClasses.reduce((sum, cls) => sum + cls.methods.length, 0);
-        const fileId = uri.toString();
-        const fileItem = this.controller.createTestItem(fileId, `${info.appName}: ${path.basename(uri.fsPath)}`, uri);
-        this.metaByItem.set(fileItem, {
-            kind: 'file',
+        return {
+            uri,
             appName: info.appName,
+            moduleFolder: info.moduleFolder,
+            moduleDefName: info.moduleDefName,
             moduleDotted: info.moduleDotted,
-            totalModuleMethods,
-        });
+            relativeFileLabel: info.relativeFileLabel,
+            doctypeName: info.doctypeName,
+            isChildTableDocType: info.isChildTableDocType,
+            classes,
+        };
+    }
 
-        for (const cls of parsedClasses) {
-            const clsItem = this.controller.createTestItem(`${fileId}::${cls.name}`, cls.name, uri);
-            clsItem.range = new vscode.Range(cls.line, 0, cls.line, 0);
-            this.metaByItem.set(clsItem, {
-                kind: 'class',
-                appName: info.appName,
-                moduleDotted: info.moduleDotted,
-                className: cls.name,
-                totalModuleMethods,
-            });
-            for (const method of cls.methods) {
-                const methodItem = this.controller.createTestItem(
-                    `${fileId}::${cls.name}::${method.name}`,
-                    method.isParameterized ? `${method.name} [parameterized]` : method.name,
-                    uri,
-                );
-                methodItem.range = new vscode.Range(method.line, 0, method.line, 0);
-                this.metaByItem.set(methodItem, {
-                    kind: 'method',
-                    appName: info.appName,
-                    moduleDotted: info.moduleDotted,
-                    className: cls.name,
-                    methodName: method.name,
-                    totalModuleMethods,
-                });
-                if (method.isParameterized && method.parameterCases && method.parameterCases.length > 0) {
-                    for (const paramCase of method.parameterCases) {
-                        const caseItem = this.controller.createTestItem(
-                            `${fileId}::${cls.name}::${method.name}[${paramCase}]`,
-                            `${method.name}[${paramCase}]`,
-                            uri,
-                        );
-                        caseItem.range = new vscode.Range(method.line, 0, method.line, 0);
-                        this.metaByItem.set(caseItem, {
-                            kind: 'case',
-                            appName: info.appName,
-                            moduleDotted: info.moduleDotted,
-                            className: cls.name,
-                            methodName: method.name,
-                            caseName: paramCase,
-                            totalModuleMethods,
-                        });
-                        methodItem.children.add(caseItem);
-                    }
-                }
-                clsItem.children.add(methodItem);
-            }
-            fileItem.children.add(clsItem);
+    private removeFile(uri: vscode.Uri): void {
+        if (this.discoveredFiles.delete(uri.toString())) {
+            this.rebuildTree();
         }
-        this.controller.items.add(fileItem);
+    }
+
+    private async refreshFile(uri: vscode.Uri): Promise<boolean> {
+        if (uri.scheme !== 'file') {
+            return false;
+        }
+        const apps = await this.getIndexedApps();
+        if (this.modulesByApp.size === 0 && apps.length > 0) {
+            await this.loadAppModules(apps);
+        }
+        const rec = await this.parseFileRecord(uri, apps);
+        const key = uri.toString();
+        if (!rec) {
+            if (this.discoveredFiles.delete(key)) {
+                this.rebuildTree();
+            }
+            return false;
+        }
+        this.discoveredFiles.set(key, rec);
+        this.rebuildTree();
         return true;
     }
 
-    private collectLeafItems(item: vscode.TestItem, out: vscode.TestItem[]): void {
-        const meta = this.metaByItem.get(item);
-        if (meta?.kind === 'method' || item.children.size === 0) {
-            out.push(item);
-            return;
+    private buildFileItem(rec: DiscoveredFileRecord): vscode.TestItem {
+        const fileId = rec.uri.toString();
+        const label =
+            this.layout === TestTreeLayout.FlatFiles ? rec.relativeFileLabel : path.basename(rec.uri.fsPath);
+        const fileItem = this.controller.createTestItem(fileId, label, rec.uri);
+        fileItem.sortText = rec.relativeFileLabel;
+        if (this.layout === TestTreeLayout.ByModule && rec.doctypeName) {
+            fileItem.description = rec.doctypeName;
         }
-        item.children.forEach((child) => this.collectLeafItems(child, out));
+        this.metaByItem.set(fileItem, {
+            kind: TestNodeKind.File,
+            appName: rec.appName,
+            moduleFolder: rec.moduleFolder,
+            moduleDefName: rec.moduleDefName,
+            moduleDotted: rec.moduleDotted,
+            doctypeName: rec.doctypeName,
+            isChildTableDocType: rec.isChildTableDocType,
+            filePath: rec.uri.fsPath,
+        });
+
+        for (const cls of rec.classes) {
+            const clsItem = this.controller.createTestItem(`${fileId}::${cls.name}`, cls.name, rec.uri);
+            clsItem.range = new vscode.Range(cls.line, 0, cls.line, 0);
+            clsItem.sortText = String(cls.line).padStart(6, '0');
+            this.metaByItem.set(clsItem, {
+                kind: TestNodeKind.Class,
+                appName: rec.appName,
+                moduleDotted: rec.moduleDotted,
+                className: cls.name,
+                filePath: rec.uri.fsPath,
+            });
+
+            for (const method of cls.methods) {
+                this.addMethodItem(clsItem, fileId, rec, cls.name, method);
+            }
+            fileItem.children.add(clsItem);
+        }
+        return fileItem;
     }
 
-    private async rerunFailed(request: vscode.TestRunRequest, token: vscode.CancellationToken): Promise<void> {
-        if (this.lastFailedItems.length === 0) {
-            void vscode.window.showInformationMessage('No failed Frappe tests recorded in this session.');
-            return;
+    private addMethodItem(
+        clsItem: vscode.TestItem,
+        fileId: string,
+        rec: DiscoveredFileRecord,
+        className: string,
+        method: DiscoveredFileRecord['classes'][number]['methods'][number],
+    ): void {
+        const isParam = Boolean(method.parameterCases?.length || method.casesUnknown);
+        const methodItem = this.controller.createTestItem(`${fileId}::${className}::${method.name}`, method.name, rec.uri);
+        methodItem.range = new vscode.Range(method.line, 0, method.line, 0);
+        methodItem.sortText = String(method.line).padStart(6, '0');
+        if (method.casesUnknown) {
+            methodItem.description = 'parameterized (dynamic)';
+        } else if (isParam && method.parameterCases) {
+            methodItem.description = `${method.parameterCases.length} cases`;
         }
-        const rerunReq = new vscode.TestRunRequest(this.lastFailedItems, request.exclude, request.profile);
-        await this.runTests(rerunReq, token);
+
+        const runtimeNames = method.parameterCases
+            ? method.parameterCases.map((c) => c.runtimeName)
+            : [method.name];
+        this.metaByItem.set(methodItem, {
+            kind: TestNodeKind.Method,
+            appName: rec.appName,
+            moduleDotted: rec.moduleDotted,
+            className,
+            methodName: method.name,
+            runtimeNames,
+            casesUnknown: method.casesUnknown,
+            filePath: rec.uri.fsPath,
+        });
+
+        if (method.parameterCases) {
+            for (const paramCase of method.parameterCases) {
+                const caseItem = this.controller.createTestItem(
+                    `${fileId}::${className}::${paramCase.runtimeName}`,
+                    `${method.name}[${paramCase.label}]`,
+                    rec.uri,
+                );
+                caseItem.range = new vscode.Range(method.line, 0, method.line, 0);
+                this.metaByItem.set(caseItem, {
+                    kind: TestNodeKind.Case,
+                    appName: rec.appName,
+                    moduleDotted: rec.moduleDotted,
+                    className,
+                    methodName: method.name,
+                    runtimeNames: [paramCase.runtimeName],
+                    filePath: rec.uri.fsPath,
+                });
+                methodItem.children.add(caseItem);
+            }
+        }
+        clsItem.children.add(methodItem);
+    }
+
+    private rebuildTree(): void {
+        const recordsByApp = new Map<string, DiscoveredFileRecord[]>();
+        for (const rec of this.discoveredFiles.values()) {
+            const list = recordsByApp.get(rec.appName) ?? [];
+            list.push(rec);
+            recordsByApp.set(rec.appName, list);
+        }
+
+        const appItems: vscode.TestItem[] = [];
+        const sortedApps = Array.from(recordsByApp.keys()).sort((a, b) => a.localeCompare(b));
+        for (const appName of sortedApps) {
+            const files = recordsByApp.get(appName) ?? [];
+            files.sort((a, b) => a.relativeFileLabel.localeCompare(b.relativeFileLabel));
+            const appItem = this.controller.createTestItem(`app:${appName}`, appName);
+            appItem.sortText = appName;
+            this.metaByItem.set(appItem, { kind: TestNodeKind.App, appName });
+
+            if (this.layout === TestTreeLayout.FlatFiles) {
+                for (const rec of files) {
+                    appItem.children.add(this.buildFileItem(rec));
+                }
+            } else {
+                this.populateModuleGroups(appItem, appName, files);
+            }
+            appItems.push(appItem);
+        }
+        this.controller.items.replace(appItems);
+    }
+
+    private populateModuleGroups(
+        appItem: vscode.TestItem,
+        appName: string,
+        files: readonly DiscoveredFileRecord[],
+    ): void {
+        const byModule = new Map<string, { label: string; moduleDefName?: string; files: DiscoveredFileRecord[] }>();
+        for (const rec of files) {
+            const key = rec.moduleDefName || rec.moduleFolder;
+            let group = byModule.get(key);
+            if (!group) {
+                group = { label: key, moduleDefName: rec.moduleDefName, files: [] };
+                byModule.set(key, group);
+            }
+            group.files.push(rec);
+        }
+
+        const sortedGroups = Array.from(byModule.entries()).sort((a, b) => a[1].label.localeCompare(b[1].label));
+        for (const [key, group] of sortedGroups) {
+            const modItem = this.controller.createTestItem(`app:${appName}/mod:${key}`, group.label);
+            modItem.sortText = group.label;
+            this.metaByItem.set(modItem, {
+                kind: TestNodeKind.Module,
+                appName,
+                moduleFolder: key,
+                moduleDefName: group.moduleDefName,
+            });
+            for (const rec of group.files) {
+                modItem.children.add(this.buildFileItem(rec));
+            }
+            appItem.children.add(modItem);
+        }
+    }
+
+    private snapshotTree(): { roots: PlanNode[]; itemById: Map<string, vscode.TestItem> } {
+        const itemById = new Map<string, vscode.TestItem>();
+        const toPlanNode = (item: vscode.TestItem): PlanNode | undefined => {
+            const meta = this.metaByItem.get(item);
+            if (!meta) {
+                return undefined;
+            }
+            itemById.set(item.id, item);
+            const children: PlanNode[] = [];
+            item.children.forEach((child) => {
+                const mapped = toPlanNode(child);
+                if (mapped) {
+                    children.push(mapped);
+                }
+            });
+            return {
+                id: item.id,
+                kind: meta.kind,
+                appName: meta.appName,
+                moduleDotted: meta.moduleDotted,
+                moduleDefName: meta.moduleDefName,
+                doctypeName: meta.doctypeName,
+                isChildTableDocType: meta.isChildTableDocType,
+                className: meta.className,
+                runtimeNames: meta.runtimeNames,
+                casesUnknown: meta.casesUnknown,
+                children,
+            };
+        };
+
+        const roots: PlanNode[] = [];
+        this.controller.items.forEach((root) => {
+            const mapped = toPlanNode(root);
+            if (mapped) {
+                roots.push(mapped);
+            }
+        });
+        return { roots, itemById };
+    }
+
+    private async isXmlRunnerAvailable(): Promise<boolean> {
+        const pythonPath = this.getActiveInterpreterPath() ?? '';
+        if (!pythonPath) {
+            return false;
+        }
+        const cached = this.xmlrunnerCache.get(pythonPath);
+        if (cached !== undefined) {
+            return cached;
+        }
+        const probe = await probePythonModuleImportable(pythonPath, 'xmlrunner');
+        this.xmlrunnerCache.set(pythonPath, probe.importable);
+        return probe.importable;
+    }
+
+    private async ensureAllowTestsApproved(
+        benchRoot: string,
+        site: string,
+        benchExe: string,
+        token: vscode.CancellationToken,
+    ): Promise<boolean> {
+        const state = await checkSiteAllowTests(benchRoot, site);
+        if (state !== SiteAllowTestsState.Disabled) {
+            return true;
+        }
+
+        const approved = await requestThemedApproval(
+            {
+                title: `Enable Tests on "${site}"?`,
+                confirmLabel: 'Enable allow_tests & Continue',
+                confirmIcon: 'unlock',
+                cancelLabel: 'Cancel',
+                summary: `Frappe requires allow_tests=true in site_config.json before running tests on "${site}".`,
+                contextFacts: [
+                    { label: 'Host', value: vscode.env.remoteName || 'local' },
+                    { label: 'Site', value: site },
+                    { label: 'Bench', value: benchRoot },
+                ],
+                commandPreview: `${benchExe} --site ${site} set-config allow_tests true`,
+            },
+            token,
+        );
+        if (!approved || token.isCancellationRequested) {
+            return false;
+        }
+
+        const outcome = await this.gateway.executeFinite({
+            hostId: vscode.env.remoteName || 'local',
+            benchRoot,
+            site,
+            operation: 'set-config',
+            executable: benchExe,
+            argv: ['--site', site, 'set-config', 'allow_tests', 'true'],
+            alreadyConfirmed: true,
+            summary: `Enable allow_tests on site "${site}"`,
+        });
+        if (outcome.status !== 'succeeded') {
+            void vscode.window.showWarningMessage(
+                outcome.reason ?? `Failed to enable allow_tests on site "${site}".`,
+            );
+            return false;
+        }
+        return true;
+    }
+
+    private async requestTestRunApproval(
+        benchRoot: string,
+        site: string,
+        benchExe: string,
+        invocations: readonly PlannedInvocation[],
+        token: vscode.CancellationToken,
+    ): Promise<boolean> {
+        const versionLabel = formatFrappeVersionLabel(this.frappeMajorVersion);
+        const firstPreview =
+            invocations.length === 1
+                ? `${benchExe} --site ${site} --verbose run-tests ${describeSelectorArgs(invocations[0].selector)}`
+                : undefined;
+
+        return requestThemedApproval(
+            {
+                title:
+                    invocations.length === 1
+                        ? `Run Frappe Tests on "${site}"`
+                        : `Run ${invocations.length} Frappe Test Invocation(s) on "${site}"`,
+                confirmLabel: 'Run Tests',
+                confirmIcon: 'play',
+                cancelLabel: 'Cancel',
+                summary:
+                    invocations.length === 1
+                        ? invocations[0].label
+                        : `${invocations.length} invocation(s) planned`,
+                contextFacts: [
+                    { label: 'Host', value: vscode.env.remoteName || 'local' },
+                    { label: 'Site', value: site },
+                    { label: 'Frappe', value: versionLabel },
+                    { label: 'Bench', value: benchRoot },
+                ],
+                commandPreview: firstPreview,
+                previewSectionTitle: `Planned Test Invocations (${invocations.length})`,
+                previewItems:
+                    invocations.length > 1
+                        ? invocations.map((inv) => ({
+                              label: inv.label,
+                              description: describeSelectorArgs(inv.selector),
+                          }))
+                        : undefined,
+            },
+            token,
+        );
+    }
+
+    private buildExpectedLeaves(
+        inv: PlannedInvocation,
+        itemById: ReadonlyMap<string, vscode.TestItem>,
+    ): ExpectedTestLeaf[] {
+        const leaves: ExpectedTestLeaf[] = [];
+        for (const id of inv.leafIds) {
+            const item = itemById.get(id);
+            const meta = item ? this.metaByItem.get(item) : undefined;
+            if (!item || !meta || !meta.moduleDotted || !meta.className) {
+                continue;
+            }
+            const runtimeName = meta.runtimeNames?.[0] ?? meta.methodName;
+            if (!runtimeName) {
+                continue;
+            }
+            leaves.push({
+                id,
+                moduleDotted: meta.moduleDotted,
+                className: meta.className,
+                runtimeName,
+            });
+        }
+        return leaves;
+    }
+
+    private buildTestMessage(messageText: string, filePath?: string): vscode.TestMessage {
+        const msg = new vscode.TestMessage(messageText);
+        if (filePath) {
+            const line = extractFailureLine(messageText, filePath);
+            if (line !== undefined) {
+                msg.location = new vscode.Location(vscode.Uri.file(filePath), new vscode.Position(line - 1, 0));
+            }
+        }
+        return msg;
+    }
+
+    private async prepareTempFiles(
+        inv: PlannedInvocation,
+        useJunit: boolean,
+    ): Promise<{ junitXmlPath?: string; moduleListPath?: string; cleanup: () => Promise<void> }> {
+        const needsTempDir = useJunit || inv.selector.kind === RunSelectorKind.ModuleList;
+        if (!needsTempDir) {
+            return { cleanup: async () => undefined };
+        }
+        const tmpDir = path.join(os.tmpdir(), TEMP_DIR_NAME);
+        await fs.ensureDir(tmpDir);
+        const tokenId = crypto.randomUUID();
+        const createdPaths: string[] = [];
+
+        let junitXmlPath: string | undefined;
+        if (useJunit) {
+            junitXmlPath = path.join(tmpDir, `junit-${tokenId}.xml`);
+            createdPaths.push(junitXmlPath);
+        }
+
+        let moduleListPath: string | undefined;
+        if (inv.selector.kind === RunSelectorKind.ModuleList) {
+            moduleListPath = path.join(tmpDir, `modules-${tokenId}.txt`);
+            await fs.writeFile(moduleListPath, `${inv.selector.modules.join('\n')}\n`, 'utf8');
+            createdPaths.push(moduleListPath);
+        }
+
+        return {
+            junitXmlPath,
+            moduleListPath,
+            cleanup: async () => {
+                for (const file of createdPaths) {
+                    await fs.remove(file).catch(() => undefined);
+                }
+            },
+        };
+    }
+
+    private async parseInvocationOutcome(
+        output: string,
+        junitXmlPath: string | undefined,
+    ): Promise<ParsedTestRun> {
+        if (junitXmlPath && (await fs.pathExists(junitXmlPath))) {
+            try {
+                const xml = await fs.readFile(junitXmlPath, 'utf8');
+                if (xml.includes('<testcase')) {
+                    return parseJUnitXml(xml);
+                }
+            } catch {
+                // Fall back to text parser below.
+            }
+        }
+        return parseBenchTestOutput(output, this.frappeMajorVersion);
+    }
+
+    private applyAttributedResults(
+        run: vscode.TestRun,
+        inv: PlannedInvocation,
+        expectedLeaves: readonly ExpectedTestLeaf[],
+        itemById: ReadonlyMap<string, vscode.TestItem>,
+        parsed: ParsedTestRun,
+        exitCode: number | null,
+    ): void {
+        const attributed = attributeTestOutcomes(expectedLeaves, parsed, exitCode);
+        for (const leaf of expectedLeaves) {
+            const vsItem = itemById.get(leaf.id);
+            if (!vsItem) {
+                continue;
+            }
+            const meta = this.metaByItem.get(vsItem);
+            const outcome = attributed.byId.get(leaf.id);
+            if (!outcome || outcome.status === TestOutcomeStatus.Errored) {
+                const text = outcome?.message ?? 'Unattributed test outcome.';
+                run.errored(vsItem, this.buildTestMessage(text, meta?.filePath), outcome?.durationMs);
+                continue;
+            }
+            switch (outcome.status) {
+                case TestOutcomeStatus.Passed:
+                    run.passed(vsItem, outcome.durationMs);
+                    break;
+                case TestOutcomeStatus.Skipped:
+                    run.skipped(vsItem);
+                    break;
+                case TestOutcomeStatus.Failed:
+                    run.failed(
+                        vsItem,
+                        this.buildTestMessage(outcome.message ?? 'Test failed.', meta?.filePath),
+                        outcome.durationMs,
+                    );
+                    break;
+            }
+        }
+
+        if (attributed.unmatchedFailures.length > 0) {
+            const rootItem = itemById.get(inv.rootId);
+            if (rootItem) {
+                const combined = attributed.unmatchedFailures
+                    .map((f) => `${f.qualifiedKey}: ${f.message ?? 'Failed'}`)
+                    .join('\n\n');
+                run.failed(rootItem, new vscode.TestMessage(combined));
+            }
+        }
     }
 
     private async debugTests(request: vscode.TestRunRequest, token: vscode.CancellationToken): Promise<void> {
@@ -323,26 +916,42 @@ export class FrappeTestController implements vscode.Disposable {
         if (token.isCancellationRequested || !vscode.workspace.isTrusted) {
             return;
         }
-        const targets: vscode.TestItem[] = [];
-        if (request.include && request.include.length > 0) {
-            for (const item of request.include) {
-                this.collectLeafItems(item, targets);
-            }
+
+        const { roots } = this.snapshotTree();
+        const includeIds = request.include?.map((i) => i.id);
+        const excludeIds = new Set(request.exclude?.map((i) => i.id) ?? []);
+        const plan = planTestRun(roots, includeIds, excludeIds, this.frappeMajorVersion);
+
+        if (plan.rejected.length > 0 && plan.invocations.length === 0) {
+            void vscode.window.showWarningMessage(plan.rejected[0].reason);
+            return;
         }
-        const filtered = targets.filter((t) => !request.exclude?.includes(t));
-        const byModule = new Map<string, Set<string>>();
-        for (const item of filtered) {
-            const meta = this.metaByItem.get(item);
-            if (!meta) {
-                continue;
-            }
-            const set = byModule.get(meta.moduleDotted) ?? new Set<string>();
-            if (meta.className) {
-                set.add(meta.methodName ? `${meta.className}.${meta.methodName}` : meta.className);
-            }
-            byModule.set(meta.moduleDotted, set);
+
+        const invocations = plan.invocations;
+        const approved = await requestThemedApproval(
+            {
+                title: `Debug Frappe Tests on "${site}"`,
+                confirmLabel: 'Start Debugging',
+                confirmIcon: 'debug-alt',
+                cancelLabel: 'Cancel',
+                summary:
+                    invocations.length > 0
+                        ? invocations.map((i) => i.label).slice(0, 3).join('; ')
+                        : 'Debug Frappe test runner',
+                contextFacts: [
+                    { label: 'Host', value: vscode.env.remoteName || 'local' },
+                    { label: 'Site', value: site },
+                    { label: 'Frappe', value: formatFrappeVersionLabel(this.frappeMajorVersion) },
+                    { label: 'Bench', value: this.benchRoot },
+                ],
+            },
+            token,
+        );
+        if (!approved || token.isCancellationRequested) {
+            return;
         }
-        if (byModule.size === 0) {
+
+        if (invocations.length === 0) {
             const built = buildDebugpyConfig({
                 targetKind: 'test',
                 benchRoot: this.benchRoot,
@@ -358,17 +967,25 @@ export class FrappeTestController implements vscode.Disposable {
             await vscode.debug.startDebugging(vscode.workspace.workspaceFolders?.[0], launchCfg);
             return;
         }
-        for (const [moduleDotted, selectorSet] of byModule.entries()) {
+
+        for (const inv of invocations) {
             if (token.isCancellationRequested) {
                 break;
+            }
+            let moduleListFilePath: string | undefined;
+            if (inv.selector.kind === RunSelectorKind.ModuleList) {
+                const tmpDir = path.join(os.tmpdir(), TEMP_DIR_NAME);
+                await fs.ensureDir(tmpDir);
+                moduleListFilePath = path.join(tmpDir, `debug-modules-${crypto.randomUUID()}.txt`);
+                await fs.writeFile(moduleListFilePath, `${inv.selector.modules.join('\n')}\n`, 'utf8');
             }
             const built = buildDebugpyConfig({
                 targetKind: 'test',
                 benchRoot: this.benchRoot,
                 site,
                 pythonPath,
-                moduleDotted,
-                testSelectors: Array.from(selectorSet),
+                testSelector: inv.selector,
+                moduleListFilePath,
             });
             if (!built.ok || !built.config) {
                 void vscode.window.showWarningMessage(built.error ?? 'Could not build debugpy configuration.');
@@ -400,90 +1017,54 @@ export class FrappeTestController implements vscode.Disposable {
             return;
         }
 
-        const targets: vscode.TestItem[] = [];
-        if (request.include && request.include.length > 0) {
-            for (const item of request.include) {
-                const meta = this.metaByItem.get(item);
-                if (meta?.kind === 'method' || meta?.kind === 'case') {
-                    targets.push(item);
-                } else {
-                    this.collectLeafItems(item, targets);
-                }
+        const { roots, itemById } = this.snapshotTree();
+        const includeIds = request.include?.map((i) => i.id);
+        const excludeIds = new Set(request.exclude?.map((i) => i.id) ?? []);
+        const plan = planTestRun(roots, includeIds, excludeIds, this.frappeMajorVersion);
+
+        for (const rej of plan.rejected) {
+            const item = itemById.get(rej.nodeId);
+            if (item) {
+                run.errored(item, new vscode.TestMessage(rej.reason));
             }
-        } else {
-            this.controller.items.forEach((item) => this.collectLeafItems(item, targets));
+        }
+        if (plan.invocations.length === 0) {
+            run.end();
+            return;
         }
 
-        const itemById = new Map<string, vscode.TestItem>();
-        const plannedItems: PlannedTestItem[] = [];
-        const totalMethodsByModule = new Map<string, number>();
-
-        for (const item of targets) {
-            if (request.exclude?.includes(item)) {
-                continue;
-            }
-            const meta = this.metaByItem.get(item);
-            if (!meta) {
-                continue;
-            }
-            itemById.set(item.id, item);
-            const key = `${meta.appName}::${meta.moduleDotted}`;
-            if (meta.totalModuleMethods !== undefined) {
-                totalMethodsByModule.set(key, meta.totalModuleMethods);
-            }
-            plannedItems.push({
-                id: item.id,
-                appName: meta.appName,
-                moduleDotted: meta.moduleDotted,
-                methodName: meta.methodName,
-                caseName: meta.caseName,
-            });
+        const allowReady = await this.ensureAllowTestsApproved(initialBenchRoot, site, benchExe, token);
+        if (!allowReady || token.isCancellationRequested) {
+            run.appendOutput('Frappe test run cancelled before dispatch.\r\n');
+            run.end();
+            return;
         }
 
-        const invocations = planTestInvocations(plannedItems, totalMethodsByModule);
-        const failedInThisRun: vscode.TestItem[] = [];
+        const approved = await this.requestTestRunApproval(
+            initialBenchRoot,
+            site,
+            benchExe,
+            plan.invocations,
+            token,
+        );
+        if (!approved || token.isCancellationRequested) {
+            run.appendOutput('Frappe test run cancelled by user.\r\n');
+            run.end();
+            return;
+        }
 
-        // Single consolidated Tier-2 confirmation per test run (never prompt repeatedly per method).
-        let batchPreConfirmed = false;
-        if (invocations.length > 1) {
-            const previewLines = invocations
-                .slice(0, 12)
-                .map((inv) => `• ${inv.moduleDotted}${inv.methodName ? `::${inv.methodName}` : ''}`);
-            if (invocations.length > 12) {
-                previewLines.push(`… and ${invocations.length - 12} more target(s)`);
-            }
-            const confirmChoice = await vscode.window.showWarningMessage(
-                `Run ${invocations.length} Frappe test invocation(s) on site "${site}"?`,
-                {
-                    modal: true,
-                    detail: [
-                        `Host: ${vscode.env.remoteName || 'local'}`,
-                        `Bench: ${initialBenchRoot}`,
-                        `Site: ${site}`,
-                        '',
-                        ...previewLines,
-                    ].join('\n'),
-                },
-                'Run Tests',
+        const currentSiteAfterConfirm = this.getActiveSite() || this.activeSite;
+        if (this.benchRoot !== initialBenchRoot || currentSiteAfterConfirm !== site) {
+            run.appendOutput('Active Frappe bench or site changed during approval; aborting test run.\r\n');
+            void vscode.window.showWarningMessage(
+                'Active Frappe bench or site changed during approval; test run aborted.',
             );
-            if (confirmChoice !== 'Run Tests') {
-                run.appendOutput('Frappe test run cancelled by user.\r\n');
-                run.end();
-                return;
-            }
-            const currentSiteAfterConfirm = this.getActiveSite() || this.activeSite;
-            if (this.benchRoot !== initialBenchRoot || currentSiteAfterConfirm !== site) {
-                run.appendOutput('Active Frappe bench or site changed during confirmation; aborting test run.\r\n');
-                void vscode.window.showWarningMessage(
-                    'Active Frappe bench or site changed during confirmation; test run aborted.',
-                );
-                run.end();
-                return;
-            }
-            batchPreConfirmed = true;
+            run.end();
+            return;
         }
 
-        for (const inv of invocations) {
+        const useJunit = await this.isXmlRunnerAvailable();
+        for (const inv of plan.invocations) {
             if (token.isCancellationRequested) {
                 break;
             }
@@ -494,52 +1075,70 @@ export class FrappeTestController implements vscode.Disposable {
                 );
                 break;
             }
-            const args = ['--site', site, 'run-tests', '--app', inv.appName, '--module', inv.moduleDotted];
-            if (inv.methodName) {
-                args.push('--test', inv.methodName);
-            }
+            await this.executeSingleInvocation(run, inv, itemById, initialBenchRoot, site, benchExe, useJunit, token);
+        }
 
-            const vsItems = inv.items
-                .map((p) => itemById.get(p.id))
-                .filter((x): x is vscode.TestItem => x !== undefined);
-            for (const item of vsItems) {
-                run.started(item);
-            }
-            run.appendOutput(`$ ${benchExe} ${args.join(' ')}\r\n`);
+        run.end();
+    }
 
-            const abortController = new AbortController();
-            const cancelSub = token.onCancellationRequested(() => abortController.abort());
+    private async executeSingleInvocation(
+        run: vscode.TestRun,
+        inv: PlannedInvocation,
+        itemById: ReadonlyMap<string, vscode.TestItem>,
+        benchRoot: string,
+        site: string,
+        benchExe: string,
+        useJunit: boolean,
+        token: vscode.CancellationToken,
+    ): Promise<void> {
+        const expectedLeaves = this.buildExpectedLeaves(inv, itemById);
+        const vsItems = expectedLeaves
+            .map((leaf) => itemById.get(leaf.id))
+            .filter((x): x is vscode.TestItem => x !== undefined);
+        for (const item of vsItems) {
+            run.started(item);
+        }
 
-            let outcome;
-            try {
-                // Route through EffectGateway for Tier-2 confirmation (consolidated above for multi-target runs),
-                // per-bench conflict lock, and 1 MiB redacted ring.
-                outcome = await this.gateway.executeFinite(
-                    {
-                        hostId: vscode.env.remoteName || 'local',
-                        benchRoot: this.benchRoot,
-                        site,
-                        operation: 'run-tests',
-                        executable: benchExe,
-                        argv: args,
-                        alreadyConfirmed: batchPreConfirmed,
-                        summary: inv.methodName
-                            ? `Run test "${inv.methodName}" in ${inv.moduleDotted}`
-                            : `Run tests in module ${inv.moduleDotted}`,
-                    },
-                    abortController.signal,
-                );
-            } finally {
-                cancelSub.dispose();
-            }
+        const tmp = await this.prepareTempFiles(inv, useJunit);
+        const args = buildRunTestsArgv({
+            site,
+            selector: inv.selector,
+            verbose: true,
+            junitXmlPath: tmp.junitXmlPath,
+            moduleListFilePath: tmp.moduleListPath,
+        });
+        run.appendOutput(`$ ${benchExe} ${args.join(' ')}\r\n`);
 
-            if (outcome.output) {
+        const abortController = new AbortController();
+        const cancelSub = token.onCancellationRequested(() => abortController.abort());
+        let streamedAny = false;
+
+        try {
+            const outcome = await this.gateway.executeFinite(
+                {
+                    hostId: vscode.env.remoteName || 'local',
+                    benchRoot,
+                    site,
+                    operation: 'run-tests',
+                    executable: benchExe,
+                    argv: args,
+                    alreadyConfirmed: true,
+                    summary: inv.label,
+                },
+                abortController.signal,
+                (chunk) => {
+                    streamedAny = true;
+                    run.appendOutput(chunk.replace(/\r?\n/g, '\r\n'));
+                },
+            );
+
+            if (!streamedAny && outcome.output) {
                 run.appendOutput(outcome.output.replace(/\r?\n/g, '\r\n'));
-                if (outcome.omittedBytes > 0) {
-                    run.appendOutput(
-                        `\r\n[output bounded at 1 MiB; ${outcome.omittedBytes} earlier byte(s) omitted]\r\n`,
-                    );
-                }
+            }
+            if (outcome.omittedBytes > 0) {
+                run.appendOutput(
+                    `\r\n[output bounded at 1 MiB; ${outcome.omittedBytes} earlier byte(s) omitted]\r\n`,
+                );
             }
 
             if (outcome.status === 'rejected' || outcome.status === 'busy' || outcome.status === 'indeterminate') {
@@ -547,34 +1146,30 @@ export class FrappeTestController implements vscode.Disposable {
                 for (const item of vsItems) {
                     run.errored(item, new vscode.TestMessage(msg));
                 }
-                continue;
+                return;
             }
 
-            const parsed = parseBenchTestOutput(outcome.output, outcome.exitCode ?? 1);
-            const attributed = attributeTestOutcomes(inv.items, parsed, outcome.exitCode ?? null);
-
-            for (const pItem of inv.items) {
-                const vsItem = itemById.get(pItem.id);
-                if (!vsItem) {
-                    continue;
+            const notice = detectRunnerNotice(outcome.output);
+            if (notice?.kind === RunnerNoticeKind.TestingDisabled) {
+                for (const item of vsItems) {
+                    run.errored(item, new vscode.TestMessage(notice.message));
                 }
-                const res = attributed.get(pItem.id);
-                if (!res || res.status === 'errored') {
-                    run.errored(vsItem, new vscode.TestMessage(res?.message ?? 'Unattributed test outcome.'));
-                    failedInThisRun.push(vsItem);
-                } else if (res.status === 'passed') {
-                    run.passed(vsItem);
-                } else if (res.status === 'skipped') {
-                    run.skipped(vsItem);
-                } else {
-                    run.failed(vsItem, new vscode.TestMessage(res.message));
-                    failedInThisRun.push(vsItem);
-                }
+                return;
             }
+            if (notice?.kind === RunnerNoticeKind.XmlRunnerMissing) {
+                const py = this.getActiveInterpreterPath();
+                if (py) {
+                    this.xmlrunnerCache.set(py, false);
+                }
+                run.appendOutput(`\r\n[info] ${notice.message}\r\n`);
+            }
+
+            const parsed = await this.parseInvocationOutcome(outcome.output, tmp.junitXmlPath);
+            this.applyAttributedResults(run, inv, expectedLeaves, itemById, parsed, outcome.exitCode ?? null);
+        } finally {
+            cancelSub.dispose();
+            await tmp.cleanup();
         }
-
-        this.lastFailedItems = failedInThisRun;
-        run.end();
     }
 
     public dispose(): void {
