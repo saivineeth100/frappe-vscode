@@ -5,7 +5,12 @@ import * as net from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { test } from 'node:test';
-import { buildDebugpyConfig, checkTcpPortAvailable, probeDebugpyImportable } from '../src/commands/debug_commands';
+import {
+    buildDebugpyConfig,
+    checkDebugpyLaunchReady,
+    checkTcpPortAvailable,
+    probeDebugpyImportable,
+} from '../src/commands/debug_commands';
 import { EffectGateway } from '../src/commands/effects';
 import { BoundedLogRing, readBoundedLogChunk, redactLogLine } from '../src/views/log_streamer_core';
 import {
@@ -98,10 +103,23 @@ test('Step 6: debugpy multi-target selectors, import probe, and TCP port availab
 
     const missingProbe = await probeDebugpyImportable('/bench/env/bin/python', () => ({
         status: 1,
-        stderr: 'No module named debugpy',
+        stderr: 'Traceback (most recent call last):\n  File "<string>", line 1, in <module>\nModuleNotFoundError: No module named \'debugpy\'\n',
     }));
     assert.equal(missingProbe.importable, false);
     assert.match(missingProbe.error ?? '', /debugpy/);
+    assert.ok(!(missingProbe.error ?? '').includes('Traceback (most recent call last)'));
+
+    const bundledReady = await checkDebugpyLaunchReady('/bench/env/bin/python', true, async () => {
+        throw new Error('should not probe bench venv when debugpy adapter extension is installed');
+    });
+    assert.equal(bundledReady.ready, true);
+
+    const missingAdapter = await checkDebugpyLaunchReady('/bench/env/bin/python', false, async () => ({
+        importable: false,
+        error: 'missing',
+    }));
+    assert.equal(missingAdapter.ready, false);
+    assert.equal(missingAdapter.missingExtensionId, 'ms-python.debugpy');
 
     const blocker = net.createServer();
     await new Promise<void>((r) => blocker.listen(0, '127.0.0.1', () => r()));

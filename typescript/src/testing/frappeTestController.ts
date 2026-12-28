@@ -6,7 +6,8 @@ import * as vscode from 'vscode';
 import { requestThemedApproval } from '../common/approvalPrompt';
 import {
     buildDebugpyConfig,
-    probeDebugpyImportable,
+    checkDebugpyLaunchReady,
+    hasInstalledDebugpyAdapter,
     probePythonModuleImportable,
 } from '../commands/debug_commands';
 import { EffectGateway } from '../commands/effects';
@@ -905,16 +906,31 @@ export class FrappeTestController implements vscode.Disposable {
             );
             return;
         }
-        const probe = await probeDebugpyImportable(pythonPath);
-        if (!probe.importable) {
-            void vscode.window.showWarningMessage(
-                probe.error ??
-                    `debugpy is not available in "${pythonPath}". Install it manually before debugging tests.`,
+        const debugReady = await checkDebugpyLaunchReady(
+            pythonPath,
+            hasInstalledDebugpyAdapter(vscode.extensions.all),
+        );
+        if (!debugReady.ready) {
+            const action = debugReady.missingExtensionId ? 'Install Python Debugger' : undefined;
+            const choice = await vscode.window.showWarningMessage(
+                debugReady.error ?? 'Python Debugger (ms-python.debugpy) is required to debug Frappe tests.',
+                ...(action ? [action] : []),
             );
+            if (choice === action && debugReady.missingExtensionId) {
+                await vscode.commands.executeCommand('workbench.extensions.search', debugReady.missingExtensionId);
+            }
             return;
         }
         if (token.isCancellationRequested || !vscode.workspace.isTrusted) {
             return;
+        }
+
+        const benchExe = await resolveBenchExecutable(this.benchRoot);
+        if (benchExe) {
+            const allowReady = await this.ensureAllowTestsApproved(this.benchRoot, site, benchExe, token);
+            if (!allowReady || token.isCancellationRequested) {
+                return;
+            }
         }
 
         const { roots } = this.snapshotTree();

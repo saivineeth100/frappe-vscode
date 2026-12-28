@@ -88,11 +88,15 @@ export async function probePythonModuleImportable(
         if (res.status === 0) {
             return { importable: true };
         }
+        const stderrLines = (res.stderr || '')
+            .split(/\r?\n/)
+            .map((line) => line.trim())
+            .filter(Boolean);
+        const lastLine = stderrLines[stderrLines.length - 1] ?? '';
+        const cleanDetail = lastLine ? ` (${lastLine})` : '';
         return {
             importable: false,
-            error:
-                (res.stderr || '').trim() ||
-                `${moduleName} is not installed in "${pythonPath}". Install manually with: "${pythonPath}" -m pip install ${moduleName}`,
+            error: `${moduleName} is not installed in "${pythonPath}"${cleanDetail}. Install manually with: "${pythonPath}" -m pip install ${moduleName}`,
         };
     } catch (err) {
         return { importable: false, error: err instanceof Error ? err.message : String(err) };
@@ -104,6 +108,55 @@ export function probeDebugpyImportable(
     execFn: DebugpyExecFn = defaultAsyncExec,
 ): Promise<DebugpyProbeResult> {
     return probePythonModuleImportable(pythonPath, 'debugpy', execFn);
+}
+
+export interface DebugAdapterCheck {
+    readonly ready: boolean;
+    readonly missingExtensionId?: string;
+    readonly error?: string;
+}
+
+/**
+ * Check whether any installed VS Code extension contributes the `debugpy` debug
+ * adapter (for example `ms-python.debugpy`, which bundles its own `debugpy`
+ * wheel for launch sessions without requiring `debugpy` in the bench venv).
+ */
+export function hasInstalledDebugpyAdapter(
+    extensions: ReadonlyArray<{ readonly packageJSON?: unknown }>,
+): boolean {
+    for (const ext of extensions) {
+        const pkg = ext.packageJSON as { contributes?: { debuggers?: unknown } } | undefined;
+        const debuggers = pkg?.contributes?.debuggers;
+        if (!Array.isArray(debuggers)) {
+            continue;
+        }
+        if (debuggers.some((entry) => entry && typeof entry === 'object' && (entry as { type?: unknown }).type === 'debugpy')) {
+            return true;
+        }
+    }
+    return false;
+}
+
+export async function checkDebugpyLaunchReady(
+    pythonPath: string,
+    hasDebugpyAdapterExtension: boolean,
+    probeFn: (py: string) => Promise<DebugpyProbeResult> = probeDebugpyImportable,
+): Promise<DebugAdapterCheck> {
+    if (!pythonPath.trim()) {
+        return { ready: false, error: 'Python interpreter path is empty.' };
+    }
+    if (hasDebugpyAdapterExtension) {
+        return { ready: true };
+    }
+    const probe = await probeFn(pythonPath);
+    if (probe.importable) {
+        return { ready: true };
+    }
+    return {
+        ready: false,
+        missingExtensionId: 'ms-python.debugpy',
+        error: 'The VS Code Python Debugger extension (ms-python.debugpy) is required to debug Frappe. Install it from Extensions and try again.',
+    };
 }
 
 export function checkTcpPortAvailable(
