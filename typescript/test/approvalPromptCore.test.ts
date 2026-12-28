@@ -4,9 +4,11 @@ import {
     ApprovalDialogAction,
     parseApprovalDialogMessage,
     renderApprovalDialogHtml,
+    renderApprovalErrorHtml,
+    renderApprovalProgressHtml,
 } from '../src/common/approvalPromptCore.ts';
 
-test('renderApprovalDialogHtml builds a centered VS Code-themed card with strict nonce CSP and escaped markup', () => {
+test('renderApprovalDialogHtml builds a centered viewport-bounded VS Code-themed card with pinned footer and strict nonce CSP', () => {
     const html = renderApprovalDialogHtml(
         {
             title: 'Run Frappe Tests on "site1.local" <img src=x onerror=alert(1)>',
@@ -35,6 +37,11 @@ test('renderApprovalDialogHtml builds a centered VS Code-themed card with strict
     assert.match(html, /--vscode-button-background/);
     assert.match(html, /justify-content:\s*center/);
     assert.match(html, /align-items:\s*center/);
+
+    // Viewport-bounded flex column keeps header & footer buttons visible even when bottom panel is open
+    assert.match(html, /max-height:\s*calc\(100vh - 24px\)/);
+    assert.match(html, /min-height:\s*0/);
+    assert.match(html, /flex-shrink:\s*0/);
 
     // Escapes hostile HTML
     assert.ok(!html.includes('<img src=x onerror=alert(1)>'), 'Raw hostile HTML must be escaped');
@@ -66,6 +73,38 @@ test('renderApprovalDialogHtml caps long preview lists with overflow counter', (
     assert.ok(html.includes('app.tests.test_4'));
     assert.ok(!html.includes('app.tests.test_5'));
     assert.match(html, /9 more/);
+});
+
+test('renderApprovalProgressHtml and renderApprovalErrorHtml render reusable live-progress and error views with strict CSP', () => {
+    const progressHtml = renderApprovalProgressHtml(
+        {
+            title: 'Installing Dev Test Requirements',
+            statusText: 'Running bench setup requirements --dev…',
+            commandPreview: 'bench setup requirements --dev',
+            initialLog: 'Collecting responses <ok>\n',
+            cancellable: true,
+        },
+        'vscode-webview://test-csp',
+    );
+    assert.match(progressHtml, /script-src 'nonce-[^']+'/);
+    assert.match(progressHtml, /--vscode-progressBar-background/);
+    assert.ok(progressHtml.includes('Installing Dev Test Requirements'));
+    assert.ok(progressHtml.includes('Collecting responses &lt;ok&gt;'));
+    assert.ok(progressHtml.includes('appendLog'));
+    assert.ok(progressHtml.includes('Cancel'));
+
+    const errHtml = renderApprovalErrorHtml(
+        {
+            title: 'Failed to Install Dev Requirements',
+            message: 'Process exited with code 1 <fatal>',
+            logTail: 'ERROR: Could not find package',
+        },
+        'vscode-webview://test-csp',
+    );
+    assert.match(errHtml, /script-src 'nonce-[^']+'/);
+    assert.ok(errHtml.includes('Process exited with code 1 &lt;fatal&gt;'));
+    assert.ok(errHtml.includes('ERROR: Could not find package'));
+    assert.ok(errHtml.includes('Close'));
 });
 
 test('parseApprovalDialogMessage validates closed message envelope strictly', () => {

@@ -3,7 +3,7 @@ import * as fs from 'fs-extra';
 import * as os from 'node:os';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { requestThemedApproval } from '../common/approvalPrompt';
+import { ApprovalDialogHandle, openApprovalDialog } from '../common/approvalPrompt';
 import {
     buildDebugpyConfig,
     checkDebugpyLaunchReady,
@@ -666,13 +666,16 @@ export class FrappeTestController implements vscode.Disposable {
         site: string,
         benchExe: string,
         token: vscode.CancellationToken,
+        getDialog: () => ApprovalDialogHandle,
     ): Promise<boolean> {
         const state = await checkSiteAllowTests(benchRoot, site);
         if (state !== SiteAllowTestsState.Disabled) {
             return true;
         }
 
-        const approved = await requestThemedApproval(
+        const dialog = getDialog();
+        const commandPreview = `${benchExe} --site ${site} set-config allow_tests true`;
+        const approved = await dialog.prompt(
             {
                 title: `Enable Tests on "${site}"?`,
                 confirmLabel: 'Enable allow_tests & Continue',
@@ -684,31 +687,51 @@ export class FrappeTestController implements vscode.Disposable {
                     { label: 'Site', value: site },
                     { label: 'Bench', value: benchRoot },
                 ],
-                commandPreview: `${benchExe} --site ${site} set-config allow_tests true`,
+                commandPreview,
             },
             token,
         );
-        if (!approved || token.isCancellationRequested) {
+        if (!approved || token.isCancellationRequested || dialog.isDisposed) {
             return false;
         }
 
-        const outcome = await this.gateway.executeFinite({
-            hostId: vscode.env.remoteName || 'local',
-            benchRoot,
-            site,
-            operation: 'set-config',
-            executable: benchExe,
-            argv: ['--site', site, 'set-config', 'allow_tests', 'true'],
-            alreadyConfirmed: true,
-            summary: `Enable allow_tests on site "${site}"`,
+        dialog.setProgress({
+            title: `Enabling Tests on "${site}"`,
+            statusText: `Updating site_config.json (allow_tests = true)…`,
+            commandPreview,
+            cancellable: true,
         });
-        if (outcome.status !== 'succeeded') {
-            void vscode.window.showWarningMessage(
-                outcome.reason ?? `Failed to enable allow_tests on site "${site}".`,
+        const abortController = new AbortController();
+        const tokenSub = token.onCancellationRequested(() => abortController.abort());
+        const dialogSub = dialog.onCancel(() => abortController.abort());
+        try {
+            const outcome = await this.gateway.executeFinite(
+                {
+                    hostId: vscode.env.remoteName || 'local',
+                    benchRoot,
+                    site,
+                    operation: 'set-config',
+                    executable: benchExe,
+                    argv: ['--site', site, 'set-config', 'allow_tests', 'true'],
+                    alreadyConfirmed: true,
+                    summary: `Enable allow_tests on site "${site}"`,
+                },
+                abortController.signal,
+                (chunk) => dialog.appendLog(chunk),
             );
-            return false;
+            if (outcome.status !== 'succeeded') {
+                await dialog.showError({
+                    title: `Failed to Enable Tests on "${site}"`,
+                    message: outcome.reason ?? `Failed to enable allow_tests on site "${site}".`,
+                    logTail: outcome.output,
+                });
+                return false;
+            }
+            return true;
+        } finally {
+            tokenSub.dispose();
+            dialogSub.dispose();
         }
-        return true;
     }
 
     private collectInvocationAppNames(invocations: readonly PlannedInvocation[]): string[] {
@@ -730,6 +753,7 @@ export class FrappeTestController implements vscode.Disposable {
         benchExe: string,
         invocations: readonly PlannedInvocation[],
         token: vscode.CancellationToken,
+        getDialog: () => ApprovalDialogHandle,
         run?: vscode.TestRun,
     ): Promise<boolean> {
         const pythonPath = this.getActiveInterpreterPath() ?? '';
@@ -755,7 +779,9 @@ export class FrappeTestController implements vscode.Disposable {
             return true;
         }
 
-        const approved = await requestThemedApproval(
+        const dialog = getDialog();
+        const commandPreview = `${benchExe} setup requirements --dev`;
+        const approved = await dialog.prompt(
             {
                 title: `Install Missing Dev Test Requirements (${missing.length})?`,
                 confirmLabel: 'Install Dev Requirements & Continue',
@@ -769,19 +795,26 @@ export class FrappeTestController implements vscode.Disposable {
                     { label: 'Bench', value: benchRoot },
                     { label: 'Missing', value: `${missing.length} package(s)` },
                 ],
-                commandPreview: `${benchExe} setup requirements --dev`,
+                commandPreview,
                 previewSectionTitle: `Missing Dev Packages (${missing.length})`,
                 previewItems: missing.map((pkg) => ({ label: pkg })),
             },
             token,
         );
-        if (!approved || token.isCancellationRequested) {
+        if (!approved || token.isCancellationRequested || dialog.isDisposed) {
             return false;
         }
 
+        dialog.setProgress({
+            title: `Installing Dev Test Requirements (${missing.length})`,
+            statusText: `Installing ${missing.length} package(s) into bench environment…`,
+            commandPreview,
+            cancellable: true,
+        });
         const abortController = new AbortController();
-        const cancelSub = token.onCancellationRequested(() => abortController.abort());
-        run?.appendOutput(`$ ${benchExe} setup requirements --dev\r\n`);
+        const tokenSub = token.onCancellationRequested(() => abortController.abort());
+        const dialogSub = dialog.onCancel(() => abortController.abort());
+        run?.appendOutput(`$ ${commandPreview}\r\n`);
         try {
             const outcome = await this.gateway.executeFinite(
                 {
@@ -795,16 +828,26 @@ export class FrappeTestController implements vscode.Disposable {
                     summary: `Install Frappe dev test requirements (${missing.join(', ')})`,
                 },
                 abortController.signal,
-                (chunk) => run?.appendOutput(chunk.replace(/\r?\n/g, '\r\n')),
+                (chunk) => {
+                    dialog.appendLog(chunk);
+                    run?.appendOutput(chunk.replace(/\r?\n/g, '\r\n'));
+                },
             );
             if (outcome.status !== 'succeeded') {
-                void vscode.window.showWarningMessage(
-                    outcome.reason ?? 'Failed to install Frappe dev requirements (`bench setup requirements --dev`).',
-                );
+                if (!abortController.signal.aborted && !dialog.isDisposed) {
+                    await dialog.showError({
+                        title: 'Failed to Install Dev Test Requirements',
+                        message:
+                            outcome.reason ??
+                            'Failed to install Frappe dev requirements (`bench setup requirements --dev`).',
+                        logTail: outcome.output,
+                    });
+                }
                 return false;
             }
         } finally {
-            cancelSub.dispose();
+            tokenSub.dispose();
+            dialogSub.dispose();
         }
 
         // Refresh interpreter caches so newly installed xmlrunner & dev packages are picked up immediately.
@@ -821,6 +864,7 @@ export class FrappeTestController implements vscode.Disposable {
         benchExe: string,
         invocations: readonly PlannedInvocation[],
         token: vscode.CancellationToken,
+        getDialog: () => ApprovalDialogHandle,
     ): Promise<boolean> {
         const versionLabel = formatFrappeVersionLabel(this.frappeMajorVersion);
         const firstPreview =
@@ -828,7 +872,7 @@ export class FrappeTestController implements vscode.Disposable {
                 ? `${benchExe} --site ${site} --verbose run-tests ${describeSelectorArgs(invocations[0].selector)}`
                 : undefined;
 
-        return requestThemedApproval(
+        return getDialog().prompt(
             {
                 title:
                     invocations.length === 1
@@ -1037,14 +1081,6 @@ export class FrappeTestController implements vscode.Disposable {
             return;
         }
 
-        const benchExe = await resolveBenchExecutable(this.benchRoot);
-        if (benchExe) {
-            const allowReady = await this.ensureAllowTestsApproved(this.benchRoot, site, benchExe, token);
-            if (!allowReady || token.isCancellationRequested) {
-                return;
-            }
-        }
-
         const { roots } = this.snapshotTree();
         const includeIds = request.include?.map((i) => i.id);
         const excludeIds = new Set(request.exclude?.map((i) => i.id) ?? []);
@@ -1055,38 +1091,63 @@ export class FrappeTestController implements vscode.Disposable {
             return;
         }
 
+        const benchExe = await resolveBenchExecutable(this.benchRoot);
         const invocations = plan.invocations;
-        if (benchExe) {
-            const depsReady = await this.ensureTestDevRequirementsApproved(
-                this.benchRoot,
-                site,
-                benchExe,
-                invocations,
+        let dialog: ApprovalDialogHandle | undefined;
+        const getDialog = (): ApprovalDialogHandle => {
+            if (!dialog || dialog.isDisposed) {
+                dialog = openApprovalDialog(`Debug Frappe Tests on "${site}"`);
+            }
+            return dialog;
+        };
+
+        let approved = false;
+        try {
+            if (benchExe) {
+                const allowReady = await this.ensureAllowTestsApproved(
+                    this.benchRoot,
+                    site,
+                    benchExe,
+                    token,
+                    getDialog,
+                );
+                if (!allowReady || token.isCancellationRequested) {
+                    return;
+                }
+                const depsReady = await this.ensureTestDevRequirementsApproved(
+                    this.benchRoot,
+                    site,
+                    benchExe,
+                    invocations,
+                    token,
+                    getDialog,
+                );
+                if (!depsReady || token.isCancellationRequested) {
+                    return;
+                }
+            }
+            approved = await getDialog().prompt(
+                {
+                    title: `Debug Frappe Tests on "${site}"`,
+                    confirmLabel: 'Start Debugging',
+                    confirmIcon: 'debug-alt',
+                    cancelLabel: 'Cancel',
+                    summary:
+                        invocations.length > 0
+                            ? invocations.map((i) => i.label).slice(0, 3).join('; ')
+                            : 'Debug Frappe test runner',
+                    contextFacts: [
+                        { label: 'Host', value: vscode.env.remoteName || 'local' },
+                        { label: 'Site', value: site },
+                        { label: 'Frappe', value: formatFrappeVersionLabel(this.frappeMajorVersion) },
+                        { label: 'Bench', value: this.benchRoot },
+                    ],
+                },
                 token,
             );
-            if (!depsReady || token.isCancellationRequested) {
-                return;
-            }
+        } finally {
+            dialog?.close();
         }
-        const approved = await requestThemedApproval(
-            {
-                title: `Debug Frappe Tests on "${site}"`,
-                confirmLabel: 'Start Debugging',
-                confirmIcon: 'debug-alt',
-                cancelLabel: 'Cancel',
-                summary:
-                    invocations.length > 0
-                        ? invocations.map((i) => i.label).slice(0, 3).join('; ')
-                        : 'Debug Frappe test runner',
-                contextFacts: [
-                    { label: 'Host', value: vscode.env.remoteName || 'local' },
-                    { label: 'Site', value: site },
-                    { label: 'Frappe', value: formatFrappeVersionLabel(this.frappeMajorVersion) },
-                    { label: 'Bench', value: this.benchRoot },
-                ],
-            },
-            token,
-        );
         if (!approved || token.isCancellationRequested) {
             return;
         }
@@ -1173,34 +1234,55 @@ export class FrappeTestController implements vscode.Disposable {
             return;
         }
 
-        const allowReady = await this.ensureAllowTestsApproved(initialBenchRoot, site, benchExe, token);
-        if (!allowReady || token.isCancellationRequested) {
-            run.appendOutput('Frappe test run cancelled before dispatch.\r\n');
-            run.end();
-            return;
-        }
+        let dialog: ApprovalDialogHandle | undefined;
+        const getDialog = (): ApprovalDialogHandle => {
+            if (!dialog || dialog.isDisposed) {
+                dialog = openApprovalDialog(`Run Frappe Tests on "${site}"`);
+            }
+            return dialog;
+        };
 
-        const depsReady = await this.ensureTestDevRequirementsApproved(
-            initialBenchRoot,
-            site,
-            benchExe,
-            plan.invocations,
-            token,
-            run,
-        );
-        if (!depsReady || token.isCancellationRequested) {
-            run.appendOutput('Frappe test run cancelled before dispatch.\r\n');
-            run.end();
-            return;
-        }
+        let approved = false;
+        try {
+            const allowReady = await this.ensureAllowTestsApproved(
+                initialBenchRoot,
+                site,
+                benchExe,
+                token,
+                getDialog,
+            );
+            if (!allowReady || token.isCancellationRequested) {
+                run.appendOutput('Frappe test run cancelled before dispatch.\r\n');
+                run.end();
+                return;
+            }
 
-        const approved = await this.requestTestRunApproval(
-            initialBenchRoot,
-            site,
-            benchExe,
-            plan.invocations,
-            token,
-        );
+            const depsReady = await this.ensureTestDevRequirementsApproved(
+                initialBenchRoot,
+                site,
+                benchExe,
+                plan.invocations,
+                token,
+                getDialog,
+                run,
+            );
+            if (!depsReady || token.isCancellationRequested) {
+                run.appendOutput('Frappe test run cancelled before dispatch.\r\n');
+                run.end();
+                return;
+            }
+
+            approved = await this.requestTestRunApproval(
+                initialBenchRoot,
+                site,
+                benchExe,
+                plan.invocations,
+                token,
+                getDialog,
+            );
+        } finally {
+            dialog?.close();
+        }
         if (!approved || token.isCancellationRequested) {
             run.appendOutput('Frappe test run cancelled by user.\r\n');
             run.end();
