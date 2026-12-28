@@ -178,10 +178,16 @@ export function buildQuickMenuEntries(serverId: string, capabilities: { isBenchW
     const entries: QuickMenuEntry[] = [
         { label: '$(search) Extension: Find DocType or Report', command: `${serverId}.findDocType` },
         { label: '$(inspect) Extension: Open DocType Inspector', command: `${serverId}.openDocTypeInspector` },
-        { label: '$(type-hierarchy) Extension: Show DocType Relationship Graph', command: `${serverId}.showDocTypeGraph` },
+        {
+            label: '$(type-hierarchy) Extension: Show DocType Relationship Graph',
+            command: `${serverId}.showDocTypeGraph`,
+        },
         { label: '$(globe) Bench: Open DocType in Desk', command: `${serverId}.openInDesk` },
         { label: '$(file-code) Extension: Preview Static SQL (Read-Only)', command: `${serverId}.previewStaticSql` },
-        { label: '$(references) Extension: Preview Rename Impact (Read-Only)', command: `${serverId}.previewRenameImpact` },
+        {
+            label: '$(references) Extension: Preview Rename Impact (Read-Only)',
+            command: `${serverId}.previewRenameImpact`,
+        },
         { label: '$(book) Extension: Lookup Translation Catalogue', command: `${serverId}.lookupTranslations` },
     ];
 
@@ -214,8 +220,38 @@ export function buildQuickMenuEntries(serverId: string, capabilities: { isBenchW
             { label: '$(output) Bench: Stream Logs', command: `${serverId}.streamBenchLogs` },
             { label: '$(notebook) Bench: New Site Notebook (.frappenb)', command: `${serverId}.newSiteNotebook` },
             { label: '$(table) Bench: Quick Record Peeker (Active Site)', command: `${serverId}.peekRecords` },
-            { label: '$(diff) Bench: Compare Site Metadata with Workspace', command: `${serverId}.compareSiteMetadata` },
-            { label: '$(radio-tower) Bench: Open Endpoint HTTP Workbench', command: `${serverId}.openEndpointWorkbench` },
+            {
+                label: '$(diff) Bench: Compare Site Metadata with Workspace',
+                command: `${serverId}.compareSiteMetadata`,
+            },
+            {
+                label: '$(radio-tower) Bench: Open Endpoint HTTP Workbench',
+                command: `${serverId}.openEndpointWorkbench`,
+            },
+            {
+                label: '$(beaker) Tests: Run Test at Cursor',
+                description: 'Runs Frappe test at current cursor position',
+                command: 'testing.runAtCursor',
+            },
+            {
+                label: '$(file-code) Tests: Run Tests in Current File',
+                description: 'Runs all Frappe tests in active test file',
+                command: 'testing.runCurrentFile',
+            },
+            {
+                label: '$(package) Tests: Run App Tests…',
+                description: 'Pick an app to run its Frappe test suite',
+                command: `${serverId}.runAppTests`,
+            },
+            {
+                label: '$(debug-rerun) Tests: Rerun Failed Tests',
+                description: 'Reruns previously failed tests in Testing view',
+                command: 'testing.reRunFailTests',
+            },
+            {
+                label: '$(testing-show-as-list-icon) Tests: Open Testing View',
+                command: 'workbench.view.testing.focus',
+            },
         );
     }
 

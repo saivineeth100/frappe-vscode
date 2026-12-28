@@ -14,7 +14,9 @@ test('F064 One-Click debugpy builds web/worker/test/patch configs with Stop vs D
     });
     assert.equal(testCfg.ok, true);
     assert.equal(testCfg.config?.stopMode, 'stop');
-    assert.ok(testCfg.config?.args?.includes('TestSalesInvoice.test_totals'));
+    assert.ok(testCfg.config?.args?.includes('--case'));
+    assert.ok(testCfg.config?.args?.includes('TestSalesInvoice'));
+    assert.ok(testCfg.config?.args?.includes('test_totals'));
 
     const attachCfg = buildDebugpyConfig({
         targetKind: 'web',

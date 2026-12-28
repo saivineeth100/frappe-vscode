@@ -108,7 +108,7 @@ class TestSkillsAndPackaging(unittest.TestCase):
         pkg = json.loads((ROOT_DIR / "package.json").read_text(encoding="utf-8"))
         commands = {cmd["command"]: cmd for cmd in pkg["contributes"].get("commands") or []}
         self.assertIn("frappe-vscode.restart", commands)
-        self.assertEqual(commands["frappe-vscode.restart"]["title"], "Restart Language Server")
+        self.assertEqual(commands["frappe-vscode.restart"]["title"], "Extension: Restart Language Server")
         self.assertEqual(commands["frappe-vscode.restart"]["category"], "Frappe")
 
         webpack_cfg = (ROOT_DIR / "webpack.config.js").read_text(encoding="utf-8")

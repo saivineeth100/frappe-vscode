@@ -9,7 +9,8 @@ import {
     type TerminalDispatchAdapter,
 } from '../src/commands/bench_terminal_core.ts';
 import { buildFixturesSnippet, insertPatchIntoPatchesTxt, sanitizePatchName } from '../src/commands/scaffold_core.ts';
-import { inferAppAndModule, parseBenchTestOutput, parseFrappeTestFile } from '../src/testing/frappeTestCore.ts';
+import { FrappeMajorVersion, inferAppAndModule, parseFrappeTestFile } from '../src/testing/frappeTestCore.ts';
+import { parseBenchTestOutput, TestOutcomeStatus } from '../src/testing/testResultParser.ts';
 import { isAllowedBenchLogFile, mapTracebackPathToLocal, parseTracebackLinks } from '../src/views/log_streamer_core.ts';
 
 test('parseFrappeTestFile discovers FrappeTestCase, IntegrationTestCase, and UnitTestCase methods', () => {
@@ -61,10 +62,12 @@ test('inferAppAndModule and parseBenchTestOutput resolve modules and failures', 
             'Ran 2 tests in 0.412s',
             'FAILED (failures=1)',
         ].join('\n');
-        const outcome = parseBenchTestOutput(benchOut, 1);
-        assert.equal(outcome.passed, false);
+        const outcome = parseBenchTestOutput(benchOut, FrappeMajorVersion.V15);
+        assert.equal(outcome.sawFailedSummary, true);
         assert.equal(outcome.testsRan, 2);
-        assert.ok(outcome.failedTests.has('test_totals'));
+        assert.ok(
+            outcome.outcomes.some((o) => o.methodName === 'test_totals' && o.status === TestOutcomeStatus.Failed),
+        );
     } finally {
         fs.rmSync(tmp, { recursive: true, force: true });
     }

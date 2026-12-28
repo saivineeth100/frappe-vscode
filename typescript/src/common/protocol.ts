@@ -37,6 +37,9 @@ export interface BenchDetectedDto {
     defaultSite?: string;
     availableSites: string[];
     pythonVersion?: string;
+    frappeVersion?: string;
+    frappeMajorVersion?: number;
+    resolvedRegistryVersion?: number;
     apps: Array<{ name: string; version?: string; branch?: string }>;
 }
 
@@ -120,6 +123,15 @@ export function validateBenchDetectedPayload(raw: unknown): BenchDetectedDto {
             : {}),
         availableSites,
         ...(typeof raw.pythonVersion === 'string' ? { pythonVersion: raw.pythonVersion } : {}),
+        ...(typeof raw.frappeVersion === 'string' && raw.frappeVersion.trim().length > 0
+            ? { frappeVersion: raw.frappeVersion.trim() }
+            : {}),
+        ...(typeof raw.frappeMajorVersion === 'number' && Number.isInteger(raw.frappeMajorVersion)
+            ? { frappeMajorVersion: raw.frappeMajorVersion }
+            : {}),
+        ...(typeof raw.resolvedRegistryVersion === 'number' && Number.isInteger(raw.resolvedRegistryVersion)
+            ? { resolvedRegistryVersion: raw.resolvedRegistryVersion }
+            : {}),
         apps,
     };
 }

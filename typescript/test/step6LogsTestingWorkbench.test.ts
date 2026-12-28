@@ -5,7 +5,12 @@ import * as net from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { test } from 'node:test';
-import { buildDebugpyConfig, checkTcpPortAvailable, probeDebugpyImportable } from '../src/commands/debug_commands';
+import {
+    buildDebugpyConfig,
+    checkDebugpyLaunchReady,
+    checkTcpPortAvailable,
+    probeDebugpyImportable,
+} from '../src/commands/debug_commands';
 import { EffectGateway } from '../src/commands/effects';
 import { BoundedLogRing, readBoundedLogChunk, redactLogLine } from '../src/views/log_streamer_core';
 import {
@@ -73,20 +78,24 @@ test('Step 6: debugpy multi-target selectors, import probe, and TCP port availab
         site: 'site1.local',
         pythonPath: '/bench/env/bin/python',
         moduleDotted: 'erpnext.tests.test_inv',
-        testSelectors: ['TestInv.test_a', 'TestInv.test_b'],
+        testClass: 'TestInv',
+        testMethods: ['test_a', 'test_b'],
     });
     assert.equal(built.ok, true);
     assert.deepEqual(built.config?.args, [
         'frappe',
         '--site',
         'site1.local',
+        '--verbose',
         'run-tests',
         '--module',
         'erpnext.tests.test_inv',
+        '--case',
+        'TestInv',
         '--test',
-        'TestInv.test_a',
+        'test_a',
         '--test',
-        'TestInv.test_b',
+        'test_b',
     ]);
 
     const okProbe = await probeDebugpyImportable('/bench/env/bin/python', () => ({ status: 0 }));
@@ -94,10 +103,23 @@ test('Step 6: debugpy multi-target selectors, import probe, and TCP port availab
 
     const missingProbe = await probeDebugpyImportable('/bench/env/bin/python', () => ({
         status: 1,
-        stderr: 'No module named debugpy',
+        stderr: 'Traceback (most recent call last):\n  File "<string>", line 1, in <module>\nModuleNotFoundError: No module named \'debugpy\'\n',
     }));
     assert.equal(missingProbe.importable, false);
     assert.match(missingProbe.error ?? '', /debugpy/);
+    assert.ok(!(missingProbe.error ?? '').includes('Traceback (most recent call last)'));
+
+    const bundledReady = await checkDebugpyLaunchReady('/bench/env/bin/python', true, async () => {
+        throw new Error('should not probe bench venv when debugpy adapter extension is installed');
+    });
+    assert.equal(bundledReady.ready, true);
+
+    const missingAdapter = await checkDebugpyLaunchReady('/bench/env/bin/python', false, async () => ({
+        importable: false,
+        error: 'missing',
+    }));
+    assert.equal(missingAdapter.ready, false);
+    assert.equal(missingAdapter.missingExtensionId, 'ms-python.debugpy');
 
     const blocker = net.createServer();
     await new Promise<void>((r) => blocker.listen(0, '127.0.0.1', () => r()));
@@ -112,11 +134,15 @@ test('Step 6: debugpy multi-target selectors, import probe, and TCP port availab
     assert.equal(free.available, true);
 });
 
-test('Step 6: EffectGateway alreadyConfirmed skips repeat modal and tryAcquireBenchLock prevents overlapping mutating effects', async () => {
+test('Step 6: EffectGateway alreadyConfirmed skips repeat modal, streams redacted live output, and tryAcquireBenchLock prevents overlapping mutating effects', async () => {
     let confirmCalls = 0;
+    const streamed: string[] = [];
     const gateway = new EffectGateway(
         {
-            runFinite: async () => ({ exitCode: 0 }),
+            runFinite: async (_req, _sig, onChunk) => {
+                onChunk('line 1 api_secret=topsecret123\nline 2 ok\n');
+                return { exitCode: 0 };
+            },
             spawnProcessGroup: () => {
                 throw new Error('unused');
             },
@@ -130,17 +156,23 @@ test('Step 6: EffectGateway alreadyConfirmed skips repeat modal and tryAcquireBe
         },
     );
 
-    const res = await gateway.executeFinite({
-        hostId: 'local',
-        benchRoot: '/tmp/bench-step6',
-        site: 'site1.local',
-        operation: 'run-tests',
-        executable: 'bench',
-        argv: ['--site', 'site1.local', 'run-tests', '--app', 'demo'],
-        alreadyConfirmed: true,
-    });
+    const res = await gateway.executeFinite(
+        {
+            hostId: 'local',
+            benchRoot: '/tmp/bench-step6',
+            site: 'site1.local',
+            operation: 'run-tests',
+            executable: 'bench',
+            argv: ['--site', 'site1.local', 'run-tests', '--app', 'demo'],
+            alreadyConfirmed: true,
+        },
+        undefined,
+        (chunk) => streamed.push(chunk),
+    );
     assert.equal(res.status, 'succeeded');
     assert.equal(confirmCalls, 0);
+    assert.ok(streamed.join('').includes('line 2 ok'));
+    assert.ok(!streamed.join('').includes('topsecret123'), 'Streamed live output must redact secrets');
 
     const release = gateway.tryAcquireBenchLock('local', '/tmp/bench-step6');
     assert.ok(release);

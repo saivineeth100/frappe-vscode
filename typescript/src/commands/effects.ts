@@ -44,6 +44,7 @@ export type BenchEffectOperation =
     | 'use'
     | 'execute'
     | 'run-tests'
+    | 'setup-requirements'
     | 'enable-scheduler'
     | 'disable-scheduler'
     | 'trigger-scheduler-event';
@@ -81,6 +82,7 @@ const TIER_2_OPERATIONS: ReadonlySet<BenchEffectOperation> = new Set<BenchEffect
     'use',
     'execute',
     'run-tests',
+    'setup-requirements',
     'enable-scheduler',
     'disable-scheduler',
     'trigger-scheduler-event',
@@ -141,6 +143,8 @@ export function redactSecrets(input: string): string {
 
 export class RedactedOutputRing {
     private chunks: string[] = [];
+    private chunkBytes: number[] = [];
+    private headIndex = 0;
     private currentBytes = 0;
     private droppedBytes = 0;
     private pendingLine = '';
@@ -159,6 +163,20 @@ export class RedactedOutputRing {
         return this.droppedBytes;
     }
 
+    private evictToFit(extraBytes: number): void {
+        while (this.currentBytes + extraBytes > this.maxBytes && this.headIndex < this.chunks.length) {
+            const headBytes = this.chunkBytes[this.headIndex];
+            this.headIndex += 1;
+            this.currentBytes -= headBytes;
+            this.droppedBytes += headBytes;
+        }
+        if (this.headIndex > 1024 && this.headIndex * 2 >= this.chunks.length) {
+            this.chunks = this.chunks.slice(this.headIndex);
+            this.chunkBytes = this.chunkBytes.slice(this.headIndex);
+            this.headIndex = 0;
+        }
+    }
+
     private commitRedacted(rawSegment: string): void {
         if (!rawSegment) {
             return;
@@ -168,18 +186,17 @@ export class RedactedOutputRing {
         if (buf.length > this.maxBytes) {
             const slice = buf.subarray(buf.length - this.maxBytes).toString('utf8');
             this.droppedBytes += this.currentBytes + (buf.length - this.maxBytes);
+            const sliceBytes = Buffer.byteLength(slice, 'utf8');
             this.chunks = [slice];
-            this.currentBytes = Buffer.byteLength(slice, 'utf8');
+            this.chunkBytes = [sliceBytes];
+            this.headIndex = 0;
+            this.currentBytes = sliceBytes;
             return;
         }
         this.chunks.push(safe);
+        this.chunkBytes.push(buf.length);
         this.currentBytes += buf.length;
-        while (this.currentBytes > this.maxBytes && this.chunks.length > 0) {
-            const head = this.chunks.shift()!;
-            const headBytes = Buffer.byteLength(head, 'utf8');
-            this.currentBytes -= headBytes;
-            this.droppedBytes += headBytes;
-        }
+        this.evictToFit(0);
     }
 
     public append(rawText: string): void {
@@ -201,18 +218,14 @@ export class RedactedOutputRing {
             this.commitRedacted(toFlush);
         } else if (this.pendingLine) {
             const pendingBytes = Buffer.byteLength(this.pendingLine, 'utf8');
-            while (this.currentBytes + pendingBytes > this.maxBytes && this.chunks.length > 0) {
-                const head = this.chunks.shift()!;
-                const headBytes = Buffer.byteLength(head, 'utf8');
-                this.currentBytes -= headBytes;
-                this.droppedBytes += headBytes;
-            }
+            this.evictToFit(pendingBytes);
         }
     }
 
     public toString(): string {
         const tail = this.pendingLine ? redactSecrets(this.pendingLine) : '';
-        return this.chunks.join('') + tail;
+        const active = this.headIndex === 0 ? this.chunks : this.chunks.slice(this.headIndex);
+        return active.join('') + tail;
     }
 }
 
@@ -353,7 +366,11 @@ export class EffectGateway {
         };
     }
 
-    public async executeFinite(request: EffectRequest, signal?: AbortSignal): Promise<EffectOutcome> {
+    public async executeFinite(
+        request: EffectRequest,
+        signal?: AbortSignal,
+        onOutput?: (redactedChunk: string) => void,
+    ): Promise<EffectOutcome> {
         const tier = classifyEffectTier(request.operation);
         if (signal?.aborted) {
             return {
@@ -471,17 +488,43 @@ export class EffectGateway {
             signal?.addEventListener('abort', onExternalAbort, { once: true });
         }
 
+        let pendingOut = '';
+        const flushStreamChunk = (chunk: string) => {
+            if (!onOutput) {
+                return;
+            }
+            const combined = pendingOut + chunk;
+            const lastNl = combined.lastIndexOf('\n');
+            if (lastNl >= 0) {
+                pendingOut = combined.slice(lastNl + 1);
+                onOutput(redactSecrets(combined.slice(0, lastNl + 1)));
+            } else if (combined.length >= MAX_READ_CHUNK_BYTES) {
+                pendingOut = '';
+                onOutput(redactSecrets(combined));
+            } else {
+                pendingOut = combined;
+            }
+        };
+
         try {
             const result = await this.executor.runFinite(request, controller.signal, (chunk) => {
                 // Enforce 64 KiB read chunking semantics.
                 if (chunk.length <= MAX_READ_CHUNK_BYTES) {
                     ring.append(chunk);
+                    flushStreamChunk(chunk);
                 } else {
                     for (let i = 0; i < chunk.length; i += MAX_READ_CHUNK_BYTES) {
-                        ring.append(chunk.slice(i, i + MAX_READ_CHUNK_BYTES));
+                        const slice = chunk.slice(i, i + MAX_READ_CHUNK_BYTES);
+                        ring.append(slice);
+                        flushStreamChunk(slice);
                     }
                 }
             });
+            if (pendingOut && onOutput) {
+                const tail = pendingOut;
+                pendingOut = '';
+                onOutput(redactSecrets(tail));
+            }
 
             if (signal?.aborted) {
                 return {
@@ -666,12 +709,15 @@ export function createNodeEffectExecutor(): EffectExecutor {
     return {
         runFinite(request, signal, onChunk) {
             return new Promise((resolve, reject) => {
+                const detached = process.platform !== 'win32';
                 const child = cp.spawn(request.executable, [...request.argv], {
                     cwd: request.benchRoot,
                     env: { ...process.env, ...request.env },
                     shell: false,
+                    detached,
                     stdio: ['ignore', 'pipe', 'pipe'],
                 });
+                let closed = false;
                 let killTimer: NodeJS.Timeout | undefined;
                 const clearKillTimer = () => {
                     if (killTimer) {
@@ -679,31 +725,58 @@ export function createNodeEffectExecutor(): EffectExecutor {
                         killTimer = undefined;
                     }
                 };
-                const onAbort = () => {
+                const signalTree = (sig: NodeJS.Signals) => {
+                    if (detached && child.pid) {
+                        try {
+                            process.kill(-child.pid, sig);
+                            return;
+                        } catch {
+                            // Fall through to direct child signal if group already exited.
+                        }
+                    }
+                    if (process.platform === 'win32' && child.pid && sig === 'SIGKILL') {
+                        try {
+                            cp.spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
+                                shell: false,
+                                stdio: 'ignore',
+                            });
+                            return;
+                        } catch {
+                            // Fall through to direct child kill.
+                        }
+                    }
                     try {
-                        child.kill('SIGTERM');
+                        child.kill(sig);
                     } catch {
                         // Process may already have exited.
                     }
-                    killTimer = setTimeout(() => {
-                        try {
-                            if (child.exitCode === null && child.signalCode === null) {
-                                child.kill('SIGKILL');
-                            }
-                        } catch {
-                            // Process may already have exited.
-                        }
-                    }, 3000);
                 };
-                signal.addEventListener('abort', onAbort, { once: true });
+                const onAbort = () => {
+                    if (closed) {
+                        return;
+                    }
+                    signalTree('SIGTERM');
+                    killTimer = setTimeout(() => {
+                        if (!closed) {
+                            signalTree('SIGKILL');
+                        }
+                    }, 2000);
+                };
+                if (signal.aborted) {
+                    onAbort();
+                } else {
+                    signal.addEventListener('abort', onAbort, { once: true });
+                }
                 child.stdout?.on('data', (buf: Buffer) => onChunk(buf.toString('utf8')));
                 child.stderr?.on('data', (buf: Buffer) => onChunk(buf.toString('utf8')));
                 child.on('error', (err) => {
+                    closed = true;
                     clearKillTimer();
                     signal.removeEventListener('abort', onAbort);
                     reject(err);
                 });
                 child.on('close', (exitCode, termSignal) => {
+                    closed = true;
                     clearKillTimer();
                     signal.removeEventListener('abort', onAbort);
                     resolve({ exitCode, ...(termSignal ? { signal: termSignal } : {}) });

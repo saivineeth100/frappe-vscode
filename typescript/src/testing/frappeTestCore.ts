@@ -1,98 +1,497 @@
 import * as path from 'path';
 
+/**
+ * Pure static Frappe test discovery and app/module classification core.
+ *
+ * Strictly static: never executes Python or imports `frappe`.
+ * Zero VS Code imports so it runs in the <2s Node TDD loop.
+ */
+
+export const FrappeMajorVersion = {
+    Unknown: 0,
+    V14: 14,
+    V15: 15,
+    V16: 16,
+} as const;
+export type FrappeMajorVersion = (typeof FrappeMajorVersion)[keyof typeof FrappeMajorVersion];
+
+export const TestNodeKind = {
+    App: 'app',
+    Module: 'module',
+    File: 'file',
+    Class: 'class',
+    Method: 'method',
+    Case: 'case',
+} as const;
+export type TestNodeKind = (typeof TestNodeKind)[keyof typeof TestNodeKind];
+
+export const TestTreeLayout = {
+    ByModule: 'byModule',
+    FlatFiles: 'flatFiles',
+} as const;
+export type TestTreeLayout = (typeof TestTreeLayout)[keyof typeof TestTreeLayout];
+
+export interface ParsedParamCase {
+    readonly label: string;
+    readonly runtimeName: string;
+}
+
 export interface ParsedTestMethod {
-    name: string;
-    line: number;
-    isParameterized?: boolean;
-    parameterCases?: string[];
+    readonly name: string;
+    readonly line: number;
+    readonly parameterCases?: readonly ParsedParamCase[];
+    readonly casesUnknown?: boolean;
 }
 
 export interface ParsedTestClass {
-    name: string;
-    line: number;
-    methods: ParsedTestMethod[];
+    readonly name: string;
+    readonly line: number;
+    readonly methods: readonly ParsedTestMethod[];
 }
 
-export interface ParsedBenchTestOutcome {
-    passed: boolean;
-    passedTests: Set<string>;
-    skippedTests: Set<string>;
-    failedTests: Map<string, string>;
-    testsRan?: number;
-    sawOkSummary: boolean;
+export interface DocTypeMetaHint {
+    readonly doctypeName?: string;
+    readonly moduleDef?: string;
+    readonly isChildTable?: boolean;
 }
 
-const TEST_CLASS_RE = /^class\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)\s*:/;
-const TEST_METHOD_RE = /^([ \t]+)def\s+(test_[A-Za-z0-9_]*)\s*\(/;
-const FRAPPE_BASE_RE = /\b(?:FrappeTestCase|IntegrationTestCase|UnitTestCase|unittest\.TestCase|TestCase)\b/;
-const PARAM_DECORATOR_RE = /^([ \t]+)@(?:parameterized\.expand|pytest\.mark\.parametrize)\s*\((.*)/;
-const PARAM_CASE_LABEL_RE = /\(\s*['"]([A-Za-z0-9_.-]+)['"]/g;
+export interface DiscoveredFileClassification {
+    readonly appName: string;
+    readonly moduleDotted: string;
+    readonly relativeFileLabel: string;
+    readonly moduleFolder: string;
+    readonly moduleDefName?: string;
+    readonly doctypeName?: string;
+    readonly isChildTableDocType?: boolean;
+}
 
-export function parseFrappeTestFile(content: string): ParsedTestClass[] {
-    const lines = content.split(/\r?\n/);
-    const classes: ParsedTestClass[] = [];
-    let activeClass: ParsedTestClass | undefined;
-    let classIndent = -1;
-    let pendingParamCases: string[] | undefined;
+interface RawParsedClass {
+    readonly name: string;
+    readonly line: number;
+    readonly bodyStartLine: number;
+    readonly bodyEndLine: number;
+    readonly bases: readonly string[];
+}
+
+const CLASS_START_RE = /^class\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:\(|:)/;
+const DIRECT_TEST_BASE_RE = /(?:TestCase|TestSuite)$|^(?:Test|BaseTest)/;
+const TEST_METHOD_RE = /^([ \t]+)(?:async\s+)?def\s+(test_[A-Za-z0-9_]*)\s*\(/;
+const PARAM_EXPAND_START_RE = /^([ \t]+)@parameterized\.expand\s*\(/;
+const SKIP_DIR_NAMES = new Set(['node_modules', 'locals', 'public', '__pycache__', '.git', 'env', 'venv']);
+
+/**
+ * Normalize the Frappe major version already detected by the Python engine
+ * (`BenchDetectedDto.frappeMajorVersion` / `resolvedRegistryVersion`).
+ */
+export function normalizeFrappeMajorVersion(
+    frappeMajorVersion?: number,
+    resolvedRegistryVersion?: number,
+): FrappeMajorVersion {
+    const candidate =
+        typeof frappeMajorVersion === 'number' && frappeMajorVersion > 0
+            ? frappeMajorVersion
+            : typeof resolvedRegistryVersion === 'number' && resolvedRegistryVersion > 0
+              ? resolvedRegistryVersion
+              : 0;
+    if (candidate <= 0) {
+        return FrappeMajorVersion.Unknown;
+    }
+    if (candidate <= 14) {
+        return FrappeMajorVersion.V14;
+    }
+    if (candidate === 15) {
+        return FrappeMajorVersion.V15;
+    }
+    return FrappeMajorVersion.V16;
+}
+
+function stripInlineComment(line: string): string {
+    let quote: string | undefined;
+    for (let i = 0; i < line.length; i += 1) {
+        const ch = line[i];
+        if (quote) {
+            if (ch === '\\') {
+                i += 1;
+                continue;
+            }
+            if (ch === quote) {
+                quote = undefined;
+            }
+            continue;
+        }
+        if (ch === "'" || ch === '"') {
+            quote = ch;
+            continue;
+        }
+        if (ch === '#') {
+            return line.slice(0, i);
+        }
+    }
+    return line;
+}
+
+function splitTopLevelCommas(text: string): string[] {
+    const parts: string[] = [];
+    let depth = 0;
+    let quote: string | undefined;
+    let start = 0;
+
+    for (let i = 0; i < text.length; i += 1) {
+        const ch = text[i];
+        if (quote) {
+            if (ch === '\\') {
+                i += 1;
+                continue;
+            }
+            if (ch === quote) {
+                quote = undefined;
+            }
+            continue;
+        }
+        if (ch === "'" || ch === '"') {
+            quote = ch;
+            continue;
+        }
+        if (ch === '(' || ch === '[' || ch === '{') {
+            depth += 1;
+            continue;
+        }
+        if (ch === ')' || ch === ']' || ch === '}') {
+            depth = Math.max(0, depth - 1);
+            continue;
+        }
+        if (ch === ',' && depth === 0) {
+            const item = text.slice(start, i).trim();
+            if (item) {
+                parts.push(item);
+            }
+            start = i + 1;
+        }
+    }
+    const tail = text.slice(start).trim();
+    if (tail) {
+        parts.push(tail);
+    }
+    return parts;
+}
+
+function collectBalancedParens(
+    lines: readonly string[],
+    startLine: number,
+    openParenCol: number,
+): { inner: string; endLine: number } | undefined {
+    let depth = 0;
+    let quote: string | undefined;
+    let buffer = '';
+
+    for (let lineIdx = startLine; lineIdx < lines.length; lineIdx += 1) {
+        const cleaned = stripInlineComment(lines[lineIdx]);
+        const colStart = lineIdx === startLine ? openParenCol : 0;
+        for (let i = colStart; i < cleaned.length; i += 1) {
+            const ch = cleaned[i];
+            if (quote) {
+                buffer += ch;
+                if (ch === '\\' && i + 1 < cleaned.length) {
+                    i += 1;
+                    buffer += cleaned[i];
+                    continue;
+                }
+                if (ch === quote) {
+                    quote = undefined;
+                }
+                continue;
+            }
+            if (ch === "'" || ch === '"') {
+                quote = ch;
+                buffer += ch;
+                continue;
+            }
+            if (ch === '(') {
+                depth += 1;
+                if (depth > 1) {
+                    buffer += ch;
+                }
+                continue;
+            }
+            if (ch === ')') {
+                depth -= 1;
+                if (depth === 0) {
+                    return { inner: buffer, endLine: lineIdx };
+                }
+                buffer += ch;
+                continue;
+            }
+            if (depth >= 1) {
+                buffer += ch;
+            }
+        }
+        if (depth >= 1) {
+            buffer += ' ';
+        }
+    }
+    return undefined;
+}
+
+function extractBaseLeafName(expr: string): string {
+    const withoutGeneric = expr.split('[')[0].trim();
+    const segments = withoutGeneric.split('.');
+    return (segments[segments.length - 1] ?? '').trim();
+}
+
+function collectTopLevelClasses(lines: readonly string[]): RawParsedClass[] {
+    const rawClasses: Array<{ name: string; line: number; bodyStartLine: number; bases: string[] }> = [];
 
     for (let idx = 0; idx < lines.length; idx += 1) {
+        const lineText = lines[idx];
+        const match = lineText.match(CLASS_START_RE);
+        if (!match) {
+            continue;
+        }
+        const name = match[1];
+        const openIdx = lineText.indexOf('(');
+        const colonIdx = lineText.indexOf(':');
+        if (openIdx === -1 || (colonIdx !== -1 && colonIdx < openIdx)) {
+            rawClasses.push({ name, line: idx, bodyStartLine: idx + 1, bases: [] });
+            continue;
+        }
+        const balanced = collectBalancedParens(lines, idx, openIdx);
+        if (!balanced) {
+            continue;
+        }
+        const bases = splitTopLevelCommas(balanced.inner)
+            .map((entry) => extractBaseLeafName(entry))
+            .filter(Boolean);
+        rawClasses.push({ name, line: idx, bodyStartLine: balanced.endLine + 1, bases });
+        idx = balanced.endLine;
+    }
+
+    return rawClasses.map((cls, i) => {
+        let bodyEndLine = lines.length;
+        const nextClassLine = i + 1 < rawClasses.length ? rawClasses[i + 1].line : lines.length;
+        for (let lineIdx = cls.bodyStartLine; lineIdx < nextClassLine; lineIdx += 1) {
+            const rawLine = lines[lineIdx];
+            const trimmed = rawLine.trim();
+            if (!trimmed || trimmed.startsWith('#')) {
+                continue;
+            }
+            if (!rawLine.startsWith(' ') && !rawLine.startsWith('\t')) {
+                bodyEndLine = lineIdx;
+                break;
+            }
+        }
+        if (bodyEndLine > nextClassLine) {
+            bodyEndLine = nextClassLine;
+        }
+        return { ...cls, bodyEndLine };
+    });
+}
+
+function classifyTestClasses(rawClasses: readonly RawParsedClass[]): Set<string> {
+    const testClassNames = new Set<string>();
+    for (const cls of rawClasses) {
+        if (cls.bases.some((base) => DIRECT_TEST_BASE_RE.test(base))) {
+            testClassNames.add(cls.name);
+        }
+    }
+    let changed = true;
+    while (changed) {
+        changed = false;
+        for (const cls of rawClasses) {
+            if (testClassNames.has(cls.name)) {
+                continue;
+            }
+            if (cls.bases.some((base) => testClassNames.has(base))) {
+                testClassNames.add(cls.name);
+                changed = true;
+            }
+        }
+    }
+    return testClassNames;
+}
+
+function unquoteStringLiteral(expr: string): string | undefined {
+    const trimmed = expr.trim();
+    if (trimmed.length < 2) {
+        return undefined;
+    }
+    const first = trimmed[0];
+    const last = trimmed[trimmed.length - 1];
+    if ((first !== "'" && first !== '"') || last !== first) {
+        return undefined;
+    }
+    return trimmed.slice(1, -1).replace(/\\(['"\\])/g, '$1');
+}
+
+/**
+ * Mirrors Python `parameterized.to_safe_name`: replaces non-identifier runs with `_`.
+ */
+export function toSafeParamName(value: string): string {
+    return value.replace(/[^a-zA-Z0-9_]+/g, '_');
+}
+
+function parseFirstArgLiteral(entryExpr: string): string | undefined {
+    const trimmed = entryExpr.trim();
+    const directStr = unquoteStringLiteral(trimmed);
+    if (directStr !== undefined) {
+        return directStr;
+    }
+    if ((trimmed.startsWith('(') && trimmed.endsWith(')')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+        const innerArgs = splitTopLevelCommas(trimmed.slice(1, -1));
+        return innerArgs.length > 0 ? unquoteStringLiteral(innerArgs[0]) : undefined;
+    }
+    const paramCallMatch = trimmed.match(/^param\s*\(([\s\S]*)\)$/);
+    if (paramCallMatch) {
+        const innerArgs = splitTopLevelCommas(paramCallMatch[1]);
+        return innerArgs.length > 0 ? unquoteStringLiteral(innerArgs[0]) : undefined;
+    }
+    return undefined;
+}
+
+function parseParameterizedCases(
+    expandInner: string,
+): { cases: Array<{ label: string; safeSuffix?: string }> } | { unknown: true } {
+    const topArgs = splitTopLevelCommas(expandInner);
+    if (topArgs.length === 0) {
+        return { unknown: true };
+    }
+    const seqExpr = topArgs[0].trim();
+    const isList = seqExpr.startsWith('[') && seqExpr.endsWith(']');
+    const isTuple = seqExpr.startsWith('(') && seqExpr.endsWith(')');
+    if (!isList && !isTuple) {
+        return { unknown: true };
+    }
+    const elements = splitTopLevelCommas(seqExpr.slice(1, -1));
+    if (elements.length === 0) {
+        return { unknown: true };
+    }
+    const cases: Array<{ label: string; safeSuffix?: string }> = [];
+    for (let idx = 0; idx < elements.length; idx += 1) {
+        const strArg = parseFirstArgLiteral(elements[idx]);
+        if (strArg !== undefined) {
+            cases.push({ label: strArg, safeSuffix: toSafeParamName(strArg) });
+        } else {
+            cases.push({ label: String(idx) });
+        }
+    }
+    return { cases };
+}
+
+function parseMethodsInClass(lines: readonly string[], cls: RawParsedClass): ParsedTestMethod[] {
+    const methods: ParsedTestMethod[] = [];
+    let pendingExpand: { cases: Array<{ label: string; safeSuffix?: string }> } | { unknown: true } | undefined;
+
+    for (let idx = cls.bodyStartLine; idx < cls.bodyEndLine; idx += 1) {
         const lineText = lines[idx];
         const trimmed = lineText.trim();
         if (!trimmed || trimmed.startsWith('#')) {
             continue;
         }
-        const indent = lineText.length - lineText.trimStart().length;
-
-        if (activeClass && indent <= classIndent && !lineText.startsWith(' ') && !lineText.startsWith('\t')) {
-            activeClass = undefined;
-            classIndent = -1;
-            pendingParamCases = undefined;
-        }
-
-        const classMatch = lineText.match(TEST_CLASS_RE);
-        if (classMatch && indent === 0 && FRAPPE_BASE_RE.test(classMatch[2])) {
-            activeClass = {
-                name: classMatch[1],
-                line: idx,
-                methods: [],
-            };
-            classIndent = indent;
-            pendingParamCases = undefined;
-            classes.push(activeClass);
+        const expandMatch = lineText.match(PARAM_EXPAND_START_RE);
+        if (expandMatch) {
+            const openIdx = lineText.indexOf('(', expandMatch[1].length);
+            const balanced = openIdx >= 0 ? collectBalancedParens(lines, idx, openIdx) : undefined;
+            if (balanced) {
+                pendingExpand = parseParameterizedCases(balanced.inner);
+                idx = balanced.endLine;
+            } else {
+                pendingExpand = { unknown: true };
+            }
             continue;
         }
 
-        if (activeClass) {
-            const paramMatch = lineText.match(PARAM_DECORATOR_RE);
-            if (paramMatch && paramMatch[1].length > classIndent) {
-                const cases: string[] = [];
-                PARAM_CASE_LABEL_RE.lastIndex = 0;
-                let m: RegExpExecArray | null;
-                while ((m = PARAM_CASE_LABEL_RE.exec(paramMatch[2])) !== null) {
-                    cases.push(m[1]);
-                }
-                pendingParamCases = cases;
-                continue;
+        const methodMatch = lineText.match(TEST_METHOD_RE);
+        if (methodMatch) {
+            const methodName = methodMatch[2];
+            if (pendingExpand && 'unknown' in pendingExpand) {
+                methods.push({ name: methodName, line: idx, casesUnknown: true });
+            } else if (pendingExpand && 'cases' in pendingExpand) {
+                const parameterCases: ParsedParamCase[] = pendingExpand.cases.map((entry, caseIdx) => ({
+                    label: entry.label,
+                    runtimeName:
+                        entry.safeSuffix !== undefined
+                            ? `${methodName}_${caseIdx}_${entry.safeSuffix}`
+                            : `${methodName}_${caseIdx}`,
+                }));
+                methods.push({ name: methodName, line: idx, parameterCases });
+            } else {
+                methods.push({ name: methodName, line: idx });
             }
+            pendingExpand = undefined;
+            continue;
+        }
 
-            const methodMatch = lineText.match(TEST_METHOD_RE);
-            if (methodMatch && methodMatch[1].length > classIndent) {
-                const method: ParsedTestMethod = {
-                    name: methodMatch[2],
-                    line: idx,
-                    ...(pendingParamCases !== undefined
-                        ? { isParameterized: true, parameterCases: pendingParamCases }
-                        : {}),
-                };
-                activeClass.methods.push(method);
-                pendingParamCases = undefined;
-            } else if (!trimmed.startsWith('@') && indent <= classIndent + 4) {
-                pendingParamCases = undefined;
+        if (!trimmed.startsWith('@')) {
+            const indent = lineText.length - lineText.trimStart().length;
+            if (indent <= 4) {
+                pendingExpand = undefined;
             }
         }
     }
 
-    return classes;
+    return methods;
+}
+
+export function parseFrappeTestFile(content: string): ParsedTestClass[] {
+    const lines = content.split(/\r?\n/);
+    const rawClasses = collectTopLevelClasses(lines);
+    const validNames = classifyTestClasses(rawClasses);
+
+    const parsed: ParsedTestClass[] = [];
+    for (const cls of rawClasses) {
+        if (!validNames.has(cls.name)) {
+            continue;
+        }
+        parsed.push({
+            name: cls.name,
+            line: cls.line,
+            methods: parseMethodsInClass(lines, cls),
+        });
+    }
+    return parsed;
+}
+
+export function scrubModuleName(name: string): string {
+    return name
+        .trim()
+        .toLowerCase()
+        .replace(/[\s-]+/g, '_');
+}
+
+export function parseModulesTxt(content: string): Map<string, string> {
+    const map = new Map<string, string>();
+    for (const rawLine of content.split(/\r?\n/)) {
+        const clean = rawLine.trim();
+        if (!clean || clean.startsWith('#')) {
+            continue;
+        }
+        map.set(scrubModuleName(clean), clean);
+    }
+    return map;
+}
+
+/**
+ * Mirrors Frappe's `iter_app_test_modules` / `run_all_tests` path rules.
+ */
+export function isDiscoverableTestPath(appPkgRelPath: string): boolean {
+    const normalized = appPkgRelPath.replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!normalized || normalized.includes('doctype/doctype/boilerplate/')) {
+        return false;
+    }
+    const parts = normalized.split('/').filter(Boolean);
+    if (parts.length === 0) {
+        return false;
+    }
+    const fileName = parts[parts.length - 1];
+    if (!fileName.startsWith('test_') || !fileName.endsWith('.py') || fileName === 'test_runner.py') {
+        return false;
+    }
+    for (let i = 0; i < parts.length - 1; i += 1) {
+        const dir = parts[i];
+        if (dir.startsWith('.') || SKIP_DIR_NAMES.has(dir)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 export function inferAppAndModule(
@@ -123,196 +522,43 @@ export function inferAppAndModule(
     return undefined;
 }
 
-export function parseBenchTestOutput(output: string, exitCode: number): ParsedBenchTestOutcome {
-    const failedTests = new Map<string, string>();
-    const passedTests = new Set<string>();
-    const skippedTests = new Set<string>();
-
-    const headerRe = /^(?:FAIL|ERROR):\s+(test_[A-Za-z0-9_]+)\s+\(([^)]+)\)/gm;
-    const matches: Array<{ name: string; index: number }> = [];
-    let match: RegExpExecArray | null;
-    while ((match = headerRe.exec(output)) !== null) {
-        matches.push({ name: match[1], index: match.index });
-    }
-    for (let i = 0; i < matches.length; i += 1) {
-        const start = matches[i].index;
-        const end = i + 1 < matches.length ? matches[i + 1].index : output.length;
-        failedTests.set(matches[i].name, output.slice(start, end).trim().slice(0, 4000));
-    }
-
-    const verboseLineRe = /^(test_[A-Za-z0-9_]+)\s+\([^)]+\)\s+\.\.\.\s+(ok|skipped|FAIL|ERROR)/gm;
-    while ((match = verboseLineRe.exec(output)) !== null) {
-        const testName = match[1];
-        const status = match[2];
-        if (status === 'ok') {
-            passedTests.add(testName);
-        } else if (status === 'skipped') {
-            skippedTests.add(testName);
-        }
-    }
-
-    const ranMatch = output.match(/Ran\s+(\d+)\s+tests?\s+in\s+[0-9.]+s/);
-    const testsRan = ranMatch ? Number.parseInt(ranMatch[1], 10) : undefined;
-    const sawOkSummary = /^OK(?:\s*\([^)]*\))?\s*$/m.test(output);
-
-    return {
-        passed: exitCode === 0 && failedTests.size === 0 && (testsRan ?? 0) > 0,
-        passedTests,
-        skippedTests,
-        failedTests,
-        testsRan,
-        sawOkSummary,
-    };
-}
-
-export interface PlannedTestItem {
-    readonly id: string;
-    readonly appName: string;
-    readonly moduleDotted: string;
-    readonly methodName?: string;
-    readonly caseName?: string;
-}
-
-export interface PlannedTestInvocation {
-    readonly appName: string;
-    readonly moduleDotted: string;
-    readonly methodName?: string;
-    readonly items: PlannedTestItem[];
-}
-
-/**
- * Plan exact bench run-tests invocations without EVER silently widening a subset
- * of methods or parameterized cases in a module to the full module.
- */
-export function planTestInvocations(
-    targets: readonly PlannedTestItem[],
-    totalMethodsByModule: ReadonlyMap<string, number>,
-): PlannedTestInvocation[] {
-    const grouped = new Map<string, PlannedTestItem[]>();
-    for (const item of targets) {
-        const key = `${item.appName}::${item.moduleDotted}`;
-        const list = grouped.get(key) ?? [];
-        list.push(item);
-        grouped.set(key, list);
-    }
-
-    const invocations: PlannedTestInvocation[] = [];
-    for (const [key, items] of grouped.entries()) {
-        const totalInModule = totalMethodsByModule.get(key);
-        const allAreNamedMethods = items.every((i) => typeof i.methodName === 'string' && i.methodName.length > 0);
-        const hasParameterizedCaseSelection = items.some(
-            (i) => typeof i.caseName === 'string' && i.caseName.length > 0,
-        );
-        const uniqueMethods = new Set(
-            items.map((i) => i.methodName).filter((m): m is string => typeof m === 'string' && m.length > 0),
-        );
-        const coversEntireModule =
-            !hasParameterizedCaseSelection &&
-            totalInModule !== undefined &&
-            totalInModule > 0 &&
-            uniqueMethods.size >= totalInModule;
-
-        if (allAreNamedMethods && !coversEntireModule) {
-            // Emit exact per-method invocations (grouping selected cases under their owning method)
-            // so subset or parameterized case selection NEVER widens to the full module.
-            const byMethod = new Map<string, PlannedTestItem[]>();
-            for (const item of items) {
-                const methodKey = item.methodName!;
-                const list = byMethod.get(methodKey) ?? [];
-                list.push(item);
-                byMethod.set(methodKey, list);
-            }
-            for (const [methodName, methodItems] of byMethod.entries()) {
-                invocations.push({
-                    appName: methodItems[0].appName,
-                    moduleDotted: methodItems[0].moduleDotted,
-                    methodName,
-                    items: methodItems,
-                });
-            }
-        } else {
-            invocations.push({
-                appName: items[0].appName,
-                moduleDotted: items[0].moduleDotted,
-                items,
-            });
-        }
-    }
-    return invocations;
-}
-
-export type AttributedTestOutcome =
-    | { status: 'passed' }
-    | { status: 'skipped'; message?: string }
-    | { status: 'failed'; message: string }
-    | { status: 'errored'; message: string };
-
-/**
- * Attribute per-test results conservatively: NEVER auto-pass from exit code 0 alone
- * when zero tests ran or per-test execution cannot be attributed.
- */
-export function attributeTestOutcomes(
-    items: ReadonlyArray<{ id: string; methodName?: string }>,
-    parsed: ParsedBenchTestOutcome,
-    exitCode: number | null,
-): Map<string, AttributedTestOutcome> {
-    const results = new Map<string, AttributedTestOutcome>();
-
-    for (const item of items) {
-        const name = item.methodName ?? item.id;
-        const failText = parsed.failedTests.get(name);
-        if (failText) {
-            results.set(item.id, { status: 'failed', message: failText });
+export function classifyTestFile(
+    filePath: string,
+    apps: ReadonlyArray<{ name: string; path: string }>,
+    modulesByApp?: ReadonlyMap<string, ReadonlyMap<string, string>>,
+    doctypeHint?: DocTypeMetaHint,
+): DiscoveredFileClassification | undefined {
+    const resolvedFile = path.resolve(filePath);
+    for (const app of apps) {
+        const pkgDir = path.resolve(app.path, app.name);
+        const rel = path.relative(pkgDir, resolvedFile);
+        if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
             continue;
         }
-        if (parsed.skippedTests.has(name)) {
-            results.set(item.id, { status: 'skipped', message: 'Test skipped by unittest runner.' });
+        const parts = rel.split(path.sep).filter(Boolean);
+        if (parts.length === 0 || !parts[parts.length - 1].endsWith('.py')) {
             continue;
         }
-        if (parsed.passedTests.has(name) && exitCode === 0) {
-            results.set(item.id, { status: 'passed' });
-            continue;
-        }
-        // Single-target run where unittest reported Ran >= 1 test + OK with zero failures
-        if (
-            exitCode === 0 &&
-            items.length === 1 &&
-            parsed.failedTests.size === 0 &&
-            (parsed.testsRan ?? 0) >= 1 &&
-            parsed.sawOkSummary
-        ) {
-            results.set(item.id, { status: 'passed' });
-            continue;
-        }
-        // Multi-target run where unittest reported OK AND testsRan >= items.length AND zero failures
-        if (
-            exitCode === 0 &&
-            items.length > 1 &&
-            parsed.failedTests.size === 0 &&
-            parsed.sawOkSummary &&
-            (parsed.testsRan ?? 0) >= items.length
-        ) {
-            results.set(item.id, { status: 'passed' });
-            continue;
-        }
+        const relativeFileLabel = parts.join('/');
+        const moduleParts = [...parts];
+        moduleParts[moduleParts.length - 1] = moduleParts[moduleParts.length - 1].slice(0, -3);
+        const moduleDotted = [app.name, ...moduleParts].join('.');
+        const moduleFolder = parts.length > 1 ? parts[0] : '(root)';
+        const appModules = modulesByApp?.get(app.name);
+        const moduleDefFromTxt = appModules?.get(scrubModuleName(moduleFolder));
+        const moduleDefName = doctypeHint?.moduleDef || moduleDefFromTxt;
 
-        if (exitCode === 0) {
-            results.set(item.id, {
-                status: 'errored',
-                message:
-                    parsed.testsRan === 0
-                        ? 'Runner exited 0 but executed 0 tests (no attribution).'
-                        : 'Runner exited 0 without verifiable per-test pass attribution.',
-            });
-        } else {
-            results.set(item.id, {
-                status: 'failed',
-                message: `Bench test runner exited with code ${exitCode ?? 'unknown'}.`,
-            });
-        }
+        return {
+            appName: app.name,
+            moduleDotted,
+            relativeFileLabel,
+            moduleFolder,
+            ...(moduleDefName ? { moduleDefName } : {}),
+            ...(doctypeHint?.doctypeName ? { doctypeName: doctypeHint.doctypeName } : {}),
+            ...(doctypeHint?.isChildTable !== undefined ? { isChildTableDocType: doctypeHint.isChildTable } : {}),
+        };
     }
-
-    return results;
+    return undefined;
 }
 
 /**

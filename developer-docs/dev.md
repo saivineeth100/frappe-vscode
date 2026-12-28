@@ -174,11 +174,13 @@ python -m pip install --disable-pip-version-check \
   -r ./python/requirements.txt
 ```
 
-Or via Nox (populates `bundled/libs/`, stages pinned native `tree-sitter` wheels into `bundled/native/`, and smoke-tests native resolution without mutating lockfiles):
+Or install **both** Node (`npm ci`) and Python bundled/native dependencies in one step via Nox (populates `node_modules/`, `bundled/libs/`, stages pinned native `tree-sitter` wheels into `bundled/native/`, and smoke-tests native resolution without mutating lockfiles):
 
 ```bash
 python -m pip install -r python/requirements-dev.txt
 python -m nox -s setup
+# Or run setup + lint + tests together:
+python -m nox
 ```
 
 > [!NOTE]

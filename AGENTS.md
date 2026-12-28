@@ -8,6 +8,7 @@ All coding agents working in this repository MUST follow these rules alongside t
    - Write failing unit/contract tests **before** writing production code for every behavior, edge case, and error path.
    - Never defer unit tests for a module to a later milestone.
    - Keep an **inner fast TDD loop (< 2s)** using pure Python (`pytest`/`unittest`) and Node (`node --test`) unit tests with in-memory/temp fixtures, separate from the **outer verification loop** (LSP/MCP transport, VS Code Extension Host, Frappe bench integration, and performance benchmarks).
+   - **Pre-PR CI parity gate:** Before opening or updating a PR, run the shared `noxfile.py` checks (`python -m nox -s lint` and `python -m nox -s tests`, covering ESLint, all 4 `tsc` projects, Prettier `format-check`, Python `compileall`, `build/verify_package.py`, `build/verify_docs.py`, `npm test`, and Python `unittest`).
 2. **KISS & YAGNI:**
    - Use standard VS Code APIs (`CodeAction`, `WorkspaceEdit` with `ChangeAnnotation.needsConfirmation`, `contributes.snippets`, native `TreeView`, native `TestController`) rather than inventing custom RPC state machines or capability-flag gates.
    - Do not add speculative abstractions, unused flags, duplicate services, or legacy compatibility aliases.

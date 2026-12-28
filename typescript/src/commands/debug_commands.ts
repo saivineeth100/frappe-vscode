@@ -1,5 +1,6 @@
 import * as cp from 'node:child_process';
 import * as net from 'node:net';
+import { buildRunTestsArgv, type RunTestsSelector } from '../testing/testSelectionPlanner';
 import { readBenchWebserverPort } from './site_commands';
 
 /**
@@ -20,7 +21,9 @@ export interface DebugpyConfigRequest {
     moduleDotted?: string;
     testClass?: string;
     testMethod?: string;
-    testSelectors?: readonly string[];
+    testMethods?: readonly string[];
+    testSelector?: RunTestsSelector;
+    moduleListFilePath?: string;
     patchModule?: string;
     attachExternal?: boolean;
 }
@@ -47,6 +50,8 @@ export interface DebugpyProbeResult {
 export type DebugpyExecResult = { status: number | null; stderr?: string; error?: Error };
 export type DebugpyExecFn = (file: string, args: readonly string[]) => DebugpyExecResult | Promise<DebugpyExecResult>;
 
+const SAFE_PYTHON_MODULE_RE = /^[A-Za-z_][A-Za-z0-9_.]*$/;
+
 function defaultAsyncExec(file: string, args: readonly string[]): Promise<DebugpyExecResult> {
     return new Promise((resolve) => {
         cp.execFile(file, args, { encoding: 'utf8', timeout: 5000 }, (error, _stdout, stderr) => {
@@ -64,30 +69,96 @@ function defaultAsyncExec(file: string, args: readonly string[]): Promise<Debugp
     });
 }
 
-export async function probeDebugpyImportable(
+export async function probePythonModuleImportable(
     pythonPath: string,
+    moduleName: string,
     execFn: DebugpyExecFn = defaultAsyncExec,
 ): Promise<DebugpyProbeResult> {
     if (!pythonPath.trim()) {
         return { importable: false, error: 'Python interpreter path is empty.' };
     }
+    if (!SAFE_PYTHON_MODULE_RE.test(moduleName)) {
+        return { importable: false, error: `Invalid Python module name: "${moduleName}".` };
+    }
     try {
-        const res = await execFn(pythonPath, ['-c', 'import debugpy']);
+        const res = await execFn(pythonPath, ['-c', `import ${moduleName}`]);
         if (res.error) {
             return { importable: false, error: res.error.message };
         }
         if (res.status === 0) {
             return { importable: true };
         }
+        const stderrLines = (res.stderr || '')
+            .split(/\r?\n/)
+            .map((line) => line.trim())
+            .filter(Boolean);
+        const lastLine = stderrLines[stderrLines.length - 1] ?? '';
+        const cleanDetail = lastLine ? ` (${lastLine})` : '';
         return {
             importable: false,
-            error:
-                (res.stderr || '').trim() ||
-                `debugpy is not installed in "${pythonPath}". Install manually with: "${pythonPath}" -m pip install debugpy`,
+            error: `${moduleName} is not installed in "${pythonPath}"${cleanDetail}. Install manually with: "${pythonPath}" -m pip install ${moduleName}`,
         };
     } catch (err) {
         return { importable: false, error: err instanceof Error ? err.message : String(err) };
     }
+}
+
+export function probeDebugpyImportable(
+    pythonPath: string,
+    execFn: DebugpyExecFn = defaultAsyncExec,
+): Promise<DebugpyProbeResult> {
+    return probePythonModuleImportable(pythonPath, 'debugpy', execFn);
+}
+
+export interface DebugAdapterCheck {
+    readonly ready: boolean;
+    readonly missingExtensionId?: string;
+    readonly error?: string;
+}
+
+/**
+ * Check whether any installed VS Code extension contributes the `debugpy` debug
+ * adapter (for example `ms-python.debugpy`, which bundles its own `debugpy`
+ * wheel for launch sessions without requiring `debugpy` in the bench venv).
+ */
+export function hasInstalledDebugpyAdapter(extensions: ReadonlyArray<{ readonly packageJSON?: unknown }>): boolean {
+    for (const ext of extensions) {
+        const pkg = ext.packageJSON as { contributes?: { debuggers?: unknown } } | undefined;
+        const debuggers = pkg?.contributes?.debuggers;
+        if (!Array.isArray(debuggers)) {
+            continue;
+        }
+        if (
+            debuggers.some(
+                (entry) => entry && typeof entry === 'object' && (entry as { type?: unknown }).type === 'debugpy',
+            )
+        ) {
+            return true;
+        }
+    }
+    return false;
+}
+
+export async function checkDebugpyLaunchReady(
+    pythonPath: string,
+    hasDebugpyAdapterExtension: boolean,
+    probeFn: (py: string) => Promise<DebugpyProbeResult> = probeDebugpyImportable,
+): Promise<DebugAdapterCheck> {
+    if (!pythonPath.trim()) {
+        return { ready: false, error: 'Python interpreter path is empty.' };
+    }
+    if (hasDebugpyAdapterExtension) {
+        return { ready: true };
+    }
+    const probe = await probeFn(pythonPath);
+    if (probe.importable) {
+        return { ready: true };
+    }
+    return {
+        ready: false,
+        missingExtensionId: 'ms-python.debugpy',
+        error: 'The VS Code Python Debugger extension (ms-python.debugpy) is required to debug Frappe. Install it from Extensions and try again.',
+    };
 }
 
 export function checkTcpPortAvailable(
@@ -142,26 +213,38 @@ export function buildDebugpyConfig(req: DebugpyConfigRequest): {
         };
     }
 
-    const args: string[] = ['--site', req.site];
+    let args: string[] = ['--site', req.site];
     if (req.targetKind === 'web') {
         const webPort = readBenchWebserverPort(req.benchRoot, 8000);
         args.push('serve', '--port', String(webPort), '--noreload');
     } else if (req.targetKind === 'worker') {
         args.push('worker');
     } else if (req.targetKind === 'test') {
-        args.push('run-tests');
-        if (req.moduleDotted) {
-            args.push('--module', req.moduleDotted);
-        }
-        const selectors =
-            req.testSelectors && req.testSelectors.length > 0
-                ? req.testSelectors
-                : req.testClass
-                  ? [req.testMethod ? `${req.testClass}.${req.testMethod}` : req.testClass]
-                  : [];
-        for (const selector of selectors) {
-            if (selector.trim()) {
-                args.push('--test', selector.trim());
+        if (req.testSelector) {
+            args = buildRunTestsArgv({
+                site: req.site,
+                selector: req.testSelector,
+                verbose: true,
+                moduleListFilePath: req.moduleListFilePath,
+            });
+        } else {
+            args.push('--verbose', 'run-tests');
+            if (req.moduleDotted) {
+                args.push('--module', req.moduleDotted);
+            }
+            if (req.testClass?.trim()) {
+                args.push('--case', req.testClass.trim());
+            }
+            const methods =
+                req.testMethods && req.testMethods.length > 0
+                    ? req.testMethods
+                    : req.testMethod?.trim()
+                      ? [req.testMethod.trim()]
+                      : [];
+            for (const method of methods) {
+                if (method.trim()) {
+                    args.push('--test', method.trim());
+                }
             }
         }
     } else if (req.targetKind === 'patch') {

@@ -4,6 +4,10 @@ All notable changes to **Frappe Framework Support for VS Code** are documented i
 
 ## [Unreleased]
 
+### Added
+- **Frappe Test Management (`FrappeTestController`):** Enhanced static test discovery (custom `*TestCase`/`*TestSuite`/`BaseTest*` bases, transitive same-file subclasses, multi-line class headers, `async def test_*`, and exact `@parameterized.expand` runtime names), runnable **App → Module → File → Class → Method → Case** hierarchy with a Testing view toolbar toggle (**Group by Module** / **Flat File List**), version-aware (`v14`/`v15`/`v16+`) CLI selector planning (`--app`, `--module-def`, v16 `--module-list-path`, `--module`, `--case`, `--test`), JUnit XML + version-aware `--verbose` text result parsing with failure peek line locations, live redacted output streaming, `frappe-vscode.runAppTests` + Quick Menu Testing shortcuts, and fixed `--case`/`--test` `debugpy` test selectors.
+- **Reusable VS Code-themed approval dialog (`requestThemedApproval`):** Replaced native OS `modal: true` Tier-2 confirmation dialogs with a centered VS Code-themed transient Webview approval card (full command & context preview, Enter/Esc keyboard shortcuts, auto-closing on decision) for bench operations, test runs, `allow_tests` site enablement, and test debugging.
+
 ### Changed
 - Redesigned the **Frappe Bench Dashboard** (`frappe-vscode.showBenchDashboard`) as a 6-tab React management console (`Overview`, `Sites`, `Apps`, `Processes`, `Maintenance`, `Health`) with inline forms (New Site, Backups verify/restore/clone, New App, Get App, Reload Doc, Export Fixtures), explicit per-site actions, live validation, non-blocking refreshes with draft persistence, Tier-2 confirmation markers, and a collapsible Recent Activity strip, backed by a shared `BenchWorkflows` service also used by Command Palette QuickPick commands.
 

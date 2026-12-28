@@ -244,7 +244,8 @@ export class FrappeSemanticTokensManager implements vscode.DocumentSemanticToken
                           filter.pattern.toLowerCase().endsWith('patches.txt'),
                   )
                 : getDocumentSelector().filter(
-                      (filter) => typeof filter.language === 'string' && getBucketForLanguage(filter.language) === bucket,
+                      (filter) =>
+                          typeof filter.language === 'string' && getBucketForLanguage(filter.language) === bucket,
                   );
         this._registrations.get(bucket)?.dispose();
         this._legends.set(bucket, legend);

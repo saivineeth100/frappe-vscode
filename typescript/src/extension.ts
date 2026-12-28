@@ -20,8 +20,10 @@ import {
     loadServerDefaults,
     onDidChangeConfiguration,
     PythonEnvironmentsProvider,
+    registerCommand,
     registerLanguageStatusItem,
     registerLogger,
+    requestThemedApproval,
     restartServer,
     traceError,
     traceLog,
@@ -44,6 +46,7 @@ import { FrappeMcpProvider, ensureMcpStdioLauncher } from './mcp/mcpProvider';
 import { FrappeSemanticTokensManager } from './semantic/semanticTokensProvider';
 import { SkillAppVersion } from './skills/skillSync';
 import { FrappeTestController } from './testing/frappeTestController';
+import { FrappeMajorVersion, normalizeFrappeMajorVersion, TestTreeLayout } from './testing/frappeTestCore';
 import { FrappeLanguageClient, TreeViewHelper } from './tree_view_helper';
 import { FrappeAiWebviewProvider } from './views/ai_mcp_webview';
 import { DocTypeGraphPanel } from './views/doctype_graph_webview';
@@ -122,6 +125,7 @@ let activeLogStreamer: FrappeLogStreamer | undefined;
 let activeBenchRoot: string | undefined;
 let activeInterpreterPath: string | undefined;
 let activeBenchApps: SkillAppVersion[] = [];
+let activeFrappeMajorVersion: FrappeMajorVersion = FrappeMajorVersion.Unknown;
 let defaultBenchSite: string | undefined;
 let availableBenchSites: string[] = [];
 let isRestarting = false;
@@ -140,7 +144,8 @@ async function stopCurrentClient(): Promise<void> {
     await setBenchContextKey(false);
     mcpProvider?.clearAll();
     semanticTokensManager?.attachClient(undefined);
-    activeTestController?.setBenchContext(undefined, undefined);
+    activeFrappeMajorVersion = FrappeMajorVersion.Unknown;
+    activeTestController?.setBenchContext(undefined, undefined, FrappeMajorVersion.Unknown);
     activeLogStreamer?.setBenchRoot(undefined, undefined);
     activeBenchRoot = undefined;
     activeBenchApps = [];
@@ -183,21 +188,20 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     webviewRegistry = new WebviewRegistry();
     effectGateway = new EffectGateway(createNodeEffectExecutor(), {
         isWorkspaceTrusted: () => vscode.workspace.isTrusted,
-        confirmTier2: async (confirmCtx) => {
-            const detailLines = [
-                `Host: ${confirmCtx.hostId}`,
-                `Bench: ${confirmCtx.benchRoot}`,
-                ...(confirmCtx.site ? [`Site: ${confirmCtx.site}`] : []),
-                `Command: ${confirmCtx.redactedCommandPreview}`,
-                ...(confirmCtx.summary ? [confirmCtx.summary] : []),
-            ];
-            const choice = await vscode.window.showWarningMessage(
-                `Confirm Frappe Bench operation: ${confirmCtx.operation}`,
-                { modal: true, detail: detailLines.join('\n') },
-                'Proceed',
-            );
-            return choice === 'Proceed';
-        },
+        confirmTier2: async (confirmCtx) =>
+            requestThemedApproval({
+                title: `Confirm Frappe Bench Operation: ${confirmCtx.operation}`,
+                confirmLabel: 'Proceed',
+                confirmIcon: 'shield',
+                cancelLabel: 'Cancel',
+                summary: confirmCtx.summary,
+                contextFacts: [
+                    { label: 'Host', value: confirmCtx.hostId },
+                    ...(confirmCtx.site ? [{ label: 'Site', value: confirmCtx.site }] : []),
+                    { label: 'Bench', value: confirmCtx.benchRoot },
+                ],
+                commandPreview: confirmCtx.redactedCommandPreview,
+            }),
     });
 
     const pythonProvider = new PythonEnvironmentsProvider(TOOL_CONFIG);
@@ -298,6 +302,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         getActiveSite,
         effectGateway,
         () => activeInterpreterPath,
+        context.workspaceState,
     );
     activeTestController = testController;
     const graphPanel = new DocTypeGraphPanel(
@@ -331,7 +336,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
             }
             await context.workspaceState.update(activeSiteStateKey, site);
             configureEditor(lsClient, site);
-            testController.setBenchContext(activeBenchRoot, site);
+            testController.setBenchContext(activeBenchRoot, site, activeFrappeMajorVersion);
             logStreamer.setBenchRoot(activeBenchRoot, site);
         },
         updateDiscoveredSites: (sites: string[], defaultSite?: string) => {
@@ -346,7 +351,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         configureEditor: () => configureEditor(),
         onSitesUpdated: () => {
             const site = getActiveSite();
-            testController.setBenchContext(activeBenchRoot, site);
+            testController.setBenchContext(activeBenchRoot, site, activeFrappeMajorVersion);
             logStreamer.setBenchRoot(activeBenchRoot, site);
             benchFeature.updateSiteStatusBar();
         },
@@ -354,7 +359,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
     const syncBenchContextUI = () => {
         const site = getActiveSite();
-        testController.setBenchContext(activeBenchRoot, site);
+        testController.setBenchContext(activeBenchRoot, site, activeFrappeMajorVersion);
         logStreamer.setBenchRoot(activeBenchRoot, site);
         benchFeature.updateSiteStatusBar();
     };
@@ -368,6 +373,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         testController,
         graphPanel,
         logStreamer,
+        registerCommand(`${serverId}.runAppTests`, (appName?: string) => testController.runAppTests(appName)),
+        registerCommand(`${serverId}.groupTestsByModule`, () => testController.setTreeLayout(TestTreeLayout.ByModule)),
+        registerCommand(`${serverId}.ungroupTestsByModule`, () =>
+            testController.setTreeLayout(TestTreeLayout.FlatFiles),
+        ),
         ...benchFeature.disposables,
     );
 
@@ -547,6 +557,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                                     }
                                     const payload = validateBenchDetectedPayload(raw);
                                     activeBenchApps = payload.apps;
+                                    activeFrappeMajorVersion = normalizeFrappeMajorVersion(
+                                        payload.frappeMajorVersion,
+                                        payload.resolvedRegistryVersion,
+                                    );
                                     defaultBenchSite = payload.defaultSite;
                                     availableBenchSites = payload.availableSites;
                                     if (activeSessionId && sessionManager) {

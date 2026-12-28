@@ -3,10 +3,11 @@ import * as path from 'node:path';
 import * as vscode from 'vscode';
 import {
     buildDebugpyConfig,
+    checkDebugpyLaunchReady,
     checkTcpPortAvailable,
     DebugTargetKind,
+    hasInstalledDebugpyAdapter,
     mergeLaunchConfigAdditively,
-    probeDebugpyImportable,
 } from '../commands/debug_commands';
 import { EffectGateway } from '../commands/effects';
 import { registerCommand } from '../common';
@@ -263,12 +264,22 @@ export function registerInspectorFeature(deps: InspectorFeatureDeps): vscode.Dis
                     return;
                 }
                 if (built.config.request === 'launch') {
-                    const probe = await probeDebugpyImportable(built.config.python ?? '');
-                    if (!probe.importable) {
-                        void vscode.window.showWarningMessage(
-                            probe.error ??
-                                `debugpy is not available in "${built.config.python ?? ''}". Install it manually before launching.`,
+                    const debugReady = await checkDebugpyLaunchReady(
+                        built.config.python ?? '',
+                        hasInstalledDebugpyAdapter(vscode.extensions.all),
+                    );
+                    if (!debugReady.ready) {
+                        const action = debugReady.missingExtensionId ? 'Install Python Debugger' : undefined;
+                        const choice = await vscode.window.showWarningMessage(
+                            debugReady.error ?? 'Python Debugger (ms-python.debugpy) is required to debug Frappe.',
+                            ...(action ? [action] : []),
                         );
+                        if (choice === action && debugReady.missingExtensionId) {
+                            await vscode.commands.executeCommand(
+                                'workbench.extensions.search',
+                                debugReady.missingExtensionId,
+                            );
+                        }
                         return;
                     }
                 } else if (built.config.connect?.port) {
