@@ -135,5 +135,72 @@ class TestRuleCatalogIntegrity(unittest.TestCase):
         self.assertGreater(validated_snippets, 0)
 
 
+from enum import StrEnum
+
+
+class TestRuleEnumsAndCodeHygiene(unittest.TestCase):
+    def test_diagnostic_rule_sets_use_strenum(self) -> None:
+        from frappe_engine.diagnostics.rules import correctness, doctype, security, ux
+
+        for val in ux._PY_UX_CALLEES:
+            self.assertIsInstance(val, StrEnum)
+        for val in security._FS_CALLEES | security._DYNAMIC_EXEC_CALLEES | security._TEMPLATE_CALLEES:
+            self.assertIsInstance(val, StrEnum)
+        for val in correctness._RAW_CACHE_METHODS | correctness._LOCAL_PROXY_TARGETS:
+            self.assertIsInstance(val, StrEnum)
+        for val in doctype._TABLE_FIELDTYPES:
+            self.assertIsInstance(val, StrEnum)
+
+    def test_rules_correctness_reassignment_and_zero_raw_string_frozensets_in_rules(self) -> None:
+        import re as _re
+        from frappe_engine.diagnostics.context import ValidationRequest
+        from frappe_engine.diagnostics.service import ValidationService
+        from frappe_engine.models import (
+            AnalysisSource,
+            BufferRevision,
+            SourceLanguage,
+            digest_source_text,
+        )
+
+        # Reassigned cached doc variable should NOT trigger FR-CR-011
+        code = (
+            "import frappe\n"
+            "def f():\n"
+            "    doc = frappe.get_cached_doc('User', 'Administrator')\n"
+            "    doc = frappe.get_doc('User', 'Administrator')\n"
+            "    doc.first_name = 'Admin'\n"
+        )
+        svc = ValidationService()
+        res = svc.validate(
+            ValidationRequest(
+                source=AnalysisSource(
+                    canonical_path="/tmp/test_rebind.py",
+                    origin="live_editor",
+                    language=SourceLanguage.PYTHON,
+                    text=code,
+                    revision=BufferRevision(
+                        document_instance=1,
+                        editor_version=1,
+                        change_generation=1,
+                        text_digest=digest_source_text(code),
+                    ),
+                    source_generation=1,
+                ),
+                rel_path="my_app/test_rebind.py",
+                app_name="my_app",
+            )
+        )
+        self.assertFalse(any(f.rule_id == "FR-CR-011" for f in res.findings))
+
+        # Zero raw string frozenset({...}) in python/frappe_engine/diagnostics/rules/
+        rules_dir = (REPO_ROOT / "python") / "frappe_engine" / "diagnostics" / "rules"
+        raw_fs_re = _re.compile(r'frozenset\(\s*\{')
+        offenders = []
+        for pyf in sorted(rules_dir.glob("*.py")):
+            txt = pyf.read_text(encoding="utf-8")
+            if raw_fs_re.search(txt):
+                offenders.append(pyf.name)
+        self.assertEqual(offenders, [], f"Found raw string frozenset({{...}}) in rules/: {offenders}")
+
 if __name__ == "__main__":
     unittest.main()

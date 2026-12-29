@@ -63,11 +63,11 @@ No production Semgrep dependency, alternative parser or compatibility runner is 
 | Individual rules | `python/tests/diagnostics/rules/test_<category>.py` |
 | Planner and transformations | `test_fix_planner.py`, `test_fix_edits.py`, `test_fix_local.py`, `test_fix_cross_file.py` in diagnostics tests |
 | Cache and service | `test_cache.py`, `test_service.py` |
-| Real protocol | `test_lsp_diagnostics.py`, `test_lsp_actions.py`, `test_mcp_validation.py`; existing `python/tests/lsp_test_client/` |
-| TypeScript helper tests | `typescript/test/diagnostics.test.ts` using the existing top-level Node test glob |
-| Actual host | `typescript/test/host/diagnosticsHost.test.ts` and separate host `tsconfig.json`; test-only installed-package driver |
-| Parity and traceability | `python/tests/diagnostics/fixtures/upstream/`, `cases.json`, `runtime-contracts.json`, `verify_traceability.py` |
-| Packaging and performance | `python/tests/diagnostics/test_packaging.py`, `test_performance.py`, `fixtures/benchmark_corpus.py` |
+| Real protocol | `python/tests/diagnostics/test_lsp_diagnostics.py`, `python/tests/mcp/test_mcp_validation.py`, `python/tests/lsp/test_server_stdio.py`; existing `python/tests/lsp_test_client/` |
+| TypeScript helper tests | `typescript/test/diagnostics/diagnosticsSettings.test.ts` (and feature folders under `typescript/test/<feature>/`) via `typescript/test/run_unit_tests.mjs` |
+| Actual host | `typescript/test/e2e/suite/diagnostics/diagnosticsAndFixes.e2e.test.ts` (and sibling feature suites under `typescript/test/e2e/suite/`) via `tsconfig.e2e.json` against the `.devcontainer` Frappe Bench |
+| Parity and traceability | `python/tests/diagnostics/fixtures/upstream/`, `python/tests/diagnostics/test_semgrep_parity.py` |
+| Packaging and performance | `python/tests/architecture/test_packaging.py`, `python/tests/diagnostics/test_diag_perf.py`, `python/tests/storage/test_perf_smoke.py` |
 
 These are specified test owners, not assertions that the files already exist. Synthetic fixtures use isolated authorized temporary benches, explicit site membership, actual source and index contributions, independent expected ranges and deterministic barriers. Fixture code is parsed, not imported or executed. Mutable fixture state is isolated per case. Original Semgrep fixtures are preserved byte-for-byte under their MIT license and are never treated as runtime code.
 

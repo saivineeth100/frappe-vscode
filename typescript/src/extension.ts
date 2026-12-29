@@ -42,7 +42,7 @@ import { registerBenchFeature } from './features/registerBenchFeature';
 import { getAuthorizedRoots, openFrappeDirFile, registerEditorFeature } from './features/registerEditorFeature';
 import { registerInspectorFeature } from './features/registerInspectorFeature';
 import { registerWorkbenchFeature } from './features/registerWorkbenchFeature';
-import { FrappeMcpProvider, ensureMcpStdioLauncher } from './mcp/mcpProvider';
+import { FrappeMcpProvider, McpReadyPayload, ensureMcpStdioLauncher } from './mcp/mcpProvider';
 import { FrappeSemanticTokensManager } from './semantic/semanticTokensProvider';
 import { SkillAppVersion } from './skills/skillSync';
 import { FrappeTestController } from './testing/frappeTestController';
@@ -173,7 +173,17 @@ async function stopCurrentClient(): Promise<void> {
     }
 }
 
-export async function activate(context: vscode.ExtensionContext): Promise<void> {
+export interface FrappeExtensionTestApi {
+    readonly getClient: () => FrappeLanguageClient | undefined;
+    readonly getMcpEndpoint: () => McpReadyPayload | undefined;
+    readonly getTreeViewHelper: () => TreeViewHelper | undefined;
+    readonly getTestController: () => FrappeTestController | undefined;
+    readonly getActiveBenchRoot: () => string | undefined;
+    readonly getActiveSite: () => string | undefined;
+    readonly getStorageDir: () => string;
+}
+
+export async function activate(context: vscode.ExtensionContext): Promise<FrappeExtensionTestApi | undefined> {
     disposed = false;
 
     const serverInfo = loadServerDefaults(EXTENSION_ROOT_DIR);
@@ -763,6 +773,19 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
             traceError(`Frappe extension startup failed: ${err}`);
         }
     });
+
+    if (context.extensionMode === vscode.ExtensionMode.Test) {
+        return {
+            getClient: () => lsClient,
+            getMcpEndpoint: () => mcpProvider?.getLatestEndpoint(),
+            getTreeViewHelper: () => treeViewHelper,
+            getTestController: () => activeTestController,
+            getActiveBenchRoot: () => activeBenchRoot,
+            getActiveSite,
+            getStorageDir: () => context.globalStorageUri.fsPath,
+        };
+    }
+    return undefined;
 }
 
 export async function deactivate(): Promise<void> {

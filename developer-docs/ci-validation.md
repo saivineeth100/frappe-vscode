@@ -2,7 +2,7 @@
 
 [User guide](../docs/ci-validation.md) · [Protocols](protocols.md) · [Verification](verification-and-release.md)
 
-The headless adapter is `python/validate_ci.py`. Its focused tests are in `python/tests/test_ci_validation.py`. It reuses the engine, validation service and diagnostic registry. It does not introduce a second scanner, rules, profiles, cache, privileged tool or effect path.
+The headless adapter is `python/validate_ci.py`. Its focused tests are in `python/tests/ci/test_validate_ci.py`. It reuses the engine, validation service and diagnostic registry. It does not introduce a second scanner, rules, profiles, cache, privileged tool or effect path.
 
 ## Invocation and outcome
 

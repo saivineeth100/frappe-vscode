@@ -251,12 +251,32 @@ def tests(session: nox.Session) -> None:
 
 @nox.session(venv_backend="none")
 def e2e(session: nox.Session) -> None:
-    """Build production bundle and run VS Code Extension Host E2E tests."""
+    """Build production bundle and run VS Code Extension Host E2E tests against the real Frappe Bench."""
+    bench_root = os.environ.get("FRAPPE_E2E_BENCH", "/home/frappe/bench-data/frappe-bench")
+    if pathlib.Path(bench_root, "Procfile").is_file() and not os.environ.get("FRAPPE_E2E_SKIP_SEED"):
+        session.run("bash", ".devcontainer/setup-e2e-app.sh", external=True)
     session.run("npm", "run", "package", external=True)
     if sys.platform.startswith("linux") and not os.environ.get("DISPLAY") and shutil.which("xvfb-run"):
         session.run("xvfb-run", "-a", "npm", "run", "test:e2e", external=True)
     else:
         session.run("npm", "run", "test:e2e", external=True)
+
+
+@nox.session(venv_backend="none")
+def e2e_docker(session: nox.Session) -> None:
+    """Start the .devcontainer Frappe Bench stack and run the full E2E suite inside the frappe container."""
+    compose = ["docker", "compose", "-f", ".devcontainer/docker-compose.yml"]
+    session.run(*compose, "up", "-d", "--build", external=True)
+    exec_frappe = [*compose, "exec", "-T", "-u", "frappe", "frappe", "bash", "-lc"]
+    session.run(
+        *exec_frappe,
+        "python -m pip install --disable-pip-version-check --user -r python/requirements-dev.txt "
+        "&& python -m nox -s setup "
+        "&& bash .devcontainer/setup-bench.sh "
+        "&& bash .devcontainer/setup-e2e-app.sh "
+        "&& python -m nox -s e2e",
+        external=True,
+    )
 
 
 @nox.session(venv_backend="none")

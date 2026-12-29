@@ -276,11 +276,31 @@ Runs `npm run lint`, `npm run typecheck`, `npm run format-check`, `python -m com
 
 ## 12. Testing
 
-Run the TypeScript helper tests, bundled Python import checks, and Python unit/MCP/security/LSP tests via Nox (the same entrypoints used in CI):
+Tests are organized by feature across Python (`python/tests/<feature>/`), TypeScript unit tests (`typescript/test/<feature>/`), and real VS Code Extension Host E2E tests (`typescript/test/e2e/suite/<feature>/`):
+
+| Suite | Feature Folders | Runner |
+| --- | --- | --- |
+| **Python unit & protocol** | `architecture/`, `storage/`, `parsers/`, `diagnostics/`, `editor/`, `explorer/`, `lsp/`, `mcp/`, `live_workbench/`, `ci/` | `python -m unittest discover -s python/tests -p "test_*.py"` or `pytest python/tests` |
+| **TypeScript unit** | `bench/`, `security/`, `diagnostics/`, `editor/`, `explorer/`, `testing/`, `logs/`, `workbench/`, `ai/` | `npm test` (`typescript/test/run_unit_tests.mjs`) |
+| **Real Extension Host E2E** | `lifecycle/`, `editor/`, `diagnostics/`, `storage/`, `explorer/`, `bench/`, `testing/`, `workbench/`, `ai/` | `python -m nox -s e2e` (inside `.devcontainer`) or `python -m nox -s e2e_docker` (from host) |
+
+Run the TypeScript unit tests, bundled Python import checks, and Python test suite via Nox (the same entrypoints used in CI):
 
 ```bash
 python -m nox -s tests
-python -m nox -s e2e      # Builds production bundle and runs VS Code Extension Host E2E tests
+```
+
+Run the real VS Code Extension Host E2E suite against the `.devcontainer` Frappe Bench (real Frappe, MariaDB, Redis, `bench` CLI, and `bench serve` — no dummy bench fixtures):
+
+```bash
+# Inside the attached Dev Container (recommended):
+python -m nox -s e2e
+
+# Target a single E2E feature suite during local iteration:
+FRAPPE_E2E_GREP="Diagnostics" xvfb-run -a npm run test:e2e
+
+# Or run from a host machine outside the Dev Container via Docker Compose:
+python -m nox -s e2e_docker
 ```
 
 Or run the Python test suite directly:
@@ -293,7 +313,7 @@ pytest python/tests
 ```
 
 Manual end-to-end verification in the Extension Development Host:
-1. Confirm the **Frappe → Apps** Activity Bar view populates installed apps, modules, DocTypes, and reports.
+1. Confirm the **Frappe → Explorer** Activity Bar view populates installed apps, modules, DocTypes, and reports.
 2. In a Python file inside a Frappe app, verify DocType autocomplete works for `frappe.get_list("...")` and `frappe.qb.DocType("...")`.
 
 ---

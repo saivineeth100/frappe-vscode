@@ -25,12 +25,15 @@ services:
     image: docker.io/redis:alpine
 
   frappe:
-    image: docker.io/frappe/bench:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
     user: root
     command: >
       bash -c 'chown -R frappe:frappe /home/frappe/bench-data && exec sleep infinity'
     environment:
       SHELL: /bin/bash
+      FRAPPE_BRANCH: ${FRAPPE_BRANCH:-version-16}
     depends_on:
       mariadb:
         condition: service_healthy

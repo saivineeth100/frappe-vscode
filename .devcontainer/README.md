@@ -22,4 +22,13 @@ The site is `frappe-vscode.localhost`; its initial administrator password is
 `frappe-vscode.benchPath` points the extension at the container Bench. This is
 needed because the extension source and Bench deliberately have separate roots.
 
+## Running E2E tests inside the Dev Container
+
+The Dev Container image (`.devcontainer/Dockerfile`) extends `docker.io/frappe/bench:latest` with `xvfb` and headless Electron libraries so the real VS Code Extension Host E2E suite runs directly against `/home/frappe/bench-data/frappe-bench` (using the same container stack as GitHub Actions CI):
+
+```bash
+bash .devcontainer/setup-e2e-app.sh   # Idempotently provisions & migrates the real `e2e_demo` app
+python -m nox -s e2e                  # Runs all 10 feature-based E2E suites against the live bench
+```
+
 For full build, debugging, packaging, publishing, and dependency maintenance instructions, see [developer-docs/dev.md](../developer-docs/dev.md).

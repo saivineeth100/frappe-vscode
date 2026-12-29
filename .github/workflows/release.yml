@@ -62,12 +62,35 @@ jobs:
       - name: Run TypeScript & Python unit tests
         run: python -m nox -s tests
 
-      - name: Run VS Code Extension Host E2E tests
-        run: python -m nox -s e2e
+  verify-e2e:
+    name: Verify E2E on Real Frappe Bench (.devcontainer)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Start .devcontainer Frappe Bench stack
+        run: docker compose -f .devcontainer/docker-compose.yml up -d --build
+
+      - name: Provision real Frappe Bench & run E2E suite
+        run: |
+          docker compose -f .devcontainer/docker-compose.yml exec -T -u frappe frappe bash -lc '
+            set -euo pipefail
+            python -m pip install --disable-pip-version-check --user -r python/requirements-dev.txt
+            python -m nox -s setup
+            bash .devcontainer/setup-bench.sh
+            bash .devcontainer/setup-e2e-app.sh
+            python -m nox -s e2e
+          '
+
+      - name: Tear down Docker Compose stack
+        if: always()
+        run: docker compose -f .devcontainer/docker-compose.yml down -v
 
   package-targets:
     name: Package Platform VSIX (${{ matrix.target }})
-    needs: [verify]
+    needs: [verify, verify-e2e]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false

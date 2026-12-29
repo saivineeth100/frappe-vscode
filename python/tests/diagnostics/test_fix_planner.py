@@ -289,5 +289,121 @@ class TestFixPlannerCore(unittest.TestCase):
         self.assertEqual(lsp_win["documentChanges"][0]["textDocument"]["uri"], "file:///C:/Users/My%20User/app.py")
 
 
+from dataclasses import replace as _fp_replace
+from types import SimpleNamespace as _FpNS
+import lsprotocol.types as _fp_lsp
+from frappe_engine.diagnostics.context import ValidationRequest as _FpValReq
+from frappe_engine.diagnostics.models import BranchState as _FpBranchState
+from frappe_engine.diagnostics.prospective import ProspectiveProofResult as _FpProofRes, ProspectiveStatus as _FpProspStatus
+from frappe_engine.diagnostics.service import ValidationService as _FpValSvc
+from frappe_engine.registry import get_registry as _fp_get_registry
+from frappe_lsp.code_actions import LspCodeActionProvider as _FpActionProv
+from frappe_lsp.diagnostics import LspDiagnosticsController as _FpDiagCtrl
+from tests._helpers import make_analysis_source as _fp_src, make_test_finding as _fp_finding
+
+
+def _fp_apply_lsp_edits(text: str, edit: _fp_lsp.WorkspaceEdit) -> str:
+    smap = SourceMap(text)
+    edits: list[tuple[int, int, str]] = []
+    if edit.document_changes:
+        for ch in edit.document_changes:
+            if isinstance(ch, _fp_lsp.TextDocumentEdit):
+                for te in ch.edits:
+                    s = smap.from_position(te.range.start.line, te.range.start.character)
+                    e = smap.from_position(te.range.end.line, te.range.end.character)
+                    edits.append((s, e, te.new_text))
+    for s, e, new_txt in sorted(edits, key=lambda x: (x[0], x[1]), reverse=True):
+        text = text[:s] + new_txt + text[e:]
+    return text
+
+
+class TestFixPlannerGuardsAndIntegration(unittest.TestCase):
+    def test_planner_plan_fix_all_guards_non_clean_prospective_statuses(self) -> None:
+        text = 'app_name = "my_app"\njenv = {"methods": []}\n'
+        start = text.index("jenv")
+        src = _fp_src("/hooks.py", text)
+        finding = _fp_finding(
+            src,
+            "FR-HK-012",
+            SourceSpan(start, start + 4),
+            "Deprecated hook jenv",
+            fields={"hook": "jenv", "replacement": "jinja"},
+        )
+        planner = FixPlanner()
+
+        for bad_status in (
+            _FpProspStatus.INCONCLUSIVE,
+            _FpProspStatus.EXCEEDS_BOUNDS,
+            _FpProspStatus.TIMED_OUT,
+        ):
+            fake_prospective = _FpNS(
+                verify_edit=lambda *_a, _s=bad_status, **_kw: _FpProofRes(
+                    status=_s,
+                    target_eliminated=False,
+                    needs_confirmation=True,
+                    reason="unverified",
+                )
+            )
+            plan = planner.plan_fix_all((finding,), src, prospective=fake_prospective)
+            self.assertIsNotNone(plan)
+            self.assertTrue(
+                plan.needs_confirmation and plan.edit.needs_confirmation,
+                f"plan_fix_all must require confirmation on {bad_status}",
+            )
+
+    def test_version_profile_withholds_api_and_hook_rules_when_clamped(self) -> None:
+        svc = _FpValSvc()
+        reg15 = _fp_get_registry(15)
+        clamped_reg = _fp_replace(reg15, clamped=True)
+        # Pick a removed Python method from v15 registry
+        removed_api = next(iter(reg15.removed_py_methods.keys()))
+        code = f"import frappe\n\ndef run():\n    {removed_api}()\n"
+        src = _fp_src("/bench/apps/demo/demo/a.py", code, SourceLanguage.PYTHON)
+
+        res_unclamped = svc.validate(_FpValReq(source=src, app_name="demo", rel_path="demo/a.py", registry=reg15))
+        self.assertTrue(any(f.rule_id == "FR-API-001" for f in res_unclamped.findings))
+
+        res_clamped = svc.validate(_FpValReq(source=src, app_name="demo", rel_path="demo/a.py", registry=clamped_reg))
+        self.assertFalse(any(f.rule_id == "FR-API-001" for f in res_clamped.findings))
+        self.assertTrue(
+            any(
+                b.ref.rule_id == "FR-API-001" and b.state is _FpBranchState.UNAVAILABLE
+                for b in res_clamped.coverage.branches
+            )
+        )
+
+    def test_real_validation_to_lsp_fix_all_replaces_deprecated_api(self) -> None:
+        published: list[tuple[str, list[_fp_lsp.Diagnostic]]] = []
+        controller = _FpDiagCtrl(publish_fn=lambda uri, _v, diags: published.append((uri, diags)))
+        provider = _FpActionProv(controller=controller)
+        reg = _fp_get_registry(15)
+        # Use a removed Python API with concrete replaced_by in v15
+        dep_api = None
+        dep_repl = None
+        for name, info in reg.removed_py_methods.items():
+            repl = getattr(info, "replaced_by", None)
+            if repl and name != repl:
+                dep_api = name
+                dep_repl = repl
+                break
+        assert dep_api and dep_repl
+
+        code = f"import frappe\n\ndef run():\n    return {dep_api}('ToDo', 'T1')\n"
+        uri = "file:///bench/apps/demo/demo/api_use.py"
+        controller.validate_open_document_sync(
+            uri=uri,
+            fs_path="/bench/apps/demo/demo/api_use.py",
+            text=code,
+            version=1,
+            app_name="demo",
+            rel_path="demo/api_use.py",
+            registry=reg,
+        )
+        ws_edit = provider.plan_fix_all(uri=uri, document_version=1)
+        self.assertIsNotNone(ws_edit)
+        updated = _fp_apply_lsp_edits(code, ws_edit)
+        self.assertIn(dep_repl, updated)
+        self.assertNotIn(dep_api, updated)
+
 if __name__ == "__main__":
     unittest.main()
