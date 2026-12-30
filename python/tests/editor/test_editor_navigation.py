@@ -156,9 +156,10 @@ class TestEditorNavigation(unittest.TestCase):
         # Line 4 (0-indexed) is top-level `def execute():`, NOT line 1 nested `Helper.execute`
         self.assertEqual(locs[0].range.start.line, 4)
 
-        # Inline execute: unresolved symbol returns empty
+        # Inline execute: unresolved symbol returns empty (use bench app symbol so host-installed frappe never shadows it)
+        unresolved_src = "execute:demo_app.api.nonexistent_fn()\n"
         inline_locs = self.nav.definition_in_patches_txt(
-            src, self.patches_txt, lsp.Position(line=3, character=10)
+            unresolved_src, self.patches_txt, lsp.Position(line=0, character=25)
         )
         self.assertEqual(inline_locs, [])
 

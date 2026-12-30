@@ -296,5 +296,39 @@ class TestPackagingVerificationAndWorkflows(unittest.TestCase):
         ci_text = (repo_root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         self.assertIn("python -m nox -s build_package", ci_text)
 
+    def test_pytest_conftest_adds_python_and_bundled_libs_paths(self) -> None:
+        import subprocess
+
+        conftest_path = ROOT_DIR / "python" / "tests" / "conftest.py"
+        self.assertTrue(conftest_path.is_file(), f"Missing {conftest_path} for standalone pytest runs")
+
+        python_dir = (ROOT_DIR / "python").resolve()
+        bundled_libs = (ROOT_DIR / "bundled" / "libs").resolve()
+        probe = (
+            "import importlib.util, pathlib, sys; "
+            f"conftest = pathlib.Path({str(conftest_path)!r}); "
+            f"python_dir = pathlib.Path({str(python_dir)!r}).resolve(); "
+            f"bundled = pathlib.Path({str(bundled_libs)!r}).resolve(); "
+            "sys.path[:] = [p for p in sys.path if pathlib.Path(p or '.').resolve() not in {python_dir, bundled}]; "
+            "spec = importlib.util.spec_from_file_location('pytest_conftest_probe', conftest); "
+            "mod = importlib.util.module_from_spec(spec); "
+            "spec.loader.exec_module(mod); "
+            "resolved = [pathlib.Path(p).resolve() for p in sys.path if p]; "
+            "assert python_dir in resolved, resolved; "
+            "assert (not bundled.is_dir()) or (bundled in resolved), resolved; "
+            "import lsprotocol.types; "
+            "assert (not bundled.is_dir()) or pathlib.Path(lsprotocol.types.__file__).resolve().is_relative_to(bundled), lsprotocol.types.__file__; "
+            "print('OK', lsprotocol.types.__file__)"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-I", "-c", probe],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, f"stderr: {proc.stderr}\nstdout: {proc.stdout}")
+        self.assertIn("OK ", proc.stdout)
+
 if __name__ == "__main__":
     unittest.main()
