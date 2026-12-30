@@ -28,6 +28,28 @@
                 "reveal": "never",
                 "group": "watchers"
             },
+            "group": "build"
+        },
+        {
+            "label": "npm: watch:e2e",
+            "type": "shell",
+            "command": "npm run watch:e2e",
+            "problemMatcher": "$tsc-watch",
+            "isBackground": true,
+            "presentation": {
+                "reveal": "never",
+                "group": "watchers"
+            },
+            "group": "build"
+        },
+        {
+            "label": "watch: all",
+            "dependsOn": ["npm: watch", "npm: watch:e2e"],
+            "dependsOrder": "parallel",
+            "problemMatcher": [],
+            "runOptions": {
+                "runOn": "folderOpen"
+            },
             "group": {
                 "kind": "build",
                 "isDefault": true
