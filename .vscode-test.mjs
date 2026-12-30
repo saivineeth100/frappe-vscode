@@ -118,6 +118,9 @@ export default defineConfig({
     label: 'Frappe VS Code E2E',
     files: 'out/test/e2e/suite/**/*.e2e.test.js',
     workspaceFolder: benchDir,
+    // Our local ms-python.python shim in --extensions-dir satisfies package.json's
+    // extensionDependencies without silently downloading 150+ MB from the Marketplace.
+    skipExtensionDependencies: true,
     mocha: {
         ui: 'tdd',
         timeout: 120_000,
