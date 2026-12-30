@@ -1,6 +1,59 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
-"""Shared local and CI task runner for Frappe VS Code."""
+"""Unified local, Dev Container, and CI task runner for Frappe VS Code.
+
+All contributor setup, static checks, unit tests, Extension Host E2E tests,
+VSIX packaging, and dependency refreshes go through this file so local hosts,
+``.devcontainer/``, and GitHub Actions (``.github/workflows/ci.yml`` and
+``release.yml``) run identical steps.
+
+Bootstrap (one-time per environment)
+------------------------------------
+Inside ``.devcontainer``, ``.devcontainer/setup-dev-venv.sh`` creates an
+isolated repo-root virtualenv (``/workspace/frappe-vscode/.venv``) and installs
+``python/requirements-dev.txt`` automatically. On a local host outside Docker::
+
+    python3 -m venv .venv
+    source .venv/bin/activate      # Windows: .venv\\Scripts\\activate
+    python -m pip install -r python/requirements-dev.txt
+
+Common commands
+---------------
+- ``python -m nox``                              Run default sessions (``setup``, ``lint``, ``tests``)
+- ``python -m nox -s setup``                     Install Node deps, ``bundled/libs/``, ``bundled/native/``, and ``pytest``
+- ``python -m nox -s lint``                      ESLint, 4x ``tsc``, Prettier, ``compileall``, package & docs parity
+- ``python -m nox -s tests``                     TS unit tests, bundled import probe, and full ``pytest`` suite
+- ``python -m nox -s tests -- -k diagnostics``   Forward extra ``pytest`` arguments
+- ``python -m nox -s e2e``                       Debuggable dev E2E against live bench (unminified + source maps)
+- ``python -m nox -s e2e -- Diagnostics``        Filter E2E suites via Mocha grep
+- ``python -m nox -s e2e -- --packaged``         Build, CLI-install, and test the real ``frappe-vscode.vsix``
+- ``python -m nox -s e2e -- --vsix=ext.vsix``    Test a specific prebuilt ``.vsix`` archive
+- ``python -m nox -s e2e_docker``                Run dev E2E inside ``.devcontainer`` from host (keeps stack warm)
+- ``python -m nox -s e2e_docker -- --packaged``  Exact CI E2E command (packaged ``.vsix`` inside ``.devcontainer``)
+- ``python -m nox -s e2e_docker -- --teardown``  Tear down containers & volumes after E2E finishes
+- ``python -m nox -s build_package``             Build and verify ``frappe-vscode.vsix`` without mutating lockfiles
+- ``python -m nox -s update_packages``           Regenerate pip lockfiles and update unpinned npm packages
+
+Environment variables
+---------------------
+- ``CI``                     Skips redundant ``npm ci`` when ``node_modules/`` exists and omits ``--user`` pip installs.
+- ``FRAPPE_NATIVE_TARGET``   Override native staging target (e.g. ``linux-x64``, ``darwin-arm64``, ``win32-x64``).
+- ``FRAPPE_E2E_BENCH``       Path to the real Frappe bench (default: ``/home/frappe/bench-data/frappe-bench``).
+- ``FRAPPE_E2E_SITE``        Target Frappe site name for E2E (default: ``frappe-vscode.localhost``).
+- ``FRAPPE_E2E_GREP``        Mocha grep pattern to filter E2E suites (also set via ``e2e -- <pattern>``).
+- ``FRAPPE_E2E_VSIX``        Path to a ``.vsix`` archive to test in packaged E2E mode.
+- ``FRAPPE_E2E_SKIP_SEED``   Set to ``1`` to skip running ``.devcontainer/setup-e2e-app.sh`` before E2E.
+
+Design notes
+------------
+- Regular sessions use ``venv_backend="none"`` so they execute inside the
+  caller's active dev virtualenv (``${workspaceFolder}/.venv`` or CI Python)
+  without creating duplicate ``.nox/`` environments.
+- Runtime Python packages (``python/requirements.txt``) install into
+  ``./bundled/libs/``, native Tree-sitter wheels stage into ``./bundled/native/``,
+  and test-only packages (``python/tests/requirements.txt``) install strictly
+  into the dev virtualenv so they never leak into the ``.vsix`` or Frappe Bench.
+"""
 
 from __future__ import annotations
 
@@ -9,20 +62,23 @@ import os
 import pathlib
 import platform
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 import urllib.request as url_lib
-from typing import List
 
 import nox  # pylint: disable=import-error
 
+# Default sessions executed when running bare `python -m nox`.
 nox.options.sessions = ["setup", "lint", "tests"]
 
+# Pinned native Tree-sitter wheel versions staged into bundled/native/ (cp311-cp314 + abi3 grammar).
 TREE_SITTER_PIN = "tree-sitter==0.25.2"
 TREE_SITTER_JS_PIN = "tree-sitter-javascript==0.25.0"
 
+# Critical files verified inside `vsce ls` output whenever a VSIX is built.
 _REQUIRED_VSIX_PATTERNS = (
     r"^dist/extension\.js$",
     r"^skills/",
@@ -33,6 +89,12 @@ _REQUIRED_VSIX_PATTERNS = (
 
 
 def _resolve_native_target() -> str:
+    """Resolve the VS Code platform target (`<os>-<arch>`) for native wheel staging.
+
+    Honors ``FRAPPE_NATIVE_TARGET`` when set; otherwise maps ``sys.platform``
+    and ``platform.machine()`` to the Marketplace target identifier (e.g.
+    ``linux-x64``, ``darwin-arm64``, ``win32-x64``).
+    """
     override = os.environ.get("FRAPPE_NATIVE_TARGET", "").strip()
     if override:
         return override
@@ -57,6 +119,12 @@ def _resolve_native_target() -> str:
 
 
 def _install_bundle(session: nox.Session) -> None:
+    """Populate ``./bundled/libs/`` with pure-Python runtime deps from ``python/requirements.txt``.
+
+    Uses ``--implementation py --no-deps`` so only cross-version pure-Python
+    wheels (compatible with Frappe v15/v16 interpreters on Python 3.11–3.14)
+    are shipped inside the VSIX.
+    """
     session.run(
         sys.executable,
         "-m",
@@ -77,6 +145,12 @@ def _install_bundle(session: nox.Session) -> None:
 
 
 def _stage_native_bundle(session: nox.Session) -> None:
+    """Download binary-only Tree-sitter wheels and stage them into ``./bundled/native/``.
+
+    Delegates extraction, layout normalization, and SHA-256 manifest generation
+    to ``build.package_native`` using a temporary wheelhouse so no raw wheels
+    remain in the workspace.
+    """
     target = _resolve_native_target()
     with tempfile.TemporaryDirectory(prefix="frappe-wheelhouse-") as wheelhouse:
         session.run(
@@ -108,6 +182,11 @@ def _stage_native_bundle(session: nox.Session) -> None:
 
 
 def _smoke_test_native_bundle(session: nox.Session) -> None:
+    """Verify ``tree_sitter`` and ``tree_sitter_javascript`` load from ``./bundled/native/``.
+
+    Asserts both modules resolve inside ``bundled/native/`` (not host
+    ``site-packages``) and parse a real Frappe JavaScript form handler.
+    """
     probe = (
         "import pathlib, sys; "
         "sys.path.insert(0, 'python'); "
@@ -127,16 +206,18 @@ def _smoke_test_native_bundle(session: nox.Session) -> None:
     session.run(sys.executable, "-c", probe, external=True)
 
 
-def _check_files(names: List[str]) -> None:
+def _check_files(names: list[str]) -> None:
+    """Fail packaging if any required release document still contains ``# TODO:`` markers."""
     root_dir = pathlib.Path(__file__).parent
     for name in names:
         file_path = root_dir / name
-        lines: List[str] = file_path.read_text(encoding="utf-8").splitlines()
+        lines: list[str] = file_path.read_text(encoding="utf-8").splitlines()
         if any(line for line in lines if line.startswith("# TODO:")):
             raise RuntimeError(f"Please update {os.fspath(file_path)}.")
 
 
 def _update_pip_packages(session: nox.Session) -> None:
+    """Recompile hashed pip lockfiles for runtime and test Python requirements."""
     session.run(
         "pip-compile",
         "--generate-hashes",
@@ -154,12 +235,14 @@ def _update_pip_packages(session: nox.Session) -> None:
 
 
 def _get_package_data(package: str) -> dict:
+    """Fetch package metadata JSON from the public npm registry."""
     json_uri = f"https://registry.npmjs.org/{package}"
     with url_lib.urlopen(json_uri) as response:
         return json.loads(response.read())
 
 
 def _update_npm_packages(session: nox.Session) -> None:
+    """Bump unpinned dependencies in ``package.json`` to latest npm versions and run ``npm install``."""
     pinned = {
         "vscode-languageclient",
         "@types/vscode",
@@ -196,7 +279,11 @@ def _update_npm_packages(session: nox.Session) -> None:
 
 
 def _install_test_deps(session: nox.Session) -> None:
-    """Install Python test dependencies into the active dev venv (never bundled/libs)."""
+    """Install ``python/tests/requirements.txt`` into the active dev venv (never ``bundled/libs/``).
+
+    Automatically adds ``--user`` only when invoked outside a virtualenv on a
+    non-CI host so system site-packages stay clean.
+    """
     cmd = [
         sys.executable,
         "-m",
@@ -213,7 +300,7 @@ def _install_test_deps(session: nox.Session) -> None:
 
 
 def _build_and_verify_vsix(session: nox.Session) -> pathlib.Path:
-    """Build frappe-vscode.vsix and verify archive integrity and required entries."""
+    """Build ``frappe-vscode.vsix``, verify archive/manifest integrity, and return its path."""
     _check_files(["README.md", "LICENSE", "SUPPORT.md"])
     session.run("npm", "run", "package", external=True)
     session.run("npm", "run", "vsce-package", external=True)
@@ -227,7 +314,14 @@ def _build_and_verify_vsix(session: nox.Session) -> pathlib.Path:
 
 
 def _parse_e2e_args(posargs: list[str]) -> tuple[bool, str | None, bool, list[str]]:
-    """Parse shared E2E flags (--packaged, --vsix=<path>, --teardown) and grep tokens."""
+    """Parse shared E2E positional flags and remaining Mocha grep tokens.
+
+    Supported flags:
+    - ``--packaged``: Build and test the packaged ``frappe-vscode.vsix``.
+    - ``--vsix=<path>``: Test a specific prebuilt ``.vsix`` archive (implies packaged mode).
+    - ``--teardown``: (``e2e_docker`` only) Run ``docker compose down -v`` after completion.
+    All other tokens are joined into ``FRAPPE_E2E_GREP``.
+    """
     packaged = False
     vsix_path: str | None = None
     teardown = False
@@ -249,7 +343,14 @@ def _parse_e2e_args(posargs: list[str]) -> tuple[bool, str | None, bool, list[st
 
 @nox.session(venv_backend="none")
 def setup(session: nox.Session) -> None:
-    """Install Node deps, bundled/libs, native tree-sitter wheels, and Python test deps."""
+    """Install Node deps, bundled/libs, native tree-sitter wheels, and Python test deps.
+
+    Single environment setup command for local hosts, Dev Containers, and CI:
+    1. Runs ``npm ci`` (skipped in CI when ``node_modules/`` is already populated).
+    2. Installs pure-Python runtime deps into ``./bundled/libs/``.
+    3. Downloads, stages, and smoke-tests pinned native Tree-sitter wheels in ``./bundled/native/``.
+    4. Installs ``python/tests/requirements.txt`` (``pytest``) into the active dev virtualenv.
+    """
     if not os.environ.get("CI") or not (pathlib.Path.cwd() / "node_modules").is_dir():
         session.run("npm", "ci", external=True)
     _install_bundle(session)
@@ -260,7 +361,16 @@ def setup(session: nox.Session) -> None:
 
 @nox.session(venv_backend="none")
 def lint(session: nox.Session) -> None:
-    """Run TypeScript lint/typecheck/format, Python bytecode compile, and package/docs parity checks."""
+    """Run TypeScript lint/typecheck/format, Python bytecode compile, and package/docs parity checks.
+
+    Checks executed in order:
+    1. ``npm run lint`` (ESLint 10 across ``typescript/src`` and ``typescript/webview``)
+    2. ``npm run typecheck`` (all 4 ``tsconfig`` projects: extension, webview, unit tests, E2E)
+    3. ``npm run format-check`` (Prettier across TS/TSX/CSS and ``.github/**/*.yml``)
+    4. ``python -m compileall -q python`` (syntax/bytecode check)
+    5. ``build/verify_package.py`` (native manifest, command reachability, package guards)
+    6. ``build/verify_docs.py`` (docs parity, links, anchors, rule/command/MCP registries)
+    """
     session.run("npm", "run", "lint", external=True)
     session.run("npm", "run", "typecheck", external=True)
     session.run("npm", "run", "format-check", external=True)
@@ -271,7 +381,12 @@ def lint(session: nox.Session) -> None:
 
 @nox.session(venv_backend="none")
 def tests(session: nox.Session) -> None:
-    """Run TypeScript unit tests, bundled Python import probe, and pytest suite."""
+    """Run TypeScript unit tests, bundled Python import probe, and pytest suite.
+
+    Extra arguments after ``--`` are forwarded directly to ``pytest`` (for
+    example: ``python -m nox -s tests -- -k diagnostics``). ``python/tests/conftest.py``
+    automatically prepends ``python/`` and ``bundled/libs/`` ahead of ``site-packages``.
+    """
     session.run("npm", "test", external=True)
     import_probe = (
         "import sys, importlib.metadata; "
@@ -296,7 +411,18 @@ def tests(session: nox.Session) -> None:
 
 @nox.session(venv_backend="none")
 def e2e(session: nox.Session) -> None:
-    """Run VS Code Extension Host E2E tests (dev/debuggable by default, or --packaged for .vsix)."""
+    """Run VS Code Extension Host E2E tests against the real Frappe Bench.
+
+    Modes (controlled via ``--`` flags or ``FRAPPE_E2E_VSIX``):
+    - Default (dev/debuggable): builds unminified bundle with source maps
+      (``npm run compile``) and loads the workspace directly.
+    - ``--packaged``: builds & verifies ``frappe-vscode.vsix``, installs it via
+      VS Code CLI, and runs all 10 suites strictly against the unpacked VSIX.
+    - ``--vsix=<path>`` or ``FRAPPE_E2E_VSIX``: tests a specific prebuilt VSIX.
+    - Any other positional args set ``FRAPPE_E2E_GREP`` (e.g. ``e2e -- Diagnostics``).
+
+    On headless Linux without ``DISPLAY``, automatically wraps execution in ``xvfb-run -a``.
+    """
     packaged, explicit_vsix, _teardown, grep_tokens = _parse_e2e_args(session.posargs)
     bench_root = os.environ.get("FRAPPE_E2E_BENCH", "/home/frappe/bench-data/frappe-bench")
     if pathlib.Path(bench_root, "Procfile").is_file() and not os.environ.get("FRAPPE_E2E_SKIP_SEED"):
@@ -322,9 +448,16 @@ def e2e(session: nox.Session) -> None:
 
 @nox.session(venv_backend="none")
 def e2e_docker(session: nox.Session) -> None:
-    """Run E2E inside .devcontainer (keeps stack warm; pass -- --teardown to remove containers/volumes)."""
-    import shlex
+    """Run E2E inside .devcontainer (keeps stack warm; pass -- --teardown to clean up).
 
+    Single containerized E2E entrypoint shared by host developers and GitHub
+    Actions CI (``python -m nox -s e2e_docker -- --packaged``):
+    1. Starts/reuses ``.devcontainer/docker-compose.yml`` (MariaDB, Redis, Frappe).
+    2. Bootstraps the isolated ``.venv``, runs ``nox -s setup``, idempotently
+       provisions the real Frappe Bench + ``e2e_demo`` app, and runs ``nox -s e2e``.
+    3. Leaves containers and volumes warm by default for fast local re-runs;
+       tears down with ``docker compose down -v`` only when ``--teardown`` is passed.
+    """
     packaged, explicit_vsix, teardown, grep_tokens = _parse_e2e_args(session.posargs)
     compose = ["docker", "compose", "-f", ".devcontainer/docker-compose.yml"]
     session.run(*compose, "up", "-d", "--build", external=True)
@@ -359,13 +492,13 @@ def e2e_docker(session: nox.Session) -> None:
 
 @nox.session(venv_backend="none")
 def build_package(session: nox.Session) -> None:
-    """Build and verify the VSIX package without mutating lockfiles."""
+    """Build and verify frappe-vscode.vsix without mutating dependency lockfiles."""
     _build_and_verify_vsix(session)
 
 
 @nox.session()
 def update_packages(session: nox.Session) -> None:
-    """Regenerate pip lockfiles and update unpinned npm packages."""
+    """Regenerate pip lockfiles and update unpinned npm packages (isolated venv)."""
     session.install("wheel", "pip-tools")
     _update_pip_packages(session)
     _update_npm_packages(session)
