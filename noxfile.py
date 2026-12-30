@@ -441,8 +441,8 @@ def e2e(session: nox.Session) -> None:
     else:
         session.run("npm", "run", "compile", external=True)
 
-    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY") and shutil.which("xvfb-run"):
-        session.run("xvfb-run", "-a", "npm", "run", "test:e2e", env=run_env, external=True)
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY") and (shutil.which("xvfb-run") or shutil.which("Xvfb")):
+        session.run("bash", ".devcontainer/run-with-xvfb.sh", "npm", "run", "test:e2e", env=run_env, external=True)
     else:
         session.run("npm", "run", "test:e2e", env=run_env, external=True)
 
