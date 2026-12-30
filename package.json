@@ -69,8 +69,8 @@
         "typecheck": "tsc -p . --noEmit && tsc -p typescript/tsconfig.webview.json --noEmit && tsc -p tsconfig.test.json --noEmit && tsc -p tsconfig.e2e.json --noEmit",
         "lint": "eslint typescript/src typescript/webview --config typescript/eslint.config.mjs",
         "test": "node ./typescript/test/run_unit_tests.mjs",
-        "compile:e2e": "tsc -p tsconfig.e2e.json",
-        "test:e2e": "npm run package && npm run compile:e2e && node out/test/e2e/runTest.js",
+        "compile:e2e": "node -e \"require('fs').rmSync('out/test/e2e', { recursive: true, force: true })\" && tsc -p tsconfig.e2e.json",
+        "test:e2e": "npm run compile:e2e && node out/test/e2e/runTest.js",
         "format-check": "prettier --check \"typescript/src/**/*.ts\" \"typescript/webview/**/*.{ts,tsx,css}\" \"typescript/test/**/*.ts\" \".github/**/*.yml\"",
         "vsce-package": "vsce package -o frappe-vscode.vsix",
         "vsce-publish": "vsce publish"
