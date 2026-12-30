@@ -29,7 +29,7 @@
         "python.defaultInterpreterPath": "${workspaceFolder}/.venv/bin/python",
         "frappe-vscode.benchPath": "/home/frappe/bench-data/frappe-bench",
         "frappe-vscode.interpreter": ["/home/frappe/bench-data/frappe-bench/env/bin/python"],
-        "extension-test-runner.wrapper": "${workspaceFolder}/.devcontainer/run-with-xvfb.sh",
+        "extension-test-runner.wrapper": "/workspace/frappe-vscode/.devcontainer/run-with-xvfb.sh",
         "terminal.integrated.defaultProfile.linux": "bash"
       }
     }
