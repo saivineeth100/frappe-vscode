@@ -115,7 +115,7 @@ The Dev Container runs the extension from this checkout alongside a Dockerized F
 The `postCreateCommand` automatically:
 - Bootstraps `/workspace/frappe-vscode/.venv` with `python/requirements-dev.txt` (`.devcontainer/setup-dev-venv.sh`)
 - Runs `python -m nox -s setup` (`npm ci`, `bundled/libs/`, `bundled/native/` Tree-sitter wheels + smoke test, and `python/tests/requirements.txt`)
-- Provisions the Frappe Bench and site `frappe-vscode.localhost` (admin password: `admin`)
+- Provisions the Frappe Bench, site `frappe-vscode.localhost` (admin password: `admin`), and the real `e2e_demo` app (`.devcontainer/setup-e2e-app.sh`, which runs `.devcontainer/setup-bench.sh` idempotently)
 
 #### Monitoring provisioning & creating a test app
 

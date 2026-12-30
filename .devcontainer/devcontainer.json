@@ -14,7 +14,7 @@
   "postCreateCommand": [
     "bash",
     "-lc",
-    "set -euo pipefail; bash .devcontainer/setup-dev-venv.sh && export PATH=\"/workspace/frappe-vscode/.venv/bin:$PATH\" && hash -r && python -m nox -s setup && bash .devcontainer/setup-bench.sh"
+    "set -euo pipefail; bash .devcontainer/setup-dev-venv.sh && export PATH=\"/workspace/frappe-vscode/.venv/bin:$PATH\" && hash -r && python -m nox -s setup && bash .devcontainer/setup-e2e-app.sh"
   ],
   "customizations": {
     "vscode": {

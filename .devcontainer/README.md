@@ -18,7 +18,7 @@ The Dev Container intentionally separates two Python virtual environments:
 
 1. Start Docker Desktop.
 2. In VS Code, choose **Dev Containers: Reopen in Container**.
-3. Wait for `postCreateCommand` to finish (`bash .devcontainer/setup-dev-venv.sh && python -m nox -s setup && bash .devcontainer/setup-bench.sh`). It bootstraps `.venv`, installs Node dependencies, populates `bundled/libs/` and `bundled/native/`, installs `pytest` into `.venv`, and provisions the real Frappe Bench and site (`frappe-vscode.localhost`, password `admin`).
+3. Wait for `postCreateCommand` to finish (`bash .devcontainer/setup-dev-venv.sh && python -m nox -s setup && bash .devcontainer/setup-e2e-app.sh`). It bootstraps `.venv`, installs Node dependencies, populates `bundled/libs/` and `bundled/native/`, installs `pytest` into `.venv`, and provisions the real Frappe Bench, site (`frappe-vscode.localhost`, password `admin`), and `e2e_demo` app so both interactive debugging and E2E Play/Debug work out of the box.
 4. Use **Run and Debug → Debug Extension and Python** (or **Debug E2E Tests (Extension Host)** for interactive E2E breakpoints). To start the Frappe web process manually from the container terminal:
 
    ```bash

@@ -479,7 +479,6 @@ def e2e_docker(session: nox.Session) -> None:
         '&& export PATH="/workspace/frappe-vscode/.venv/bin:$PATH" '
         "&& hash -r "
         "&& python -m nox -s setup "
-        "&& bash .devcontainer/setup-bench.sh "
         "&& bash .devcontainer/setup-e2e-app.sh "
         f"&& {e2e_cmd}"
     )
