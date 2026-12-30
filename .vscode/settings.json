@@ -6,7 +6,8 @@
     },
     "search.exclude": {
         "out": true, // set this to false to include "out" folder in search results
-        "dist": true // set this to false to include "dist" folder in search results
+        "dist": true, // set this to false to include "dist" folder in search results
+        "bundled": true
     },
     // Turn off tsc task auto detection since we have the necessary tasks as npm scripts
     "typescript.tsc.autoDetect": "off",
@@ -16,7 +17,11 @@
     "python.testing.cwd": "${workspaceFolder}",
     "python.analysis.extraPaths": ["python", "bundled/libs"],
     "[typescript]": {
-        "editor.defaultFormatter": "vscode.typescript-language-features",
+        "editor.defaultFormatter": "esbenp.prettier-vscode",
+        "editor.formatOnSave": true
+    },
+    "[typescriptreact]": {
+        "editor.defaultFormatter": "esbenp.prettier-vscode",
         "editor.formatOnSave": true
     },
     "python-envs.defaultEnvManager": "ms-python.python:venv"
