@@ -1,7 +1,7 @@
 """Stage verified native tree-sitter wheels and generate bundled/native/manifest.json (WP-07).
 
 Pinned native dependencies:
-- tree-sitter==0.25.2 (cp311..cp314)
+- tree-sitter==0.27.0 (cp311..cp314)
 - tree-sitter-javascript==0.25.0 (cp310-abi3)
 
 Never fabricates verification for untested OS/ABI cells: every cell without
@@ -19,7 +19,7 @@ import zipfile
 from typing import Any
 
 MANIFEST_SCHEMA_VERSION = 1
-PINNED_BINDING = ("tree-sitter", "0.25.2")
+PINNED_BINDING = ("tree-sitter", "0.27.0")
 PINNED_GRAMMAR = ("tree-sitter-javascript", "0.25.0")
 SUPPORTED_TARGETS = (
     "linux-x64",

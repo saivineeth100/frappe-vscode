@@ -331,7 +331,8 @@ The publisher is `saivineeth` (`saivineeth.frappe-vscode`). Follow [publishing](
 | Dependency | Pin / Constraint | Why |
 | --- | --- | --- |
 | `typescript` | `~6.0.3` (keep `<6.1.0`) | `typescript-eslint` v8 (`peer typescript >=4.8.4 <6.1.0`) and `ts-loader` v9 rely on the JS compiler API removed in TypeScript 7 (Go rewrite). Revisit only when both tools release TS 7 support. |
-| `typescript-eslint` | `^8.74.0` | Pinned in `noxfile.py` alongside `typescript`. |
+| `ts-loader` | `^9.6.2` (keep `<10.0.0`) | `ts-loader` v10 requires `typescript >=7.1.2`; pinned in `noxfile.py` alongside `typescript`. |
+| `typescript-eslint` | `^8.79.0` | Pinned in `noxfile.py` alongside `typescript`. |
 | `@types/vscode` | Compatible with `engines.vscode` (`^1.109.0`) | Guarantees you do not accidentally call VS Code APIs newer than the declared minimum version. |
 | `@types/node` | `22.x` | Must match the Node.js version shipped inside the minimum supported VS Code (`1.109.0` uses Node 22). |
 | `vscode-languageclient` | `^12.0.0` | Must stay compatible with `engines.vscode`. |

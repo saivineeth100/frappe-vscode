@@ -3,6 +3,6 @@
 colorama==0.4.6; sys_platform == "win32"
 iniconfig==2.3.0
 packaging==26.4
-pluggy==1.6.0
-pygments==2.19.2
+pluggy==1.7.0
+pygments==2.21.1
 pytest==9.2.0

@@ -52,7 +52,7 @@ def verify_manifest(
         errors.append(f"Unsupported schema_version: {data.get('schema_version')!r}")
 
     pins = data.get("pins", {})
-    if pins.get("tree-sitter") != "0.25.2" or pins.get("tree-sitter-javascript") != "0.25.0":
+    if pins.get("tree-sitter") != "0.27.0" or pins.get("tree-sitter-javascript") != "0.25.0":
         errors.append(f"Unexpected native pins: {pins!r}")
 
     seen_paths: set[str] = set()

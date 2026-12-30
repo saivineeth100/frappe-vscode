@@ -1064,15 +1064,15 @@
         "@types/vscode": "^1.109.0",
         "@vscode/test-electron": "^3.1.0",
         "@vscode/vsce": "^4.1.1",
-        "eslint": "^10.16.0",
+        "eslint": "^10.17.0",
         "mocha": "^12.0.3",
-        "prettier": "^3.10.2",
+        "prettier": "^3.10.3",
         "react": "^19.3.1",
         "react-dom": "^19.3.1",
         "ts-loader": "^9.6.2",
         "typescript": "~6.0.3",
-        "typescript-eslint": "^8.74.0",
-        "webpack": "^5.113.0",
-        "webpack-cli": "^7.3.2"
+        "typescript-eslint": "^8.79.0",
+        "webpack": "^5.114.5",
+        "webpack-cli": "^8.0.0"
     }
 }

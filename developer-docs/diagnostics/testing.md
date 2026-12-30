@@ -188,9 +188,9 @@ Run baseline regression measurements in the identical pinned environment and the
 
 ## Native dependencies and platform packaging
 
-The selected candidate pair is `tree-sitter==0.25.2` and `tree-sitter-javascript==0.25.0`; these are conditional pins, not a claim that import, grammar ABI or every target works. Existing pure runtime pins and the existing Node lock remain the baseline. The exact wheel names, artifact hashes, Python SOABI, grammar ABI, Node/npm/build tool patch versions and runtime/host pins must be verified before release.
+The selected candidate pair is `tree-sitter==0.27.0` and `tree-sitter-javascript==0.25.0`; these are conditional pins, not a claim that import, grammar ABI or every target works. Existing pure runtime pins and the existing Node lock remain the baseline. The exact wheel names, artifact hashes, Python SOABI, grammar ABI, Node/npm/build tool patch versions and runtime/host pins must be verified before release.
 
-See the original release metadata for [Tree-sitter binding](https://pypi.org/project/tree-sitter/0.25.2/#files) and [JavaScript grammar](https://pypi.org/project/tree-sitter-javascript/0.25.0/#files); public wheel availability does not prove import compatibility. No dependency installation at activation, no sdist fallback, no environment override of the native pair and no legacy scanner.
+See the original release metadata for [Tree-sitter binding](https://pypi.org/project/tree-sitter/0.27.0/#files) and [JavaScript grammar](https://pypi.org/project/tree-sitter-javascript/0.25.0/#files); public wheel availability does not prove import compatibility. No dependency installation at activation, no sdist fallback, no environment override of the native pair and no legacy scanner.
 
 | Target | Binding wheel platform family | Grammar platform family | Release disposition |
 |---|---|---|---|
@@ -198,10 +198,10 @@ See the original release metadata for [Tree-sitter binding](https://pypi.org/pro
 | linux-arm64 | manylinux aarch64 glibc >=2.17 | manylinux aarch64 | Candidate, requires actual ARM64 Docker worker and host |
 | win32-x64 | win_amd64 | win_amd64 | Candidate, native Windows evidence blocked by current Linux-only Docker verification setup |
 | win32-arm64 | win_arm64 | win_arm64 | Candidate, actual Windows ARM64 host required |
-| darwin-x64 | macosx x86_64 (3.14 binding minimum 10.13) | macosx x86_64 | Candidate, actual macOS host evidence not available under current Docker scope |
+| darwin-x64 | macosx x86_64 (3.14 binding minimum 10.15) | macosx x86_64 | Candidate, actual macOS host evidence not available under current Docker scope |
 | darwin-arm64 | macosx_11_0_arm64 | macosx_11_0_arm64 | Candidate, actual macOS host evidence not available under current Docker scope |
 | alpine-x64 | musllinux_1_2_x86_64 | musllinux_1_2_x86_64 | Metadata candidate only, proposed excluded from first release pending host/bench verification |
-| alpine-arm64 | No matching binding wheel in listed 0.25.2 release | musllinux_1_2_aarch64 | Unsupported by selected pair; no sdist fallback |
+| alpine-arm64 | No matching binding wheel in listed 0.27.0 release | musllinux_1_2_aarch64 | Unsupported by selected pair; no sdist fallback |
 | linux-armhf / web / 32-bit | No supported selected matrix | Not sufficient | Unsupported, explicit product scope decision |
 | PyPy, free-threaded CPython, CPython outside 3.11–3.14 | Not selected | Not sufficient | Unsupported native runtime, no ABI guessing |
 

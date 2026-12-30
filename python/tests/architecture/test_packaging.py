@@ -44,16 +44,16 @@ class TestNativePackagingGuards(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = pathlib.Path(tmp)
             dest = tmp_path / "dest"
-            whl_path = tmp_path / "tree_sitter-0.25.2-cp312-cp312-manylinux.whl"
+            whl_path = tmp_path / "tree_sitter-0.27.0-cp312-cp312-manylinux.whl"
             with zipfile.ZipFile(whl_path, "w") as zf:
-                zf.writestr("tree_sitter/__init__.py", "VERSION = '0.25.2'\n")
-                zf.writestr("tree_sitter-0.25.2.dist-info/METADATA", "Name: tree-sitter\n")
-                zf.writestr("tree_sitter-0.25.2.dist-info/RECORD", "")
+                zf.writestr("tree_sitter/__init__.py", "VERSION = '0.27.0'\n")
+                zf.writestr("tree_sitter-0.27.0.dist-info/METADATA", "Name: tree-sitter\n")
+                zf.writestr("tree_sitter-0.27.0.dist-info/RECORD", "")
 
             extracted = extract_verified_wheel(whl_path, dest)
             paths = [entry["path"] for entry in extracted]
             self.assertEqual(paths, ["tree_sitter/__init__.py"])
-            self.assertFalse((dest / "tree_sitter-0.25.2.dist-info").exists())
+            self.assertFalse((dest / "tree_sitter-0.27.0.dist-info").exists())
 
 
     def test_verify_manifest_rejects_missing_or_empty_sha256(self) -> None:
@@ -67,7 +67,7 @@ class TestNativePackagingGuards(unittest.TestCase):
                 "schema_version": 1,
                 "target": "linux-x64",
                 "pins": {
-                    "tree-sitter": "0.25.2",
+                    "tree-sitter": "0.27.0",
                     "tree-sitter-javascript": "0.25.0",
                 },
                 "python_cells": [
@@ -75,7 +75,7 @@ class TestNativePackagingGuards(unittest.TestCase):
                         "python_tag": "cp312",
                         "abi_tag": "cp312",
                         "package": "tree-sitter",
-                        "version": "0.25.2",
+                        "version": "0.27.0",
                         "relative_root": "bundled/native/linux-x64/cp312",
                         "status": "staged_unprobed",
                         "files": [
@@ -162,7 +162,7 @@ class TestPackagingVerificationAndWorkflows(unittest.TestCase):
             unverified_manifest = {
                 "schema_version": 1,
                 "target": "linux-x64",
-                "pins": {"tree-sitter": "0.25.2", "tree-sitter-javascript": "0.25.0"},
+                "pins": {"tree-sitter": "0.27.0", "tree-sitter-javascript": "0.25.0"},
                 "python_cells": [
                     {
                         "python_tag": "cp312",
@@ -193,7 +193,7 @@ class TestPackagingVerificationAndWorkflows(unittest.TestCase):
             verified_manifest = {
                 "schema_version": 1,
                 "target": "linux-x64",
-                "pins": {"tree-sitter": "0.25.2", "tree-sitter-javascript": "0.25.0"},
+                "pins": {"tree-sitter": "0.27.0", "tree-sitter-javascript": "0.25.0"},
                 "python_cells": [
                     {
                         "python_tag": "cp312",

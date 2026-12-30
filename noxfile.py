@@ -75,7 +75,7 @@ import nox  # pylint: disable=import-error
 nox.options.sessions = ["setup", "lint", "tests"]
 
 # Pinned native Tree-sitter wheel versions staged into bundled/native/ (cp311-cp314 + abi3 grammar).
-TREE_SITTER_PIN = "tree-sitter==0.25.2"
+TREE_SITTER_PIN = "tree-sitter==0.27.0"
 TREE_SITTER_JS_PIN = "tree-sitter-javascript==0.25.0"
 
 # Critical files verified inside `vsce ls` output whenever a VSIX is built.
@@ -248,10 +248,11 @@ def _update_npm_packages(session: nox.Session) -> None:
         "@types/vscode",
         "@types/node",
         # TypeScript 7 (Go native compiler) drops the JS compiler API required by
-        # ts-loader and typescript-eslint (<6.1.0). Keep TS capped at 6.0.x until both
-        # tools support TS 7.
+        # ts-loader (<10) and typescript-eslint (<6.1.0). Keep TS capped at 6.0.x
+        # and ts-loader at 9.x until both tools support TS 7.
         "typescript",
         "typescript-eslint",
+        "ts-loader",
     }
     package_json_path = pathlib.Path(__file__).parent / "package.json"
     package_json = json.loads(package_json_path.read_text(encoding="utf-8"))
