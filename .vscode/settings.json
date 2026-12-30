@@ -11,10 +11,11 @@
     },
     // Turn off tsc task auto detection since we have the necessary tasks as npm scripts
     "typescript.tsc.autoDetect": "off",
-    "python.testing.pytestArgs": ["python/tests"],
+    "python.defaultInterpreterPath": "${workspaceFolder}/.venv/bin/python",
+    "python.testing.pytestArgs": ["--rootdir=.", "."],
     "python.testing.unittestEnabled": false,
     "python.testing.pytestEnabled": true,
-    "python.testing.cwd": "${workspaceFolder}",
+    "python.testing.cwd": "${workspaceFolder}/python/tests",
     "python.analysis.extraPaths": ["python", "bundled/libs"],
     "[typescript]": {
         "editor.defaultFormatter": "esbenp.prettier-vscode",
