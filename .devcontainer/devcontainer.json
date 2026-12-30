@@ -11,7 +11,11 @@
     "9000": { "label": "Frappe realtime", "onAutoForward": "silent" },
     "6787": { "label": "Frappe asset watcher", "onAutoForward": "silent" }
   },
-  "postCreateCommand": "bash .devcontainer/setup-dev-venv.sh && export PATH=\"/workspace/frappe-vscode/.venv/bin:$PATH\" && hash -r && python -m nox -s setup && bash .devcontainer/setup-bench.sh",
+  "postCreateCommand": [
+    "bash",
+    "-lc",
+    "set -euo pipefail; bash .devcontainer/setup-dev-venv.sh && export PATH=\"/workspace/frappe-vscode/.venv/bin:$PATH\" && hash -r && python -m nox -s setup && bash .devcontainer/setup-bench.sh"
+  ],
   "customizations": {
     "vscode": {
       "extensions": [

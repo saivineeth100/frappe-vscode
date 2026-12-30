@@ -10,6 +10,7 @@ SITE_NAME="${FRAPPE_E2E_SITE:-frappe-vscode.localhost}"
 APP_NAME="e2e_demo"
 
 if [[ ! -f "$BENCH_ROOT/Procfile" || ! -d "$BENCH_ROOT/sites/$SITE_NAME" ]]; then
+  echo "[devcontainer] Real bench missing; provisioning via setup-bench.sh..."
   bash "$SCRIPT_DIR/setup-bench.sh"
 fi
 
