@@ -16,17 +16,21 @@ fi
 
 cd "$BENCH_ROOT"
 
-bench --site "$SITE_NAME" set-config allow_tests true
+bench --site "$SITE_NAME" set-config -p allow_tests true
 bench set-config -gp developer_mode 1
 
-# Create real custom app via `bench new-app` if absent
-if [[ ! -d "$BENCH_ROOT/apps/$APP_NAME" ]]; then
-  printf 'E2E Demo\nReal Frappe E2E test app\nFrappe VS Code\ne2e@example.com\nMIT\nN\n' \
+# Create real custom app via `bench new-app` if absent (or incomplete from a prior aborted run)
+if [[ ! -f "$BENCH_ROOT/apps/$APP_NAME/pyproject.toml" ]]; then
+  rm -rf "$BENCH_ROOT/apps/$APP_NAME"
+  # Frappe v16 prompts: App Title, Description, Publisher, Email, License (lowercase),
+  # Create GitHub Workflow [y/N], Branch Name [default].
+  printf 'E2E Demo\nReal Frappe E2E test app\nFrappe VS Code\ne2e@example.com\nmit\nN\n\n' \
     | bench new-app "$APP_NAME" --no-git
 fi
 
 # Install app on real site if not already installed
-if ! bench --site "$SITE_NAME" list-apps | grep -q "^${APP_NAME}\b"; then
+installed_apps="$(bench --site "$SITE_NAME" list-apps)"
+if ! printf '%s\n' "$installed_apps" | grep -Eq "^${APP_NAME}([[:space:]]|$)"; then
   bench --site "$SITE_NAME" install-app "$APP_NAME"
 fi
 
@@ -47,6 +51,9 @@ def write(rel: str, content: str) -> None:
 
 write("modules.txt", "E2E Demo\n")
 write("__init__.py", '__version__ = "0.1.0"\n')
+write("e2e_demo/__init__.py", "")
+write("e2e_demo/doctype/__init__.py", "")
+write("e2e_demo/report/__init__.py", "")
 
 # 1. Hooks with real doc_events, extend_doctype_class, override_whitelisted_methods,
 #    scheduler_events (daily + valid cron), doctype_js, jinja methods, fixtures
@@ -57,7 +64,7 @@ app_title = "E2E Demo"
 app_publisher = "Frappe VS Code"
 app_description = "Real Frappe E2E test app"
 app_email = "e2e@example.com"
-app_license = "MIT"
+app_license = "mit"
 
 doc_events = {
     "E2E Demo Item": {
@@ -210,10 +217,10 @@ write(
 write(
     "e2e_demo/doctype/e2e_demo_item/test_e2e_demo_item.py",
     '''import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase
 
 
-class TestE2EDemoItem(FrappeTestCase):
+class TestE2EDemoItem(IntegrationTestCase):
     def test_item_code_exists_in_meta(self):
         meta = frappe.get_meta("E2E Demo Item")
         self.assertTrue(meta.has_field("item_code"))
@@ -273,6 +280,7 @@ write(
                 "label": "Custom Priority",
                 "options": "Low\nMedium\nHigh",
                 "insert_after": "amount",
+                "modified": "2026-01-01 00:00:00.000000",
                 "module": "E2E Demo",
             }
         ],
