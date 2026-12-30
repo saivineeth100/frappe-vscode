@@ -16,7 +16,7 @@ fi
 
 cd "$BENCH_ROOT"
 
-bench --site "$SITE_NAME" set-config -p allow_tests true
+bench --site "$SITE_NAME" set-config -p allow_tests True
 bench set-config -gp developer_mode 1
 
 # Create real custom app via `bench new-app` if absent (or incomplete from a prior aborted run)
