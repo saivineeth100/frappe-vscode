@@ -2,33 +2,49 @@
 
 This Dev Container keeps the extension source in `/workspace/frappe-vscode` and
 creates its Frappe Bench (default `version-16`; override with `FRAPPE_BRANCH=version-15`) at `/home/frappe/bench-data/frappe-bench` in a Docker-managed
-volume. Keeping the Bench outside the Windows bind mount avoids filesystem
+volume. Keeping the Bench outside the host bind mount avoids filesystem
 problems during Frappe installation.
+
+## Isolated Python virtual environments
+
+The Dev Container intentionally separates two Python virtual environments:
+
+| Virtualenv | Location | Purpose |
+| --- | --- | --- |
+| **Extension dev & test venv** | `/workspace/frappe-vscode/.venv` (Docker volume `dev-venv`) | Runs `nox`, `pip-tools`, and `pytest` cleanly **without `frappe` installed** (matching CI static-analysis isolation). Auto-selected by VS Code via `python.defaultInterpreterPath` and placed first on `PATH`, while leaving host `.venv` untouched. |
+| **Frappe Bench venv** | `/home/frappe/bench-data/frappe-bench/env` (Docker volume `frappe-bench`) | Owned by `bench` (`bench migrate`, `bench serve`, `bench run-tests`) and referenced by `frappe-vscode.interpreter` when the extension runs against the real bench. |
+
+## Getting started
 
 1. Start Docker Desktop.
 2. In VS Code, choose **Dev Containers: Reopen in Container**.
-3. Wait for the post-create command to finish. It installs the Node dependencies,
-   installs the bundled Python dependencies into `bundled/libs/`, creates the Bench and site, and enables Frappe developer mode.
-4. Use **Run and Debug: Debug Extension and Python**. The Frappe web process can
-   be started from the container terminal with:
+3. Wait for `postCreateCommand` to finish (`bash .devcontainer/setup-dev-venv.sh && python -m nox -s setup && bash .devcontainer/setup-bench.sh`). It bootstraps `.venv`, installs Node dependencies, populates `bundled/libs/` and `bundled/native/`, installs `pytest` into `.venv`, and provisions the real Frappe Bench and site (`frappe-vscode.localhost`, password `admin`).
+4. Use **Run and Debug → Debug Extension and Python** (or **Debug E2E Tests (Extension Host)** for interactive E2E breakpoints). To start the Frappe web process manually from the container terminal:
 
    ```bash
    cd /home/frappe/bench-data/frappe-bench && bench start
    ```
 
-The site is `frappe-vscode.localhost`; its initial administrator password is
-`admin`. The forwarded web port is 8000.
+The forwarded web port is `8000`. `frappe-vscode.benchPath` points the extension at `/home/frappe/bench-data/frappe-bench` because the extension source and Bench deliberately have separate roots.
 
-`frappe-vscode.benchPath` points the extension at the container Bench. This is
-needed because the extension source and Bench deliberately have separate roots.
-
-## Running E2E tests inside the Dev Container
-
-The Dev Container image (`.devcontainer/Dockerfile`) extends `docker.io/frappe/bench:latest` with `xvfb` and headless Electron libraries so the real VS Code Extension Host E2E suite runs directly against `/home/frappe/bench-data/frappe-bench` (using the same container stack as GitHub Actions CI):
+## Unified Nox commands inside the Dev Container
 
 ```bash
-bash .devcontainer/setup-e2e-app.sh   # Idempotently provisions & migrates the real `e2e_demo` app
-python -m nox -s e2e                  # Runs all 10 feature-based E2E suites against the live bench
+python -m nox -s setup                # Node deps + bundled/libs + bundled/native + pytest
+python -m nox -s lint                 # ESLint, 4x tsc, Prettier, compileall, package/docs parity
+python -m nox -s tests                # TypeScript unit tests + bundled import probe + pytest
+python -m nox -s e2e                  # Debuggable dev E2E against the live bench (unminified + source maps)
+python -m nox -s e2e -- Diagnostics   # Run a single E2E feature suite by Mocha grep
+python -m nox -s e2e -- --packaged    # Build, verify, CLI-install & test the real .vsix archive
+python -m nox -s build_package        # Build & verify frappe-vscode.vsix
+```
+
+From a host machine outside the Dev Container (and in GitHub Actions CI), run the exact same containerized E2E suite:
+
+```bash
+python -m nox -s e2e_docker                  # Dev E2E (keeps containers & volumes warm for fast re-runs)
+python -m nox -s e2e_docker -- --packaged    # Packaged .vsix E2E (exact CI command)
+python -m nox -s e2e_docker -- --teardown    # Optional: tear down containers & volumes after E2E
 ```
 
 For full build, debugging, packaging, publishing, and dependency maintenance instructions, see [developer-docs/dev.md](../developer-docs/dev.md).

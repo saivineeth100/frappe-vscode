@@ -1,15 +1,10 @@
-# This file is used to generate ./src/test/python_tests/requirements.txt.
+# This file is used to generate ./python/tests/requirements.txt.
 # NOTE:
-# Use Python 3.14.10 when creating the environment or regenerating the lock.
-# Only run the commands below to manully upgrade packages in requirements.txt:
-# 1) python -m pip install pip-tools
-# 2) pip-compile --generate-hashes --upgrade ./src/test/python_tests/requirements.in
-# If you are using `nox -s update_packages` you don't need to
+# Keep test dependencies pure-Python and compatible with Python 3.11 - 3.14.
+# Only run the commands below to manually upgrade packages in requirements.txt:
+# 1) python -m pip install -r python/requirements-dev.txt
+# 2) pip-compile --generate-hashes --resolver=backtracking --upgrade ./python/tests/requirements.in
+# If you are using `python -m nox -s update_packages` you don't need to
 # run the above commands manually.
 
-# Packages needed by the testing framework.
 pytest==9.2.0
-PyHamcrest==2.1.0
-python-jsonrpc-server==0.4.0
-# python-jsonrpc-server uses ujson; pin a release with CPython 3.14 wheels.
-ujson==6.1.0

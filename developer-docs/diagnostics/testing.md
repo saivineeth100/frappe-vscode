@@ -51,7 +51,7 @@ flowchart TD
     G --> S[Exact artifact sign-off]
 ```
 
-The existing Python pytest/unittest and Node built-in test runners are retained. The original Python mixed suites and their sample formatting inputs remain in their existing paths. Focused diagnostic tests use real shared parsers and the same headless `ValidationService`; isolated typed-fact unit cases supplement but do not replace real detector coverage. Node helper tests exercise client ports, not actual VS Code host guarantees.
+The Python `pytest` (run via `python -m nox -s tests`, with `python/tests/conftest.py` auto-loading `python/` and `bundled/libs/`) and Node built-in test runners are used across local, Dev Container, and CI verification. Focused diagnostic tests use real shared parsers and the same headless `ValidationService`; isolated typed-fact unit cases supplement but do not replace real detector coverage. Node helper tests exercise client ports, not actual VS Code host guarantees.
 
 No production Semgrep dependency, alternative parser or compatibility runner is introduced.
 
@@ -63,9 +63,9 @@ No production Semgrep dependency, alternative parser or compatibility runner is 
 | Individual rules | `python/tests/diagnostics/rules/test_<category>.py` |
 | Planner and transformations | `test_fix_planner.py`, `test_fix_edits.py`, `test_fix_local.py`, `test_fix_cross_file.py` in diagnostics tests |
 | Cache and service | `test_cache.py`, `test_service.py` |
-| Real protocol | `python/tests/diagnostics/test_lsp_diagnostics.py`, `python/tests/mcp/test_mcp_validation.py`, `python/tests/lsp/test_server_stdio.py`; existing `python/tests/lsp_test_client/` |
+| Real protocol | `python/tests/diagnostics/test_lsp_diagnostics.py`, `python/tests/mcp/test_mcp_validation.py`, `python/tests/lsp/test_server_stdio.py` |
 | TypeScript helper tests | `typescript/test/diagnostics/diagnosticsSettings.test.ts` (and feature folders under `typescript/test/<feature>/`) via `typescript/test/run_unit_tests.mjs` |
-| Actual host | `typescript/test/e2e/suite/diagnostics/diagnosticsAndFixes.e2e.test.ts` (and sibling feature suites under `typescript/test/e2e/suite/`) via `tsconfig.e2e.json` against the `.devcontainer` Frappe Bench |
+| Actual host | `typescript/test/e2e/suite/diagnostics/diagnosticsAndFixes.e2e.test.ts` (and sibling feature suites under `typescript/test/e2e/suite/`) via `python -m nox -s e2e` (dev) or `python -m nox -s e2e -- --packaged` (VSIX) against the `.devcontainer` Frappe Bench |
 | Selector traceability and suppression | `python/tests/diagnostics/rules/test_catalog_integrity.py`, `python/tests/diagnostics/test_suppression.py`, `build/verify_docs.py` |
 | Packaging and performance | `python/tests/architecture/test_packaging.py`, `python/tests/diagnostics/test_diag_perf.py`, `python/tests/storage/test_perf_smoke.py` |
 

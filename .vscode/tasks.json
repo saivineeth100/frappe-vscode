@@ -46,6 +46,13 @@
             "script": "typecheck",
             "problemMatcher": ["$tsc"],
             "group": "build"
+        },
+        {
+            "label": "npm: compile:e2e",
+            "type": "shell",
+            "command": "npm run compile && npm run compile:e2e",
+            "problemMatcher": ["$tsc"],
+            "group": "build"
         }
     ]
 }

@@ -30,7 +30,7 @@ services:
       dockerfile: Dockerfile
     user: root
     command: >
-      bash -c 'chown -R frappe:frappe /home/frappe/bench-data && exec sleep infinity'
+      bash -c 'chown -R frappe:frappe /home/frappe/bench-data /workspace/frappe-vscode/.venv && exec sleep infinity'
     environment:
       SHELL: /bin/bash
       FRAPPE_BRANCH: ${FRAPPE_BRANCH:-version-16}
@@ -44,8 +44,10 @@ services:
     volumes:
       - ..:/workspace/frappe-vscode:cached
       - frappe-bench:/home/frappe/bench-data
+      - dev-venv:/workspace/frappe-vscode/.venv
     working_dir: /workspace/frappe-vscode
 
 volumes:
   mariadb-data:
   frappe-bench:
+  dev-venv:

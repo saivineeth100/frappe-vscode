@@ -49,6 +49,8 @@ export interface E2eEnvironment {
     readonly webOrigin: string;
     readonly repoRoot: string;
     readonly e2eAppPkg: string;
+    readonly mode: 'dev' | 'packaged';
+    readonly vsixPath?: string;
 }
 
 export function getE2eEnv(): E2eEnvironment {
@@ -57,11 +59,13 @@ export function getE2eEnv(): E2eEnvironment {
     const pythonExe = process.env.FRAPPE_E2E_PYTHON!;
     const webOrigin = process.env.FRAPPE_E2E_WEB_URL || 'http://127.0.0.1:8000';
     const repoRoot = process.env.FRAPPE_E2E_REPO_ROOT!;
+    const mode: 'dev' | 'packaged' = process.env.FRAPPE_E2E_MODE === 'packaged' ? 'packaged' : 'dev';
+    const vsixPath = process.env.FRAPPE_E2E_VSIX?.trim() || undefined;
     assert.ok(benchDir && fs.existsSync(benchDir), `Expected FRAPPE_E2E_BENCH directory: ${benchDir}`);
     assert.ok(repoRoot && fs.existsSync(repoRoot), `Expected FRAPPE_E2E_REPO_ROOT directory: ${repoRoot}`);
     const e2eAppPkg = path.join(benchDir, 'apps', 'e2e_demo', 'e2e_demo');
     assert.ok(fs.existsSync(e2eAppPkg), `Expected real e2e_demo app package at ${e2eAppPkg}`);
-    return { benchDir, siteName, pythonExe, webOrigin, repoRoot, e2eAppPkg };
+    return { benchDir, siteName, pythonExe, webOrigin, repoRoot, e2eAppPkg, mode, vsixPath };
 }
 
 export async function waitFor<T>(

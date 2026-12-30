@@ -61,6 +61,36 @@
             }
         },
         {
+            "name": "Debug E2E Tests (Extension Host)",
+            "type": "extensionHost",
+            "request": "launch",
+            "args": [
+                "/home/frappe/bench-data/frappe-bench",
+                "--extensionDevelopmentPath=${workspaceFolder}",
+                "--extensionTestsPath=${workspaceFolder}/out/test/e2e/suite/index",
+                "--disable-workspace-trust"
+            ],
+            "outFiles": [
+                "${workspaceFolder}/dist/**/*.js",
+                "${workspaceFolder}/out/test/e2e/**/*.js"
+            ],
+            "env": {
+                "FRAPPE_E2E_BENCH": "/home/frappe/bench-data/frappe-bench",
+                "FRAPPE_E2E_SITE": "frappe-vscode.localhost",
+                "FRAPPE_E2E_PYTHON": "/home/frappe/bench-data/frappe-bench/env/bin/python",
+                "FRAPPE_E2E_WEB_URL": "http://127.0.0.1:8000",
+                "FRAPPE_E2E_REPO_ROOT": "${workspaceFolder}",
+                "FRAPPE_E2E_MODE": "dev"
+            },
+            "sourceMaps": true,
+            "preLaunchTask": "npm: compile:e2e",
+            "presentation": {
+                "hidden": false,
+                "group": "",
+                "order": 4
+            }
+        },
+        {
             "name": "Python debug server (hidden)",
             "type": "debugpy",
             "request": "attach",
@@ -76,7 +106,7 @@
             "presentation": {
                 "hidden": true,
                 "group": "",
-                "order": 4
+                "order": 5
             }
         }
     ],

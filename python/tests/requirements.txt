@@ -1,10 +1,8 @@
-# Python 3.14.10-compatible test dependencies.
-# Regenerate this file with pip-compile on Python 3.14.10 when upgrading.
+# Python 3.11 - 3.14 compatible test dependencies (installed by `python -m nox -s setup`).
+# Regenerate with `pip-compile --resolver=backtracking ./python/tests/requirements.in` when upgrading.
+colorama==0.4.6; sys_platform == "win32"
 iniconfig==2.3.0
 packaging==26.4
 pluggy==1.6.0
 pygments==2.19.2
-pyhamcrest==2.1.0
 pytest==9.2.0
-python-jsonrpc-server==0.4.0
-ujson==6.1.0

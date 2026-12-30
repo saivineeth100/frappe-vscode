@@ -56,10 +56,6 @@ def _resolve_native_target() -> str:
     return f"{plat}-{arch}"
 
 
-def _bundled_env() -> dict[str, str]:
-    return {"PYTHONPATH": f"python{os.pathsep}bundled/libs"}
-
-
 def _install_bundle(session: nox.Session) -> None:
     session.run(
         sys.executable,
@@ -199,14 +195,67 @@ def _update_npm_packages(session: nox.Session) -> None:
     session.run("npm", "install", external=True)
 
 
+def _install_test_deps(session: nox.Session) -> None:
+    """Install Python test dependencies into the active dev venv (never bundled/libs)."""
+    cmd = [
+        sys.executable,
+        "-m",
+        "pip",
+        "install",
+        "--disable-pip-version-check",
+        "--no-cache-dir",
+    ]
+    in_venv = sys.prefix != sys.base_prefix
+    if not in_venv and not os.environ.get("CI"):
+        cmd.append("--user")
+    cmd.extend(["-r", "./python/tests/requirements.txt"])
+    session.run(*cmd, external=True)
+
+
+def _build_and_verify_vsix(session: nox.Session) -> pathlib.Path:
+    """Build frappe-vscode.vsix and verify archive integrity and required entries."""
+    _check_files(["README.md", "LICENSE", "SUPPORT.md"])
+    session.run("npm", "run", "package", external=True)
+    session.run("npm", "run", "vsce-package", external=True)
+    session.run(sys.executable, "build/verify_package.py", "--vsix", "frappe-vscode.vsix", external=True)
+
+    vsix_listing = subprocess.check_output(["npx", "vsce", "ls"], text=True).splitlines()
+    for pattern in _REQUIRED_VSIX_PATTERNS:
+        if not any(re.search(pattern, line) for line in vsix_listing):
+            session.error(f"VSIX listing missing required entry matching {pattern}")
+    return (pathlib.Path.cwd() / "frappe-vscode.vsix").resolve()
+
+
+def _parse_e2e_args(posargs: list[str]) -> tuple[bool, str | None, bool, list[str]]:
+    """Parse shared E2E flags (--packaged, --vsix=<path>, --teardown) and grep tokens."""
+    packaged = False
+    vsix_path: str | None = None
+    teardown = False
+    grep_tokens: list[str] = []
+
+    for arg in posargs:
+        if arg == "--packaged":
+            packaged = True
+        elif arg.startswith("--vsix="):
+            packaged = True
+            vsix_path = arg.split("=", 1)[1].strip()
+        elif arg == "--teardown":
+            teardown = True
+        else:
+            grep_tokens.append(arg)
+
+    return packaged, vsix_path, teardown, grep_tokens
+
+
 @nox.session(venv_backend="none")
 def setup(session: nox.Session) -> None:
-    """Install Node dependencies (locally), populate bundled/libs, and stage + smoke-test native tree-sitter wheels."""
+    """Install Node deps, bundled/libs, native tree-sitter wheels, and Python test deps."""
     if not os.environ.get("CI") or not (pathlib.Path.cwd() / "node_modules").is_dir():
         session.run("npm", "ci", external=True)
     _install_bundle(session)
     _stage_native_bundle(session)
     _smoke_test_native_bundle(session)
+    _install_test_deps(session)
 
 
 @nox.session(venv_backend="none")
@@ -222,7 +271,7 @@ def lint(session: nox.Session) -> None:
 
 @nox.session(venv_backend="none")
 def tests(session: nox.Session) -> None:
-    """Run TypeScript helper tests, bundled Python import checks, and Python unit tests."""
+    """Run TypeScript unit tests, bundled Python import probe, and pytest suite."""
     session.run("npm", "test", external=True)
     import_probe = (
         "import sys, importlib.metadata; "
@@ -237,60 +286,81 @@ def tests(session: nox.Session) -> None:
     session.run(
         sys.executable,
         "-m",
-        "unittest",
-        "discover",
-        "-s",
+        "pytest",
         "python/tests",
-        "-p",
-        "test_*.py",
         "-v",
-        env=_bundled_env(),
+        *session.posargs,
         external=True,
     )
 
 
 @nox.session(venv_backend="none")
 def e2e(session: nox.Session) -> None:
-    """Build production bundle and run VS Code Extension Host E2E tests against the real Frappe Bench."""
+    """Run VS Code Extension Host E2E tests (dev/debuggable by default, or --packaged for .vsix)."""
+    packaged, explicit_vsix, _teardown, grep_tokens = _parse_e2e_args(session.posargs)
     bench_root = os.environ.get("FRAPPE_E2E_BENCH", "/home/frappe/bench-data/frappe-bench")
     if pathlib.Path(bench_root, "Procfile").is_file() and not os.environ.get("FRAPPE_E2E_SKIP_SEED"):
         session.run("bash", ".devcontainer/setup-e2e-app.sh", external=True)
-    session.run("npm", "run", "package", external=True)
-    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY") and shutil.which("xvfb-run"):
-        session.run("xvfb-run", "-a", "npm", "run", "test:e2e", external=True)
+
+    run_env: dict[str, str] = {}
+    if grep_tokens:
+        run_env["FRAPPE_E2E_GREP"] = " ".join(grep_tokens)
+
+    env_vsix = os.environ.get("FRAPPE_E2E_VSIX", "").strip() or None
+    if packaged or explicit_vsix or env_vsix:
+        target_vsix = explicit_vsix or env_vsix
+        resolved_vsix = pathlib.Path(target_vsix).resolve() if target_vsix else _build_and_verify_vsix(session)
+        run_env["FRAPPE_E2E_VSIX"] = str(resolved_vsix)
     else:
-        session.run("npm", "run", "test:e2e", external=True)
+        session.run("npm", "run", "compile", external=True)
+
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY") and shutil.which("xvfb-run"):
+        session.run("xvfb-run", "-a", "npm", "run", "test:e2e", env=run_env, external=True)
+    else:
+        session.run("npm", "run", "test:e2e", env=run_env, external=True)
 
 
 @nox.session(venv_backend="none")
 def e2e_docker(session: nox.Session) -> None:
-    """Start the .devcontainer Frappe Bench stack and run the full E2E suite inside the frappe container."""
+    """Run E2E inside .devcontainer (keeps stack warm; pass -- --teardown to remove containers/volumes)."""
+    import shlex
+
+    packaged, explicit_vsix, teardown, grep_tokens = _parse_e2e_args(session.posargs)
     compose = ["docker", "compose", "-f", ".devcontainer/docker-compose.yml"]
     session.run(*compose, "up", "-d", "--build", external=True)
-    exec_frappe = [*compose, "exec", "-T", "-u", "frappe", "frappe", "bash", "-lc"]
-    session.run(
-        *exec_frappe,
-        "python -m pip install --disable-pip-version-check --user -r python/requirements-dev.txt "
+
+    forwarded: list[str] = []
+    if packaged:
+        forwarded.append("--packaged")
+    if explicit_vsix:
+        forwarded.append(f"--vsix={explicit_vsix}")
+    forwarded.extend(grep_tokens)
+
+    e2e_cmd = "python -m nox -s e2e"
+    if forwarded:
+        e2e_cmd += " -- " + " ".join(shlex.quote(arg) for arg in forwarded)
+
+    container_cmd = (
+        "bash .devcontainer/setup-dev-venv.sh "
+        '&& export PATH="/workspace/frappe-vscode/.venv/bin:$PATH" '
+        "&& hash -r "
         "&& python -m nox -s setup "
         "&& bash .devcontainer/setup-bench.sh "
         "&& bash .devcontainer/setup-e2e-app.sh "
-        "&& python -m nox -s e2e",
-        external=True,
+        f"&& {e2e_cmd}"
     )
+    exec_frappe = [*compose, "exec", "-T", "-u", "frappe", "frappe", "bash", "-lc"]
+    try:
+        session.run(*exec_frappe, container_cmd, external=True)
+    finally:
+        if teardown:
+            session.run(*compose, "down", "-v", external=True)
 
 
 @nox.session(venv_backend="none")
 def build_package(session: nox.Session) -> None:
     """Build and verify the VSIX package without mutating lockfiles."""
-    _check_files(["README.md", "LICENSE", "SUPPORT.md"])
-    session.run("npm", "run", "package", external=True)
-    session.run("npm", "run", "vsce-package", external=True)
-    session.run(sys.executable, "build/verify_package.py", "--vsix", "frappe-vscode.vsix", external=True)
-
-    vsix_listing = subprocess.check_output(["npx", "vsce", "ls"], text=True).splitlines()
-    for pattern in _REQUIRED_VSIX_PATTERNS:
-        if not any(re.search(pattern, line) for line in vsix_listing):
-            session.error(f"VSIX listing missing required entry matching {pattern}")
+    _build_and_verify_vsix(session)
 
 
 @nox.session()

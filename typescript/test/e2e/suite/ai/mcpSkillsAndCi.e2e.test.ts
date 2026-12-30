@@ -239,17 +239,19 @@ suite('AI, MCP & CI - Embedded HTTP MCP Server, MCP stdio Launcher, Skills & Hea
     });
 
     test('runs headless CI validator (python/validate_ci.py) against real e2e_demo app and emits NDJSON', async () => {
-        const validateCiScript = path.join(env.repoRoot, 'python', 'validate_ci.py');
+        const ext = vscode.extensions.getExtension('saivineeth.frappe-vscode');
+        const extRoot = ext ? ext.extensionPath : env.repoRoot;
+        const validateCiScript = path.join(extRoot, 'python', 'validate_ci.py');
         const stdout = execFileSync(
             env.pythonExe,
             [validateCiScript, '--bench', env.benchDir, '--app', 'e2e_demo', '--format', 'ndjson'],
             {
-                cwd: env.repoRoot,
+                cwd: extRoot,
                 encoding: 'utf-8',
                 timeout: 60_000,
                 env: {
                     ...process.env,
-                    PYTHONPATH: `${path.join(env.repoRoot, 'python')}${path.delimiter}${path.join(env.repoRoot, 'bundled', 'libs')}`,
+                    PYTHONPATH: `${path.join(extRoot, 'python')}${path.delimiter}${path.join(extRoot, 'bundled', 'libs')}`,
                 },
             },
         );

@@ -2,6 +2,7 @@
 # Idempotently provision a real Frappe custom app (`e2e_demo`) inside the real
 # Frappe Bench created by `.devcontainer/setup-bench.sh` for full-feature E2E testing.
 set -euo pipefail
+unset VIRTUAL_ENV
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BENCH_ROOT="${FRAPPE_E2E_BENCH:-/home/frappe/bench-data/frappe-bench}"

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+unset VIRTUAL_ENV
 
 bench_root="/home/frappe/bench-data/frappe-bench"
 site_name="frappe-vscode.localhost"

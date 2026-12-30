@@ -16,7 +16,35 @@ suite('Lifecycle - Activation, Commands, Restart & App Toggles', () => {
         assert.equal(api.getActiveBenchRoot(), env.benchDir);
         assert.equal(api.getActiveSite(), env.siteName);
 
-        const pkgPath = path.join(env.repoRoot, 'package.json');
+        const ext = vscode.extensions.getExtension('saivineeth.frappe-vscode');
+        assert.ok(ext, 'Expected saivineeth.frappe-vscode extension instance');
+        const resolvedExtPath = path.resolve(ext.extensionPath);
+        const resolvedRepoRoot = path.resolve(env.repoRoot);
+        if (env.mode === 'packaged') {
+            assert.notEqual(
+                resolvedExtPath,
+                resolvedRepoRoot,
+                'Packaged E2E mode must load the unpacked VSIX, not the workspace checkout',
+            );
+            assert.ok(fs.existsSync(path.join(resolvedExtPath, 'dist', 'extension.js')));
+            assert.ok(fs.existsSync(path.join(resolvedExtPath, 'python', 'lsp_server.py')));
+            assert.ok(fs.existsSync(path.join(resolvedExtPath, 'bundled', 'libs')));
+            assert.ok(fs.existsSync(path.join(resolvedExtPath, 'bundled', 'native', 'manifest.json')));
+            assert.equal(
+                fs.existsSync(path.join(resolvedExtPath, 'typescript')),
+                false,
+                'Packaged VSIX must not contain typescript/ sources',
+            );
+            assert.equal(
+                fs.existsSync(path.join(resolvedExtPath, 'node_modules')),
+                false,
+                'Packaged VSIX must not contain node_modules/',
+            );
+        } else {
+            assert.equal(resolvedExtPath, resolvedRepoRoot);
+        }
+
+        const pkgPath = path.join(resolvedExtPath, 'package.json');
         const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8')) as {
             contributes: { commands: Array<{ command: string }> };
         };

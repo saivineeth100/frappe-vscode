@@ -14,11 +14,17 @@ BUNDLED_LIBS_DIR = PYTHON_DIR.parent / "bundled" / "libs"
 
 
 def ensure_python_paths() -> None:
-    """Ensure ``python/`` and ``bundled/libs/`` are on ``sys.path``."""
-    if str(PYTHON_DIR) not in sys.path:
-        sys.path.insert(0, str(PYTHON_DIR))
-    if BUNDLED_LIBS_DIR.is_dir() and str(BUNDLED_LIBS_DIR) not in sys.path:
-        sys.path.append(str(BUNDLED_LIBS_DIR))
+    """Ensure ``python/`` and ``bundled/libs/`` precede ``site-packages`` on ``sys.path``."""
+    target_paths: list[str] = [str(PYTHON_DIR)]
+    if BUNDLED_LIBS_DIR.is_dir():
+        target_paths.append(str(BUNDLED_LIBS_DIR))
+
+    target_resolved = {pathlib.Path(p).resolve() for p in target_paths}
+    sys.path[:] = [
+        p for p in sys.path if not p or pathlib.Path(p).resolve() not in target_resolved
+    ]
+    for idx, path_str in enumerate(target_paths):
+        sys.path.insert(idx, path_str)
 
 
 ensure_python_paths()

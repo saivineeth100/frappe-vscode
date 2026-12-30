@@ -273,62 +273,82 @@ class TestPackagingVerificationAndWorkflows(unittest.TestCase):
         self.assertIsNotNone(ToolServer)
         self.assertIsNotNone(ToolServerConfig)
 
-        # noxfile.py must own the real bundled/libs + bundled/native workflow without mutating lockfiles in setup/build_package
+        # noxfile.py must own the unified setup, lint, pytest, dev/packaged E2E, and packaging workflow
         nox_text = (repo_root / "noxfile.py").read_text(encoding="utf-8")
-        for session_name in ("def setup(", "def lint(", "def tests(", "def e2e(", "def build_package(", "def update_packages("):
+        for session_name in (
+            "def setup(",
+            "def lint(",
+            "def tests(",
+            "def e2e(",
+            "def e2e_docker(",
+            "def build_package(",
+            "def update_packages(",
+        ):
             self.assertIn(session_name, nox_text, f"noxfile.py missing session {session_name}")
         self.assertIn("build.package_native", nox_text)
         self.assertIn("build/verify_package.py", nox_text)
         self.assertIn("build/verify_docs.py", nox_text)
         self.assertIn("bundled/libs", nox_text)
+        self.assertIn("python/tests/requirements.txt", nox_text)
+        self.assertIn('"pytest"', nox_text)
+        self.assertIn("--packaged", nox_text)
         self.assertNotIn(
             "_update_pip_packages",
             nox_text.split("def setup(", 1)[1].split("def update_packages(", 1)[0],
             "setup/build_package must not mutate lockfiles via _update_pip_packages",
         )
 
-        # CI and release workflows must delegate verification steps to noxfile.py on Python 3.11
+        # CI and release workflows must delegate all verification steps (including packaged E2E) to noxfile.py
         for wf_rel in (".github/workflows/ci.yml", ".github/workflows/release.yml"):
             text = (repo_root / wf_rel).read_text(encoding="utf-8")
             self.assertIn("requirements-dev.txt", text, f"{wf_rel} must install nox via requirements-dev.txt")
-            for sess in ("setup", "lint", "tests", "e2e"):
+            for sess in ("setup", "lint", "tests", "e2e_docker -- --packaged"):
                 self.assertIn(f"python -m nox -s {sess}", text, f"{wf_rel} must run nox session {sess}")
         ci_text = (repo_root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         self.assertIn("python -m nox -s build_package", ci_text)
 
     def test_pytest_conftest_adds_python_and_bundled_libs_paths(self) -> None:
         import subprocess
+        import tempfile
 
         conftest_path = ROOT_DIR / "python" / "tests" / "conftest.py"
         self.assertTrue(conftest_path.is_file(), f"Missing {conftest_path} for standalone pytest runs")
 
         python_dir = (ROOT_DIR / "python").resolve()
         bundled_libs = (ROOT_DIR / "bundled" / "libs").resolve()
-        probe = (
-            "import importlib.util, pathlib, sys; "
-            f"conftest = pathlib.Path({str(conftest_path)!r}); "
-            f"python_dir = pathlib.Path({str(python_dir)!r}).resolve(); "
-            f"bundled = pathlib.Path({str(bundled_libs)!r}).resolve(); "
-            "sys.path[:] = [p for p in sys.path if pathlib.Path(p or '.').resolve() not in {python_dir, bundled}]; "
-            "spec = importlib.util.spec_from_file_location('pytest_conftest_probe', conftest); "
-            "mod = importlib.util.module_from_spec(spec); "
-            "spec.loader.exec_module(mod); "
-            "resolved = [pathlib.Path(p).resolve() for p in sys.path if p]; "
-            "assert python_dir in resolved, resolved; "
-            "assert (not bundled.is_dir()) or (bundled in resolved), resolved; "
-            "import lsprotocol.types; "
-            "assert (not bundled.is_dir()) or pathlib.Path(lsprotocol.types.__file__).resolve().is_relative_to(bundled), lsprotocol.types.__file__; "
-            "print('OK', lsprotocol.types.__file__)"
-        )
-        proc = subprocess.run(
-            [sys.executable, "-I", "-c", probe],
-            capture_output=True,
-            text=True,
-            timeout=15,
-            check=False,
-        )
+        with tempfile.TemporaryDirectory(prefix="frappe-shadow-site-") as fake_site:
+            shadow_pkg = pathlib.Path(fake_site) / "lsprotocol"
+            shadow_pkg.mkdir(parents=True, exist_ok=True)
+            (shadow_pkg / "__init__.py").write_text("", encoding="utf-8")
+            (shadow_pkg / "types.py").write_text("SHADOW = True\n", encoding="utf-8")
+            probe = (
+                "import importlib.util, pathlib, sys; "
+                f"conftest = pathlib.Path({str(conftest_path)!r}); "
+                f"python_dir = pathlib.Path({str(python_dir)!r}).resolve(); "
+                f"bundled = pathlib.Path({str(bundled_libs)!r}).resolve(); "
+                f"fake_site = str(pathlib.Path({str(fake_site)!r}).resolve()); "
+                "sys.path[:] = [p for p in sys.path if pathlib.Path(p or '.').resolve() not in {python_dir, bundled}]; "
+                "sys.path.insert(0, fake_site); "
+                "spec = importlib.util.spec_from_file_location('pytest_conftest_probe', conftest); "
+                "mod = importlib.util.module_from_spec(spec); "
+                "spec.loader.exec_module(mod); "
+                "resolved = [pathlib.Path(p).resolve() for p in sys.path if p]; "
+                "assert python_dir in resolved, resolved; "
+                "assert (not bundled.is_dir()) or (bundled in resolved), resolved; "
+                "import lsprotocol.types; "
+                "assert (not bundled.is_dir()) or pathlib.Path(lsprotocol.types.__file__).resolve().is_relative_to(bundled), lsprotocol.types.__file__; "
+                "print('OK', lsprotocol.types.__file__)"
+            )
+            proc = subprocess.run(
+                [sys.executable, "-I", "-c", probe],
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
         self.assertEqual(proc.returncode, 0, f"stderr: {proc.stderr}\nstdout: {proc.stdout}")
         self.assertIn("OK ", proc.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

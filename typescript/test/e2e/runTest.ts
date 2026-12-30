@@ -3,11 +3,17 @@ import * as fs from 'node:fs';
 import * as http from 'node:http';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { runTests } from '@vscode/test-electron';
+import { downloadAndUnzipVSCode, resolveCliArgsFromVSCodeExecutablePath, runTests } from '@vscode/test-electron';
 
 const DEFAULT_CONTAINER_BENCH = '/home/frappe/bench-data/frappe-bench';
 const DEFAULT_SITE = 'frappe-vscode.localhost';
 const DEFAULT_WEB_PORT = 8000;
+const EXTENSION_ID = 'saivineeth.frappe-vscode';
+
+enum E2eMode {
+    Dev = 'dev',
+    Packaged = 'packaged',
+}
 
 interface PythonInfo {
     executable: string;
@@ -242,10 +248,101 @@ function createPythonExtensionShim(baseDir: string, pythonInfo: PythonInfo): str
     return extRoot;
 }
 
+function moveDirectory(src: string, dest: string): void {
+    try {
+        fs.renameSync(src, dest);
+    } catch {
+        fs.cpSync(src, dest, { recursive: true });
+        fs.rmSync(src, { recursive: true, force: true });
+    }
+}
+
+function stripProfileArgs(args: string[]): string[] {
+    const filtered: string[] = [];
+    for (let i = 0; i < args.length; i += 1) {
+        const arg = args[i];
+        if (arg === '--extensions-dir' || arg === '--user-data-dir') {
+            i += 1;
+            continue;
+        }
+        if (arg.startsWith('--extensions-dir=') || arg.startsWith('--user-data-dir=')) {
+            continue;
+        }
+        filtered.push(arg);
+    }
+    return filtered;
+}
+
+/**
+ * Install a real built `.vsix` using VS Code's own CLI into the isolated test
+ * extensions directory, verify its unpacked payload contains required runtime
+ * artifacts (and excludes dev-only sources), and relocate it so Extension Host
+ * loads ONLY the exact VSIX payload in ExtensionMode.Test without duplicate IDs.
+ */
+function installPackagedVsix(
+    vscodeExecutablePath: string,
+    vsixPath: string,
+    extensionsDir: string,
+    userDataDir: string,
+    tempRoot: string,
+): string {
+    const resolvedVsix = path.resolve(vsixPath);
+    if (!fs.existsSync(resolvedVsix)) {
+        throw new Error(`FRAPPE_E2E_VSIX file not found: ${resolvedVsix}`);
+    }
+
+    const [cli, ...rawArgs] = resolveCliArgsFromVSCodeExecutablePath(vscodeExecutablePath);
+    const cliArgs = [
+        ...stripProfileArgs(rawArgs),
+        '--extensions-dir',
+        extensionsDir,
+        '--user-data-dir',
+        userDataDir,
+        '--install-extension',
+        resolvedVsix,
+        '--force',
+    ];
+    execFileSync(cli, cliArgs, {
+        encoding: 'utf-8',
+        stdio: 'inherit',
+        shell: process.platform === 'win32',
+    });
+
+    const installedName = fs
+        .readdirSync(extensionsDir)
+        .find((entry) => entry.toLowerCase().startsWith(`${EXTENSION_ID.toLowerCase()}-`));
+    if (!installedName) {
+        throw new Error(`VSIX installation did not unpack ${EXTENSION_ID}-* into ${extensionsDir}`);
+    }
+
+    const unpackedDir = path.join(extensionsDir, installedName);
+    const requiredPaths = [
+        path.join('dist', 'extension.js'),
+        path.join('python', 'lsp_server.py'),
+        path.join('bundled', 'libs'),
+        path.join('bundled', 'native', 'manifest.json'),
+    ];
+    for (const rel of requiredPaths) {
+        if (!fs.existsSync(path.join(unpackedDir, rel))) {
+            throw new Error(`Unpacked VSIX is missing required runtime artifact: ${rel}`);
+        }
+    }
+    for (const forbidden of ['typescript', 'node_modules']) {
+        if (fs.existsSync(path.join(unpackedDir, forbidden))) {
+            throw new Error(`Unpacked VSIX unexpectedly contains dev-only path: ${forbidden}`);
+        }
+    }
+
+    const packagedExtDir = path.join(tempRoot, 'packaged-extension');
+    moveDirectory(unpackedDir, packagedExtDir);
+    return packagedExtDir;
+}
+
 async function main(): Promise<void> {
     const repoRoot = path.resolve(__dirname, '..', '..', '..');
-    const extensionDevelopmentPath = repoRoot;
     const extensionTestsPath = path.resolve(__dirname, './suite/index');
+    const rawVsixPath = process.env.FRAPPE_E2E_VSIX?.trim();
+    const mode = rawVsixPath ? E2eMode.Packaged : E2eMode.Dev;
 
     const benchDir = resolveRealBenchRoot();
     const siteName = resolveSiteName(benchDir);
@@ -272,10 +369,18 @@ async function main(): Promise<void> {
         ),
     );
 
+    const vscodeExecutablePath = await downloadAndUnzipVSCode();
+    const resolvedVsixPath = rawVsixPath ? path.resolve(rawVsixPath) : undefined;
+    const extensionDevelopmentPath =
+        mode === E2eMode.Packaged && resolvedVsixPath
+            ? installPackagedVsix(vscodeExecutablePath, resolvedVsixPath, extensionsDir, userDataDir, tempRoot)
+            : repoRoot;
+
     const liveWeb = await ensureLiveFrappeWebServer(benchDir, webPort);
 
     try {
         await runTests({
+            vscodeExecutablePath,
             extensionDevelopmentPath,
             extensionTestsPath,
             launchArgs: [
@@ -297,6 +402,8 @@ async function main(): Promise<void> {
                 FRAPPE_E2E_PYTHON: pythonInfo.executable,
                 FRAPPE_E2E_WEB_URL: liveWeb.origin,
                 FRAPPE_E2E_REPO_ROOT: repoRoot,
+                FRAPPE_E2E_MODE: mode,
+                ...(resolvedVsixPath ? { FRAPPE_E2E_VSIX: resolvedVsixPath } : {}),
                 ...(process.env.FRAPPE_E2E_GREP ? { FRAPPE_E2E_GREP: process.env.FRAPPE_E2E_GREP } : {}),
             },
         });
