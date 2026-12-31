@@ -51,18 +51,19 @@ The diagram above describes the existing extension. The diagnostics retains the 
 | `typescript/tsconfig.json` / `typescript/eslint.config.mjs` | Strict TypeScript and ESLint 10 flat configuration |
 | `python/` | Python LSP server (`lsp_server.py`, `_debug_server.py`, `frappe_engine/`, `frappe_vscode/`, `lsp_common/`) |
 | `python/frappe_engine/registry/` | Modular version-aware API, hooks, and lifecycle registry (see [registry.md](registry.md)) |
-| `python/tests/` | Python test suite (`pytest` / `unittest`) |
-| `python/pyproject.toml` | Python tooling config (`black`, `isort`, `pytest`) |
+| `python/tests/` | Feature-based Python test suite (`pytest` with `conftest.py` auto-loading `python/` and `bundled/libs/`) |
+| `pyproject.toml` | Unified Python tooling config (`black`, `isort`, `pytest`) |
 | `python/requirements.in` / `python/requirements.txt` | Top-level and pinned runtime Python dependencies bundled into `bundled/libs/` |
-| `python/requirements-dev.txt` | Python dev tooling (`nox`, `pip-tools`) |
+| `python/requirements-dev.txt` | Python dev bootstrap tooling (`nox`, `pip-tools`) |
+| `python/tests/requirements.in` / `python/tests/requirements.txt` | Pure-Python test runner dependencies (`pytest`), installed into `.venv` by `python -m nox -s setup` |
 | `bundled/libs/` | Git-ignored directory populated with pure-Python runtime deps for the VSIX bundle |
 | `dist/` | Git-ignored webpack output (`dist/extension.js` + source maps) |
 | `runtime.txt` | Default Python version (`python-3.14.10`) for Frappe v16 / Dev Container |
 | `package.json` / `package-lock.json` | Extension manifest, settings schema, npm scripts, and Node dependencies |
 | `tsconfig.json` / `webpack.config.js` | Root TypeScript config (extends `typescript/tsconfig.json`) and webpack 5 bundle configuration |
-| `noxfile.py` | Shared local and CI task runner (`setup`, `lint`, `tests`, `e2e`, `build_package`, `update_packages`) |
-| `.devcontainer/` | Docker Compose + Dev Container provisioning Frappe v16 (or v15), MariaDB 11.8, and Redis |
-| `.github/workflows/ci.yml` | GitHub Actions CI running `noxfile.py` sessions on Python 3.11 (lint, tests, E2E, VSIX artifact) |
+| `noxfile.py` | Single shared local, Dev Container, and CI task runner (`setup`, `lint`, `tests`, `e2e`, `e2e_docker`, `build_package`, `update_packages`) |
+| `.devcontainer/` | Docker Compose + Dev Container provisioning Frappe v16 (or v15), MariaDB 11.8, Redis, and isolated `.venv` volume (`dev-venv`) |
+| `.github/workflows/ci.yml` | GitHub Actions CI running `noxfile.py` sessions (`setup`, `lint`, `tests`, `build_package`, and `e2e_docker -- --packaged`) |
 | `.vscodeignore` | Files excluded when packaging the `.vsix` |
 
 ---
@@ -94,9 +95,12 @@ The diagram above describes the existing extension. The diagnostics retains the 
 
 ## 5. Development Environment Setup
 
-### Option A: Dev Container (Recommended on Windows / macOS)
+### Option A: Dev Container (Recommended — Unified Primary Environment)
 
-The Dev Container runs the extension from this checkout alongside a Dockerized Frappe Bench, MariaDB 11.8, and Redis. The Bench lives in a Docker volume at `/home/frappe/bench-data/frappe-bench` (separate from the workspace mount to avoid bind-mount filesystem issues).
+The Dev Container runs the extension from this checkout alongside a Dockerized Frappe Bench, MariaDB 11.8, and Redis. Two Python virtual environments are intentionally kept separate:
+
+- **Extension dev & test venv (`/workspace/frappe-vscode/.venv`, Docker volume `dev-venv`):** Holds `nox`, `pip-tools`, and `pytest` with **no `frappe` installed** (matching CI static-analysis isolation). Auto-selected by VS Code via `python.defaultInterpreterPath` and placed first on `PATH`, while keeping any Windows/macOS host `.venv` untouched.
+- **Frappe Bench venv (`/home/frappe/bench-data/frappe-bench/env`, Docker volume `frappe-bench`):** Owned by `bench` and configured via `frappe-vscode.interpreter` when running the extension against the real bench.
 
 1. Install Docker Desktop and the VS Code **Dev Containers** extension.
 2. *(Windows without WSLg)* Add to VS Code **User** settings:
@@ -109,10 +113,9 @@ The Dev Container runs the extension from this checkout alongside a Dockerized F
 4. Open this repository in VS Code and run **Dev Containers: Rebuild and Reopen in Container**.
 
 The `postCreateCommand` automatically:
-- Runs `npm ci`
-- Installs `requirements-dev.txt` (`nox`, `pip-tools`)
-- Installs `requirements.txt` into `bundled/libs/`
-- Provisions the Frappe Bench and site `frappe-vscode.localhost` (admin password: `admin`)
+- Bootstraps `/workspace/frappe-vscode/.venv` with `python/requirements-dev.txt` (`.devcontainer/setup-dev-venv.sh`)
+- Runs `python -m nox -s setup` (`npm ci`, `bundled/libs/`, `bundled/native/` Tree-sitter wheels + smoke test, and `python/tests/requirements.txt`)
+- Provisions the Frappe Bench, site `frappe-vscode.localhost` (admin password: `admin`), and the real `e2e_demo` app (`.devcontainer/setup-e2e-app.sh`, which runs `.devcontainer/setup-bench.sh` idempotently)
 
 #### Monitoring provisioning & creating a test app
 
@@ -135,7 +138,7 @@ Open the forwarded port `8000`, create a Module and DocType in Desk under `demo_
 
 ### Option B: Local / WSL Bench
 
-1. Clone the repository and install dependencies (see [Section 6](#6-installing-dependencies)).
+1. Clone the repository, create a repo-local `.venv` (separate from any Frappe bench `env/`), and run `python -m nox -s setup` (see [Section 6](#6-installing-dependencies)).
 2. Open the repo (or a workspace containing your bench/app) in VS Code.
 3. If `bench find` does not locate your bench from the workspace root, configure `.vscode/settings.json`:
 
@@ -150,41 +153,27 @@ Open the forwarded port `8000`, create a Module and DocType in Desk under `demo_
 
 ## 6. Installing Dependencies
 
-### Node dependencies
+All Node, bundled Python (`bundled/libs/`), native Tree-sitter (`bundled/native/`), and Python test dependencies (`pytest`) are installed by one unified Nox command:
 
 ```bash
-npm ci
-```
-
-*(Use `npm install` only when intentionally updating `package-lock.json` after editing `package.json`.)*
-
-### Bundled Python dependencies (`bundled/libs/`)
-
-The VSIX packages pure-Python libraries from `bundled/libs/` so the language server has zero external Python requirements beyond `frappe` in the bench.
-
-Install directly with `pip`:
-
-```bash
-python -m pip install --disable-pip-version-check \
-  -t ./bundled/libs \
-  --no-cache-dir \
-  --implementation py \
-  --no-deps \
-  --upgrade \
-  -r ./python/requirements.txt
-```
-
-Or install **both** Node (`npm ci`) and Python bundled/native dependencies in one step via Nox (populates `node_modules/`, `bundled/libs/`, stages pinned native `tree-sitter` wheels into `bundled/native/`, and smoke-tests native resolution without mutating lockfiles):
-
-```bash
+# On a local host outside the Dev Container, create and activate a dedicated .venv first:
+python3 -m venv .venv
+source .venv/bin/activate   # Windows: .venv\Scripts\activate
 python -m pip install -r python/requirements-dev.txt
+
+# Single setup entrypoint (Dev Container, local host, and CI):
 python -m nox -s setup
+
 # Or run setup + lint + tests together:
 python -m nox
 ```
 
+- `bundled/libs/` contains pure-Python runtime deps from `python/requirements.txt` so the VSIX needs zero external Python packages beyond the user's bench interpreter.
+- `bundled/native/` contains verified platform Tree-sitter JS wheels staged by `build.package_native`.
+- `python/tests/requirements.txt` (`pytest`) is installed into the active dev `.venv` (never into `bundled/libs/` or `frappe-bench/env`).
+
 > [!NOTE]
-> If you get `ModuleNotFoundError: No module named 'lsprotocol'` or `'pygls'` when launching the extension, `bundled/libs/` has not been populated yet-run the `pip install -t ./bundled/libs ...` command above.
+> If you get `ModuleNotFoundError: No module named 'lsprotocol'` or `'pygls'` when launching the extension, `bundled/libs/` has not been populated yet — run `python -m nox -s setup`.
 
 ---
 
@@ -276,24 +265,51 @@ Runs `npm run lint`, `npm run typecheck`, `npm run format-check`, `python -m com
 
 ## 12. Testing
 
-Run the TypeScript helper tests, bundled Python import checks, and Python unit/MCP/security/LSP tests via Nox (the same entrypoints used in CI):
+Tests are organized by feature across Python (`python/tests/<feature>/`), TypeScript unit tests (`typescript/test/<feature>/`), and real VS Code Extension Host E2E tests (`typescript/test/e2e/suite/<feature>/`):
+
+| Suite | Feature Folders | Runner |
+| --- | --- | --- |
+| **Python unit & protocol** | `architecture/`, `storage/`, `parsers/`, `diagnostics/`, `editor/`, `explorer/`, `lsp/`, `mcp/`, `live_workbench/`, `ci/` | `python -m nox -s tests` (runs `pytest python/tests`; `conftest.py` auto-loads `python/` and `bundled/libs/`) |
+| **TypeScript unit** | `bench/`, `security/`, `diagnostics/`, `editor/`, `explorer/`, `testing/`, `logs/`, `workbench/`, `ai/` | `python -m nox -s tests` (`npm test` -> `typescript/test/run_unit_tests.mjs`) |
+| **Real Extension Host E2E** | `lifecycle/`, `editor/`, `diagnostics/`, `storage/`, `explorer/`, `bench/`, `testing/`, `workbench/`, `ai/` | `python -m nox -s e2e` (inside `.devcontainer`) or `python -m nox -s e2e_docker` (from host / CI) |
+
+Run the TypeScript unit tests, bundled Python import checks, and Python `pytest` suite via Nox (the exact same entrypoint used in CI):
 
 ```bash
 python -m nox -s tests
-python -m nox -s e2e      # Builds production bundle and runs VS Code Extension Host E2E tests
-```
 
-Or run the Python test suite directly:
+# Filter to specific Python tests via pytest args:
+python -m nox -s tests -- -k diagnostics
 
-```bash
-python -m compileall -q python
-PYTHONPATH="python:bundled/libs" python -m unittest discover -s python/tests -p "test_*.py" -v
-# or via pytest:
+# Or run pytest directly (no PYTHONPATH needed — python/tests/conftest.py handles it):
 pytest python/tests
 ```
 
+Run the real VS Code Extension Host E2E suite against the `.devcontainer` Frappe Bench (real Frappe, MariaDB, Redis, `bench` CLI, and `bench serve` — no dummy bench fixtures):
+
+```bash
+# Inside the attached Dev Container — debuggable dev mode (unminified + source maps):
+python -m nox -s e2e
+
+# Target a single E2E feature suite by Mocha grep:
+python -m nox -s e2e -- Diagnostics
+
+# Test the real packaged .vsix archive locally (builds, CLI-installs, and runs against unpacked VSIX):
+python -m nox -s e2e -- --packaged
+
+# Or test a specific prebuilt .vsix file:
+FRAPPE_E2E_VSIX=/path/to/frappe-vscode.vsix python -m nox -s e2e
+
+# From a host machine outside the Dev Container (keeps containers & volumes warm for fast re-runs):
+python -m nox -s e2e_docker
+python -m nox -s e2e_docker -- --packaged    # Exact CI command
+python -m nox -s e2e_docker -- --teardown    # Optional: tear down containers & volumes after E2E
+```
+
+For interactive E2E breakpoints inside the Dev Container, use **Run and Debug → `Debug E2E Tests (Extension Host)`** in `.vscode/launch.json`.
+
 Manual end-to-end verification in the Extension Development Host:
-1. Confirm the **Frappe → Apps** Activity Bar view populates installed apps, modules, DocTypes, and reports.
+1. Confirm the **Frappe → Explorer** Activity Bar view populates installed apps, modules, DocTypes, and reports.
 2. In a Python file inside a Frappe app, verify DocType autocomplete works for `frappe.get_list("...")` and `frappe.qb.DocType("...")`.
 
 ---
@@ -315,7 +331,8 @@ The publisher is `saivineeth` (`saivineeth.frappe-vscode`). Follow [publishing](
 | Dependency | Pin / Constraint | Why |
 | --- | --- | --- |
 | `typescript` | `~6.0.3` (keep `<6.1.0`) | `typescript-eslint` v8 (`peer typescript >=4.8.4 <6.1.0`) and `ts-loader` v9 rely on the JS compiler API removed in TypeScript 7 (Go rewrite). Revisit only when both tools release TS 7 support. |
-| `typescript-eslint` | `^8.74.0` | Pinned in `noxfile.py` alongside `typescript`. |
+| `ts-loader` | `^9.6.2` (keep `<10.0.0`) | `ts-loader` v10 requires `typescript >=7.1.2`; pinned in `noxfile.py` alongside `typescript`. |
+| `typescript-eslint` | `^8.79.0` | Pinned in `noxfile.py` alongside `typescript`. |
 | `@types/vscode` | Compatible with `engines.vscode` (`^1.109.0`) | Guarantees you do not accidentally call VS Code APIs newer than the declared minimum version. |
 | `@types/node` | `22.x` | Must match the Node.js version shipped inside the minimum supported VS Code (`1.109.0` uses Node 22). |
 | `vscode-languageclient` | `^12.0.0` | Must stay compatible with `engines.vscode`. |
@@ -355,8 +372,8 @@ The publisher is `saivineeth` (`saivineeth.frappe-vscode`). Follow [publishing](
 
    ```bash
    rm -rf bundled/libs
-   python -m pip install -t ./bundled/libs --no-cache-dir --implementation py --no-deps --upgrade -r ./python/requirements.txt
-   python -m compileall -q python
+   python -m nox -s setup
+   python -m nox -s lint tests
    ```
 
 You can also run `nox --session update_packages` (which respects the `pinned` set in `noxfile.py`).
@@ -365,14 +382,17 @@ You can also run `nox --session update_packages` (which respects the `pinned` se
 
 ## 16. Continuous Integration
 
-GitHub Actions (`.github/workflows/ci.yml`) runs on Python `3.11` (matching Frappe v15) on every push and pull request to `main` / `master`, delegating directly to `noxfile.py`:
+GitHub Actions (`.github/workflows/ci.yml`) runs two parallel jobs on every push and pull request to `main` / `master`, delegating every step to `noxfile.py`:
 
-1. Installs Node (`npm ci`) and Nox (`python -m pip install -r python/requirements-dev.txt`).
-2. `python -m nox -s setup` - populates `bundled/libs/` from `python/requirements.txt`, stages pinned native `tree-sitter` wheels into `bundled/native/`, and smoke-tests native resolution.
-3. `python -m nox -s lint` - runs `npm run lint`, `npm run typecheck`, `npm run format-check`, `python -m compileall -q python`, `build/verify_package.py`, and `build/verify_docs.py`.
-4. `python -m nox -s tests` - runs `npm test`, verifies bundled Python imports, and runs `unittest discover` with `PYTHONPATH="python:bundled/libs"`.
-5. `python -m nox -s e2e` - builds the production webpack bundle and runs the VS Code Extension Host E2E suite under `xvfb-run`.
-6. `python -m nox -s build_package` - builds `frappe-vscode.vsix`, verifies archive integrity and required entries, and uploads it as a CI artifact without publishing.
+- **`build-and-package` (`ubuntu-latest`, Python 3.11):**
+  1. Installs Node (`npm ci`) and Nox (`python -m pip install -r python/requirements-dev.txt`).
+  2. `python -m nox -s setup` — populates `bundled/libs/` from `python/requirements.txt`, stages pinned native `tree-sitter` wheels into `bundled/native/`, smoke-tests native resolution, and installs `python/tests/requirements.txt`.
+  3. `python -m nox -s lint` — runs `npm run lint`, `npm run typecheck`, `npm run format-check`, `python -m compileall -q python`, `build/verify_package.py`, and `build/verify_docs.py`.
+  4. `python -m nox -s tests` — runs `npm test`, verifies bundled Python imports, and runs `pytest python/tests`.
+  5. `python -m nox -s build_package` — builds `frappe-vscode.vsix`, verifies archive integrity and required entries, and uploads it as a CI artifact without publishing.
+- **`e2e-frappe-bench` (`ubuntu-latest` running `.devcontainer/docker-compose.yml`):**
+  1. Installs Nox (`python -m pip install -r python/requirements-dev.txt`).
+  2. `python -m nox -s e2e_docker -- --packaged` — starts the real MariaDB + Redis + Frappe Bench container stack, bootstraps the isolated `.venv`, builds & CLI-installs `frappe-vscode.vsix`, and runs all 10 Extension Host E2E suites against the unpacked `.vsix` under `xvfb-run` (no teardown step needed on ephemeral CI runners).
 
 ---
 
@@ -380,7 +400,7 @@ GitHub Actions (`.github/workflows/ci.yml`) runs on Python `3.11` (matching Frap
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| `ModuleNotFoundError: No module named 'lsprotocol'` (or `'pygls'`) | `bundled/libs/` is empty or stale | Re-run `python -m pip install -t ./bundled/libs --implementation py --no-deps --upgrade -r ./python/requirements.txt` (or rebuild the Dev Container). |
+| `ModuleNotFoundError: No module named 'lsprotocol'` (or `'pygls'`) | `bundled/libs/` is empty or stale | Re-run `python -m nox -s setup` (or rebuild the Dev Container). |
 | `Python version 3.x is not supported` in Output logs | Bench interpreter is older than Python 3.11 | Select an independently qualified interpreter on the owning host; no unqualified fallback. |
 | Extension activates but **Frappe → Apps** view stays empty | `bench find` failed from workspace root | Set `"frappe-vscode.benchPath"` to the absolute path of your `frappe-bench` directory and run **Frappe: Restart Language Server**. |
 | `npm ci` / `vsce` fails with Node engine error | Node `<22` active | Switch to Node 22+ (`nvm use` reads `.nvmrc`). |

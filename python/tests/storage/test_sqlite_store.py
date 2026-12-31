@@ -610,5 +610,270 @@ class TestSqliteStore(unittest.TestCase):
             tracemalloc.stop()
 
 
+import json
+import sqlite3 as _sqlite3
+from frappe_engine.models import RefCertainty, RefRole, RefTargetKind
+from frappe_engine.storage.discovery import IndexedFileKind, METADATA_FILE_KINDS, _classify_file
+from frappe_engine.storage.sqlite_store import CommandRow, ModuleRow, ReferenceRow, SCHEMA_VERSION
+from tests._helpers import make_mini_bench
+
+class TestSqliteStoreCommandsAndModules(unittest.TestCase):
+    def test_schema_version_and_enums(self) -> None:
+        self.assertEqual(SCHEMA_VERSION, 8)
+        self.assertEqual(EntitySearchKind.COMMAND.value, "command")
+        self.assertEqual(RefTargetKind.API.value, "api")
+        self.assertEqual(RefTargetKind.ENDPOINT.value, "endpoint")
+        self.assertEqual(RefTargetKind.CONTROLLER_PY.value, "controller_py")
+        self.assertEqual(RefCertainty.EXACT.value, "exact")
+        self.assertEqual(RefRole.API_CALL.value, "api_call")
+        self.assertEqual(RefRole.CONTROLLER_LINK.value, "controller_link")
+        self.assertIn(IndexedFileKind.MODULES_TXT, METADATA_FILE_KINDS)
+        self.assertEqual(_classify_file("demo_app/modules.txt", "modules.txt"), IndexedFileKind.MODULES_TXT)
+
+    def test_commands_modules_and_ref_line_col_roundtrip(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = pathlib.Path(tmp) / "index.db"
+            store = SqliteStore(db_path)
+            try:
+                cmd_file = "/bench/apps/demo/demo/commands.py"
+                mod_file = "/bench/apps/demo/demo/modules.txt"
+                ref_file = "/bench/apps/demo/demo/api.py"
+                store.upsert_file_contribution(
+                    FileContribution(
+                        file=FileRow(
+                            file_path=cmd_file,
+                            app_id="demo",
+                            kind="python",
+                            rel_path="demo/commands.py",
+                            dev=1,
+                            ino=10,
+                            mtime_ns=100,
+                            size_bytes=50,
+                            content_digest="abc",
+                            parse_status=ParseStatus.OK,
+                        ),
+                        commands=(
+                            CommandRow(
+                                file_path=cmd_file,
+                                ordinal=0,
+                                app_id="demo",
+                                origin="custom",
+                                command_name="sync-items",
+                                command_path="tools sync-items",
+                                kind="command",
+                                func_name="sync_items",
+                                parent_group="tools",
+                                is_exported=True,
+                                uses_site_context=True,
+                                help_text="Sync catalog items.",
+                                line=12,
+                                end_line=20,
+                                params_json="[]",
+                            ),
+                        ),
+                    )
+                )
+                store.upsert_file_contribution(
+                    FileContribution(
+                        file=FileRow(
+                            file_path=mod_file,
+                            app_id="demo",
+                            kind="modules_txt",
+                            rel_path="demo/modules.txt",
+                            dev=1,
+                            ino=11,
+                            mtime_ns=100,
+                            size_bytes=20,
+                            content_digest="def",
+                        ),
+                        modules=(
+                            ModuleRow(
+                                file_path=mod_file,
+                                ordinal=0,
+                                app_id="demo",
+                                module_name="Demo Module",
+                                module_slug="demo_module",
+                                source_kind="modules_txt",
+                                line=1,
+                            ),
+                        ),
+                    )
+                )
+                store.upsert_file_contribution(
+                    FileContribution(
+                        file=FileRow(
+                            file_path=ref_file,
+                            app_id="demo",
+                            kind="python",
+                            rel_path="demo/api.py",
+                            dev=1,
+                            ino=12,
+                            mtime_ns=100,
+                            size_bytes=80,
+                            content_digest="ghi",
+                        ),
+                        references=(
+                            ReferenceRow(
+                                file_path=ref_file,
+                                ordinal=0,
+                                source_entity="demo.api.run",
+                                target_kind=RefTargetKind.API.value,
+                                target_key="frappe.db.get_value",
+                                role=RefRole.API_CALL.value,
+                                certainty=RefCertainty.EXACT.value,
+                                span_start=0,
+                                span_end=0,
+                                line=14,
+                                col=4,
+                            ),
+                        ),
+                    )
+                )
+
+                hits = store.search_fts("sync", entity_kind=EntitySearchKind.COMMAND)
+                self.assertEqual(len(hits), 1)
+                self.assertEqual(hits[0]["entity_key"], "tools sync-items")
+
+                stats = store.stats()
+                self.assertEqual(stats["schema_version"], 8)
+                self.assertEqual(stats["counts"]["commands"], 1)
+                self.assertEqual(stats["counts"]["modules"], 1)
+                self.assertEqual(stats["counts"]["references_and_relations"], 1)
+
+                with store.read_transaction() as conn:
+                    ref_row = conn.execute(
+                        "SELECT line, col FROM references_and_relations WHERE file_path = ?",
+                        (ref_file,),
+                    ).fetchone()
+                    self.assertEqual((int(ref_row["line"]), int(ref_row["col"])), (14, 4))
+
+                store.delete_file(cmd_file)
+                self.assertEqual(store.search_fts("sync", entity_kind=EntitySearchKind.COMMAND), [])
+                self.assertEqual(store.stats()["counts"]["commands"], 0)
+            finally:
+                store.close()
+
+    def test_v7_db_rebuilds_cleanly_to_v8(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = pathlib.Path(tmp) / "legacy.db"
+            conn = _sqlite3.connect(str(db_path))
+            conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            conn.execute("INSERT INTO meta (key, value) VALUES ('owner_tag', 'frappe-vscode')")
+            conn.execute("INSERT INTO meta (key, value) VALUES ('schema_version', '7')")
+            conn.execute("CREATE TABLE old_table (id INTEGER PRIMARY KEY)")
+            conn.commit()
+            conn.close()
+
+            store = SqliteStore(db_path)
+            try:
+                self.assertEqual(store.schema_version, 8)
+                with store.read_transaction() as rconn:
+                    names = {
+                        r[0]
+                        for r in rconn.execute(
+                            "SELECT name FROM sqlite_master WHERE type = 'table'"
+                        ).fetchall()
+                    }
+                self.assertIn("commands", names)
+                self.assertIn("modules", names)
+                self.assertNotIn("old_table", names)
+            finally:
+                store.close()
+
+    def test_sqlite_hooks_customizations_patches_populated_on_disk_and_preserved_in_overlay(self) -> None:
+        from frappe_engine.bench_graph import FrappeEngine
+        from frappe_engine.queries import QueryCoverage
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bench = make_mini_bench(pathlib.Path(tmpdir))
+            cache_dir = pathlib.Path(tmpdir) / "cache"
+            engine = FrappeEngine(storage_dir=str(cache_dir))
+            try:
+                engine.initialize([str(bench)], force_reindex=True)
+                qs = engine.query_service
+                self.assertIsNotNone(qs)
+
+                # 1. Disk ingestion populates SQLite hooks, customizations, patches
+                de_res = qs.get_hooks("doc_events", doctype_key="Demo Doc")
+                self.assertEqual(de_res.coverage, QueryCoverage.PRESENT)
+                self.assertTrue(
+                    any(h.target_path == "demo_app.api.on_validate" and h.event_name == "validate" for h in de_res.value)
+                )
+
+                ov_res = qs.get_hooks("override_doctype_class", doctype_key="Demo Doc")
+                self.assertEqual(ov_res.coverage, QueryCoverage.PRESENT)
+                self.assertTrue(
+                    any(h.target_path == "demo_app.overrides.CustomDemoDoc" for h in ov_res.value)
+                )
+
+                eff_res = qs.get_effective_schema("Demo Doc")
+                self.assertEqual(eff_res.coverage, QueryCoverage.PRESENT)
+                field_names = {f.fieldname for f in eff_res.value.fields}
+                self.assertIn("custom_tag", field_names)
+                title_field = next(f for f in eff_res.value.fields if f.fieldname == "title")
+                self.assertEqual(title_field.label, "Document Title")
+
+                user_eff = qs.get_effective_schema("User")
+                self.assertEqual(user_eff.coverage, QueryCoverage.PRESENT)
+                self.assertIn("custom_badge", {f.fieldname for f in user_eff.value.fields})
+
+                patch_res = qs.get_patches("demo_app")
+                self.assertEqual(patch_res.coverage, QueryCoverage.PRESENT)
+                self.assertEqual(
+                    [p.module_identity for p in patch_res.value],
+                    ["demo_app.patches.v1_init", "demo_app.patches.v2_backfill"],
+                )
+
+                # 2. Live overlays via set_buffer keep hooks, customizations, and patches faithful
+                hooks_path = str(bench / "apps" / "demo_app" / "demo_app" / "hooks.py")
+                engine.set_buffer(
+                    hooks_path,
+                    "app_name = 'demo_app'\n"
+                    "doc_events = {'Demo Doc': {'on_submit': 'demo_app.api.on_submit_live'}}\n"
+                    "override_doctype_class = {'Demo Doc': 'demo_app.overrides.LiveDemoDoc'}\n",
+                    language_id="python",
+                    version=1,
+                )
+                ov_live = qs.get_hooks("override_doctype_class", doctype_key="Demo Doc")
+                self.assertEqual(ov_live.coverage, QueryCoverage.PRESENT)
+                self.assertTrue(ov_live.from_overlay)
+                self.assertTrue(any(h.target_path == "demo_app.overrides.LiveDemoDoc" for h in ov_live.value))
+
+                fixture_path = str(bench / "apps" / "demo_app" / "demo_app" / "fixtures" / "custom_field.json")
+                engine.set_buffer(
+                    fixture_path,
+                    json.dumps(
+                        [
+                            {
+                                "doctype": "Custom Field",
+                                "dt": "Demo Doc",
+                                "fieldname": "custom_live_field",
+                                "fieldtype": "Data",
+                                "label": "Live Field",
+                            }
+                        ]
+                    ),
+                    language_id="json",
+                    version=1,
+                )
+                eff_live = qs.get_effective_schema("Demo Doc")
+                self.assertEqual(eff_live.coverage, QueryCoverage.PRESENT)
+                self.assertTrue(eff_live.from_overlay)
+                self.assertIn("custom_live_field", {f.fieldname for f in eff_live.value.fields})
+
+                patches_path = str(bench / "apps" / "demo_app" / "demo_app" / "patches.txt")
+                engine.set_buffer(
+                    patches_path,
+                    "[pre_model_sync]\ndemo_app.patches.v3_live\n",
+                    language_id="plaintext",
+                    version=1,
+                )
+                patch_live = qs.get_patches("demo_app")
+                self.assertEqual(patch_live.coverage, QueryCoverage.PRESENT)
+                self.assertTrue(patch_live.from_overlay)
+                self.assertEqual([p.module_identity for p in patch_live.value], ["demo_app.patches.v3_live"])
+            finally:
+                engine.close()
+
 if __name__ == "__main__":
     unittest.main()

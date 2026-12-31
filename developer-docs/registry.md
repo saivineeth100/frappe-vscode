@@ -322,10 +322,10 @@ See the [canonical rule catalogue](../docs/diagnostics/README.md), [provider eli
 
 ```bash
 # Fast registry-focused tests (version parsing, deltas, completions, hover, quick fixes, edge cases)
-python -m unittest python/tests/test_versioned_registry.py -v
+pytest python/tests/parsers/test_versioned_registry.py -v
 
-# Full Python suite
-python -m unittest discover -s python/tests -p "test_*.py" -v
+# Full TypeScript + Python suite (via Nox)
+python -m nox -s tests
 ```
 
 ### Testing Custom Deltas in Isolation

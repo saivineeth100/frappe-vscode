@@ -28,6 +28,28 @@
                 "reveal": "never",
                 "group": "watchers"
             },
+            "group": "build"
+        },
+        {
+            "label": "npm: watch:e2e",
+            "type": "shell",
+            "command": "npm run watch:e2e",
+            "problemMatcher": "$tsc-watch",
+            "isBackground": true,
+            "presentation": {
+                "reveal": "never",
+                "group": "watchers"
+            },
+            "group": "build"
+        },
+        {
+            "label": "watch: all",
+            "dependsOn": ["npm: watch", "npm: watch:e2e"],
+            "dependsOrder": "parallel",
+            "problemMatcher": [],
+            "runOptions": {
+                "runOn": "folderOpen"
+            },
             "group": {
                 "kind": "build",
                 "isDefault": true
@@ -46,6 +68,51 @@
             "script": "typecheck",
             "problemMatcher": ["$tsc"],
             "group": "build"
+        },
+        {
+            "label": "npm: compile:e2e",
+            "type": "shell",
+            "command": "npm run compile && npm run compile:e2e",
+            "problemMatcher": ["$tsc"],
+            "group": "build"
+        },
+        {
+            "label": "nox: setup",
+            "type": "shell",
+            "command": "python -m nox -s setup",
+            "problemMatcher": [],
+            "group": "build"
+        },
+        {
+            "label": "nox: lint",
+            "type": "shell",
+            "command": "python -m nox -s lint",
+            "problemMatcher": ["$tsc", "$eslint-stylish"],
+            "group": "test"
+        },
+        {
+            "label": "nox: tests",
+            "type": "shell",
+            "command": "python -m nox -s tests",
+            "problemMatcher": [],
+            "group": {
+                "kind": "test",
+                "isDefault": true
+            }
+        },
+        {
+            "label": "nox: e2e",
+            "type": "shell",
+            "command": "python -m nox -s e2e",
+            "problemMatcher": [],
+            "group": "test"
+        },
+        {
+            "label": "nox: e2e (packaged)",
+            "type": "shell",
+            "command": "python -m nox -s e2e -- --packaged",
+            "problemMatcher": [],
+            "group": "test"
         }
     ]
 }

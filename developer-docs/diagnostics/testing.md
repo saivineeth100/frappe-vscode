@@ -51,7 +51,7 @@ flowchart TD
     G --> S[Exact artifact sign-off]
 ```
 
-The existing Python pytest/unittest and Node built-in test runners are retained. The original Python mixed suites and their sample formatting inputs remain in their existing paths. Focused diagnostic tests use real shared parsers and the same headless `ValidationService`; isolated typed-fact unit cases supplement but do not replace real detector coverage. Node helper tests exercise client ports, not actual VS Code host guarantees.
+The Python `pytest` (run via `python -m nox -s tests`, with `python/tests/conftest.py` auto-loading `python/` and `bundled/libs/`) and Node built-in test runners are used across local, Dev Container, and CI verification. Focused diagnostic tests use real shared parsers and the same headless `ValidationService`; isolated typed-fact unit cases supplement but do not replace real detector coverage. Node helper tests exercise client ports, not actual VS Code host guarantees.
 
 No production Semgrep dependency, alternative parser or compatibility runner is introduced.
 
@@ -63,13 +63,13 @@ No production Semgrep dependency, alternative parser or compatibility runner is 
 | Individual rules | `python/tests/diagnostics/rules/test_<category>.py` |
 | Planner and transformations | `test_fix_planner.py`, `test_fix_edits.py`, `test_fix_local.py`, `test_fix_cross_file.py` in diagnostics tests |
 | Cache and service | `test_cache.py`, `test_service.py` |
-| Real protocol | `test_lsp_diagnostics.py`, `test_lsp_actions.py`, `test_mcp_validation.py`; existing `python/tests/lsp_test_client/` |
-| TypeScript helper tests | `typescript/test/diagnostics.test.ts` using the existing top-level Node test glob |
-| Actual host | `typescript/test/host/diagnosticsHost.test.ts` and separate host `tsconfig.json`; test-only installed-package driver |
-| Parity and traceability | `python/tests/diagnostics/fixtures/upstream/`, `cases.json`, `runtime-contracts.json`, `verify_traceability.py` |
-| Packaging and performance | `python/tests/diagnostics/test_packaging.py`, `test_performance.py`, `fixtures/benchmark_corpus.py` |
+| Real protocol | `python/tests/diagnostics/test_lsp_diagnostics.py`, `python/tests/mcp/test_mcp_validation.py`, `python/tests/lsp/test_server_stdio.py` |
+| TypeScript helper tests | `typescript/test/diagnostics/diagnosticsSettings.test.ts` (and feature folders under `typescript/test/<feature>/`) via `typescript/test/run_unit_tests.mjs` |
+| Actual host | `typescript/test/e2e/suite/diagnostics/diagnosticsAndFixes.e2e.test.ts` (and sibling feature suites under `typescript/test/e2e/suite/`) via `python -m nox -s e2e` (dev) or `python -m nox -s e2e -- --packaged` (VSIX) against the `.devcontainer` Frappe Bench |
+| Selector traceability and suppression | `python/tests/diagnostics/rules/test_catalog_integrity.py`, `python/tests/diagnostics/test_suppression.py`, `build/verify_docs.py` |
+| Packaging and performance | `python/tests/architecture/test_packaging.py`, `python/tests/diagnostics/test_diag_perf.py`, `python/tests/storage/test_perf_smoke.py` |
 
-These are specified test owners, not assertions that the files already exist. Synthetic fixtures use isolated authorized temporary benches, explicit site membership, actual source and index contributions, independent expected ranges and deterministic barriers. Fixture code is parsed, not imported or executed. Mutable fixture state is isolated per case. Original Semgrep fixtures are preserved byte-for-byte under their MIT license and are never treated as runtime code.
+These are specified test owners, not assertions that the files already exist. Synthetic fixtures use isolated authorized temporary benches, explicit site membership, actual source and index contributions, independent expected ranges and deterministic barriers. Fixture code is parsed, not imported or executed. Mutable fixture state is isolated per case.
 
 Actual runtime probes use separately authorized disposable app/site data, never customer data or destructive operations.
 
@@ -188,9 +188,9 @@ Run baseline regression measurements in the identical pinned environment and the
 
 ## Native dependencies and platform packaging
 
-The selected candidate pair is `tree-sitter==0.25.2` and `tree-sitter-javascript==0.25.0`; these are conditional pins, not a claim that import, grammar ABI or every target works. Existing pure runtime pins and the existing Node lock remain the baseline. The exact wheel names, artifact hashes, Python SOABI, grammar ABI, Node/npm/build tool patch versions and runtime/host pins must be verified before release.
+The selected candidate pair is `tree-sitter==0.27.0` and `tree-sitter-javascript==0.25.0`; these are conditional pins, not a claim that import, grammar ABI or every target works. Existing pure runtime pins and the existing Node lock remain the baseline. The exact wheel names, artifact hashes, Python SOABI, grammar ABI, Node/npm/build tool patch versions and runtime/host pins must be verified before release.
 
-See the original release metadata for [Tree-sitter binding](https://pypi.org/project/tree-sitter/0.25.2/#files) and [JavaScript grammar](https://pypi.org/project/tree-sitter-javascript/0.25.0/#files); public wheel availability does not prove import compatibility. No dependency installation at activation, no sdist fallback, no environment override of the native pair and no legacy scanner.
+See the original release metadata for [Tree-sitter binding](https://pypi.org/project/tree-sitter/0.27.0/#files) and [JavaScript grammar](https://pypi.org/project/tree-sitter-javascript/0.25.0/#files); public wheel availability does not prove import compatibility. No dependency installation at activation, no sdist fallback, no environment override of the native pair and no legacy scanner.
 
 | Target | Binding wheel platform family | Grammar platform family | Release disposition |
 |---|---|---|---|
@@ -198,10 +198,10 @@ See the original release metadata for [Tree-sitter binding](https://pypi.org/pro
 | linux-arm64 | manylinux aarch64 glibc >=2.17 | manylinux aarch64 | Candidate, requires actual ARM64 Docker worker and host |
 | win32-x64 | win_amd64 | win_amd64 | Candidate, native Windows evidence blocked by current Linux-only Docker verification setup |
 | win32-arm64 | win_arm64 | win_arm64 | Candidate, actual Windows ARM64 host required |
-| darwin-x64 | macosx x86_64 (3.14 binding minimum 10.13) | macosx x86_64 | Candidate, actual macOS host evidence not available under current Docker scope |
+| darwin-x64 | macosx x86_64 (3.14 binding minimum 10.15) | macosx x86_64 | Candidate, actual macOS host evidence not available under current Docker scope |
 | darwin-arm64 | macosx_11_0_arm64 | macosx_11_0_arm64 | Candidate, actual macOS host evidence not available under current Docker scope |
 | alpine-x64 | musllinux_1_2_x86_64 | musllinux_1_2_x86_64 | Metadata candidate only, proposed excluded from first release pending host/bench verification |
-| alpine-arm64 | No matching binding wheel in listed 0.25.2 release | musllinux_1_2_aarch64 | Unsupported by selected pair; no sdist fallback |
+| alpine-arm64 | No matching binding wheel in listed 0.27.0 release | musllinux_1_2_aarch64 | Unsupported by selected pair; no sdist fallback |
 | linux-armhf / web / 32-bit | No supported selected matrix | Not sufficient | Unsupported, explicit product scope decision |
 | PyPy, free-threaded CPython, CPython outside 3.11–3.14 | Not selected | Not sufficient | Unsupported native runtime, no ABI guessing |
 

@@ -41,9 +41,6 @@ jobs:
       - name: Run TypeScript & Python unit tests
         run: python -m nox -s tests
 
-      - name: Run VS Code Extension Host E2E tests
-        run: python -m nox -s e2e
-
       - name: Package & verify VSIX
         run: python -m nox -s build_package
 
@@ -52,3 +49,22 @@ jobs:
         with:
           name: frappe-vscode-vsix
           path: frappe-vscode.vsix
+
+  e2e-frappe-bench:
+    name: Real Frappe Bench E2E - Packaged VSIX (.devcontainer)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+
+      - name: Install Nox
+        run: python -m pip install --disable-pip-version-check --no-cache-dir -r python/requirements-dev.txt
+
+      - name: Run packaged VSIX E2E suite on real Frappe Bench
+        run: python -m nox -s e2e_docker -- --packaged

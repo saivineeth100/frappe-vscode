@@ -4,10 +4,11 @@
 
 The [developer guide](dev.md) describes repository layout and local debugging. Use the [release procedure](release-procedure.md) for pinned native dependencies, verification and packaging. Run runtime verification in an isolated Docker environment with the intended interpreter and extension host. Do not use moving image tags or an existing development site's data as release evidence.
 
-For local Python test runs (outside a staged VSIX), install the pinned native Tree-sitter JS wheels alongside `python/tests/requirements.txt`:
+Use the single unified Nox setup command (inside `.devcontainer` or a local `.venv`) to install Node dependencies, populate `bundled/libs/` from `python/requirements.txt`, stage & smoke-test the pinned native Tree-sitter wheels in `bundled/native/`, and install Python test dependencies from `python/tests/requirements.txt`:
 
 ```bash
-python -m pip install -r python/tests/requirements.txt tree-sitter==0.25.2 tree-sitter-javascript==0.25.0
+python -m pip install -r python/requirements-dev.txt
+python -m nox -s setup
 ```
 
 ## Exact checkout and Git controls
@@ -52,25 +53,24 @@ Use external evidence storage, not the checkout. If dependency locks already mat
 ```bash
 # Host launcher only, after owner confirms the exact isolated Compose service
 docker compose -f .devcontainer/docker-compose.yml exec -u frappe frappe bash
-# All subsequent commands inside Docker
+# All subsequent commands inside Docker (uses isolated /workspace/frappe-vscode/.venv)
 set -euo pipefail
 cd /workspace/frappe-vscode
-export PYTHONPATH="$PWD/python${PYTHONPATH:+:$PYTHONPATH}"
 export PYTHONDONTWRITEBYTECODE=1
 EVIDENCE="$(mktemp -d /tmp/frappe-diagnostics-evidence.XXXXXX)"
 python --version | tee "$EVIDENCE/python-version.txt"
 node --version | tee "$EVIDENCE/node-version.txt"
 git rev-parse HEAD | tee "$EVIDENCE/source-commit.txt"
 git status --porcelain=v1 | tee "$EVIDENCE/source-status.txt"
-sha256sum python/requirements.txt python/tests/requirements.txt package-lock.json > "$EVIDENCE/locks.sha256"
+sha256sum python/requirements.txt python/requirements-dev.txt python/tests/requirements.txt package-lock.json > "$EVIDENCE/locks.sha256"
 python -m pip freeze > "$EVIDENCE/pip-freeze.txt"
 npm ls --all --json > "$EVIDENCE/npm-tree.json"
 python -m pytest python/tests --collect-only -q > "$EVIDENCE/pytest-collection.txt"
-# Example only for the owning diagnostic registry/runner gate:
-python -m pytest python/tests/diagnostics/test_registry.py python/tests/diagnostics/test_runner.py --junitxml="$EVIDENCE/targeted.xml"
+# Example only for the owning diagnostic registry/runner gate (conftest.py auto-loads python/ and bundled/libs/):
+python -m pytest python/tests/diagnostics/test_registry.py python/tests/diagnostics/test_service.py --junitxml="$EVIDENCE/targeted.xml"
 ```
 
-Run the exact collected node(s) relevant to the authorized slice. For final integrated evidence (not on every small change), host docker and release gates uses `python -m pytest python/tests --junitxml="$EVIDENCE/pytest-full.xml"`, `npm run typecheck`, `npm run lint`, and `npm test`. Nox interpreter sessions provision environments; only authorized pinned Docker provision once per environment.
+Run the exact collected node(s) relevant to the authorized slice. For final integrated evidence (not on every small change), host docker and release gates run `python -m nox -s lint`, `python -m nox -s tests -- --junitxml="$EVIDENCE/pytest-full.xml"`, and `python -m nox -s e2e -- --packaged` (or `python -m nox -s e2e_docker -- --packaged` from the host).
 
 Lock changes are separate reviewed work. performance and packaging contracts target packaging uses its deterministic stages rather than the generic universal package invocation. 
 

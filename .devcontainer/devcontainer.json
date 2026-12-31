@@ -11,13 +11,25 @@
     "9000": { "label": "Frappe realtime", "onAutoForward": "silent" },
     "6787": { "label": "Frappe asset watcher", "onAutoForward": "silent" }
   },
-  "postCreateCommand": "npm ci && python -m pip install --disable-pip-version-check --user -r python/requirements-dev.txt && python -m pip install --disable-pip-version-check --target bundled/libs --implementation py --no-deps --upgrade -r python/requirements.txt && bash .devcontainer/setup-bench.sh",
+  "postCreateCommand": [
+    "bash",
+    "-lc",
+    "set -euo pipefail; bash .devcontainer/setup-dev-venv.sh && export PATH=\"/workspace/frappe-vscode/.venv/bin:$PATH\" && hash -r && python -m nox -s setup && bash .devcontainer/setup-e2e-app.sh"
+  ],
   "customizations": {
     "vscode": {
-      "extensions": ["ms-python.python", "ms-python.debugpy", "dbaeumer.vscode-eslint"],
+      "extensions": [
+        "ms-python.python",
+        "ms-python.debugpy",
+        "dbaeumer.vscode-eslint",
+        "esbenp.prettier-vscode",
+        "ms-vscode.extension-test-runner"
+      ],
       "settings": {
+        "python.defaultInterpreterPath": "${workspaceFolder}/.venv/bin/python",
         "frappe-vscode.benchPath": "/home/frappe/bench-data/frappe-bench",
         "frappe-vscode.interpreter": ["/home/frappe/bench-data/frappe-bench/env/bin/python"],
+        "extension-test-runner.wrapper": "/workspace/frappe-vscode/.devcontainer/run-with-xvfb.sh",
         "terminal.integrated.defaultProfile.linux": "bash"
       }
     }

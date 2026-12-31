@@ -68,9 +68,10 @@
         "package": "webpack --mode production --devtool source-map --config ./webpack.config.js",
         "typecheck": "tsc -p . --noEmit && tsc -p typescript/tsconfig.webview.json --noEmit && tsc -p tsconfig.test.json --noEmit && tsc -p tsconfig.e2e.json --noEmit",
         "lint": "eslint typescript/src typescript/webview --config typescript/eslint.config.mjs",
-        "test": "node --import ./typescript/test/resolve_ts.mjs --test typescript/test/*.test.ts typescript/test/host/*.test.ts",
-        "compile:e2e": "tsc -p tsconfig.e2e.json",
-        "test:e2e": "npm run package && npm run compile:e2e && node out/test/e2e/runTest.js",
+        "test": "node ./typescript/test/run_unit_tests.mjs",
+        "compile:e2e": "node -e \"require('fs').rmSync('out/test/e2e', { recursive: true, force: true })\" && tsc -p tsconfig.e2e.json",
+        "watch:e2e": "tsc -p tsconfig.e2e.json --watch",
+        "test:e2e": "npm run compile:e2e && node out/test/e2e/runTest.js",
         "format-check": "prettier --check \"typescript/src/**/*.ts\" \"typescript/webview/**/*.{ts,tsx,css}\" \"typescript/test/**/*.ts\" \".github/**/*.yml\"",
         "vsce-package": "vsce package -o frappe-vscode.vsix",
         "vsce-publish": "vsce publish"
@@ -1062,17 +1063,22 @@
         "@types/react": "^19.3.4",
         "@types/react-dom": "^19.3.0",
         "@types/vscode": "^1.109.0",
+        "@vscode/test-cli": "^0.0.16",
         "@vscode/test-electron": "^3.1.0",
         "@vscode/vsce": "^4.1.1",
-        "eslint": "^10.16.0",
+        "eslint": "^10.17.0",
         "mocha": "^12.0.3",
-        "prettier": "^3.10.2",
+        "prettier": "^3.10.3",
         "react": "^19.3.1",
         "react-dom": "^19.3.1",
         "ts-loader": "^9.6.2",
         "typescript": "~6.0.3",
-        "typescript-eslint": "^8.74.0",
-        "webpack": "^5.113.0",
-        "webpack-cli": "^7.3.2"
+        "typescript-eslint": "^8.79.0",
+        "webpack": "^5.114.5",
+        "webpack-cli": "^8.0.0"
+    },
+    "overrides": {
+        "minimatch": "^11.0.31",
+        "glob": "^14.0.9"
     }
 }

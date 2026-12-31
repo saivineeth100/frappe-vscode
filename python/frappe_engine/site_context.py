@@ -22,19 +22,27 @@ class SiteContext:
     source: str
 
 
-def _site_config_apps(sites: Path, site: str) -> tuple[str, ...] | None:
-    # This private path has one caller and returns only validated app identifiers.
-    # General source reads must continue to reject site_config.json.
-    folder = sites / site
-    config = folder / "site_config.json"
+def _read_bounded_json_dict(expected_parent: Path, filename: str) -> dict | None:
+    """Private bounded, symlink-safe JSON reader for site config metadata.
+
+    Callers MUST extract only strictly validated non-secret identifiers
+    (`installed_apps`, `default_site`); general source reads continue to reject
+    `site_config.json` and `common_site_config.json`.
+    """
+    config = expected_parent / filename
     try:
-        if folder.resolve(strict=True) != folder or config.resolve(strict=True) != config:
+        if expected_parent.resolve(strict=True) != expected_parent or config.resolve(strict=True) != config:
             return None
         initial = config.lstat()
         if not stat.S_ISREG(initial.st_mode) or initial.st_size > _MAX_CONFIG_BYTES:
             return None
-        fd = os.open(config, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-                     | getattr(os, "O_BINARY", 0))
+        fd = os.open(
+            config,
+            os.O_RDONLY
+            | getattr(os, "O_NOFOLLOW", 0)
+            | getattr(os, "O_NONBLOCK", 0)
+            | getattr(os, "O_BINARY", 0),
+        )
         with os.fdopen(fd, "rb") as handle:
             opened = os.fstat(handle.fileno())
             if not stat.S_ISREG(opened.st_mode) or not os.path.samestat(initial, opened):
@@ -45,10 +53,27 @@ def _site_config_apps(sites: Path, site: str) -> tuple[str, ...] | None:
         data = json.loads(raw)
     except (OSError, ValueError, RecursionError):
         return None
-    names = data.get("installed_apps") if isinstance(data, dict) else None
+    return data if isinstance(data, dict) else None
+
+
+def _site_config_apps(sites: Path, site: str) -> tuple[str, ...] | None:
+    data = _read_bounded_json_dict(sites / site, "site_config.json")
+    names = data.get("installed_apps") if data is not None else None
     if not isinstance(names, list) or any(not isinstance(name, str) or not _APP.fullmatch(name) for name in names):
         return None
     return tuple(dict.fromkeys(names))
+
+
+def read_common_default_site(sites_dir: Path) -> str | None:
+    """Read validated `default_site` from `sites/common_site_config.json` (Frappe v16 `bench use`)."""
+    data = _read_bounded_json_dict(sites_dir, "common_site_config.json")
+    raw = data.get("default_site") if data is not None else None
+    if not isinstance(raw, str):
+        return None
+    candidate = raw.strip()
+    if not candidate or ".." in candidate or not _SITE.fullmatch(candidate):
+        return None
+    return candidate
 
 
 def resolve_site_context(sites_dir: str | None, site: str | None, bench_apps: tuple[str, ...]) -> SiteContext:

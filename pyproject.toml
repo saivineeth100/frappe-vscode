@@ -1,3 +1,23 @@
+# Tooling configuration for the Frappe VS Code extension's Python LSP server and tests.
+
+[tool.isort]
+profile = "black"
+
+[tool.black]
+line-length = 88
+target-version = ["py311"]
+
 [tool.pytest.ini_options]
 pythonpath = ["python"]
 testpaths = ["python/tests"]
+norecursedirs = [
+    ".git",
+    "node_modules",
+    "bundled",
+    "dist",
+    "out",
+    ".venv",
+    ".nox",
+    ".vscode-test",
+    ".frappe-bench",
+]

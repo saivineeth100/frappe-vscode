@@ -173,5 +173,60 @@ class TestCrossFileQuickActions(unittest.TestCase):
         self.assertGreater(edit.range_utf16.start.line, 0, "register-patch must not insert at line 0 before [pre_model_sync]")
 
 
+from types import SimpleNamespace as _CfNS
+from frappe_engine.diagnostics.fixes.cross_file import _plan_register_patch
+from frappe_engine.spans import SourceSpan
+from tests._helpers import make_analysis_source as _cf_src, make_test_finding as _cf_finding
+
+
+class TestCrossFilePatchRegistrationUtf16(unittest.TestCase):
+    def test_cross_file_register_patch_section_aware_and_utf16_column(self) -> None:
+        existing = "[pre_model_sync]\nmy_app.patches.p1\n\n[post_model_sync]\nmy_app.patches.p2\n"
+        lookup = _CfNS(get_file_text=lambda p: existing if p.endswith("patches.txt") else None)
+        src = _cf_src("/bench/apps/my_app/my_app/patches/p3.py", "def execute():\n    pass\n")
+        finding = _cf_finding(
+            src,
+            "FR-PT-003",
+            SourceSpan(0, 10),
+            "Unregistered patch",
+            fields={"module": "my_app.patches.p3", "section": "pre_model_sync"},
+        )
+        ctx = FixContext(
+            source=src,
+            finding=finding,
+            source_map=SourceMap(src.text),
+            app_name="my_app",
+            rel_path="my_app/patches/p3.py",
+            lookup=lookup,
+        )
+        plan = _plan_register_patch(ctx)
+        self.assertIsNotNone(plan)
+        te = plan.edit.text_edits[0]
+        patched = existing[: te.span.start] + te.new_text + existing[te.span.end :]
+        self.assertLess(patched.index("my_app.patches.p3"), patched.index("[post_model_sync]"))
+
+        # Astral UTF-16 column check when appending without trailing newline
+        emoji_existing = "my_app.patches.p1 # 🚀"
+        lookup2 = _CfNS(get_file_text=lambda p: emoji_existing if p.endswith("patches.txt") else None)
+        finding2 = _cf_finding(
+            src,
+            "FR-PT-003",
+            SourceSpan(0, 10),
+            "Unregistered patch",
+            fields={"module": "my_app.patches.p3"},
+        )
+        ctx2 = FixContext(
+            source=src,
+            finding=finding2,
+            source_map=SourceMap(src.text),
+            app_name="my_app",
+            rel_path="my_app/patches/p3.py",
+            lookup=lookup2,
+        )
+        plan2 = _plan_register_patch(ctx2)
+        self.assertIsNotNone(plan2)
+        expected_utf16_col = len(emoji_existing.encode("utf-16-le")) // 2
+        self.assertEqual(plan2.edit.text_edits[0].range_utf16.start.character, expected_utf16_col)
+
 if __name__ == "__main__":
     unittest.main()

@@ -67,6 +67,12 @@ ALLOWED_FRAPPE_ENV_VARS: frozenset[str] = frozenset(
     {
         "FRAPPE_BRANCH",
         "FRAPPE_VERSION",
+        "FRAPPE_DEV_VENV",
+        "FRAPPE_E2E_BENCH",
+        "FRAPPE_E2E_SITE",
+        "FRAPPE_E2E_GREP",
+        "FRAPPE_E2E_VSIX",
+        "FRAPPE_E2E_MODE",
     }
 )
 

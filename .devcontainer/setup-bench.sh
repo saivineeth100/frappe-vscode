@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
+unset VIRTUAL_ENV
 
 bench_root="/home/frappe/bench-data/frappe-bench"
 site_name="frappe-vscode.localhost"
 frappe_branch="${FRAPPE_BRANCH:-version-16}"
 
 if [[ ! -f "$bench_root/Procfile" ]]; then
+  echo "[devcontainer] Initializing Frappe Bench ($frappe_branch) at $bench_root..."
   bench init --skip-redis-config-generation --frappe-branch "$frappe_branch" "$bench_root"
 fi
 

@@ -219,6 +219,14 @@ export class FrappeTestController implements vscode.Disposable {
         );
     }
 
+    public get testItems(): vscode.TestItemCollection {
+        return this.controller.items;
+    }
+
+    public get treeLayout(): TestTreeLayout {
+        return this.layout;
+    }
+
     public setBenchContext(
         benchRoot: string | undefined,
         activeSite: string | undefined,

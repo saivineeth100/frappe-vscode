@@ -1,11 +1,103 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import * as fs from 'node:fs';
+import * as http from 'node:http';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { runTests } from '@vscode/test-electron';
+import { downloadAndUnzipVSCode, resolveCliArgsFromVSCodeExecutablePath, runTests } from '@vscode/test-electron';
 
-function resolvePythonInfo(): { executable: string; major: number; minor: number; micro: number } {
-    const candidate = process.env.FRAPPE_E2E_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+const DEFAULT_CONTAINER_BENCH = '/home/frappe/bench-data/frappe-bench';
+const DEFAULT_SITE = 'frappe-vscode.localhost';
+const DEFAULT_WEB_PORT = 8000;
+const EXTENSION_ID = 'saivineeth.frappe-vscode';
+
+enum E2eMode {
+    Dev = 'dev',
+    Packaged = 'packaged',
+}
+
+interface PythonInfo {
+    executable: string;
+    major: number;
+    minor: number;
+    micro: number;
+}
+
+function writeFile(targetPath: string, content: string): void {
+    fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+    fs.writeFileSync(targetPath, content, 'utf-8');
+}
+
+function isRealFrappeBench(dirPath: string): boolean {
+    return (
+        fs.existsSync(path.join(dirPath, 'sites', 'apps.txt')) &&
+        fs.existsSync(path.join(dirPath, 'apps', 'frappe')) &&
+        fs.existsSync(path.join(dirPath, 'Procfile'))
+    );
+}
+
+function resolveRealBenchRoot(): string {
+    const candidates: string[] = [];
+    if (process.env.FRAPPE_E2E_BENCH?.trim()) {
+        candidates.push(path.resolve(process.env.FRAPPE_E2E_BENCH.trim()));
+    }
+    candidates.push(DEFAULT_CONTAINER_BENCH);
+
+    for (const candidate of candidates) {
+        if (isRealFrappeBench(candidate)) {
+            return candidate;
+        }
+    }
+
+    // Fallback: ask real `bench find` if available on PATH
+    try {
+        const found = execFileSync('bench', ['find'], { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] })
+            .split(/\r?\n/)
+            .map((line) => line.trim())
+            .filter(Boolean);
+        for (const line of found) {
+            const match = line.match(/^(.*?)\s+is a frappe bench/i);
+            const dir = match ? match[1].trim() : line;
+            if (isRealFrappeBench(dir)) {
+                return path.resolve(dir);
+            }
+        }
+    } catch {
+        // bench CLI not on PATH
+    }
+
+    throw new Error(
+        [
+            'Real Frappe Bench not found for E2E tests (dummy bench fixtures are disabled).',
+            `Checked FRAPPE_E2E_BENCH=${process.env.FRAPPE_E2E_BENCH ?? '(unset)'} and ${DEFAULT_CONTAINER_BENCH}.`,
+            'Run E2E tests inside the .devcontainer (`Dev Containers: Reopen in Container` -> `python -m nox -s e2e`),',
+            'or from the host run `python -m nox -s e2e_docker`, or set FRAPPE_E2E_BENCH to your real Frappe bench path.',
+        ].join('\n'),
+    );
+}
+
+function resolveSiteName(benchDir: string): string {
+    if (process.env.FRAPPE_E2E_SITE?.trim()) {
+        return process.env.FRAPPE_E2E_SITE.trim();
+    }
+    const currentSitePath = path.join(benchDir, 'sites', 'currentsite.txt');
+    if (fs.existsSync(currentSitePath)) {
+        const site = fs.readFileSync(currentSitePath, 'utf-8').trim();
+        if (site) {
+            return site;
+        }
+    }
+    return DEFAULT_SITE;
+}
+
+function resolvePythonInfo(benchDir: string): PythonInfo {
+    const benchVenvPy =
+        process.platform === 'win32'
+            ? path.join(benchDir, 'env', 'Scripts', 'python.exe')
+            : path.join(benchDir, 'env', 'bin', 'python');
+    const candidate =
+        process.env.FRAPPE_E2E_PYTHON?.trim() ||
+        (fs.existsSync(benchVenvPy) ? benchVenvPy : process.platform === 'win32' ? 'python' : 'python3');
+
     const out = execFileSync(
         candidate,
         [
@@ -24,180 +116,85 @@ function resolvePythonInfo(): { executable: string; major: number; minor: number
     return { executable, major, minor, micro };
 }
 
-function writeFile(targetPath: string, content: string): void {
-    fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-    fs.writeFileSync(targetPath, content, 'utf-8');
+function resolveWebserverPort(benchDir: string): number {
+    try {
+        const cfgPath = path.join(benchDir, 'sites', 'common_site_config.json');
+        if (fs.existsSync(cfgPath)) {
+            const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf-8')) as { webserver_port?: unknown };
+            if (typeof parsed.webserver_port === 'number' && parsed.webserver_port > 0) {
+                return parsed.webserver_port;
+            }
+        }
+    } catch {
+        // Use default
+    }
+    return DEFAULT_WEB_PORT;
 }
 
-function createFixtureBench(baseDir: string, pythonExecutable: string): string {
-    const benchDir = path.join(baseDir, 'bench');
-    fs.mkdirSync(benchDir, { recursive: true });
+function probeHttpPing(origin: string): Promise<boolean> {
+    return new Promise((resolve) => {
+        const req = http.get(`${origin}/api/method/ping`, { timeout: 1500 }, (res) => {
+            res.resume();
+            resolve(res.statusCode !== undefined && res.statusCode >= 200 && res.statusCode < 500);
+        });
+        req.on('error', () => resolve(false));
+        req.on('timeout', () => {
+            req.destroy();
+            resolve(false);
+        });
+    });
+}
 
-    writeFile(path.join(benchDir, 'sites', 'apps.txt'), 'frappe\ndemo_app\n');
-    writeFile(path.join(benchDir, 'sites', 'currentsite.txt'), 'demo.local\n');
-    writeFile(
-        path.join(benchDir, 'sites', 'demo.local', 'site_config.json'),
-        JSON.stringify({ db_name: 'demo_db' }, null, 2),
-    );
+async function ensureLiveFrappeWebServer(
+    benchDir: string,
+    port: number,
+): Promise<{ origin: string; child?: ChildProcess }> {
+    const origin = `http://127.0.0.1:${port}`;
+    if (await probeHttpPing(origin)) {
+        return { origin };
+    }
 
-    writeFile(
-        path.join(benchDir, 'apps', 'frappe', 'frappe', 'hooks.py'),
-        'app_name = "frappe"\napp_version = "16.0.0"\n',
-    );
-    writeFile(path.join(benchDir, 'apps', 'frappe', 'frappe', 'modules.txt'), 'Core\n');
-    writeFile(
-        path.join(benchDir, 'apps', 'frappe', 'frappe', 'core', 'doctype', 'user', 'user.json'),
-        JSON.stringify(
-            {
-                doctype: 'DocType',
-                name: 'User',
-                module: 'Core',
-                fields: [
-                    { fieldname: 'email', fieldtype: 'Data', label: 'Email', reqd: 1 },
-                    { fieldname: 'full_name', fieldtype: 'Data', label: 'Full Name' },
-                ],
-            },
-            null,
-            2,
-        ),
-    );
+    const child = spawn('bench', ['serve', '--port', String(port)], {
+        cwd: benchDir,
+        stdio: 'ignore',
+        detached: process.platform !== 'win32',
+    });
 
-    writeFile(
-        path.join(benchDir, 'apps', 'demo_app', 'demo_app', 'hooks.py'),
-        [
-            'app_name = "demo_app"',
-            'app_title = "Demo App"',
-            'app_version = "0.1.0"',
-            'doc_events = {',
-            '    "Demo Item": {',
-            '        "validate": "demo_app.demo_app.doctype.demo_item.demo_item.validate_item",',
-            '    }',
-            '}',
-            '',
-        ].join('\n'),
-    );
-    writeFile(path.join(benchDir, 'apps', 'demo_app', 'demo_app', 'modules.txt'), 'Demo App\n');
-    writeFile(
-        path.join(benchDir, 'apps', 'demo_app', 'demo_app', 'demo_app', 'doctype', 'demo_item', 'demo_item.json'),
-        JSON.stringify(
-            {
-                doctype: 'DocType',
-                name: 'Demo Item',
-                module: 'Demo App',
-                fields: [
-                    { fieldname: 'item_code', fieldtype: 'Data', label: 'Item Code', reqd: 1 },
-                    { fieldname: 'owner_user', fieldtype: 'Link', label: 'Owner User', options: 'User' },
-                    { fieldname: 'amount', fieldtype: 'Currency', label: 'Amount' },
-                ],
-            },
-            null,
-            2,
-        ),
-    );
-    writeFile(
-        path.join(benchDir, 'apps', 'demo_app', 'demo_app', 'demo_app', 'doctype', 'demo_item', 'demo_item.py'),
-        [
-            'import frappe',
-            'from frappe.model.document import Document',
-            '',
-            '',
-            'class DemoItem(Document):',
-            '    def validate(self):',
-            '        rows = frappe.get_all("Demo Item", fields=["name", "item_code"], filters={"item_code": "A"}, limit=5)',
-            '        bad_sql = frappe.db.sql(f"SELECT name FROM `tabDemo Item` WHERE item_code = \'{self.item_code}\'")',
-            '        missing = frappe.get_value("NonExistentDocType", "x", "name")',
-            '        return rows, bad_sql, missing',
-            '',
-            '',
-            'def validate_item(doc, method=None):',
-            '    return frappe.get_value("Demo Item", doc.name, "item_code")',
-            '',
-        ].join('\n'),
-    );
-    writeFile(
-        path.join(benchDir, 'apps', 'demo_app', 'demo_app', 'demo_app', 'doctype', 'demo_item', 'demo_item.js'),
-        [
-            'frappe.ui.form.on("Demo Item", {',
-            '    refresh(frm) {',
-            '        frm.set_value("item_code", "DEMO-01");',
-            '    },',
-            '});',
-            '',
-        ].join('\n'),
-    );
-    writeFile(
-        path.join(benchDir, 'apps', 'demo_app', 'demo_app', 'demo_app', 'doctype', 'demo_item', 'test_demo_item.py'),
-        [
-            'from frappe.tests.utils import FrappeTestCase',
-            '',
-            '',
-            'class TestDemoItem(FrappeTestCase):',
-            '    def test_item_code(self):',
-            '        self.assertEqual(1, 1)',
-            '',
-        ].join('\n'),
-    );
-    writeFile(
-        path.join(benchDir, 'apps', 'demo_app', 'demo_app', 'api.py'),
-        [
-            'import frappe',
-            '',
-            '',
-            '@frappe.whitelist()',
-            'def get_demo_summary(item_code: str) -> dict:',
-            '    return {"item_code": item_code}',
-            '',
-        ].join('\n'),
-    );
-    writeFile(
-        path.join(benchDir, 'apps', 'demo_app', 'demo_app', 'patches.txt'),
-        [
-            '[pre_model_sync]',
-            'demo_app.patches.v1_0.init_demo',
-            '[post_model_sync]',
-            'demo_app.patches.v1_0.init_demo',
-            '',
-        ].join('\n'),
-    );
-    writeFile(
-        path.join(benchDir, 'sample.frappenb'),
-        JSON.stringify(
-            {
-                version: 1,
-                cells: [
-                    { id: 'cell-1', language: 'python', source: 'frappe.get_list("Demo Item", limit_page_length=2)' },
-                    { id: 'cell-2', language: 'markdown', source: '# Demo Scratchpad' },
-                ],
-            },
-            null,
-            2,
-        ),
-    );
-    writeFile(
-        path.join(benchDir, '.vscode', 'settings.json'),
-        JSON.stringify(
-            {
-                'frappe-vscode.interpreter': [pythonExecutable],
-                'frappe-vscode.diagnostics.enabled': true,
-                'frappe-vscode.inlayHints.enabled': true,
-            },
-            null,
-            2,
-        ),
-    );
+    const deadline = Date.now() + 45_000;
+    while (Date.now() < deadline) {
+        if (child.exitCode !== null) {
+            break;
+        }
+        if (await probeHttpPing(origin)) {
+            return { origin, child };
+        }
+        await new Promise((r) => setTimeout(r, 400));
+    }
 
-    return benchDir;
+    return { origin, child };
+}
+
+function stopChildProcess(child: ChildProcess | undefined): void {
+    if (!child || child.exitCode !== null) {
+        return;
+    }
+    try {
+        if (process.platform !== 'win32' && child.pid) {
+            process.kill(-child.pid, 'SIGTERM');
+        } else {
+            child.kill('SIGTERM');
+        }
+    } catch {
+        // Already exited
+    }
 }
 
 /**
  * Create an isolated test-only ms-python.python dependency shim inside the temp --extensions-dir
- * so VS Code satisfies package.json's extensionDependencies without downloading the full Python
- * extension from the marketplace, while pointing directly at the real local Python 3.11+ binary.
+ * so VS Code satisfies package.json's extensionDependencies without downloading the marketplace
+ * Python extension, while pointing directly at the real bench virtualenv Python binary.
  */
-function createPythonExtensionShim(
-    baseDir: string,
-    pythonInfo: { executable: string; major: number; minor: number; micro: number },
-): string {
+function createPythonExtensionShim(baseDir: string, pythonInfo: PythonInfo): string {
     const extRoot = path.join(baseDir, 'extensions');
     const shimDir = path.join(extRoot, 'ms-python.python-0.0.1-e2e');
     writeFile(
@@ -251,20 +248,139 @@ function createPythonExtensionShim(
     return extRoot;
 }
 
+function moveDirectory(src: string, dest: string): void {
+    try {
+        fs.renameSync(src, dest);
+    } catch {
+        fs.cpSync(src, dest, { recursive: true });
+        fs.rmSync(src, { recursive: true, force: true });
+    }
+}
+
+function stripProfileArgs(args: string[]): string[] {
+    const filtered: string[] = [];
+    for (let i = 0; i < args.length; i += 1) {
+        const arg = args[i];
+        if (arg === '--extensions-dir' || arg === '--user-data-dir') {
+            i += 1;
+            continue;
+        }
+        if (arg.startsWith('--extensions-dir=') || arg.startsWith('--user-data-dir=')) {
+            continue;
+        }
+        filtered.push(arg);
+    }
+    return filtered;
+}
+
+/**
+ * Install a real built `.vsix` using VS Code's own CLI into the isolated test
+ * extensions directory, verify its unpacked payload contains required runtime
+ * artifacts (and excludes dev-only sources), and relocate it so Extension Host
+ * loads ONLY the exact VSIX payload in ExtensionMode.Test without duplicate IDs.
+ */
+function installPackagedVsix(
+    vscodeExecutablePath: string,
+    vsixPath: string,
+    extensionsDir: string,
+    userDataDir: string,
+    tempRoot: string,
+): string {
+    const resolvedVsix = path.resolve(vsixPath);
+    if (!fs.existsSync(resolvedVsix)) {
+        throw new Error(`FRAPPE_E2E_VSIX file not found: ${resolvedVsix}`);
+    }
+
+    const [cli, ...rawArgs] = resolveCliArgsFromVSCodeExecutablePath(vscodeExecutablePath);
+    const cliArgs = [
+        ...stripProfileArgs(rawArgs),
+        '--extensions-dir',
+        extensionsDir,
+        '--user-data-dir',
+        userDataDir,
+        '--install-extension',
+        resolvedVsix,
+        '--force',
+    ];
+    execFileSync(cli, cliArgs, {
+        encoding: 'utf-8',
+        stdio: 'inherit',
+        shell: process.platform === 'win32',
+    });
+
+    const installedName = fs
+        .readdirSync(extensionsDir)
+        .find((entry) => entry.toLowerCase().startsWith(`${EXTENSION_ID.toLowerCase()}-`));
+    if (!installedName) {
+        throw new Error(`VSIX installation did not unpack ${EXTENSION_ID}-* into ${extensionsDir}`);
+    }
+
+    const unpackedDir = path.join(extensionsDir, installedName);
+    const requiredPaths = [
+        path.join('dist', 'extension.js'),
+        path.join('python', 'lsp_server.py'),
+        path.join('bundled', 'libs'),
+        path.join('bundled', 'native', 'manifest.json'),
+    ];
+    for (const rel of requiredPaths) {
+        if (!fs.existsSync(path.join(unpackedDir, rel))) {
+            throw new Error(`Unpacked VSIX is missing required runtime artifact: ${rel}`);
+        }
+    }
+    for (const forbidden of ['typescript', 'node_modules']) {
+        if (fs.existsSync(path.join(unpackedDir, forbidden))) {
+            throw new Error(`Unpacked VSIX unexpectedly contains dev-only path: ${forbidden}`);
+        }
+    }
+
+    const packagedExtDir = path.join(tempRoot, 'packaged-extension');
+    moveDirectory(unpackedDir, packagedExtDir);
+    return packagedExtDir;
+}
+
 async function main(): Promise<void> {
     const repoRoot = path.resolve(__dirname, '..', '..', '..');
-    const extensionDevelopmentPath = repoRoot;
     const extensionTestsPath = path.resolve(__dirname, './suite/index');
-    const pythonInfo = resolvePythonInfo();
+    const rawVsixPath = process.env.FRAPPE_E2E_VSIX?.trim();
+    const mode = rawVsixPath ? E2eMode.Packaged : E2eMode.Dev;
+
+    const benchDir = resolveRealBenchRoot();
+    const siteName = resolveSiteName(benchDir);
+    const pythonInfo = resolvePythonInfo(benchDir);
+    const webPort = resolveWebserverPort(benchDir);
 
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'frappe-vscode-e2e-'));
-    const benchDir = createFixtureBench(tempRoot, pythonInfo.executable);
     const extensionsDir = createPythonExtensionShim(tempRoot, pythonInfo);
     const userDataDir = path.join(tempRoot, 'user-data');
-    fs.mkdirSync(userDataDir, { recursive: true });
+    writeFile(
+        path.join(userDataDir, 'User', 'settings.json'),
+        JSON.stringify(
+            {
+                'frappe-vscode.benchPath': benchDir,
+                'frappe-vscode.interpreter': [pythonInfo.executable],
+                'frappe-vscode.diagnostics.enabled': true,
+                'frappe-vscode.inlayHints.enabled': true,
+                'frappe-vscode.mcp.enabled': true,
+                'frappe-vscode.semanticHighlighting.enabled': true,
+                'frappe-vscode.semanticHighlighting.mode': 'auto',
+            },
+            null,
+            2,
+        ),
+    );
+
+    const vscodeExecutablePath = await downloadAndUnzipVSCode();
+    const resolvedVsixPath = rawVsixPath ? path.resolve(rawVsixPath) : undefined;
+    const extensionDevelopmentPath =
+        mode === E2eMode.Packaged && resolvedVsixPath
+            ? installPackagedVsix(vscodeExecutablePath, resolvedVsixPath, extensionsDir, userDataDir, tempRoot)
+            : repoRoot;
+
+    const liveWeb = await ensureLiveFrappeWebServer(benchDir, webPort);
 
     try {
         await runTests({
+            vscodeExecutablePath,
             extensionDevelopmentPath,
             extensionTestsPath,
             launchArgs: [
@@ -279,14 +395,21 @@ async function main(): Promise<void> {
                 '--disable-updates',
                 '--no-sandbox',
                 '--disable-gpu',
+                '--disable-dev-shm-usage',
             ],
             extensionTestsEnv: {
                 FRAPPE_E2E_BENCH: benchDir,
+                FRAPPE_E2E_SITE: siteName,
                 FRAPPE_E2E_PYTHON: pythonInfo.executable,
+                FRAPPE_E2E_WEB_URL: liveWeb.origin,
                 FRAPPE_E2E_REPO_ROOT: repoRoot,
+                FRAPPE_E2E_MODE: mode,
+                ...(resolvedVsixPath ? { FRAPPE_E2E_VSIX: resolvedVsixPath } : {}),
+                ...(process.env.FRAPPE_E2E_GREP ? { FRAPPE_E2E_GREP: process.env.FRAPPE_E2E_GREP } : {}),
             },
         });
     } finally {
+        stopChildProcess(liveWeb.child);
         fs.rmSync(tempRoot, { recursive: true, force: true });
     }
 }

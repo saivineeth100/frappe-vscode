@@ -16,9 +16,9 @@ CI performs verification and never publishes. Release requires explicit authoriz
 
 ## Dependencies and supported platforms
 
-Preserve existing runtime lock: attrs 26.1.0, cattrs 26.2.1, lsprotocol 2025.0.0, packaging 26.4, parso 0.8.7, pygls 3.0.0, typing-extensions 4.16.0. native pins: `tree-sitter==0.25.2`, `tree-sitter-javascript==0.25.0`. They are not latest-version recommendations; selected as a concrete feasibility pair with wheel metadata for regular CPython 3.11–3.14 on mainstream platforms. Verify native imports and grammar ABI compatibility on each supported target. Both release pages list Python >=3.10, MIT license; wheel publication does not prove import or security suitability.
+Preserve existing runtime lock: attrs 26.1.0, cattrs 26.2.1, lsprotocol 2025.0.0, packaging 26.4, parso 0.8.8, pygls 3.0.0, typing-extensions 4.16.0. native pins: `tree-sitter==0.27.0`, `tree-sitter-javascript==0.25.0`. They are not latest-version recommendations; selected as a concrete feasibility pair with wheel metadata for regular CPython 3.11–3.14 on mainstream platforms. Verify native imports and grammar ABI compatibility on each supported target. Both release pages list Python >=3.10/3.11, MIT license; wheel publication does not prove import or security suitability.
 
-Source: [binding release files](https://pypi.org/project/tree-sitter/0.25.2/#files), [grammar release files](https://pypi.org/project/tree-sitter-javascript/0.25.0/#files). Verify artifacts against publisher SHA-256, license, wheel RECORD and vulnerability policy before acceptance. Keep Semgrep outside runtime. SQLite is stdlib sqlite3; record runtime SQLite version, WAL/locking capabilities, do not add alternate SQL library.
+Source: [binding release files](https://pypi.org/project/tree-sitter/0.27.0/#files), [grammar release files](https://pypi.org/project/tree-sitter-javascript/0.25.0/#files). Verify artifacts against publisher SHA-256, license, wheel RECORD and vulnerability policy before acceptance. Keep Semgrep outside runtime. SQLite is stdlib sqlite3; record runtime SQLite version, WAL/locking capabilities, do not add alternate SQL library.
 
 Existing Node direct locks (not installed proof):
 
@@ -29,20 +29,20 @@ Existing Node direct locks (not installed proof):
 | `fs-extra` | 11.4.1 |
 | `vscode-languageclient` | 12.0.0 |
 | `@types/fs-extra` | 11.0.4 |
-| `@types/node` | 22.20.7 |
-| `@types/vscode` | 1.146.0 |
+| `@types/node` | 22.20.8 |
+| `@types/vscode` | 1.150.0 |
 | `@vscode/vsce` | 4.1.1 |
-| `eslint` | 10.16.0 |
-| `prettier` | 3.10.1 |
+| `eslint` | 10.17.0 |
+| `prettier` | 3.10.3 |
 | `ts-loader` | 9.6.2 |
 | `typescript` | 6.0.3 |
-| `typescript-eslint` | 8.74.0 |
-| `webpack` | 5.113.0 |
-| `webpack-cli` | 7.3.1 |
+| `typescript-eslint` | 8.79.0 |
+| `webpack` | 5.114.5 |
+| `webpack-cli` | 8.0.0 |
 
-Preserve transitive package-lock.json integrity entries. Node exact patch and npm version not supplied; `.nvmrc` only 22. @types/vscode lock 1.146.0 exceeds declared min ^1.109.0; compile against approved exact minimum-compatible declarations or explicit version API checks, verify actual min host.
+Preserve transitive package-lock.json integrity entries. Node exact patch and npm version not supplied; `.nvmrc` only 22. @types/vscode lock 1.150.0 exceeds declared min ^1.109.0; compile against approved exact minimum-compatible declarations or explicit version API checks, verify actual min host.
 
-Use pinning types to 1.109.0 conditional on artifact availability and compiling all existing features; no silent min-version raise. Nox 2026.10.20, pip-tools 7.7.0 are actual dev lock pins; test lock pytest 9.2.0, ujson 6.1.0 etc retained, validate per Python minor and keep test-only dependencies separate. Lock update is a distinct reviewed operation; freeze exact pip/wheel build tooling as part of environment pin manifest.
+Use pinning types to 1.109.0 conditional on artifact availability and compiling all existing features; no silent min-version raise. Nox 2026.12.24, pip-tools 7.7.0 are actual dev lock pins (`python/requirements-dev.txt`); pure-Python test lock `pytest==9.2.0` (`python/tests/requirements.txt`) is installed into the dev venv by `python -m nox -s setup` and kept strictly separate from `bundled/libs/`. Lock update is a distinct reviewed operation; freeze exact pip/wheel build tooling as part of environment pin manifest.
 
 Each cell describes public metadata only. Binding tags cp311-cp311, cp312-cp312, cp313-cp313, cp314-cp314 are required per target; grammar tag cp310-abi3. Use regular GIL-enabled CPython, 64-bit. Exact effective host OS/CPU/ABI may be stricter than wheel tags; VS Code runtime OS requirements also apply. Use marketplace target nomenclature from [VS Code platform packaging](https://code.visualstudio.com/api/working-with-extensions/publishing-extension#platform-specific-extensions).
 
@@ -52,10 +52,10 @@ Each cell describes public metadata only. Binding tags cp311-cp311, cp312-cp312,
 | linux-arm64 | manylinux aarch64 glibc >=2.17 | manylinux aarch64 | Candidate, requires actual ARM64 Docker worker and host |
 | win32-x64 | win_amd64 | win_amd64 | Candidate, native Windows evidence blocked by current Linux-only Docker verification setup |
 | win32-arm64 | win_arm64 | win_arm64 | Candidate, actual Windows ARM64 host required |
-| darwin-x64 | macosx x86_64 (3.14 binding minimum 10.13) | macosx x86_64 | Candidate, actual macOS host evidence not available under current Docker scope |
+| darwin-x64 | macosx x86_64 (3.14 binding minimum 10.15) | macosx x86_64 | Candidate, actual macOS host evidence not available under current Docker scope |
 | darwin-arm64 | macosx_11_0_arm64 | macosx_11_0_arm64 | Candidate, actual macOS host evidence not available under current Docker scope |
 | alpine-x64 | musllinux_1_2_x86_64 | musllinux_1_2_x86_64 | Metadata candidate only, proposed excluded from first release pending host/bench verification |
-| alpine-arm64 | No matching binding wheel in listed 0.25.2 release | musllinux_1_2_aarch64 | Unsupported by selected pair; no sdist fallback |
+| alpine-arm64 | No matching binding wheel in listed 0.27.0 release | musllinux_1_2_aarch64 | Unsupported by selected pair; no sdist fallback |
 | linux-armhf / web / 32-bit | No supported selected matrix | Not sufficient | Unsupported, explicit product scope decision |
 | PyPy, free-threaded CPython, CPython outside 3.11–3.14 | Not selected | Not sufficient | Unsupported native runtime, no ABI guessing |
 
@@ -69,30 +69,30 @@ release qualification Host session manager expands the six mainstream targets in
 
 | target | python_abi | binding | binding_platform | grammar | grammar_platform | status |
 | --- | --- | --- | --- | --- | --- | --- |
-| linux-x64 | cp311-cp311 | tree-sitter==0.25.2 | manylinux x86_64 glibc >=2.17 | tree-sitter-javascript==0.25.0 cp310-abi3 | manylinux x86_64 | Primary Docker candidate; actual pinned host/import not run |
-| linux-x64 | cp312-cp312 | tree-sitter==0.25.2 | manylinux x86_64 glibc >=2.17 | tree-sitter-javascript==0.25.0 cp310-abi3 | manylinux x86_64 | Primary Docker candidate; actual pinned host/import not run |
-| linux-x64 | cp313-cp313 | tree-sitter==0.25.2 | manylinux x86_64 glibc >=2.17 | tree-sitter-javascript==0.25.0 cp310-abi3 | manylinux x86_64 | Primary Docker candidate; actual pinned host/import not run |
-| linux-x64 | cp314-cp314 | tree-sitter==0.25.2 | manylinux x86_64 glibc >=2.17 | tree-sitter-javascript==0.25.0 cp310-abi3 | manylinux x86_64 | Primary Docker candidate; actual pinned host/import not run |
-| linux-arm64 | cp311-cp311 | tree-sitter==0.25.2 | manylinux aarch64 glibc >=2.17 | tree-sitter-javascript==0.25.0 cp310-abi3 | manylinux aarch64 | Requires actual ARM64 Docker worker and host;  |
-| linux-arm64 | cp312-cp312 | tree-sitter==0.25.2 | manylinux aarch64 glibc >=2.17 | tree-sitter-javascript==0.25.0 cp310-abi3 | manylinux aarch64 | Requires actual ARM64 Docker worker and host;  |
-| linux-arm64 | cp313-cp313 | tree-sitter==0.25.2 | manylinux aarch64 glibc >=2.17 | tree-sitter-javascript==0.25.0 cp310-abi3 | manylinux aarch64 | Requires actual ARM64 Docker worker and host;  |
-| linux-arm64 | cp314-cp314 | tree-sitter==0.25.2 | manylinux aarch64 glibc >=2.17 | tree-sitter-javascript==0.25.0 cp310-abi3 | manylinux aarch64 | Requires actual ARM64 Docker worker and host;  |
-| win32-x64 | cp311-cp311 | tree-sitter==0.25.2 | win_amd64 | tree-sitter-javascript==0.25.0 cp310-abi3 | win_amd64 | BLOCKED native Windows topology under current Docker-only qualification |
-| win32-x64 | cp312-cp312 | tree-sitter==0.25.2 | win_amd64 | tree-sitter-javascript==0.25.0 cp310-abi3 | win_amd64 | BLOCKED native Windows topology under current Docker-only qualification |
-| win32-x64 | cp313-cp313 | tree-sitter==0.25.2 | win_amd64 | tree-sitter-javascript==0.25.0 cp310-abi3 | win_amd64 | BLOCKED native Windows topology under current Docker-only qualification |
-| win32-x64 | cp314-cp314 | tree-sitter==0.25.2 | win_amd64 | tree-sitter-javascript==0.25.0 cp310-abi3 | win_amd64 | BLOCKED native Windows topology under current Docker-only qualification |
-| win32-arm64 | cp311-cp311 | tree-sitter==0.25.2 | win_arm64 | tree-sitter-javascript==0.25.0 cp310-abi3 | win_arm64 | BLOCKED actual native Windows ARM64 host |
-| win32-arm64 | cp312-cp312 | tree-sitter==0.25.2 | win_arm64 | tree-sitter-javascript==0.25.0 cp310-abi3 | win_arm64 | BLOCKED actual native Windows ARM64 host |
-| win32-arm64 | cp313-cp313 | tree-sitter==0.25.2 | win_arm64 | tree-sitter-javascript==0.25.0 cp310-abi3 | win_arm64 | BLOCKED actual native Windows ARM64 host |
-| win32-arm64 | cp314-cp314 | tree-sitter==0.25.2 | win_arm64 | tree-sitter-javascript==0.25.0 cp310-abi3 | win_arm64 | BLOCKED actual native Windows ARM64 host |
-| darwin-x64 | cp311-cp311 | tree-sitter==0.25.2 | macosx x86_64 (3.14 minimum 10.13) | tree-sitter-javascript==0.25.0 cp310-abi3 | macosx x86_64 | BLOCKED native macOS topology |
-| darwin-x64 | cp312-cp312 | tree-sitter==0.25.2 | macosx x86_64 (3.14 minimum 10.13) | tree-sitter-javascript==0.25.0 cp310-abi3 | macosx x86_64 | BLOCKED native macOS topology |
-| darwin-x64 | cp313-cp313 | tree-sitter==0.25.2 | macosx x86_64 (3.14 minimum 10.13) | tree-sitter-javascript==0.25.0 cp310-abi3 | macosx x86_64 | BLOCKED native macOS topology |
-| darwin-x64 | cp314-cp314 | tree-sitter==0.25.2 | macosx x86_64 (3.14 minimum 10.13) | tree-sitter-javascript==0.25.0 cp310-abi3 | macosx x86_64 | BLOCKED native macOS topology |
-| darwin-arm64 | cp311-cp311 | tree-sitter==0.25.2 | macosx_11_0_arm64 | tree-sitter-javascript==0.25.0 cp310-abi3 | macosx_11_0_arm64 | BLOCKED native macOS topology |
-| darwin-arm64 | cp312-cp312 | tree-sitter==0.25.2 | macosx_11_0_arm64 | tree-sitter-javascript==0.25.0 cp310-abi3 | macosx_11_0_arm64 | BLOCKED native macOS topology |
-| darwin-arm64 | cp313-cp313 | tree-sitter==0.25.2 | macosx_11_0_arm64 | tree-sitter-javascript==0.25.0 cp310-abi3 | macosx_11_0_arm64 | BLOCKED native macOS topology |
-| darwin-arm64 | cp314-cp314 | tree-sitter==0.25.2 | macosx_11_0_arm64 | tree-sitter-javascript==0.25.0 cp310-abi3 | macosx_11_0_arm64 | BLOCKED native macOS topology |
+| linux-x64 | cp311-cp311 | tree-sitter==0.27.0 | manylinux x86_64 glibc >=2.17 | tree-sitter-javascript==0.25.0 cp310-abi3 | manylinux x86_64 | Primary Docker candidate; actual pinned host/import not run |
+| linux-x64 | cp312-cp312 | tree-sitter==0.27.0 | manylinux x86_64 glibc >=2.17 | tree-sitter-javascript==0.25.0 cp310-abi3 | manylinux x86_64 | Primary Docker candidate; actual pinned host/import not run |
+| linux-x64 | cp313-cp313 | tree-sitter==0.27.0 | manylinux x86_64 glibc >=2.17 | tree-sitter-javascript==0.25.0 cp310-abi3 | manylinux x86_64 | Primary Docker candidate; actual pinned host/import not run |
+| linux-x64 | cp314-cp314 | tree-sitter==0.27.0 | manylinux x86_64 glibc >=2.17 | tree-sitter-javascript==0.25.0 cp310-abi3 | manylinux x86_64 | Primary Docker candidate; actual pinned host/import not run |
+| linux-arm64 | cp311-cp311 | tree-sitter==0.27.0 | manylinux aarch64 glibc >=2.17 | tree-sitter-javascript==0.25.0 cp310-abi3 | manylinux aarch64 | Requires actual ARM64 Docker worker and host;  |
+| linux-arm64 | cp312-cp312 | tree-sitter==0.27.0 | manylinux aarch64 glibc >=2.17 | tree-sitter-javascript==0.25.0 cp310-abi3 | manylinux aarch64 | Requires actual ARM64 Docker worker and host;  |
+| linux-arm64 | cp313-cp313 | tree-sitter==0.27.0 | manylinux aarch64 glibc >=2.17 | tree-sitter-javascript==0.25.0 cp310-abi3 | manylinux aarch64 | Requires actual ARM64 Docker worker and host;  |
+| linux-arm64 | cp314-cp314 | tree-sitter==0.27.0 | manylinux aarch64 glibc >=2.17 | tree-sitter-javascript==0.25.0 cp310-abi3 | manylinux aarch64 | Requires actual ARM64 Docker worker and host;  |
+| win32-x64 | cp311-cp311 | tree-sitter==0.27.0 | win_amd64 | tree-sitter-javascript==0.25.0 cp310-abi3 | win_amd64 | BLOCKED native Windows topology under current Docker-only qualification |
+| win32-x64 | cp312-cp312 | tree-sitter==0.27.0 | win_amd64 | tree-sitter-javascript==0.25.0 cp310-abi3 | win_amd64 | BLOCKED native Windows topology under current Docker-only qualification |
+| win32-x64 | cp313-cp313 | tree-sitter==0.27.0 | win_amd64 | tree-sitter-javascript==0.25.0 cp310-abi3 | win_amd64 | BLOCKED native Windows topology under current Docker-only qualification |
+| win32-x64 | cp314-cp314 | tree-sitter==0.27.0 | win_amd64 | tree-sitter-javascript==0.25.0 cp310-abi3 | win_amd64 | BLOCKED native Windows topology under current Docker-only qualification |
+| win32-arm64 | cp311-cp311 | tree-sitter==0.27.0 | win_arm64 | tree-sitter-javascript==0.25.0 cp310-abi3 | win_arm64 | BLOCKED actual native Windows ARM64 host |
+| win32-arm64 | cp312-cp312 | tree-sitter==0.27.0 | win_arm64 | tree-sitter-javascript==0.25.0 cp310-abi3 | win_arm64 | BLOCKED actual native Windows ARM64 host |
+| win32-arm64 | cp313-cp313 | tree-sitter==0.27.0 | win_arm64 | tree-sitter-javascript==0.25.0 cp310-abi3 | win_arm64 | BLOCKED actual native Windows ARM64 host |
+| win32-arm64 | cp314-cp314 | tree-sitter==0.27.0 | win_arm64 | tree-sitter-javascript==0.25.0 cp310-abi3 | win_arm64 | BLOCKED actual native Windows ARM64 host |
+| darwin-x64 | cp311-cp311 | tree-sitter==0.27.0 | macosx x86_64 (3.14 minimum 10.15) | tree-sitter-javascript==0.25.0 cp310-abi3 | macosx x86_64 | BLOCKED native macOS topology |
+| darwin-x64 | cp312-cp312 | tree-sitter==0.27.0 | macosx x86_64 (3.14 minimum 10.15) | tree-sitter-javascript==0.25.0 cp310-abi3 | macosx x86_64 | BLOCKED native macOS topology |
+| darwin-x64 | cp313-cp313 | tree-sitter==0.27.0 | macosx x86_64 (3.14 minimum 10.15) | tree-sitter-javascript==0.25.0 cp310-abi3 | macosx x86_64 | BLOCKED native macOS topology |
+| darwin-x64 | cp314-cp314 | tree-sitter==0.27.0 | macosx x86_64 (3.14 minimum 10.15) | tree-sitter-javascript==0.25.0 cp310-abi3 | macosx x86_64 | BLOCKED native macOS topology |
+| darwin-arm64 | cp311-cp311 | tree-sitter==0.27.0 | macosx_11_0_arm64 | tree-sitter-javascript==0.25.0 cp310-abi3 | macosx_11_0_arm64 | BLOCKED native macOS topology |
+| darwin-arm64 | cp312-cp312 | tree-sitter==0.27.0 | macosx_11_0_arm64 | tree-sitter-javascript==0.25.0 cp310-abi3 | macosx_11_0_arm64 | BLOCKED native macOS topology |
+| darwin-arm64 | cp313-cp313 | tree-sitter==0.27.0 | macosx_11_0_arm64 | tree-sitter-javascript==0.25.0 cp310-abi3 | macosx_11_0_arm64 | BLOCKED native macOS topology |
+| darwin-arm64 | cp314-cp314 | tree-sitter==0.27.0 | macosx_11_0_arm64 | tree-sitter-javascript==0.25.0 cp310-abi3 | macosx_11_0_arm64 | BLOCKED native macOS topology |
 
 ## Immutable staging and artifact identity
 
