@@ -1,6 +1,7 @@
 import { defineConfig } from '@vscode/test-cli';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -32,7 +33,7 @@ function resolvePythonVersion(exe) {
 }
 
 function ensureLocalE2eProfile() {
-    const profileRoot = path.join(repoRoot, '.vscode-test', 'runner-profile');
+    const profileRoot = path.join(os.tmpdir(), 'frappe-vscode-e2e-runner-profile');
     const extensionsDir = path.join(profileRoot, 'extensions');
     const userDataDir = path.join(profileRoot, 'user-data');
     const shimDir = path.join(extensionsDir, 'ms-python.python-0.0.1-e2e');

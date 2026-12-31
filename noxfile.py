@@ -482,8 +482,25 @@ def e2e_docker(session: nox.Session) -> None:
         "&& bash .devcontainer/setup-e2e-app.sh "
         f"&& {e2e_cmd}"
     )
+    # Mirror VS Code Dev Containers' updateRemoteUserUID when host UID != container
+    # `frappe` UID (e.g. GitHub Actions ubuntu-latest runner UID 1001 vs 1000) so `npm ci`
+    # and build outputs write cleanly without mutating host file ownership.
+    align_uid_cmd = (
+        'if ! su -s /bin/bash -c "test -w /workspace/frappe-vscode" frappe; then '
+        "ws_uid=$(stat -c %u /workspace/frappe-vscode); "
+        "ws_gid=$(stat -c %g /workspace/frappe-vscode); "
+        'if [ "$ws_uid" != "0" ]; then '
+        'groupmod -o -g "$ws_gid" frappe; '
+        'usermod -o -d /nonexistent -u "$ws_uid" -g "$ws_gid" frappe; '
+        "usermod -d /home/frappe frappe; "
+        'chown "$ws_uid:$ws_gid" /home/frappe /home/frappe/.bashrc /home/frappe/.profile; '
+        'chown -R "$ws_uid:$ws_gid" /home/frappe/bench-data /home/frappe/.cache /home/frappe/.npm /workspace/frappe-vscode/.venv; '
+        "fi; fi"
+    )
+    exec_root = [*compose, "exec", "-T", "-u", "root", "frappe", "bash", "-c"]
     exec_frappe = [*compose, "exec", "-T", "-u", "frappe", "frappe", "bash", "-lc"]
     try:
+        session.run(*exec_root, align_uid_cmd, external=True)
         session.run(*exec_frappe, container_cmd, external=True)
     finally:
         if teardown:
