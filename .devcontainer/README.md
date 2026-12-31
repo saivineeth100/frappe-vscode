@@ -25,7 +25,7 @@ The Dev Container intentionally separates two Python virtual environments:
    cd /home/frappe/bench-data/frappe-bench && bench start
    ```
 
-The forwarded web port is `8000`. `frappe-vscode.benchPath` points the extension at `/home/frappe/bench-data/frappe-bench` because the extension source and Bench deliberately have separate roots.
+The forwarded web port is `8000`. `frappe-vscode.benchPath` points the extension at `/home/frappe/bench-data/frappe-bench` because the extension source and Bench deliberately have separate roots. `task.allowAutomaticTasks` is enabled only in the container's Remote Settings so `watch: all` (`npm run watch` + `npm run watch:e2e`) auto-starts inside the Dev Container while staying off when opening the repo locally.
 
 ## Unified Nox commands inside the Dev Container
 
