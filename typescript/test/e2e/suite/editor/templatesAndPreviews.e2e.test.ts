@@ -1,7 +1,14 @@
 import * as assert from 'node:assert/strict';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { activateAndWaitForReady, getE2eEnv, openAndShow, waitFor, withTempBenchFile } from '../_helpers';
+import {
+    activateAndWaitForReady,
+    closeAllEditorsCleanly,
+    getE2eEnv,
+    openAndShow,
+    waitFor,
+    withTempBenchFile,
+} from '../_helpers';
 
 suite('Editor - Jinja Templates, SQL Preview, Rename Impact, Translations & Scaffolds', () => {
     const env = getE2eEnv();
@@ -11,7 +18,7 @@ suite('Editor - Jinja Templates, SQL Preview, Rename Impact, Translations & Scaf
     });
 
     suiteTeardown(async () => {
-        await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+        await closeAllEditorsCleanly();
     });
 
     test('provides Jinja template hover on doc fields and hook jinja.methods', async () => {

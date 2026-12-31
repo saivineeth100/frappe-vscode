@@ -3,6 +3,7 @@ import * as path from 'node:path';
 import * as vscode from 'vscode';
 import {
     activateAndWaitForReady,
+    closeAllEditorsCleanly,
     getDiagnosticCodes,
     getE2eEnv,
     openAndShow,
@@ -21,7 +22,7 @@ suite('Diagnostics - Live Rules, Suppression, CodeActions, Fix All & Policy Sett
         await vscode.workspace
             .getConfiguration('frappe-vscode')
             .update('diagnostics.enabled', true, vscode.ConfigurationTarget.Global);
-        await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+        await closeAllEditorsCleanly();
     });
 
     test('publishes live Python diagnostics (FR-SEC-001, FR-DT-001), honors inline # frappe-ignore, and provides CodeActions', async () => {

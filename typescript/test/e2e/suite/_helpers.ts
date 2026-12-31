@@ -137,6 +137,40 @@ export function getDiagnosticCodes(uri: vscode.Uri): string[] {
         .map((d) => (typeof d.code === 'object' && d.code !== null ? String(d.code.value) : String(d.code ?? '')));
 }
 
+export async function closeAllEditorsCleanly(): Promise<void> {
+    // Revert & close any dirty editors/notebooks first so Debug mode's graceful closeWindow()
+    // never blocks on a "Save changes?" modal.
+    for (let i = 0; i < 30; i += 1) {
+        const hasOpen =
+            vscode.window.activeTextEditor !== undefined ||
+            vscode.window.activeNotebookEditor !== undefined ||
+            vscode.window.tabGroups.all.some((g) => g.tabs.length > 0);
+        if (!hasOpen) {
+            break;
+        }
+        const activeTab = vscode.window.tabGroups.activeTabGroup.activeTab;
+        const isDirty = Boolean(
+            activeTab?.isDirty ||
+            vscode.window.activeTextEditor?.document.isDirty ||
+            vscode.window.activeNotebookEditor?.notebook.isDirty,
+        );
+        try {
+            if (isDirty) {
+                await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
+            } else {
+                await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+            }
+        } catch {
+            break;
+        }
+    }
+    try {
+        await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+    } catch {
+        // ignore
+    }
+}
+
 export async function withTempBenchFile<T>(
     filePath: string,
     content: string,
@@ -149,7 +183,7 @@ export async function withTempBenchFile<T>(
         return await fn(filePath, doc, editor);
     } finally {
         try {
-            await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+            await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
         } catch {
             // ignore
         }

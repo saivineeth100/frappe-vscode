@@ -3,7 +3,13 @@ import type { ChildProcess } from 'node:child_process';
 import * as http from 'node:http';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { activateAndWaitForReady, ensureLiveBenchWebServer, getE2eEnv, stopBenchWebServer } from '../_helpers';
+import {
+    activateAndWaitForReady,
+    closeAllEditorsCleanly,
+    ensureLiveBenchWebServer,
+    getE2eEnv,
+    stopBenchWebServer,
+} from '../_helpers';
 
 function httpGetJson(url: string): Promise<{ status: number; body: Record<string, unknown> }> {
     return new Promise((resolve, reject) => {
@@ -37,7 +43,7 @@ suite('Workbench - .frappenb Notebooks & Live-Site Workbench (MariaDB + bench se
     suiteTeardown(async () => {
         stopBenchWebServer(webServerChild);
         webServerChild = undefined;
-        await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+        await closeAllEditorsCleanly();
     });
 
     test('opens .frappenb notebook cleanly via registered serializer without executing cells and creates new notebook', async () => {

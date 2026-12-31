@@ -103,6 +103,8 @@ function ensureLocalE2eProfile() {
                 'frappe-vscode.mcp.enabled': true,
                 'frappe-vscode.semanticHighlighting.enabled': true,
                 'frappe-vscode.semanticHighlighting.mode': 'auto',
+                'window.confirmBeforeClose': 'never',
+                'files.hotExit': 'off',
             },
             null,
             2,
