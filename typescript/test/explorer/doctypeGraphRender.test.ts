@@ -188,3 +188,102 @@ test('DocTypeGraphApp renders Graph and List views, zoom controls, trait badges,
     assert.ok(listHtml.includes('Payment Entry'));
     assert.ok(listHtml.includes('Sales Invoice Item'));
 });
+
+test('computeGraphLayout handles empty edges, dual-direction positioning, and long fieldname truncation', () => {
+    const emptyLayout = computeGraphLayout([], []);
+    assert.equal(emptyLayout.canvasHeight, 520);
+    assert.equal(emptyLayout.incomingNodes.length, 0);
+    assert.equal(emptyLayout.outgoingNodes.length, 0);
+
+    const longField = 'very_long_custom_reference_fieldname_exceeding_cap';
+    const layout = computeGraphLayout(
+        [
+            {
+                source_doctype: 'Source A',
+                app: 'erpnext',
+                fieldname: longField,
+                fieldtype: 'Link',
+                source: 'base',
+                is_custom: false,
+            },
+        ],
+        [
+            {
+                fieldname: longField,
+                label: 'Long',
+                fieldtype: 'Table',
+                target_doctype: 'Target B',
+                source: 'base',
+                is_custom: false,
+            },
+        ],
+    );
+    assert.ok(layout.incomingNodes[0].labelText.endsWith('…'));
+    assert.ok(layout.outgoingNodes[0].labelText.endsWith('…'));
+    assert.ok(layout.incomingNodes[0].x < layout.centerX);
+    assert.ok(layout.outgoingNodes[0].x > layout.centerX);
+});
+
+test('DocTypeGraphApp renders Child Table/Single/Tree badges, customization counts, truncation notice, and empty state', () => {
+    const truncatedPayload = buildGraphPayload({
+        center: {
+            ...buildGraphPayload().center,
+            istable: true,
+            issingle: true,
+            is_tree: true,
+        },
+        counts: {
+            totalIncoming: 30,
+            shownIncoming: 18,
+            totalOutgoing: 25,
+            shownOutgoing: 18,
+            truncated: true,
+            maxNodes: 200,
+            maxEdges: 1000,
+        },
+    });
+    const html = renderToStaticMarkup(
+        React.createElement(DocTypeGraphApp, {
+            graphData: truncatedPayload,
+            uiState: {
+                viewMode: GraphViewMode.Graph,
+                showIncoming: true,
+                showOutgoing: true,
+                customOnly: false,
+                kindFilter: GraphEdgeKind.All,
+                searchQuery: '',
+            },
+            onUiStateChange: () => {},
+            onCenter: () => {},
+            onOpenPath: () => {},
+            onInspectDocType: () => {},
+        }),
+    );
+    assert.ok(html.includes('Child Table'));
+    assert.ok(html.includes('Single'));
+    assert.ok(html.includes('Tree'));
+    assert.ok(html.includes('Switch to List View'));
+    assert.ok(html.includes('Custom: 3'));
+    assert.ok(html.includes('PS: 2'));
+    assert.ok(html.includes('1 ev'));
+
+    const emptyHtml = renderToStaticMarkup(
+        React.createElement(DocTypeGraphApp, {
+            graphData: buildGraphPayload({ incoming: [], outgoing: [] }),
+            uiState: {
+                viewMode: GraphViewMode.List,
+                showIncoming: true,
+                showOutgoing: true,
+                customOnly: false,
+                kindFilter: GraphEdgeKind.All,
+                searchQuery: 'no-such-doctype',
+            },
+            onUiStateChange: () => {},
+            onCenter: () => {},
+            onOpenPath: () => {},
+            onInspectDocType: () => {},
+        }),
+    );
+    assert.ok(emptyHtml.includes('No matching relationships'));
+    assert.ok(emptyHtml.includes('Reset Filters'));
+});

@@ -2,7 +2,7 @@ import * as assert from 'node:assert/strict';
 import * as http from 'node:http';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { useE2eLifecycle } from '../_helpers';
+import { useE2eLifecycle, waitForSingleWebviewTab } from '../_helpers';
 
 function httpGetJson(url: string): Promise<{ status: number; body: Record<string, unknown> }> {
     return new Promise((resolve, reject) => {
@@ -41,50 +41,77 @@ suite('Workbench - .frappenb Notebooks & Live-Site Workbench (MariaDB + bench se
             (doc) => doc.notebookType === 'frappe-vscode.notebook' && doc.isUntitled,
         );
         assert.ok(created, 'frappe-vscode.newSiteNotebook must create an untitled frappe-vscode.notebook document');
+        assert.equal(created.cellCount, 2, 'New Site Notebook starter template must include 2 cells');
+        const introCell = created.cellAt(0);
+        const codeCell = created.cellAt(1);
+        assert.equal(introCell.kind, vscode.NotebookCellKind.Markup);
+        assert.equal(introCell.document.languageId, 'markdown');
+        assert.ok(introCell.document.getText().includes('# Frappe Site Notebook'));
+        assert.equal(introCell.outputs.length, 0);
+        assert.equal(codeCell.kind, vscode.NotebookCellKind.Code);
+        assert.equal(codeCell.document.languageId, 'python');
+        assert.ok(codeCell.document.getText().includes('frappe.get_list'));
+        assert.ok(
+            !codeCell.document.getText().includes(env.siteName),
+            'Starter notebook cell must never hardcode active site name',
+        );
+        assert.equal(codeCell.outputs.length, 0);
     });
 
     test('opens Site Workbench modes and runs real MariaDB peekRecords, compareMetadata & live bench serve endpoint', async () => {
         const client = ctx.client;
 
-        // Open all 3 workbench modes with TreeNode-shaped and string arguments
+        // Open all 3 workbench modes with TreeNode-shaped and string arguments; must reuse a single panel
         await vscode.commands.executeCommand('frappe-vscode.peekRecords', {
             entityName: 'E2E Demo Item',
             label: 'E2E Demo Item',
         });
+        await waitForSingleWebviewTab('Frappe Live-Site Workbench');
         await vscode.commands.executeCommand('frappe-vscode.compareSiteMetadata', {
             entityName: 'E2E Demo Item',
             label: 'E2E Demo Item',
         });
         await vscode.commands.executeCommand('frappe-vscode.openEndpointWorkbench', 'e2e_demo.api.public_ping');
-        assert.ok(vscode.window.tabGroups.all.length > 0);
+        await waitForSingleWebviewTab('Frappe Live-Site Workbench');
 
         // Real live read against MariaDB via confirmed LSP route
         const peekRes = await client.sendRequest<{
             ok: boolean;
             rows?: Array<{ item_code?: string; name?: string }>;
+            start?: number;
+            byte_length?: number;
             error?: string;
         }>('frappe/live/peekRecords', {
             site: env.siteName,
             doctype: 'E2E Demo Item',
             fields: ['name', 'item_code', 'amount'],
             limit: 10,
+            start: 0,
             execute: true,
             userConfirmed: true,
         });
         assert.equal(peekRes.ok, true, `Expected live peekRecords to succeed: ${JSON.stringify(peekRes)}`);
+        assert.equal(peekRes.start, 0);
+        assert.equal(typeof peekRes.byte_length, 'number');
         assert.ok(
             (peekRes.rows ?? []).some((r) => r.item_code === 'E2E-ITEM-001' || r.name === 'E2E-ITEM-001'),
             `Expected seeded E2E-ITEM-001 row from real MariaDB, got: ${JSON.stringify(peekRes.rows)}`,
         );
 
         // Real live metadata diff against MariaDB
-        const cmpRes = await client.sendRequest<{ ok: boolean; error?: string }>('frappe/live/compareMetadata', {
+        const cmpRes = await client.sendRequest<{
+            ok: boolean;
+            diffs?: unknown[];
+            summary?: Record<string, unknown>;
+            error?: string;
+        }>('frappe/live/compareMetadata', {
             site: env.siteName,
             doctype: 'E2E Demo Item',
             execute: true,
             userConfirmed: true,
         });
         assert.equal(cmpRes.ok, true, `Expected live compareMetadata to succeed: ${JSON.stringify(cmpRes)}`);
+        assert.ok(Array.isArray(cmpRes.diffs), 'compareMetadata must return diffs array for MetadataDiffTab');
 
         // Prepare endpoint + verify live bench serve responds to whitelisted guest endpoint
         const prepRes = await client.sendRequest<{

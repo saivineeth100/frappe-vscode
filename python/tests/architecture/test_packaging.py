@@ -147,6 +147,48 @@ class TestNativePackagingGuards(unittest.TestCase):
 
             self.assertEqual(verify_vsix(vsix), [])
 
+    def test_verify_vsix_rejects_each_missing_react_webview_asset(self) -> None:
+        required_webview_assets = (
+            "extension/dist/webview/frappe-webview.js",
+            "extension/dist/webview/frappe-webview.css",
+            "extension/dist/webview/view-bench-dashboard.js",
+            "extension/dist/webview/view-doctype-inspector.js",
+            "extension/dist/webview/view-doctype-graph.js",
+            "extension/dist/webview/view-site-workbench.js",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            for omitted in required_webview_assets:
+                with self.subTest(omitted=omitted):
+                    vsix = pathlib.Path(tmp) / f"missing-{pathlib.Path(omitted).name}.vsix"
+                    with zipfile.ZipFile(vsix, "w") as zf:
+                        zf.writestr("extension/package.json", "{}")
+                        zf.writestr("extension/dist/extension.js", "// js")
+                        for asset in required_webview_assets:
+                            if asset != omitted:
+                                zf.writestr(asset, "// asset")
+                        zf.writestr("extension/python/lsp_server.py", "# py")
+                        zf.writestr("extension/python/validate_ci.py", "# ci")
+                        zf.writestr("extension/snippets/python.json", "{}")
+                        zf.writestr("extension/skills/frappe-controllers/SKILL.md", "# skill")
+                        zf.writestr("extension/bundled/libs/parso/__init__.py", "# parso")
+                        zf.writestr("extension/bundled/native/manifest.json", "{}")
+                    errors = verify_vsix(vsix)
+                    self.assertTrue(
+                        any(omitted in err for err in errors),
+                        f"Expected error for missing {omitted}, got: {errors}",
+                    )
+
+        nox_text = (ROOT_DIR / "noxfile.py").read_text(encoding="utf-8")
+        self.assertIn(r"dist/webview/frappe-webview\.js", nox_text)
+        self.assertIn(r"dist/webview/frappe-webview\.css", nox_text)
+        for chunk in (
+            "view-bench-dashboard",
+            "view-doctype-inspector",
+            "view-doctype-graph",
+            "view-site-workbench",
+        ):
+            self.assertIn(chunk, nox_text, f"noxfile.py _REQUIRED_VSIX_PATTERNS must check {chunk}")
+
 
 class TestPackagingVerificationAndWorkflows(unittest.TestCase):
     def test_verify_package_require_verified_and_vsix_native_sha256(self) -> None:

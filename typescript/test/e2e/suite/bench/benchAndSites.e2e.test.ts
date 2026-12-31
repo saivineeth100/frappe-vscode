@@ -2,7 +2,7 @@ import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { useE2eLifecycle } from '../_helpers';
+import { useE2eLifecycle, waitForSingleWebviewTab } from '../_helpers';
 
 suite('Bench - Dashboard, Sites, Backups & Real Non-Destructive Bench Commands', () => {
     const ctx = useE2eLifecycle();
@@ -24,7 +24,9 @@ suite('Bench - Dashboard, Sites, Backups & Real Non-Destructive Bench Commands',
 
     test('opens Bench Dashboard cleanly and runs real bench clear-cache against live Redis', async () => {
         await vscode.commands.executeCommand('frappe-vscode.showBenchDashboard');
-        assert.ok(vscode.window.tabGroups.all.length > 0, 'Bench Dashboard tab should open cleanly');
+        await waitForSingleWebviewTab('Frappe Bench Dashboard');
+        await vscode.commands.executeCommand('frappe-vscode.showBenchDashboard');
+        await waitForSingleWebviewTab('Frappe Bench Dashboard');
 
         // Tier-1 non-destructive command runs directly against the active site's real Redis without modal confirmation
         await vscode.commands.executeCommand('frappe-vscode.benchClearCache');

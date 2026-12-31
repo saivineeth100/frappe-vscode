@@ -81,6 +81,12 @@ TREE_SITTER_JS_PIN = "tree-sitter-javascript==0.25.0"
 # Critical files verified inside `vsce ls` output whenever a VSIX is built.
 _REQUIRED_VSIX_PATTERNS = (
     r"^dist/extension\.js$",
+    r"^dist/webview/frappe-webview\.js$",
+    r"^dist/webview/frappe-webview\.css$",
+    r"^dist/webview/view-bench-dashboard\.js$",
+    r"^dist/webview/view-doctype-inspector\.js$",
+    r"^dist/webview/view-doctype-graph\.js$",
+    r"^dist/webview/view-site-workbench\.js$",
     r"^skills/",
     r"^python/mcp_server\.py$",
     r"^bundled/libs/parso/",
