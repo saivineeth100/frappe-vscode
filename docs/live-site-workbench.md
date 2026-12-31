@@ -26,7 +26,7 @@ Stale context, revoked credentials and unknown permission must prevent new admis
 
 Create or open a `.frappenb` notebook using the extension’s notebook command when available. The file stores cell source, order and language. Editing or saving does not run code. Choose a supported Python cell and check the code, current revision, site, account and possible effects before running it. A Python language selection alone does not establish that the site-connected kernel is available.
 
-Confirm the exact developer execution context before running the selected cell. Arbitrary Python may change database, filesystem, network and external systems, including commits. It is not read-only because it looks like a SELECT or print, and no sandbox or rollback is promised. A credential or trust checkbox alone is insufficient.
+Confirm the exact developer execution context in the themed approval dialog before running the selected cell. Each Python cell displays a clickable **Site** status pill (to switch the active site) alongside an **Isolated · Confirms** indicator. Arbitrary Python may change database, filesystem, network and external systems, including commits. It is not read-only because it looks like a SELECT or print, and no sandbox or rollback is promised. A credential or trust checkbox alone is insufficient.
 
 Use a separate supported read-only feature, such as Record Peeker, when you only need to inspect records.
 
@@ -44,7 +44,7 @@ Running the first cell runs only that cell on the selected site; its expected ou
 
 No hidden run-all, replay, implicit save, shell interpolation or Administrator fallback.
 
-Inspect bounded text/structured results. HTML, JS and remote MIME are not executed or fetched. Unsafe output is omitted with a typed indication; output is not saved into notebook source/history or indexed/exported to AI by default. Avoid credentials in authored source: the extension does not promise to remove user-written secrets.
+Inspect bounded text and inert structured results: if a cell ends with an expression (for example `frappe.get_list(...)` or a dict/document), the extension renders lists of records as a bounded Markdown table (capped at 100 rows) with a native JSON tree switcher, dicts as collapsible JSON, and uncaught Python exceptions as structured error cards. HTML, JS and remote MIME are never executed or fetched. Unsafe output is redacted or omitted with a typed indication; output is never saved into notebook source/history or indexed/exported to AI. Avoid credentials in authored source: the extension does not promise to remove user-written secrets.
 
 Cancel before dispatch has no effect; cancel after dispatch may leave effects indeterminate even if the process exited. Reconciliation is separate from retry; no automatic retry or rollback. Late responses must not populate a different cell or site epoch.
 

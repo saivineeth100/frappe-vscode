@@ -194,7 +194,9 @@ test('F080 executeConfirmedEndpointHttp blocks redirects, arbitrary URLs, redact
     }
 });
 
-test('Site Workbench HTML uses strict nonce CSP, escapes markup, enforces closed messages, and caps peek rows at 100', () => {
+test('Site Workbench HTML uses strict nonce CSP, escapes markup, enforces closed messages, and caps peek rows at 100', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
     assert.equal(MAX_PEEK_ROWS, 100);
     const html = renderSiteWorkbenchHtml(
         {
@@ -209,8 +211,14 @@ test('Site Workbench HTML uses strict nonce CSP, escapes markup, enforces closed
     assert.ok(html.includes('Content-Security-Policy'));
     assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
     assert.ok(!html.includes('<script>alert(1)</script>'));
-    assert.ok(html.includes('getState'));
-    assert.ok(html.includes('setState'));
+    assert.ok(html.includes('data-view="site-workbench"'));
+
+    const shellSrc = fs.readFileSync(
+        path.resolve(process.cwd(), 'typescript', 'webview', 'site-workbench', 'SiteWorkbenchShell.tsx'),
+        'utf8',
+    );
+    assert.ok(shellSrc.includes('getState'));
+    assert.ok(shellSrc.includes('setState'));
 
     assert.equal(validateClosedMessage({ type: 'runPeek' }, WORKBENCH_ALLOWED_MESSAGES).ok, true);
     assert.equal(validateClosedMessage({ type: 'evilCmd' }, WORKBENCH_ALLOWED_MESSAGES).ok, false);
@@ -291,23 +299,79 @@ test('Site Workbench enforces 256 KiB body cap, AbortSignal cancellation, peekSt
         server.close();
     }
 
-    const html = renderSiteWorkbenchHtml(
-        {
-            activeMode: 'endpoint',
-            site: 'dev.local',
-            doctype: 'ToDo',
-            endpoint: 'demo.api.ping',
-            origin: 'http://localhost:8000',
-        },
-        'vscode-webview:',
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const { applyPeekResultPagination } = await import('../../src/views/site_workbench/protocol.ts');
+    const initState = {
+        activeMode: 'endpoint' as const,
+        site: 'dev.local',
+        doctype: 'ToDo',
+        endpoint: 'demo.api.ping',
+        origin: 'http://localhost:8000',
+    };
+    const html = renderSiteWorkbenchHtml(initState, 'vscode-webview:');
+    assert.match(html, /data-view="site-workbench"/);
+    assert.match(html, /data-initial-mode="endpoint"/);
+
+    // Cancelling or failing a page turn leaves peekStart unchanged; success advances it
+    const afterCancel = applyPeekResultPagination(
+        { peekStart: 0, pendingPeekStart: 20 },
+        { ok: false, cancelled: true, error: 'Cancelled' },
     );
-    const triggerMatch = html.match(/function triggerPeek\(startOffset\)\s*\{[\s\S]*?\n\s*\}/);
-    assert.ok(triggerMatch, 'expected triggerPeek function in workbench HTML');
-    assert.ok(!/peekStart\s*=/.test(triggerMatch[0]), 'triggerPeek must not mutate peekStart before confirmation');
-    assert.match(html, /const initialMode = "endpoint" \|\| saved\.activeMode/);
-    assert.match(html, /id="table-peek"/);
-    assert.match(html, /id="btn-peek-next"/);
-    assert.match(html, /id="table-compare"/);
-    assert.match(html, /id="ep-auth"/);
-    assert.match(html, /ArrowRight/);
+    assert.equal(afterCancel.peekStart, 0);
+    assert.equal(afterCancel.pendingPeekStart, null);
+    const afterOk = applyPeekResultPagination(
+        { peekStart: 0, pendingPeekStart: 20 },
+        { ok: true, rows: [], start: 20 },
+    );
+    assert.equal(afterOk.peekStart, 20);
+
+    const React = await import('react');
+    const { renderToStaticMarkup } = await import('react-dom/server');
+    const { SiteWorkbenchApp } = await import('../../webview/site-workbench/SiteWorkbenchApp.tsx');
+    const peekMarkup = renderToStaticMarkup(
+        React.createElement(SiteWorkbenchApp, {
+            initialState: initState,
+            activeMode: 'peek',
+            onModeChange: () => {},
+            peekStart: 0,
+            onRunPeek: () => {},
+            onRunCompare: () => {},
+            onPrepareEndpoint: () => {},
+            onSendEndpoint: () => {},
+        }),
+    );
+    const compareMarkup = renderToStaticMarkup(
+        React.createElement(SiteWorkbenchApp, {
+            initialState: initState,
+            activeMode: 'compare',
+            onModeChange: () => {},
+            peekStart: 0,
+            onRunPeek: () => {},
+            onRunCompare: () => {},
+            onPrepareEndpoint: () => {},
+            onSendEndpoint: () => {},
+        }),
+    );
+    const endpointMarkup = renderToStaticMarkup(
+        React.createElement(SiteWorkbenchApp, {
+            initialState: initState,
+            activeMode: 'endpoint',
+            onModeChange: () => {},
+            peekStart: 0,
+            onRunPeek: () => {},
+            onRunCompare: () => {},
+            onPrepareEndpoint: () => {},
+            onSendEndpoint: () => {},
+        }),
+    );
+    assert.match(peekMarkup, /id="table-peek"/);
+    assert.match(peekMarkup, /id="btn-peek-next"/);
+    assert.match(compareMarkup, /id="table-compare"/);
+    assert.match(endpointMarkup, /id="ep-auth"/);
+    const tabBarSrc = fs.readFileSync(
+        path.resolve(process.cwd(), 'typescript', 'webview', 'shared', 'TabBar.tsx'),
+        'utf8',
+    );
+    assert.match(tabBarSrc, /ArrowRight/);
 });

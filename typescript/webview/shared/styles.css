@@ -911,3 +911,613 @@ body.vscode-dark .fb-cmd-card:hover {
 .fb-cmd-table tbody tr:hover {
     background: color-mix(in srgb, var(--vscode-foreground) 3%, transparent);
 }
+
+/* ============================================================================
+ * Shared React Webview Additions (Inspector, Graph, Live-Site Workbench)
+ * ========================================================================== */
+
+.fb-shell-loading {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 48px 18px;
+    color: var(--fb-muted);
+    font-size: 13px;
+}
+
+.fb-empty-title {
+    font-weight: 600;
+    color: var(--vscode-foreground);
+    margin-bottom: 4px;
+}
+
+.fb-empty-action {
+    margin-top: 12px;
+}
+
+/* Semantic Pills */
+.fb-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.35;
+    white-space: nowrap;
+    background: color-mix(in srgb, var(--vscode-foreground) 7%, transparent);
+    color: color-mix(in srgb, var(--vscode-foreground) 85%, transparent);
+    border: 1px solid color-mix(in srgb, var(--vscode-foreground) 14%, transparent);
+}
+
+.fb-pill-accent {
+    background: color-mix(in srgb, var(--fb-accent) 13%, transparent);
+    color: var(--vscode-textLink-foreground, var(--fb-accent));
+    border-color: color-mix(in srgb, var(--fb-accent) 32%, transparent);
+}
+
+.fb-pill-success {
+    background: var(--fb-success-bg);
+    color: var(--fb-success);
+    border-color: var(--fb-success-border);
+}
+
+.fb-pill-warning {
+    background: var(--fb-warning-bg);
+    color: var(--fb-warning);
+    border-color: var(--fb-warning-border);
+}
+
+.fb-pill-danger {
+    background: var(--fb-danger-bg);
+    color: var(--fb-danger);
+    border-color: var(--fb-danger-border);
+}
+
+/* Warning Banner */
+.fb-banner-warning {
+    background: var(--fb-warning-bg);
+    border-color: var(--fb-warning-border);
+    color: var(--fb-warning);
+}
+
+/* Compact KPI Stat Strip */
+.fb-stat-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 14px;
+}
+
+.fb-stat-item {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 6px;
+    padding: 6px 11px;
+    border-radius: var(--fb-radius);
+    background: var(--fb-surface);
+    border: 1px solid var(--fb-border);
+}
+
+.fb-stat-value {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--vscode-foreground);
+    font-variant-numeric: tabular-nums;
+}
+
+.fb-stat-label {
+    font-size: 11px;
+    color: var(--fb-muted);
+}
+
+.fb-stat-accent .fb-stat-value {
+    color: var(--vscode-textLink-foreground, var(--fb-accent));
+}
+
+.fb-stat-success .fb-stat-value {
+    color: var(--fb-success);
+}
+
+.fb-stat-warning .fb-stat-value {
+    color: var(--fb-warning);
+}
+
+.fb-stat-danger .fb-stat-value {
+    color: var(--fb-danger);
+}
+
+/* Segmented Controls & Filter Toolbars */
+.fb-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 12px;
+    padding: 10px 12px;
+    border-radius: var(--fb-radius);
+    background: var(--fb-surface);
+    border: 1px solid var(--fb-border);
+}
+
+.fb-toolbar-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.fb-search-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    min-width: 220px;
+    flex: 1 1 240px;
+}
+
+.fb-search-wrap .fb-input {
+    width: 100%;
+    padding-right: 26px;
+}
+
+.fb-search-clear {
+    position: absolute;
+    right: 4px;
+    background: transparent;
+    border: none;
+    color: var(--fb-muted);
+    cursor: pointer;
+    font-size: 13px;
+    line-height: 1;
+    padding: 2px 5px;
+    border-radius: 3px;
+}
+
+.fb-search-clear:hover {
+    color: var(--vscode-foreground);
+    background: var(--fb-ghost-hover);
+}
+
+.fb-segmented {
+    display: inline-flex;
+    align-items: center;
+    border: 1px solid var(--fb-border);
+    border-radius: var(--fb-radius-sm);
+    overflow: hidden;
+    background: var(--fb-surface-nested);
+}
+
+.fb-seg-btn {
+    border: none;
+    border-right: 1px solid var(--fb-border);
+    background: transparent;
+    color: var(--fb-muted);
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 500;
+    padding: 5px 10px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.fb-seg-btn:last-child {
+    border-right: none;
+}
+
+.fb-seg-btn:hover {
+    color: var(--vscode-foreground);
+    background: var(--fb-ghost-hover);
+}
+
+.fb-seg-btn[aria-pressed='true'],
+.fb-seg-btn.active {
+    background: var(--vscode-button-background);
+    color: var(--vscode-button-foreground);
+    font-weight: 600;
+}
+
+/* Inline Link Buttons & Code Chips */
+.fb-link-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    background: transparent;
+    border: none;
+    padding: 2px 4px;
+    margin: -2px -4px;
+    border-radius: var(--fb-radius-sm);
+    color: var(--vscode-textLink-foreground, var(--fb-accent));
+    font-family: inherit;
+    font-size: inherit;
+    cursor: pointer;
+    text-align: left;
+}
+
+.fb-link-btn:hover {
+    text-decoration: underline;
+    background: var(--fb-ghost-hover);
+}
+
+.fb-code-chip {
+    display: inline-block;
+    font-family: var(--vscode-editor-font-family, monospace);
+    font-size: 11.5px;
+    padding: 1px 6px;
+    border-radius: var(--fb-radius-sm);
+    background: var(--vscode-textCodeBlock-background, color-mix(in srgb, var(--vscode-foreground) 6%, transparent));
+    border: 1px solid color-mix(in srgb, var(--vscode-foreground) 10%, transparent);
+    color: var(--vscode-foreground);
+    word-break: break-word;
+}
+
+/* Enhanced Sticky Tables */
+.fb-table-card {
+    background: var(--fb-surface);
+    border: 1px solid var(--fb-border);
+    border-radius: var(--fb-radius);
+    overflow: hidden;
+}
+
+.fb-table-scroll {
+    width: 100%;
+    overflow: auto;
+    max-height: 70vh;
+}
+
+.fb-table-sticky thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--fb-surface-elevated);
+    box-shadow: inset 0 -1px 0 var(--fb-border);
+}
+
+.fb-table tbody tr:hover {
+    background: color-mix(in srgb, var(--vscode-foreground) 3%, transparent);
+}
+
+.fb-table tbody tr:last-child td {
+    border-bottom: none;
+}
+
+.fb-field-break-row {
+    background: color-mix(in srgb, var(--vscode-foreground) 2.5%, transparent);
+    opacity: 0.85;
+}
+
+.fb-table-footer {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+    border-top: 1px solid var(--fb-border);
+    background: var(--fb-surface-nested);
+    font-size: 12px;
+    color: var(--fb-muted);
+}
+
+/* Inspector & Workbench Cards / Lists */
+.fb-two-col {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    gap: 14px;
+    align-items: start;
+}
+
+.fb-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.fb-item-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.fb-item-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: var(--fb-radius-sm);
+    border: 1px solid var(--fb-border);
+    background: var(--fb-surface-nested);
+}
+
+.fb-item-row:hover {
+    border-color: color-mix(in srgb, var(--vscode-foreground) 24%, transparent);
+}
+
+.fb-item-main {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+.fb-textarea {
+    width: 100%;
+    min-height: 96px;
+    resize: vertical;
+    font-family: var(--vscode-editor-font-family, monospace);
+    font-size: 12px;
+    padding: 8px 10px;
+    border-radius: var(--fb-radius-sm);
+    background: var(--vscode-input-background);
+    color: var(--vscode-input-foreground);
+    border: 1px solid var(--vscode-input-border, var(--fb-border));
+    line-height: 1.45;
+}
+
+.fb-pre {
+    margin: 0;
+    padding: 10px 12px;
+    border-radius: var(--fb-radius-sm);
+    background: var(--vscode-textCodeBlock-background, var(--fb-surface-nested));
+    border: 1px solid var(--fb-border);
+    font-family: var(--vscode-editor-font-family, monospace);
+    font-size: 12px;
+    line-height: 1.45;
+    overflow: auto;
+    max-height: 360px;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+/* DocType Relationship Graph Workspace */
+.fb-graph-shell {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    overflow: hidden;
+}
+
+.fb-graph-header {
+    flex-shrink: 0;
+    background: var(--vscode-editor-background);
+    border-bottom: 1px solid var(--fb-border);
+    padding: 10px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.fb-graph-subbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-top: 8px;
+    border-top: 1px solid color-mix(in srgb, var(--fb-border) 65%, transparent);
+}
+
+.fb-graph-canvas-wrap {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: hidden;
+    background: var(--vscode-editor-background);
+    cursor: grab;
+}
+
+.fb-graph-canvas-wrap.dragging {
+    cursor: grabbing;
+}
+
+.fb-graph-svg {
+    width: 100%;
+    height: 100%;
+    display: block;
+    user-select: none;
+}
+
+.fb-graph-edge {
+    fill: none;
+    stroke-width: 1.6;
+    opacity: 0.78;
+}
+
+.fb-graph-edge-in {
+    stroke: var(--vscode-charts-green, #3fb950);
+}
+
+.fb-graph-edge-out {
+    stroke: var(--vscode-charts-blue, #3794ff);
+}
+
+.fb-graph-edge-table {
+    stroke: var(--vscode-charts-orange, #d18616);
+    stroke-dasharray: 5 3;
+}
+
+.fb-graph-edge-custom {
+    stroke-width: 2.2;
+}
+
+.fb-graph-label-bg {
+    fill: var(--vscode-editor-background);
+    stroke: var(--fb-border);
+    stroke-width: 1;
+    rx: 4;
+    ry: 4;
+}
+
+.fb-graph-label-text {
+    font-size: 10px;
+    font-family: var(--vscode-editor-font-family, monospace);
+    fill: var(--vscode-descriptionForeground);
+    pointer-events: none;
+}
+
+.fb-graph-node {
+    cursor: pointer;
+}
+
+.fb-graph-node:focus {
+    outline: none;
+}
+
+.fb-graph-node-rect {
+    rx: 7;
+    ry: 7;
+    fill: var(--fb-surface);
+    stroke: var(--fb-border);
+    stroke-width: 1.25;
+}
+
+.fb-graph-node:hover .fb-graph-node-rect,
+.fb-graph-node:focus .fb-graph-node-rect {
+    stroke: var(--vscode-focusBorder, #007fd4);
+    stroke-width: 2;
+}
+
+.fb-graph-center-rect {
+    rx: 8;
+    ry: 8;
+    fill: var(--fb-surface-elevated);
+    stroke: var(--vscode-charts-blue, #3794ff);
+    stroke-width: 2;
+}
+
+.fb-graph-node-title {
+    font-size: 12px;
+    font-weight: 600;
+    fill: var(--vscode-foreground);
+}
+
+.fb-graph-node-meta {
+    font-size: 10.5px;
+    fill: var(--vscode-descriptionForeground);
+}
+
+.fb-graph-legend {
+    position: absolute;
+    bottom: 12px;
+    left: 14px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    font-size: 11px;
+    color: var(--fb-muted);
+    background: var(--fb-surface-elevated);
+    padding: 6px 12px;
+    border-radius: var(--fb-radius);
+    border: 1px solid var(--fb-border);
+    pointer-events: none;
+}
+
+.fb-graph-dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    margin-right: 5px;
+    vertical-align: middle;
+}
+
+.fb-graph-dot-in {
+    background: var(--vscode-charts-green, #3fb950);
+}
+
+.fb-graph-dot-out {
+    background: var(--vscode-charts-blue, #3794ff);
+}
+
+.fb-graph-dot-table {
+    background: var(--vscode-charts-orange, #d18616);
+}
+
+.fb-graph-empty-overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    pointer-events: none;
+}
+
+.fb-graph-empty-overlay .fb-empty-state {
+    pointer-events: auto;
+    max-width: 420px;
+    background: var(--fb-surface);
+}
+
+.fb-graph-list-wrap {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    padding: 14px 16px 24px;
+}
+
+.fb-zoom-readout {
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    color: var(--fb-muted);
+    min-width: 38px;
+    text-align: center;
+}
+
+/* Live-Site Workbench Specifics */
+.fb-wb-preview-card {
+    border: 1px solid var(--fb-success-border);
+    background: var(--fb-surface);
+    border-radius: var(--fb-radius);
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.fb-wb-kv-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 8px 14px;
+}
+
+.fb-wb-kv {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.fb-wb-kv-label {
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--fb-muted);
+}
+
+.fb-wb-kv-value {
+    font-size: 12px;
+    word-break: break-word;
+}
+
+.fb-wb-byte-meter {
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    color: var(--fb-muted);
+}
+
+.fb-wb-byte-meter-over {
+    color: var(--fb-danger);
+    font-weight: 600;
+}

@@ -122,8 +122,9 @@ class TestNativePackagingGuards(unittest.TestCase):
             self.assertIn("snippets/", joined)
             self.assertIn("skills/", joined)
             self.assertIn("bundled/native/manifest.json", joined)
-            self.assertIn("dist/webview/bench-dashboard.js", joined)
-            self.assertIn("dist/webview/bench-dashboard.css", joined)
+            self.assertIn("dist/webview/frappe-webview.js", joined)
+            self.assertIn("dist/webview/frappe-webview.css", joined)
+            self.assertIn("dist/webview/view-doctype-inspector.js", joined)
 
     def test_verify_vsix_accepts_clean_allowlisted_archive(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -131,8 +132,12 @@ class TestNativePackagingGuards(unittest.TestCase):
             with zipfile.ZipFile(vsix, "w") as zf:
                 zf.writestr("extension/package.json", "{}")
                 zf.writestr("extension/dist/extension.js", "// js")
-                zf.writestr("extension/dist/webview/bench-dashboard.js", "// react bundle")
-                zf.writestr("extension/dist/webview/bench-dashboard.css", "/* css */")
+                zf.writestr("extension/dist/webview/frappe-webview.js", "// react runtime")
+                zf.writestr("extension/dist/webview/frappe-webview.css", "/* css */")
+                zf.writestr("extension/dist/webview/view-bench-dashboard.js", "// chunk")
+                zf.writestr("extension/dist/webview/view-doctype-inspector.js", "// chunk")
+                zf.writestr("extension/dist/webview/view-doctype-graph.js", "// chunk")
+                zf.writestr("extension/dist/webview/view-site-workbench.js", "// chunk")
                 zf.writestr("extension/python/lsp_server.py", "# py")
                 zf.writestr("extension/python/validate_ci.py", "# ci")
                 zf.writestr("extension/snippets/python.json", "{}")
@@ -216,8 +221,12 @@ class TestPackagingVerificationAndWorkflows(unittest.TestCase):
                 with zipfile.ZipFile(vsix_file, "w") as zf:
                     zf.writestr("extension/package.json", "{}")
                     zf.writestr("extension/dist/extension.js", "")
-                    zf.writestr("extension/dist/webview/bench-dashboard.js", "")
-                    zf.writestr("extension/dist/webview/bench-dashboard.css", "")
+                    zf.writestr("extension/dist/webview/frappe-webview.js", "")
+                    zf.writestr("extension/dist/webview/frappe-webview.css", "")
+                    zf.writestr("extension/dist/webview/view-bench-dashboard.js", "")
+                    zf.writestr("extension/dist/webview/view-doctype-inspector.js", "")
+                    zf.writestr("extension/dist/webview/view-doctype-graph.js", "")
+                    zf.writestr("extension/dist/webview/view-site-workbench.js", "")
                     zf.writestr("extension/python/lsp_server.py", "")
                     zf.writestr("extension/python/validate_ci.py", "")
                     zf.writestr("extension/snippets/frappe.json", "{}")

@@ -2,7 +2,7 @@ import React from 'react';
 import { DashboardActionKind } from '../../../src/views/bench_dashboard/protocol';
 import type { DashboardActivityEntry } from '../../../src/views/bench_dashboard/state';
 import type { ActionDispatcher } from '../types';
-import { formatDuration, StatusBadge } from './UiPrimitives';
+import { formatDuration, StatusBadge } from '../../shared/UiPrimitives';
 
 export function ActivityStrip({
     entries,

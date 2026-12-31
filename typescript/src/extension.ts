@@ -320,9 +320,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<Frappe
         treeViewHelper,
         (dirPath, exts) => openFrappeDirFile(dirPath, exts, getAuthorizedRoots(activeBenchRoot)),
         webviewRegistry,
+        context.extensionUri,
+        async (dt) => {
+            await vscode.commands.executeCommand(`${serverId}.openDocTypeInspector`, dt);
+        },
     );
     const logStreamer = new FrappeLogStreamer(treeViewHelper);
     activeLogStreamer = logStreamer;
+
+    let refreshNotebookContext: (() => void) | undefined;
 
     const benchFeature = registerBenchFeature({
         serverId,
@@ -349,6 +355,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Frappe
             configureEditor(lsClient, site);
             testController.setBenchContext(activeBenchRoot, site, activeFrappeMajorVersion);
             logStreamer.setBenchRoot(activeBenchRoot, site);
+            refreshNotebookContext?.();
         },
         updateDiscoveredSites: (sites: string[], defaultSite?: string) => {
             availableBenchSites = sites;
@@ -365,6 +372,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Frappe
             testController.setBenchContext(activeBenchRoot, site, activeFrappeMajorVersion);
             logStreamer.setBenchRoot(activeBenchRoot, site);
             benchFeature.updateSiteStatusBar();
+            refreshNotebookContext?.();
         },
     });
 
@@ -373,6 +381,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Frappe
         testController.setBenchContext(activeBenchRoot, site, activeFrappeMajorVersion);
         logStreamer.setBenchRoot(activeBenchRoot, site);
         benchFeature.updateSiteStatusBar();
+        refreshNotebookContext?.();
     };
 
     context.subscriptions.push(
@@ -728,6 +737,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Frappe
         }),
         ...registerInspectorFeature({
             serverId,
+            extensionUri: context.extensionUri,
             treeViewHelper,
             graphPanel,
             webviewRegistry,
@@ -745,16 +755,20 @@ export async function activate(context: vscode.ExtensionContext): Promise<Frappe
             getActiveInterpreterPath: () => activeInterpreterPath,
             getActiveBenchApps: () => activeBenchApps,
         }),
-        ...registerWorkbenchFeature({
-            serverId,
-            webviewRegistry,
-            gateway: effectGateway,
-            getClient: () => lsClient,
-            getActiveBenchRoot: () => activeBenchRoot,
-            getActiveSite,
-            getActiveInterpreterPath: () => activeInterpreterPath,
-        }),
     );
+
+    const workbenchFeature = registerWorkbenchFeature({
+        serverId,
+        extensionUri: context.extensionUri,
+        webviewRegistry,
+        gateway: effectGateway,
+        getClient: () => lsClient,
+        getActiveBenchRoot: () => activeBenchRoot,
+        getActiveSite,
+        getActiveInterpreterPath: () => activeInterpreterPath,
+    });
+    refreshNotebookContext = workbenchFeature.refreshNotebookContext;
+    context.subscriptions.push(...workbenchFeature.disposables);
 
     setImmediate(async () => {
         if (disposed) {
