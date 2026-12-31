@@ -137,7 +137,7 @@ export function getDiagnosticCodes(uri: vscode.Uri): string[] {
         .map((d) => (typeof d.code === 'object' && d.code !== null ? String(d.code.value) : String(d.code ?? '')));
 }
 
-export async function closeAllEditorsCleanly(): Promise<void> {
+async function closeAllEditorsCleanly(): Promise<void> {
     // Revert & close any dirty editors/notebooks first so Debug mode's graceful closeWindow()
     // never blocks on a "Save changes?" modal.
     for (let i = 0; i < 30; i += 1) {
@@ -213,7 +213,7 @@ function probeHttpPing(origin: string): Promise<boolean> {
  * Ensure a real `bench serve` HTTP server is listening at `webOrigin` (needed when E2E tests
  * are launched directly via VS Code Extension Test Runner / `.vscode-test.mjs` without `bench start`).
  */
-export async function ensureLiveBenchWebServer(
+async function ensureLiveBenchWebServer(
     benchDir: string,
     webOrigin: string,
 ): Promise<{ origin: string; child?: ChildProcess }> {
@@ -244,7 +244,7 @@ export async function ensureLiveBenchWebServer(
     return { origin: webOrigin, child };
 }
 
-export function stopBenchWebServer(child: ChildProcess | undefined): void {
+function stopBenchWebServer(child: ChildProcess | undefined): void {
     if (!child || child.exitCode !== null) {
         return;
     }
@@ -257,4 +257,100 @@ export function stopBenchWebServer(child: ChildProcess | undefined): void {
     } catch {
         // Already exited
     }
+}
+
+export interface E2eLifecycleOptions {
+    /** Start a real `bench serve` HTTP server if none is listening at `webOrigin` (default: false). */
+    readonly withWebServer?: boolean;
+    /** Optional suite-specific teardown run before editors & web server are cleaned up. */
+    readonly afterAll?: (ctx: E2eTestContext) => Promise<void> | void;
+}
+
+/**
+ * Shared E2E fixture/context registered via `useE2eLifecycle()` inside a top-level Mocha `suite(...)`.
+ *
+ * Centralizes bench environment lookup, extension + LSP activation, optional `bench serve` lifecycle,
+ * and guaranteed editor/resource cleanup even when tests fail (so VS Code Debug mode closes cleanly).
+ */
+export class E2eTestContext {
+    public readonly env: E2eEnvironment;
+    private _api: E2eTestApi | undefined;
+    private _webServerChild: ChildProcess | undefined;
+
+    constructor(env: E2eEnvironment = getE2eEnv()) {
+        this.env = env;
+    }
+
+    /** Active ExtensionMode.Test API (populated during suiteSetup). */
+    get api(): E2eTestApi {
+        assert.ok(this._api, 'E2eTestContext.api accessed before suiteSetup completed');
+        return this._api;
+    }
+
+    /** Active LSP LanguageClient (throws if client is not running). */
+    get client(): NonNullable<ReturnType<E2eTestApi['getClient']>> {
+        const client = this.api.getClient();
+        assert.ok(client, 'Expected running Frappe LSP client');
+        return client;
+    }
+
+    /** Ensure extension & LSP are active and ready (also safe to call after LSP restart). */
+    async ready(): Promise<E2eTestApi> {
+        this._api = await activateAndWaitForReady();
+        return this._api;
+    }
+
+    /** Create a temporary file inside the bench, show it, run `fn`, then revert/close and delete it. */
+    async withTempFile<T>(
+        filePath: string,
+        content: string,
+        fn: (filePath: string, doc: vscode.TextDocument, editor: vscode.TextEditor) => Promise<T>,
+    ): Promise<T> {
+        return withTempBenchFile(filePath, content, fn);
+    }
+
+    /** @internal Called by `useE2eLifecycle`'s `suiteSetup` hook. */
+    async _setup(options: E2eLifecycleOptions): Promise<void> {
+        await this.ready();
+        if (options.withWebServer) {
+            const live = await ensureLiveBenchWebServer(this.env.benchDir, this.env.webOrigin);
+            this._webServerChild = live.child;
+        }
+    }
+
+    /** @internal Called by `useE2eLifecycle`'s `suiteTeardown` hook (always runs even on test failures). */
+    async _teardown(options: E2eLifecycleOptions): Promise<void> {
+        let afterAllError: unknown;
+        try {
+            if (options.afterAll) {
+                await options.afterAll(this);
+            }
+        } catch (err) {
+            afterAllError = err;
+        } finally {
+            stopBenchWebServer(this._webServerChild);
+            this._webServerChild = undefined;
+            await closeAllEditorsCleanly();
+        }
+        if (afterAllError !== undefined) {
+            throw afterAllError;
+        }
+    }
+}
+
+/**
+ * Register shared E2E setup & cleanup hooks on the enclosing Mocha `suite(...)`.
+ *
+ * Always call this inside a top-level Mocha `suite(...)` (never wrap `suite`/`test` in a
+ * custom base class) so `ms-vscode.extension-test-runner` static discovery keeps working.
+ */
+export function useE2eLifecycle(options: E2eLifecycleOptions = {}): E2eTestContext {
+    const ctx = new E2eTestContext();
+    suiteSetup(async () => {
+        await ctx._setup(options);
+    });
+    suiteTeardown(async () => {
+        await ctx._teardown(options);
+    });
+    return ctx;
 }

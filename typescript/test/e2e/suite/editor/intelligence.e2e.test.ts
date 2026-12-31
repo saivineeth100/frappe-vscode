@@ -1,18 +1,11 @@
 import * as assert from 'node:assert/strict';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { activateAndWaitForReady, getE2eEnv, openAndShow, waitFor, withTempBenchFile } from '../_helpers';
+import { openAndShow, useE2eLifecycle, waitFor, withTempBenchFile } from '../_helpers';
 
 suite('Editor - Language Intelligence (Completions, Hover, Navigation, Symbols, CodeLens, Inlays, Tokens)', () => {
-    const env = getE2eEnv();
-
-    suiteSetup(async () => {
-        await activateAndWaitForReady();
-    });
-
-    suiteTeardown(async () => {
-        await vscode.commands.executeCommand('workbench.action.closeAllEditors');
-    });
+    const ctx = useE2eLifecycle();
+    const { env } = ctx;
 
     async function assertQuotedCompletions(
         doc: vscode.TextDocument,

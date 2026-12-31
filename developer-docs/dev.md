@@ -306,7 +306,7 @@ python -m nox -s e2e_docker -- --packaged    # Exact CI command
 python -m nox -s e2e_docker -- --teardown    # Optional: tear down containers & volumes after E2E
 ```
 
-For interactive E2E breakpoints inside the Dev Container, use **Run and Debug → `Debug E2E Tests (Extension Host)`** in `.vscode/launch.json`.
+For interactive E2E breakpoints inside the Dev Container, use **Run and Debug → `Debug E2E Tests (Extension Host)`** in `.vscode/launch.json` or the **Testing** sidebar Play/Debug icons. Every E2E file under `typescript/test/e2e/suite/<feature>/*.e2e.test.ts` keeps top-level Mocha `suite(...)` / `test(...)` calls (for static Test Explorer discovery) and calls `const ctx = useE2eLifecycle(options?)` from `../_helpers` to centralize bench activation, optional `bench serve`, and guaranteed dirty-editor cleanup (enforced by `typescript/test/testing/e2eLifecycleContract.test.ts`).
 
 Manual end-to-end verification in the Extension Development Host:
 1. Confirm the **Frappe → Explorer** Activity Bar view populates installed apps, modules, DocTypes, and reports.
