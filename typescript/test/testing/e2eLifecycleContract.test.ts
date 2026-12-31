@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import * as cp from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import test from 'node:test';
@@ -84,17 +85,61 @@ test('AGENTS.md TDD section documents the useE2eLifecycle E2E pattern', () => {
     );
 });
 
-test('.vscode-test.mjs uses --flag=value syntax for extensions-dir and user-data-dir so Debug mode opens a single folder', () => {
+test('.vscode-test.mjs isolates profile in headless Run mode and omits container-only flags in Debug mode', () => {
     const cfgPath = path.join(REPO_ROOT, '.vscode-test.mjs');
     const src = fs.readFileSync(cfgPath, 'utf-8');
     assert.match(
         src,
         /`--extensions-dir=\$\{extensionsDir\}`/,
-        '.vscode-test.mjs must pass --extensions-dir=${extensionsDir} as a single arg (split args make Debug mode open an Untitled Workspace that blocks window close)',
+        '.vscode-test.mjs must pass --extensions-dir=${extensionsDir} as a single arg for headless Run mode',
     );
     assert.match(
         src,
         /`--user-data-dir=\$\{userDataDir\}`/,
-        '.vscode-test.mjs must pass --user-data-dir=${userDataDir} as a single arg (split args make Debug mode open an Untitled Workspace that blocks window close)',
+        '.vscode-test.mjs must pass --user-data-dir=${userDataDir} as a single arg for headless Run mode',
+    );
+
+    const cliBin = path.join(REPO_ROOT, 'node_modules', '@vscode', 'test-cli', 'out', 'bin.mjs');
+    const runDump = JSON.parse(
+        cp.execFileSync(process.execPath, [cliBin, '--config', cfgPath, '--list-configuration'], {
+            cwd: REPO_ROOT,
+            encoding: 'utf-8',
+        }),
+    ) as Array<{ config: { launchArgs?: string[] } }>;
+    const runArgs = runDump[0]?.config.launchArgs ?? [];
+    assert.ok(
+        runArgs.some((a) => a.startsWith('--extensions-dir=')),
+        `Run/discovery config must include --extensions-dir=..., got: ${JSON.stringify(runArgs)}`,
+    );
+    assert.ok(
+        runArgs.some((a) => a.startsWith('--user-data-dir=')),
+        `Run/discovery config must include --user-data-dir=..., got: ${JSON.stringify(runArgs)}`,
+    );
+
+    // ms-vscode.extension-test-runner invokes `--timeout=0 --list-configuration` exclusively in Debug mode.
+    // Debug mode opens a host Extension Development Host window where container `--extensions-dir` /
+    // `--user-data-dir` break Remote-Containers attachment and cause the debug session to hang.
+    const debugDump = JSON.parse(
+        cp.execFileSync(process.execPath, [cliBin, '--config', cfgPath, '--timeout=0', '--list-configuration'], {
+            cwd: REPO_ROOT,
+            encoding: 'utf-8',
+        }),
+    ) as Array<{ config: { launchArgs?: string[] } }>;
+    const debugArgs = debugDump[0]?.config.launchArgs ?? [];
+    for (const forbidden of [
+        '--extensions-dir',
+        '--user-data-dir',
+        '--no-sandbox',
+        '--disable-gpu',
+        '--disable-dev-shm-usage',
+    ]) {
+        assert.ok(
+            !debugArgs.some((a) => a === forbidden || a.startsWith(`${forbidden}=`)),
+            `Debug config must not pass ${forbidden} to host Extension Development Host, got: ${JSON.stringify(debugArgs)}`,
+        );
+    }
+    assert.ok(
+        debugArgs.includes('--disable-workspace-trust'),
+        `Debug config should keep --disable-workspace-trust, got: ${JSON.stringify(debugArgs)}`,
     );
 });
