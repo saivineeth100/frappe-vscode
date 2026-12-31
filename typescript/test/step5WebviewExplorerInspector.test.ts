@@ -3,9 +3,15 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { test } from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { buildQuickMenuEntries } from '../src/commands/bench_ui';
 import { mapPaginatedItemsToTreeNodes } from '../src/explorer/frappeExplorerCore';
-import { renderDocTypeInspectorHtml } from '../src/views/doctype_inspector_html';
+import {
+    InspectorTab,
+    renderDocTypeInspectorHtml,
+    tokenizeInspectorPayload,
+} from '../src/views/doctype_inspector_html';
 import {
     isAuthorizedWorkspacePath,
     MAX_WEBVIEW_INGRESS_BYTES,
@@ -13,6 +19,7 @@ import {
     WebviewRegistry,
     WebviewSession,
 } from '../src/views/webview_session';
+import { DocTypeInspectorApp } from '../webview/doctype-inspector/DocTypeInspectorApp.tsx';
 
 test('Step 5: validateClosedMessage rejects extra top-level keys and oversized ingress payloads', () => {
     const allowed = new Set(['refresh', 'openFile']);
@@ -135,79 +142,94 @@ test('Step 5: mapPaginatedItemsToTreeNodes supports all 6 FTS5 kinds plus file c
     assert.equal(nodes[6].filePath, '/apps/hooks.py');
 });
 
-test('Step 5: renderDocTypeInspectorHtml renders search, modes, opaque tokens, extend/workflow hooks, and incoming graph', () => {
-    const html = renderDocTypeInspectorHtml(
-        {
-            doctype: 'Sales Invoice',
-            app_name: 'erpnext',
-            module: 'Accounts',
-            is_submittable: true,
-            read_only_static: true,
-            tabs: {
-                fields: [
-                    {
-                        fieldname: 'customer',
-                        label: 'Customer',
-                        fieldtype: 'Link',
-                        options: 'Customer',
-                        reqd: true,
-                        is_custom: false,
-                        source_app: 'erpnext',
-                    },
-                    {
-                        fieldname: 'custom_ref',
-                        label: 'Custom Ref',
-                        fieldtype: 'Data',
-                        options: '',
-                        reqd: false,
-                        is_custom: true,
-                        source_app: 'custom',
-                    },
-                ],
-                property_overrides: 1,
-                hooks: {
-                    doc_events: [{ app: 'custom', event: 'validate', target: 'custom.validate', file: '/a/hooks.py' }],
-                    override_doctype_class: [],
-                    extend_doctype_class: [{ app: 'custom', target: 'custom.SalesInvoiceExt' }],
-                    workflow: [{ app: 'erpnext', target: 'Invoice Approval' }],
-                    client_scripts: [],
-                    permission_hooks: [],
-                    has_ambiguous_chain: false,
+test('Step 5: DocType Inspector renders search, modes, opaque tokens, extend/workflow hooks, and incoming graph', () => {
+    const payload = {
+        doctype: 'Sales Invoice',
+        app_name: 'erpnext',
+        module: 'Accounts',
+        is_submittable: true,
+        read_only_static: true,
+        tabs: {
+            fields: [
+                {
+                    fieldname: 'customer',
+                    label: 'Customer',
+                    fieldtype: 'Link',
+                    options: 'Customer',
+                    reqd: true,
+                    is_custom: false,
+                    source_app: 'erpnext',
                 },
-                files: [
-                    { label: 'Schema (.json)', path: '/a/si.json' },
-                    { label: 'Controller (.py)', path: '/a/si.py' },
-                    { label: 'Client Script (.js)', path: '/a/si.js' },
-                ],
-                tests: [{ label: 'test_si.py', path: '/a/test_si.py', status: 'passed' }],
-                graph: {
-                    root: 'Sales Invoice',
-                    nodes: [
-                        { id: 'Sales Invoice', app: 'erpnext', module: 'Accounts' },
-                        { id: 'Customer', app: 'erpnext', module: 'Selling' },
-                    ],
-                    edges: [{ from: 'Sales Invoice', to: 'Customer', fieldname: 'customer', fieldtype: 'Link' }],
-                    incoming: [{ from: 'Payment Entry', fieldname: 'reference_name', fieldtype: 'Dynamic Link' }],
-                    truncated: false,
+                {
+                    fieldname: 'custom_ref',
+                    label: 'Custom Ref',
+                    fieldtype: 'Data',
+                    options: '',
+                    reqd: false,
+                    is_custom: true,
+                    source_app: 'custom',
                 },
+            ],
+            property_overrides: 1,
+            hooks: {
+                doc_events: [{ app: 'custom', event: 'validate', target: 'custom.validate', file: '/a/hooks.py' }],
+                override_doctype_class: [],
+                extend_doctype_class: [{ app: 'custom', target: 'custom.SalesInvoiceExt' }],
+                workflow: [{ app: 'erpnext', target: 'Invoice Approval' }],
+                client_scripts: [],
+                permission_hooks: [],
+                has_ambiguous_chain: false,
+            },
+            files: [
+                { label: 'Schema (.json)', path: '/a/si.json' },
+                { label: 'Controller (.py)', path: '/a/si.py' },
+                { label: 'Client Script (.js)', path: '/a/si.js' },
+            ],
+            tests: [{ label: 'test_si.py', path: '/a/test_si.py', status: 'passed' }],
+            graph: {
+                root: 'Sales Invoice',
+                nodes: [
+                    { id: 'Sales Invoice', app: 'erpnext', module: 'Accounts' },
+                    { id: 'Customer', app: 'erpnext', module: 'Selling' },
+                ],
+                edges: [{ from: 'Sales Invoice', to: 'Customer', fieldname: 'customer', fieldtype: 'Link' }],
+                incoming: [{ from: 'Payment Entry', fieldname: 'reference_name', fieldtype: 'Dynamic Link' }],
+                truncated: false,
             },
         },
-        'vscode-webview:',
-        'fields',
-        { tokenForPath: (fp) => `nav:${fp.length}` },
-    );
+    };
+    const shellHtml = renderDocTypeInspectorHtml(payload, 'vscode-webview:', InspectorTab.Fields);
+    assert.match(shellHtml, /data-view="doctype-inspector"/);
 
-    assert.match(html, /id="field-search"/);
-    assert.match(html, /data-field-mode="effective"/);
-    assert.match(html, /data-field-mode="base"/);
-    assert.match(html, /data-field-mode="custom"/);
-    assert.match(html, /data-open-token="nav:/);
-    assert.doesNotMatch(html, /data-open-file="\/a\/si\.json"/);
-    assert.match(html, /extend_doctype_class/);
-    assert.match(html, /Workflows/);
-    assert.match(html, /Payment Entry/);
-    assert.match(html, /Dynamic Link/);
-    assert.match(html, /Reveal/);
+    const tokenized = tokenizeInspectorPayload(payload, (fp) => `nav:${fp.length}`);
+    const renderTab = (tab: (typeof InspectorTab)[keyof typeof InspectorTab]) =>
+        renderToStaticMarkup(
+            React.createElement(DocTypeInspectorApp, {
+                payload: tokenized,
+                activeTab: tab,
+                onSelectTab: () => {},
+                onAction: () => {},
+            }),
+        );
+
+    const fieldsHtml = renderTab(InspectorTab.Fields);
+    assert.match(fieldsHtml, /id="field-search"/);
+    assert.match(fieldsHtml, /data-field-mode="effective"/);
+    assert.match(fieldsHtml, /data-field-mode="base"/);
+    assert.match(fieldsHtml, /data-field-mode="custom"/);
+    assert.match(fieldsHtml, /data-open-token="nav:/);
+    assert.doesNotMatch(fieldsHtml, /data-open-file="\/a\/si\.json"/);
+
+    const hooksHtml = renderTab(InspectorTab.Hooks);
+    assert.match(hooksHtml, /extend_doctype_class/);
+    assert.match(hooksHtml, /Workflows/);
+
+    const testsHtml = renderTab(InspectorTab.Tests);
+    assert.match(testsHtml, /Reveal/);
+
+    const graphHtml = renderTab(InspectorTab.Graph);
+    assert.match(graphHtml, /Payment Entry/);
+    assert.match(graphHtml, /Dynamic Link/);
 });
 
 test('Step 5: buildQuickMenuEntries exposes inspector, debugpy, workbench, bench, and scaffold commands', () => {

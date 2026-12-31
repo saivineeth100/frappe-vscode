@@ -3,27 +3,60 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { EffectGateway } from '../commands/effects';
+import { requestThemedApproval } from '../common/approvalPrompt';
 import {
+    buildStructuredNotebookOutputs,
     deserializeFrappeNotebook,
     executeNotebookCellWithConfirmation,
+    FRAPPE_NB_ERROR_MARKER,
+    FRAPPE_NB_RESULT_MARKER,
     FrappeNotebookCell,
     NotebookCellConfirmationContext,
+    NotebookOutputKind,
+    parseIsolatedCellOutput,
     serializeFrappeNotebook,
+    StructuredNotebookOutput,
 } from './frappeNotebookCore';
 
 export const FRAPPE_NOTEBOOK_TYPE = 'frappe-vscode.notebook';
 export const FRAPPE_NOTEBOOK_CONTROLLER_ID = 'frappe-vscode.notebook.controller';
 
 const ISOLATED_CELL_HARNESS = `
-import sys, traceback
+import ast, json, sys, traceback
 site_name = sys.argv[1]
 code = sys.stdin.read()
 import frappe
 frappe.init(site=site_name)
 frappe.connect()
+def _default_json(obj):
+    if hasattr(obj, "as_dict") and callable(obj.as_dict):
+        try:
+            return obj.as_dict()
+        except Exception:
+            pass
+    return str(obj)
 try:
     ns = {"frappe": frappe, "__name__": "__main__"}
-    exec(compile(code, "<frappe-notebook-cell>", "exec"), ns, ns)
+    tree = ast.parse(code, "<frappe-notebook-cell>", "exec")
+    last_expr = None
+    if tree.body and isinstance(tree.body[-1], ast.Expr):
+        last_expr = ast.Expression(tree.body.pop().value)
+    if tree.body:
+        exec(compile(tree, "<frappe-notebook-cell>", "exec"), ns, ns)
+    if last_expr is not None:
+        val = eval(compile(last_expr, "<frappe-notebook-cell>", "eval"), ns, ns)
+        if val is not None:
+            sys.stdout.flush()
+            print(${JSON.stringify(FRAPPE_NB_RESULT_MARKER)} + json.dumps(val, default=_default_json), flush=True)
+except Exception as exc:
+    sys.stdout.flush()
+    err_payload = {
+        "name": type(exc).__name__,
+        "message": str(exc),
+        "stack": traceback.format_exc(),
+    }
+    print(${JSON.stringify(FRAPPE_NB_ERROR_MARKER)} + json.dumps(err_payload), flush=True)
+    sys.exit(1)
 finally:
     frappe.destroy()
 `.trim();
@@ -187,12 +220,86 @@ function runIsolatedBenchCell(
     });
 }
 
+function toNotebookOutputs(descriptors: readonly StructuredNotebookOutput[]): vscode.NotebookCellOutput[] {
+    return descriptors.map((desc) => {
+        switch (desc.kind) {
+            case NotebookOutputKind.Stdout:
+                return new vscode.NotebookCellOutput([vscode.NotebookCellOutputItem.stdout(desc.text)]);
+            case NotebookOutputKind.Stderr:
+                return new vscode.NotebookCellOutput([vscode.NotebookCellOutputItem.stderr(desc.text)]);
+            case NotebookOutputKind.TableAndJson:
+                return new vscode.NotebookCellOutput([
+                    vscode.NotebookCellOutputItem.text(desc.markdown, 'text/markdown'),
+                    vscode.NotebookCellOutputItem.json(desc.json),
+                ]);
+            case NotebookOutputKind.Json:
+                return new vscode.NotebookCellOutput([
+                    vscode.NotebookCellOutputItem.json(desc.json),
+                    vscode.NotebookCellOutputItem.text(desc.plainText, 'text/plain'),
+                ]);
+            case NotebookOutputKind.Error: {
+                const errObj = new Error(desc.message);
+                errObj.name = desc.name;
+                errObj.stack = desc.stack || `${desc.name}: ${desc.message}`;
+                return new vscode.NotebookCellOutput([vscode.NotebookCellOutputItem.error(errObj)]);
+            }
+        }
+    });
+}
+
+/**
+ * Cell status bar provider displaying active site (clickable to switch) and isolated
+ * execution safety indicator directly on `.frappenb` Python cells.
+ */
+export class FrappeNotebookCellStatusBarProvider
+    implements vscode.NotebookCellStatusBarItemProvider, vscode.Disposable
+{
+    private readonly emitter = new vscode.EventEmitter<void>();
+    public readonly onDidChangeCellStatusBarItems: vscode.Event<void> = this.emitter.event;
+
+    constructor(
+        private readonly serverId: string,
+        private readonly getActiveSite: () => string | undefined,
+    ) {}
+
+    public refresh(): void {
+        this.emitter.fire();
+    }
+
+    public provideCellStatusBarItems(cell: vscode.NotebookCell): vscode.NotebookCellStatusBarItem[] {
+        if (cell.kind !== vscode.NotebookCellKind.Code || cell.document.languageId !== 'python') {
+            return [];
+        }
+        const site = this.getActiveSite();
+        const siteItem = new vscode.NotebookCellStatusBarItem(
+            site ? `$(globe) Site: ${site}` : '$(warning) Select Frappe Site',
+            vscode.NotebookCellStatusBarAlignment.Left,
+        );
+        siteItem.tooltip = site
+            ? `Active Frappe site for isolated cell execution (${site}). Click to switch site.`
+            : 'No active Frappe site selected. Click to choose a site.';
+        siteItem.command = `${this.serverId}.selectSite`;
+
+        const safetyItem = new vscode.NotebookCellStatusBarItem(
+            '$(shield) Isolated · Confirms',
+            vscode.NotebookCellStatusBarAlignment.Right,
+        );
+        safetyItem.tooltip = 'Each cell runs in a fresh isolated bench Python process after explicit confirmation.';
+
+        return [siteItem, safetyItem];
+    }
+
+    public dispose(): void {
+        this.emitter.dispose();
+    }
+}
+
 /**
  * Native VS Code NotebookController for `.frappenb` files (F066).
- * Enforces Workspace Trust + Tier-2 modal confirmation per cell execution,
+ * Enforces Workspace Trust + Tier-2 themed confirmation per cell execution,
  * single-cell execution lock + EffectGateway bench lease, verified bench venv Python
  * (never ambient python3), isolated fresh subprocess execution, secret redaction,
- * 1 MiB output cap, and zero automatic retry.
+ * inert Markdown/JSON/Error outputs, 1 MiB output cap, and zero automatic retry.
  */
 export class FrappeNotebookController implements vscode.Disposable {
     private readonly controller: vscode.NotebookController;
@@ -209,26 +316,40 @@ export class FrappeNotebookController implements vscode.Disposable {
         );
         this.controller.supportedLanguages = ['python'];
         this.controller.supportsExecutionOrder = true;
-        this.controller.description = 'Tier-2 confirmed, isolated Frappe site execution';
+        this.updateContext();
         this.controller.executeHandler = (cells) => this.executeCells(cells);
     }
 
-    private async confirmCell(ctx: NotebookCellConfirmationContext): Promise<boolean> {
-        const detail = [
-            `Host: ${ctx.hostId}`,
-            `Bench: ${ctx.benchRoot}`,
-            `Site: ${ctx.site}`,
-            `Cell: ${ctx.cellId}`,
-            'Mode: Isolated single-cell execution (never auto-retried)',
-            '',
-            ctx.redactedSourcePreview,
-        ].join('\n');
-        const choice = await vscode.window.showWarningMessage(
-            `Run Frappe Notebook cell on site "${ctx.site}"?`,
-            { modal: true, detail },
-            'Run Cell',
+    public updateContext(): void {
+        const site = this.deps.getActiveSite();
+        this.controller.description = site
+            ? `Site: ${site} · Isolated · Tier-2 confirmed`
+            : 'No active site · Isolated · Tier-2 confirmed';
+    }
+
+    private async confirmCell(
+        ctx: NotebookCellConfirmationContext,
+        cancellation?: vscode.CancellationToken,
+    ): Promise<boolean> {
+        return requestThemedApproval(
+            {
+                title: `Run Frappe Notebook Cell on "${ctx.site}"`,
+                confirmLabel: 'Run Cell',
+                confirmIcon: 'play',
+                cancelLabel: 'Cancel',
+                summary:
+                    'Arbitrary Python can modify database, filesystem, or external systems. Each cell runs once in an isolated bench process with no automatic retry.',
+                contextFacts: [
+                    { label: 'Host', value: ctx.hostId },
+                    { label: 'Site', value: ctx.site },
+                    { label: 'Bench', value: ctx.benchRoot },
+                    { label: 'Cell', value: ctx.cellId },
+                    { label: 'Mode', value: 'Isolated · No Auto-Retry' },
+                ],
+                commandPreview: ctx.redactedSourcePreview || '(empty cell)',
+            },
+            cancellation,
         );
-        return choice === 'Run Cell';
     }
 
     private async executeCells(cells: vscode.NotebookCell[]): Promise<void> {
@@ -303,7 +424,7 @@ export class FrappeNotebookController implements vscode.Disposable {
                     },
                     {
                         isWorkspaceTrusted: () => vscode.workspace.isTrusted,
-                        confirmTier2: (ctx) => this.confirmCell(ctx),
+                        confirmTier2: (ctx) => this.confirmCell(ctx, execution.token),
                         isContextUnchanged: (req) =>
                             (this.deps.getActiveBenchRoot() ?? '') === req.benchRoot &&
                             (this.deps.getActiveSite() ?? '') === req.site,
@@ -313,19 +434,14 @@ export class FrappeNotebookController implements vscode.Disposable {
                     abortController.signal,
                 );
 
-                const outputText =
-                    result.output ||
-                    result.reason ||
-                    (result.status === 'succeeded' ? '(no output)' : 'Execution did not succeed.');
-                const footer =
-                    result.omittedBytes > 0
-                        ? `\n[output capped at 1 MiB; ${result.omittedBytes} earlier byte(s) omitted]`
-                        : '';
-                const item =
-                    result.status === 'succeeded'
-                        ? vscode.NotebookCellOutputItem.text(`${outputText}${footer}`, 'text/plain')
-                        : vscode.NotebookCellOutputItem.stderr(`${outputText}${footer}`);
-                await execution.replaceOutput([new vscode.NotebookCellOutput([item])]);
+                const parsed = parseIsolatedCellOutput(result.output);
+                const descriptors = buildStructuredNotebookOutputs(
+                    parsed,
+                    result.status,
+                    result.omittedBytes,
+                    result.reason,
+                );
+                await execution.replaceOutput(toNotebookOutputs(descriptors));
                 execution.end(result.status === 'succeeded', Date.now());
                 if (result.status === 'cancelled' || execution.token.isCancellationRequested) {
                     queueAborted = true;

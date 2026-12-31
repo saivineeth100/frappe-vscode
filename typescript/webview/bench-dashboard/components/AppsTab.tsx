@@ -11,7 +11,7 @@ import {
 } from '../../../src/views/bench_dashboard/protocol';
 import type { BenchDashboardState } from '../../../src/views/bench_dashboard/state';
 import type { ActionDispatcher, FieldValidator, PersistedDashboardUiState } from '../types';
-import { InlineResultBanner, StatusBadge, TierMarker } from './UiPrimitives';
+import { InlineResultBanner, StatusBadge, TierMarker } from '../../shared/UiPrimitives';
 
 const LICENSES = ['MIT', 'GPL-3.0', 'AGPL-3.0', 'Apache-2.0', 'Proprietary'] as const;
 

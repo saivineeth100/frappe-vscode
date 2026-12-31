@@ -42,7 +42,9 @@ import { DocTypeGraphPanel } from '../views/doctype_graph_webview';
 import {
     DocTypeInspectorPayload,
     INSPECTOR_ALLOWED_MESSAGES,
+    InspectorTab,
     renderDocTypeInspectorHtml,
+    tokenizeInspectorPayload,
 } from '../views/doctype_inspector_html';
 import { resolveSiteOrigin } from '../views/site_workbench';
 import { parseSafeHttpOrigin } from '../views/site_workbench_core';
@@ -52,10 +54,13 @@ import {
     WebviewRegistry,
     WebviewSession,
 } from '../views/webview_session';
+import { WebviewKind } from '../views/webview_shell_html';
+import { resolveReactWebviewAssets } from '../views/webview_utils';
 import { getAuthorizedRoots } from './registerEditorFeature';
 
 export interface InspectorFeatureDeps {
     serverId: string;
+    extensionUri: vscode.Uri;
     treeViewHelper: TreeViewHelper;
     graphPanel: DocTypeGraphPanel;
     webviewRegistry: WebviewRegistry;
@@ -456,6 +461,7 @@ async function runBenchCustomCommandWithDialog(opts: {
 export function registerInspectorFeature(deps: InspectorFeatureDeps): vscode.Disposable[] {
     const {
         serverId,
+        extensionUri,
         treeViewHelper,
         graphPanel,
         webviewRegistry,
@@ -472,7 +478,15 @@ export function registerInspectorFeature(deps: InspectorFeatureDeps): vscode.Dis
         showCollapseAll: true,
     });
     explorerProvider.attachTreeView(explorerView);
-    const openInspectors = new Map<string, { panel: vscode.WebviewPanel; session: WebviewSession }>();
+    const openInspectors = new Map<
+        string,
+        {
+            panel: vscode.WebviewPanel;
+            session: WebviewSession;
+            latestPayload: DocTypeInspectorPayload;
+            ready: boolean;
+        }
+    >();
     const authRoots = () => getAuthorizedRoots(getActiveBenchRoot?.());
 
     return [
@@ -783,17 +797,24 @@ export function registerInspectorFeature(deps: InspectorFeatureDeps): vscode.Dis
                 return;
             }
             const viewId = `frappe.doctypeInspector:${payload.doctype}`;
+            const postInspectorProjection = (entry: {
+                session: WebviewSession;
+                latestPayload: DocTypeInspectorPayload;
+            }) => {
+                const gen = entry.session.nextGeneration();
+                const tokenized = tokenizeInspectorPayload(entry.latestPayload, (filePath, line) =>
+                    entry.session.registerNavigationToken({ filePath, line }),
+                );
+                entry.session.postProjection(gen, { type: 'projection', generation: gen, payload: tokenized });
+            };
 
-            // Single-instance reuse per DocType (dispose stale or reveal existing)
+            // Single-instance reuse per DocType (dispose stale or reveal existing without HTML flash)
             const existing = openInspectors.get(viewId);
             if (existing && !existing.session.isDisposed) {
-                existing.session.nextGeneration();
-                existing.panel.webview.html = renderDocTypeInspectorHtml(
-                    payload,
-                    existing.panel.webview.cspSource,
-                    'fields',
-                    { tokenForPath: (p) => existing.session.registerNavigationToken({ filePath: p }) },
-                );
+                existing.latestPayload = payload;
+                if (existing.ready) {
+                    postInspectorProjection(existing);
+                }
                 existing.panel.reveal(vscode.ViewColumn.Beside);
                 return;
             }
@@ -802,11 +823,12 @@ export function registerInspectorFeature(deps: InspectorFeatureDeps): vscode.Dis
                 openInspectors.delete(viewId);
             }
 
+            const webviewDistDir = vscode.Uri.joinPath(extensionUri, 'dist', 'webview');
             const panel = vscode.window.createWebviewPanel(
                 'frappe.doctypeInspector',
                 `DocType: ${payload.doctype}`,
                 vscode.ViewColumn.Beside,
-                createWebviewPanelOptions(),
+                createWebviewPanelOptions<vscode.Uri>([webviewDistDir]),
             );
             const session = new WebviewSession({
                 viewId,
@@ -822,56 +844,90 @@ export function registerInspectorFeature(deps: InspectorFeatureDeps): vscode.Dis
                 return;
             }
 
-            openInspectors.set(viewId, { panel, session });
-            session.nextGeneration();
-            panel.webview.html = renderDocTypeInspectorHtml(payload, panel.webview.cspSource, 'fields', {
-                tokenForPath: (p) => session.registerNavigationToken({ filePath: p }),
+            const entry = { panel, session, latestPayload: payload, ready: false };
+            openInspectors.set(viewId, entry);
+            const { security, assets } = resolveReactWebviewAssets(
+                panel.webview,
+                extensionUri,
+                WebviewKind.DocTypeInspector,
+            );
+            panel.webview.html = renderDocTypeInspectorHtml(payload, panel.webview.cspSource, InspectorTab.Fields, {
+                security,
+                assets,
             });
 
             session.registerDisposable(
                 panel.onDidChangeViewState((ev) => {
                     session.handleVisibilityChange(ev.webviewPanel.visible);
+                    if (ev.webviewPanel.visible && entry.ready) {
+                        postInspectorProjection(entry);
+                    }
                 }),
             );
             session.registerDisposable(
                 panel.webview.onDidReceiveMessage(async (raw: unknown) => {
                     try {
                         await session.handleBoundedMessage(raw, async (validated) => {
+                            if (validated.type === 'ready') {
+                                entry.ready = true;
+                                postInspectorProjection(entry);
+                                return;
+                            }
                             const data = (
                                 typeof validated.payload === 'object' && validated.payload !== null
                                     ? validated.payload
                                     : {}
                             ) as Record<string, unknown>;
-                            if (validated.type === 'compareSiteMetadata') {
-                                const dt = typeof data.doctype === 'string' ? data.doctype : payload.doctype;
-                                await vscode.commands.executeCommand(`${serverId}.compareSiteMetadata`, dt);
-                            } else if (validated.type === 'showDocTypeGraph') {
-                                const dt = typeof data.doctype === 'string' ? data.doctype : payload.doctype;
-                                await graphPanel.show(dt);
-                            } else if (validated.type === 'openInDesk') {
-                                const dt = typeof data.doctype === 'string' ? data.doctype : payload.doctype;
-                                await vscode.commands.executeCommand(`${serverId}.openInDesk`, dt);
-                            } else if (validated.type === 'revealTests') {
-                                await vscode.commands.executeCommand('workbench.view.testing.focus');
-                            } else if (validated.type === 'openFile') {
-                                let candidatePath: string | undefined;
-                                if (typeof data.token === 'string') {
-                                    candidatePath = session.resolveNavigationToken(data.token)?.filePath;
+                            const currentDocType = entry.latestPayload.doctype;
+                            switch (validated.type) {
+                                case 'compareSiteMetadata': {
+                                    const dt = typeof data.doctype === 'string' ? data.doctype : currentDocType;
+                                    await vscode.commands.executeCommand(`${serverId}.compareSiteMetadata`, dt);
+                                    break;
                                 }
-                                if (!candidatePath) {
-                                    return;
+                                case 'showDocTypeGraph': {
+                                    const dt = typeof data.doctype === 'string' ? data.doctype : currentDocType;
+                                    await graphPanel.show(dt);
+                                    break;
                                 }
-                                const check = isAuthorizedWorkspacePath(candidatePath, authRoots());
-                                if (!check.ok || !check.canonicalPath) {
-                                    void vscode.window.showWarningMessage(
-                                        check.reason ?? 'Refusing to open file outside authorized workspace.',
+                                case 'openDocTypeInspector': {
+                                    const dt = typeof data.doctype === 'string' ? data.doctype.trim() : '';
+                                    if (dt) {
+                                        await vscode.commands.executeCommand(`${serverId}.openDocTypeInspector`, dt);
+                                    }
+                                    break;
+                                }
+                                case 'openInDesk': {
+                                    const dt = typeof data.doctype === 'string' ? data.doctype : currentDocType;
+                                    await vscode.commands.executeCommand(`${serverId}.openInDesk`, dt);
+                                    break;
+                                }
+                                case 'revealTests':
+                                    await vscode.commands.executeCommand('workbench.view.testing.focus');
+                                    break;
+                                case 'openFile': {
+                                    const resolvedTarget =
+                                        typeof data.token === 'string'
+                                            ? session.resolveNavigationToken(data.token)
+                                            : undefined;
+                                    if (!resolvedTarget?.filePath) {
+                                        return;
+                                    }
+                                    const check = isAuthorizedWorkspacePath(resolvedTarget.filePath, authRoots());
+                                    if (!check.ok || !check.canonicalPath) {
+                                        void vscode.window.showWarningMessage(
+                                            check.reason ?? 'Refusing to open file outside authorized workspace.',
+                                        );
+                                        return;
+                                    }
+                                    const doc = await vscode.workspace.openTextDocument(
+                                        vscode.Uri.file(check.canonicalPath),
                                     );
-                                    return;
+                                    const lineIdx = Math.max(0, (resolvedTarget.line ?? 1) - 1);
+                                    const selection = new vscode.Range(lineIdx, 0, lineIdx, 0);
+                                    await vscode.window.showTextDocument(doc, { preview: true, selection });
+                                    break;
                                 }
-                                const doc = await vscode.workspace.openTextDocument(
-                                    vscode.Uri.file(check.canonicalPath),
-                                );
-                                await vscode.window.showTextDocument(doc, { preview: true });
                             }
                         });
                     } catch (err) {

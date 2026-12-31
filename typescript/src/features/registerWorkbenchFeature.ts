@@ -1,13 +1,20 @@
 import * as vscode from 'vscode';
 import { EffectGateway } from '../commands/effects';
 import { registerCommand } from '../common';
-import { FRAPPE_NOTEBOOK_TYPE, FrappeNotebookController, FrappeNotebookSerializer } from '../notebook/frappeNotebook';
+import {
+    FRAPPE_NOTEBOOK_TYPE,
+    FrappeNotebookCellStatusBarProvider,
+    FrappeNotebookController,
+    FrappeNotebookSerializer,
+} from '../notebook/frappeNotebook';
+import { buildNotebookStarterCells } from '../notebook/frappeNotebookCore';
 import { FrappeLanguageClient } from '../tree_view_helper';
 import { SiteWorkbenchPanel } from '../views/site_workbench';
 import { WebviewRegistry } from '../views/webview_session';
 
 export interface WorkbenchFeatureDeps {
     serverId: string;
+    extensionUri: vscode.Uri;
     webviewRegistry: WebviewRegistry;
     gateway?: EffectGateway;
     getClient: () => FrappeLanguageClient | undefined;
@@ -16,11 +23,16 @@ export interface WorkbenchFeatureDeps {
     getActiveInterpreterPath: () => string | undefined;
 }
 
+export interface WorkbenchFeatureHandle {
+    readonly disposables: vscode.Disposable[];
+    readonly refreshNotebookContext: () => void;
+}
+
 /**
  * Domain registrar for Live-Site Workbench features (Plan 09-C: F066, F067, F069, F080).
  * Enforces explicit user intent and Tier-2 modal confirmation before any live read or effect.
  */
-export function registerWorkbenchFeature(deps: WorkbenchFeatureDeps): vscode.Disposable[] {
+export function registerWorkbenchFeature(deps: WorkbenchFeatureDeps): WorkbenchFeatureHandle {
     const serverId = deps.serverId || 'frappe-vscode';
 
     const notebookController = new FrappeNotebookController({
@@ -30,29 +42,35 @@ export function registerWorkbenchFeature(deps: WorkbenchFeatureDeps): vscode.Dis
         gateway: deps.gateway,
     });
 
+    const cellStatusBarProvider = new FrappeNotebookCellStatusBarProvider(serverId, deps.getActiveSite);
+
     const workbenchPanel = new SiteWorkbenchPanel({
+        extensionUri: deps.extensionUri,
         webviewRegistry: deps.webviewRegistry,
         getClient: deps.getClient,
         getActiveBenchRoot: deps.getActiveBenchRoot,
         getActiveSite: deps.getActiveSite,
     });
 
-    return [
+    const disposables: vscode.Disposable[] = [
         notebookController,
+        cellStatusBarProvider,
+        vscode.notebooks.registerNotebookCellStatusBarItemProvider(FRAPPE_NOTEBOOK_TYPE, cellStatusBarProvider),
         workbenchPanel,
         vscode.workspace.registerNotebookSerializer(FRAPPE_NOTEBOOK_TYPE, new FrappeNotebookSerializer(), {
             transientOutputs: true,
         }),
         registerCommand(`${serverId}.newSiteNotebook`, async () => {
-            const cell = new vscode.NotebookCellData(
-                vscode.NotebookCellKind.Code,
-                '# Site-connected scratchpad cell (runs only on explicit Tier-2 confirmation)\nprint(frappe.get_list("ToDo", limit_page_length=5))\n',
-                'python',
-            );
-            cell.metadata = { id: 'cell-1' };
+            const starterCells = buildNotebookStarterCells(deps.getActiveSite()).map((spec) => {
+                const kind =
+                    spec.language === 'markdown' ? vscode.NotebookCellKind.Markup : vscode.NotebookCellKind.Code;
+                const cell = new vscode.NotebookCellData(kind, spec.source, spec.language);
+                cell.metadata = { id: spec.id };
+                return cell;
+            });
             const doc = await vscode.workspace.openNotebookDocument(
                 FRAPPE_NOTEBOOK_TYPE,
-                new vscode.NotebookData([cell]),
+                new vscode.NotebookData(starterCells),
             );
             await vscode.window.showNotebookDocument(doc);
         }),
@@ -133,4 +151,12 @@ export function registerWorkbenchFeature(deps: WorkbenchFeatureDeps): vscode.Dis
             },
         ),
     ];
+
+    return {
+        disposables,
+        refreshNotebookContext: () => {
+            notebookController.updateContext();
+            cellStatusBarProvider.refresh();
+        },
+    };
 }

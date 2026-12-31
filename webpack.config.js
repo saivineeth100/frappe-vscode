@@ -89,10 +89,13 @@ const webviewConfig = {
     // Must not be 'none': React checks process.env.NODE_ENV, which webpack replaces
     // automatically in 'development' (compile/watch) and 'production' (package).
     mode: 'development',
-    entry: './typescript/webview/bench-dashboard/index.tsx',
+    entry: './typescript/webview/index.tsx',
     output: {
         path: path.resolve(__dirname, 'dist', 'webview'),
-        filename: 'bench-dashboard.js',
+        filename: 'frappe-webview.js',
+        chunkFilename: '[name].js',
+        publicPath: 'auto',
+        clean: true,
         devtoolModuleFilenameTemplate: '../../[resource-path]',
     },
     resolve: {
@@ -116,8 +119,8 @@ const webviewConfig = {
     },
     plugins: [
         new CopyWebviewCssPlugin(
-            path.resolve(__dirname, 'typescript', 'webview', 'bench-dashboard', 'styles.css'),
-            'bench-dashboard.css',
+            path.resolve(__dirname, 'typescript', 'webview', 'shared', 'styles.css'),
+            'frappe-webview.css',
         ),
     ],
     // Never use eval-based sourcemaps (strict nonce CSP without unsafe-eval);

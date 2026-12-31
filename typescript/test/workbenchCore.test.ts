@@ -192,7 +192,9 @@ test('F080 executeConfirmedEndpointHttp blocks redirects, arbitrary URLs, redact
     }
 });
 
-test('Site Workbench HTML uses strict nonce CSP, escapes markup, enforces closed messages, and caps peek rows at 100', () => {
+test('Site Workbench HTML uses strict nonce CSP, escapes markup, enforces closed messages, and caps peek rows at 100', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
     assert.equal(MAX_PEEK_ROWS, 100);
     const html = renderSiteWorkbenchHtml(
         {
@@ -207,8 +209,14 @@ test('Site Workbench HTML uses strict nonce CSP, escapes markup, enforces closed
     assert.ok(html.includes('Content-Security-Policy'));
     assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
     assert.ok(!html.includes('<script>alert(1)</script>'));
-    assert.ok(html.includes('getState'));
-    assert.ok(html.includes('setState'));
+    assert.ok(html.includes('data-view="site-workbench"'));
+
+    const shellSrc = fs.readFileSync(
+        path.resolve(process.cwd(), 'typescript', 'webview', 'site-workbench', 'SiteWorkbenchShell.tsx'),
+        'utf8',
+    );
+    assert.ok(shellSrc.includes('getState'));
+    assert.ok(shellSrc.includes('setState'));
 
     assert.equal(validateClosedMessage({ type: 'runPeek' }, WORKBENCH_ALLOWED_MESSAGES).ok, true);
     assert.equal(validateClosedMessage({ type: 'evilCmd' }, WORKBENCH_ALLOWED_MESSAGES).ok, false);

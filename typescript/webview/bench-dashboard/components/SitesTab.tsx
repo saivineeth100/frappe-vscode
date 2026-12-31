@@ -17,7 +17,7 @@ import type {
     DashboardSiteRow,
 } from '../../../src/views/bench_dashboard/state';
 import type { ActionDispatcher, FieldValidator, PersistedDashboardUiState } from '../types';
-import { formatBytes, InlineResultBanner, ModeSwitchRow, StatusBadge, TierMarker } from './UiPrimitives';
+import { formatBytes, InlineResultBanner, ModeSwitchRow, StatusBadge, TierMarker } from '../../shared/UiPrimitives';
 
 const DB_OPTIONS: readonly DashboardDbType[] = Object.values(DashboardDb);
 

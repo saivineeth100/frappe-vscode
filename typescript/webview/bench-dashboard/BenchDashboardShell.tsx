@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { createRoot } from 'react-dom/client';
 import {
     DashboardActionKind,
     type DashboardAction,
@@ -16,8 +15,6 @@ import {
     type VsCodeWebviewApi,
 } from './types';
 
-declare function acquireVsCodeApi(): VsCodeWebviewApi;
-
 const INITIAL_STATE: BenchDashboardState = {
     viewState: 'loading',
     generation: 0,
@@ -28,7 +25,7 @@ const INITIAL_STATE: BenchDashboardState = {
     statusMessage: 'Loading Bench state…',
 };
 
-function BenchDashboardShell({ vscode }: { vscode: VsCodeWebviewApi }) {
+export default function BenchDashboardShell({ vscode }: { vscode: VsCodeWebviewApi }) {
     const [dashboardState, setDashboardState] = useState<BenchDashboardState>(INITIAL_STATE);
     const [uiState, setUiState] = useState<PersistedDashboardUiState>(() => {
         const saved = vscode.getState();
@@ -206,10 +203,4 @@ function BenchDashboardShell({ vscode }: { vscode: VsCodeWebviewApi }) {
             validations={validations}
         />
     );
-}
-
-const container = document.getElementById('root');
-if (container) {
-    const vscodeApi = acquireVsCodeApi();
-    createRoot(container).render(<BenchDashboardShell vscode={vscodeApi} />);
 }
