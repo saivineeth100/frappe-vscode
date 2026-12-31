@@ -1,23 +1,18 @@
 import * as assert from 'node:assert/strict';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { activateAndWaitForReady, getE2eEnv, waitForSingleWebviewTab } from '../_helpers';
+import { useE2eLifecycle, waitForSingleWebviewTab } from '../_helpers';
 
 suite('Explorer - TreeView, FTS5 Search, DocType Inspector, Graph & Reports', () => {
-    const env = getE2eEnv();
-
-    suiteSetup(async () => {
-        await activateAndWaitForReady();
+    const ctx = useE2eLifecycle({
+        afterAll: async () => {
+            await vscode.commands.executeCommand('frappe-vscode.clearExplorerFilter');
+        },
     });
-
-    suiteTeardown(async () => {
-        await vscode.commands.executeCommand('frappe-vscode.clearExplorerFilter');
-        await vscode.commands.executeCommand('workbench.action.closeAllEditors');
-    });
+    const { env } = ctx;
 
     test('paginates Explorer apps/children and executes FTS5 category search across real Frappe + e2e_demo', async () => {
-        const api = await activateAndWaitForReady();
-        const helper = api.getTreeViewHelper()!;
+        const helper = ctx.api.getTreeViewHelper()!;
 
         const summary = await helper.getPaginatedData({ dataType: 'app-summary' });
         assert.ok(summary && Array.isArray(summary.items));
@@ -71,8 +66,7 @@ suite('Explorer - TreeView, FTS5 Search, DocType Inspector, Graph & Reports', ()
     });
 
     test('loads real LSP payloads and opens DocType Inspector, DocType Graph, and Report Detail panels', async () => {
-        const api = await activateAndWaitForReady();
-        const client = api.getClient()!;
+        const client = ctx.client;
 
         const inspPayload = await client.sendRequest<{
             doctype: string;

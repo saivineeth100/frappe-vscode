@@ -1,5 +1,7 @@
 import * as assert from 'node:assert/strict';
+import { spawn, type ChildProcess } from 'node:child_process';
 import * as fs from 'node:fs';
+import * as http from 'node:http';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 
@@ -135,6 +137,40 @@ export function getDiagnosticCodes(uri: vscode.Uri): string[] {
         .map((d) => (typeof d.code === 'object' && d.code !== null ? String(d.code.value) : String(d.code ?? '')));
 }
 
+async function closeAllEditorsCleanly(): Promise<void> {
+    // Revert & close any dirty editors/notebooks first so Debug mode's graceful closeWindow()
+    // never blocks on a "Save changes?" modal.
+    for (let i = 0; i < 30; i += 1) {
+        const hasOpen =
+            vscode.window.activeTextEditor !== undefined ||
+            vscode.window.activeNotebookEditor !== undefined ||
+            vscode.window.tabGroups.all.some((g) => g.tabs.length > 0);
+        if (!hasOpen) {
+            break;
+        }
+        const activeTab = vscode.window.tabGroups.activeTabGroup.activeTab;
+        const isDirty = Boolean(
+            activeTab?.isDirty ||
+            vscode.window.activeTextEditor?.document.isDirty ||
+            vscode.window.activeNotebookEditor?.notebook.isDirty,
+        );
+        try {
+            if (isDirty) {
+                await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
+            } else {
+                await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+            }
+        } catch {
+            break;
+        }
+    }
+    try {
+        await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+    } catch {
+        // ignore
+    }
+}
+
 export async function withTempBenchFile<T>(
     filePath: string,
     content: string,
@@ -147,7 +183,7 @@ export async function withTempBenchFile<T>(
         return await fn(filePath, doc, editor);
     } finally {
         try {
-            await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+            await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
         } catch {
             // ignore
         }
@@ -189,4 +225,164 @@ export async function waitForSingleWebviewTab(label: string, timeoutMs: number =
         `Expected single reused "${label}" tab, found ${matching.length} (observed tabs: ${JSON.stringify(lastLabels)})`,
     );
     return matching[0];
+}
+
+function probeHttpPing(origin: string): Promise<boolean> {
+    return new Promise((resolve) => {
+        const req = http.get(`${origin}/api/method/ping`, { timeout: 1500 }, (res) => {
+            res.resume();
+            resolve(res.statusCode !== undefined && res.statusCode >= 200 && res.statusCode < 500);
+        });
+        req.on('error', () => resolve(false));
+        req.on('timeout', () => {
+            req.destroy();
+            resolve(false);
+        });
+    });
+}
+
+/**
+ * Ensure a real `bench serve` HTTP server is listening at `webOrigin` (needed when E2E tests
+ * are launched directly via VS Code Extension Test Runner / `.vscode-test.mjs` without `bench start`).
+ */
+async function ensureLiveBenchWebServer(
+    benchDir: string,
+    webOrigin: string,
+): Promise<{ origin: string; child?: ChildProcess }> {
+    if (await probeHttpPing(webOrigin)) {
+        return { origin: webOrigin };
+    }
+    const parsedPort = Number.parseInt(new URL(webOrigin).port || '8000', 10);
+    const port = Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 8000;
+    const spawnEnv = { ...process.env };
+    delete spawnEnv.VIRTUAL_ENV;
+    const child = spawn('bench', ['serve', '--port', String(port)], {
+        cwd: benchDir,
+        env: spawnEnv,
+        stdio: 'ignore',
+        detached: process.platform !== 'win32',
+    });
+
+    const deadline = Date.now() + 45_000;
+    while (Date.now() < deadline) {
+        if (child.exitCode !== null) {
+            break;
+        }
+        if (await probeHttpPing(webOrigin)) {
+            return { origin: webOrigin, child };
+        }
+        await new Promise((r) => setTimeout(r, 400));
+    }
+    return { origin: webOrigin, child };
+}
+
+function stopBenchWebServer(child: ChildProcess | undefined): void {
+    if (!child || child.exitCode !== null) {
+        return;
+    }
+    try {
+        if (process.platform !== 'win32' && child.pid) {
+            process.kill(-child.pid, 'SIGTERM');
+        } else {
+            child.kill('SIGTERM');
+        }
+    } catch {
+        // Already exited
+    }
+}
+
+export interface E2eLifecycleOptions {
+    /** Start a real `bench serve` HTTP server if none is listening at `webOrigin` (default: false). */
+    readonly withWebServer?: boolean;
+    /** Optional suite-specific teardown run before editors & web server are cleaned up. */
+    readonly afterAll?: (ctx: E2eTestContext) => Promise<void> | void;
+}
+
+/**
+ * Shared E2E fixture/context registered via `useE2eLifecycle()` inside a top-level Mocha `suite(...)`.
+ *
+ * Centralizes bench environment lookup, extension + LSP activation, optional `bench serve` lifecycle,
+ * and guaranteed editor/resource cleanup even when tests fail (so VS Code Debug mode closes cleanly).
+ */
+export class E2eTestContext {
+    public readonly env: E2eEnvironment;
+    private _api: E2eTestApi | undefined;
+    private _webServerChild: ChildProcess | undefined;
+
+    constructor(env: E2eEnvironment = getE2eEnv()) {
+        this.env = env;
+    }
+
+    /** Active ExtensionMode.Test API (populated during suiteSetup). */
+    get api(): E2eTestApi {
+        assert.ok(this._api, 'E2eTestContext.api accessed before suiteSetup completed');
+        return this._api;
+    }
+
+    /** Active LSP LanguageClient (throws if client is not running). */
+    get client(): NonNullable<ReturnType<E2eTestApi['getClient']>> {
+        const client = this.api.getClient();
+        assert.ok(client, 'Expected running Frappe LSP client');
+        return client;
+    }
+
+    /** Ensure extension & LSP are active and ready (also safe to call after LSP restart). */
+    async ready(): Promise<E2eTestApi> {
+        this._api = await activateAndWaitForReady();
+        return this._api;
+    }
+
+    /** Create a temporary file inside the bench, show it, run `fn`, then revert/close and delete it. */
+    async withTempFile<T>(
+        filePath: string,
+        content: string,
+        fn: (filePath: string, doc: vscode.TextDocument, editor: vscode.TextEditor) => Promise<T>,
+    ): Promise<T> {
+        return withTempBenchFile(filePath, content, fn);
+    }
+
+    /** @internal Called by `useE2eLifecycle`'s `suiteSetup` hook. */
+    async _setup(options: E2eLifecycleOptions): Promise<void> {
+        await this.ready();
+        if (options.withWebServer) {
+            const live = await ensureLiveBenchWebServer(this.env.benchDir, this.env.webOrigin);
+            this._webServerChild = live.child;
+        }
+    }
+
+    /** @internal Called by `useE2eLifecycle`'s `suiteTeardown` hook (always runs even on test failures). */
+    async _teardown(options: E2eLifecycleOptions): Promise<void> {
+        let afterAllError: unknown;
+        try {
+            if (options.afterAll) {
+                await options.afterAll(this);
+            }
+        } catch (err) {
+            afterAllError = err;
+        } finally {
+            stopBenchWebServer(this._webServerChild);
+            this._webServerChild = undefined;
+            await closeAllEditorsCleanly();
+        }
+        if (afterAllError !== undefined) {
+            throw afterAllError;
+        }
+    }
+}
+
+/**
+ * Register shared E2E setup & cleanup hooks on the enclosing Mocha `suite(...)`.
+ *
+ * Always call this inside a top-level Mocha `suite(...)` (never wrap `suite`/`test` in a
+ * custom base class) so `ms-vscode.extension-test-runner` static discovery keeps working.
+ */
+export function useE2eLifecycle(options: E2eLifecycleOptions = {}): E2eTestContext {
+    const ctx = new E2eTestContext();
+    suiteSetup(async () => {
+        await ctx._setup(options);
+    });
+    suiteTeardown(async () => {
+        await ctx._teardown(options);
+    });
+    return ctx;
 }

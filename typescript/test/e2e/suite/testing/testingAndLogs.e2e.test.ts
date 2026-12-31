@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { activateAndWaitForReady, getE2eEnv, waitFor } from '../_helpers';
+import { useE2eLifecycle, waitFor } from '../_helpers';
 
 function collectTestLabels(collection: vscode.TestItemCollection): string[] {
     const labels: string[] = [];
@@ -16,20 +16,15 @@ function collectTestLabels(collection: vscode.TestItemCollection): string[] {
 }
 
 suite('Testing & Logs - Real Frappe Test Explorer & Bench Logs', () => {
-    const env = getE2eEnv();
-
-    suiteSetup(async () => {
-        await activateAndWaitForReady();
+    const ctx = useE2eLifecycle({
+        afterAll: async () => {
+            await vscode.commands.executeCommand('frappe-vscode.groupTestsByModule');
+        },
     });
-
-    suiteTeardown(async () => {
-        await vscode.commands.executeCommand('frappe-vscode.groupTestsByModule');
-        await vscode.commands.executeCommand('workbench.action.closeAllEditors');
-    });
+    const { env } = ctx;
 
     test('discovers real FrappeTestCase tests in e2e_demo and toggles ByModule vs FlatFiles layout', async () => {
-        const api = await activateAndWaitForReady();
-        const ctrl = api.getTestController()!;
+        const ctrl = ctx.api.getTestController()!;
         assert.ok(ctrl, 'Expected active FrappeTestController');
 
         await ctrl.discoverAllTests();

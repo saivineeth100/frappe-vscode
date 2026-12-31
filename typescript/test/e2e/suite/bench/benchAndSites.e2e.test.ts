@@ -2,24 +2,14 @@ import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { activateAndWaitForReady, getE2eEnv, waitForSingleWebviewTab } from '../_helpers';
+import { useE2eLifecycle, waitForSingleWebviewTab } from '../_helpers';
 
 suite('Bench - Dashboard, Sites, Backups & Real Non-Destructive Bench Commands', () => {
-    const env = getE2eEnv();
-
-    suiteSetup(async () => {
-        await activateAndWaitForReady();
-    });
-
-    suiteTeardown(async () => {
-        await vscode.commands.executeCommand('workbench.action.closeAllEditors');
-    });
+    const ctx = useE2eLifecycle();
+    const { env } = ctx;
 
     test('discovers real bench site(s) via frappe/availableSites and verifies real backup artifacts exist', async () => {
-        const api = await activateAndWaitForReady();
-        const client = api.getClient()!;
-
-        const siteInfo = await client.sendRequest<{ sites?: string[]; defaultSite?: string }>(
+        const siteInfo = await ctx.client.sendRequest<{ sites?: string[]; defaultSite?: string }>(
             'frappe/availableSites',
             {},
         );

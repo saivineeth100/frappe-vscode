@@ -2,7 +2,7 @@ import * as assert from 'node:assert/strict';
 import * as http from 'node:http';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { activateAndWaitForReady, getE2eEnv, waitForSingleWebviewTab } from '../_helpers';
+import { useE2eLifecycle, waitForSingleWebviewTab } from '../_helpers';
 
 function httpGetJson(url: string): Promise<{ status: number; body: Record<string, unknown> }> {
     return new Promise((resolve, reject) => {
@@ -24,15 +24,8 @@ function httpGetJson(url: string): Promise<{ status: number; body: Record<string
 }
 
 suite('Workbench - .frappenb Notebooks & Live-Site Workbench (MariaDB + bench serve)', () => {
-    const env = getE2eEnv();
-
-    suiteSetup(async () => {
-        await activateAndWaitForReady();
-    });
-
-    suiteTeardown(async () => {
-        await vscode.commands.executeCommand('workbench.action.closeAllEditors');
-    });
+    const ctx = useE2eLifecycle({ withWebServer: true });
+    const { env } = ctx;
 
     test('opens .frappenb notebook cleanly via registered serializer without executing cells and creates new notebook', async () => {
         const nbPath = path.join(env.benchDir, 'sample.frappenb');
@@ -66,8 +59,7 @@ suite('Workbench - .frappenb Notebooks & Live-Site Workbench (MariaDB + bench se
     });
 
     test('opens Site Workbench modes and runs real MariaDB peekRecords, compareMetadata & live bench serve endpoint', async () => {
-        const api = await activateAndWaitForReady();
-        const client = api.getClient()!;
+        const client = ctx.client;
 
         // Open all 3 workbench modes with TreeNode-shaped and string arguments; must reuse a single panel
         await vscode.commands.executeCommand('frappe-vscode.peekRecords', {

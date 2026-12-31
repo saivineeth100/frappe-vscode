@@ -2,17 +2,14 @@ import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { activateAndWaitForReady, getE2eEnv, openAndShow, waitFor } from '../_helpers';
+import { openAndShow, useE2eLifecycle, waitFor } from '../_helpers';
 
 suite('Lifecycle - Activation, Commands, Restart & App Toggles', () => {
-    const env = getE2eEnv();
-
-    suiteTeardown(async () => {
-        await vscode.commands.executeCommand('workbench.action.closeAllEditors');
-    });
+    const ctx = useE2eLifecycle();
+    const { env } = ctx;
 
     test('activates cleanly against real Frappe Bench and registers all contributed commands', async () => {
-        const api = await activateAndWaitForReady();
+        const api = ctx.api;
         assert.equal(api.getActiveBenchRoot(), env.benchDir);
         assert.equal(api.getActiveSite(), env.siteName);
 
@@ -83,13 +80,11 @@ suite('Lifecycle - Activation, Commands, Restart & App Toggles', () => {
     });
 
     test('executes showLogs and refreshApps cleanly on live server', async () => {
-        await activateAndWaitForReady();
         await vscode.commands.executeCommand('frappe-vscode.showLogs');
         await vscode.commands.executeCommand('frappe-vscode.refreshApps');
     });
 
     test('honors frappe-vscode.lsp.disabledApps dynamically and restores features on re-enable', async () => {
-        await activateAndWaitForReady();
         const pyPath = path.join(env.e2eAppPkg, 'e2e_demo', 'doctype', 'e2e_demo_item', 'e2e_demo_item.py');
         const { doc } = await openAndShow(pyPath);
         const targetOffset = doc.getText().indexOf('E2E Demo Item') + 2;
@@ -147,7 +142,7 @@ suite('Lifecycle - Activation, Commands, Restart & App Toggles', () => {
     });
 
     test('restarts language server cleanly via frappe-vscode.restart and resumes serving requests', async () => {
-        const api = await activateAndWaitForReady();
+        const api = ctx.api;
         await vscode.commands.executeCommand('frappe-vscode.restart');
         await waitFor(
             'LSP client running and re-initialized after restart',

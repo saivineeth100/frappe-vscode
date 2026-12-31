@@ -2,22 +2,14 @@ import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { activateAndWaitForReady, getE2eEnv, waitFor, withTempBenchFile } from '../_helpers';
+import { useE2eLifecycle, waitFor, withTempBenchFile } from '../_helpers';
 
 suite('Storage - Cache Management, Index Statistics & Incremental File Watcher', () => {
-    const env = getE2eEnv();
-
-    suiteSetup(async () => {
-        await activateAndWaitForReady();
-    });
-
-    suiteTeardown(async () => {
-        await vscode.commands.executeCommand('workbench.action.closeAllEditors');
-    });
+    const ctx = useE2eLifecycle();
+    const { env } = ctx;
 
     test('reports real SQLite index statistics, clears diagnostic cache, and rebuilds index cleanly', async () => {
-        const api = await activateAndWaitForReady();
-        const client = api.getClient()!;
+        const client = ctx.client;
 
         const stats = await client.sendRequest<{
             fileCount: number;

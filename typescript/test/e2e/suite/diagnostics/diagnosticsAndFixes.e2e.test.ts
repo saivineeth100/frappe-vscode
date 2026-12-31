@@ -1,28 +1,17 @@
 import * as assert from 'node:assert/strict';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import {
-    activateAndWaitForReady,
-    getDiagnosticCodes,
-    getE2eEnv,
-    openAndShow,
-    waitFor,
-    withTempBenchFile,
-} from '../_helpers';
+import { getDiagnosticCodes, openAndShow, useE2eLifecycle, waitFor, withTempBenchFile } from '../_helpers';
 
 suite('Diagnostics - Live Rules, Suppression, CodeActions, Fix All & Policy Settings', () => {
-    const env = getE2eEnv();
-
-    suiteSetup(async () => {
-        await activateAndWaitForReady();
+    const ctx = useE2eLifecycle({
+        afterAll: async () => {
+            await vscode.workspace
+                .getConfiguration('frappe-vscode')
+                .update('diagnostics.enabled', true, vscode.ConfigurationTarget.Global);
+        },
     });
-
-    suiteTeardown(async () => {
-        await vscode.workspace
-            .getConfiguration('frappe-vscode')
-            .update('diagnostics.enabled', true, vscode.ConfigurationTarget.Global);
-        await vscode.commands.executeCommand('workbench.action.closeAllEditors');
-    });
+    const { env } = ctx;
 
     test('publishes live Python diagnostics (FR-SEC-001, FR-DT-001), honors inline # frappe-ignore, and provides CodeActions', async () => {
         const diagTemp = path.join(env.e2eAppPkg, '_e2e_tmp_diags.py');

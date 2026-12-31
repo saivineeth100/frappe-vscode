@@ -30,6 +30,7 @@
         "frappe-vscode.benchPath": "/home/frappe/bench-data/frappe-bench",
         "frappe-vscode.interpreter": ["/home/frappe/bench-data/frappe-bench/env/bin/python"],
         "extension-test-runner.wrapper": "/workspace/frappe-vscode/.devcontainer/run-with-xvfb.sh",
+        "task.allowAutomaticTasks": "on",
         "terminal.integrated.defaultProfile.linux": "bash"
       }
     }

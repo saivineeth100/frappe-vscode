@@ -1,18 +1,11 @@
 import * as assert from 'node:assert/strict';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { activateAndWaitForReady, getE2eEnv, openAndShow, waitFor, withTempBenchFile } from '../_helpers';
+import { openAndShow, useE2eLifecycle, waitFor, withTempBenchFile } from '../_helpers';
 
 suite('Editor - Jinja Templates, SQL Preview, Rename Impact, Translations & Scaffolds', () => {
-    const env = getE2eEnv();
-
-    suiteSetup(async () => {
-        await activateAndWaitForReady();
-    });
-
-    suiteTeardown(async () => {
-        await vscode.commands.executeCommand('workbench.action.closeAllEditors');
-    });
+    const ctx = useE2eLifecycle();
+    const { env } = ctx;
 
     test('provides Jinja template hover on doc fields and hook jinja.methods', async () => {
         const tplPath = path.join(env.e2eAppPkg, 'e2e_demo', 'doctype', 'e2e_demo_item', 'e2e_demo_item.html');
@@ -74,8 +67,7 @@ suite('Editor - Jinja Templates, SQL Preview, Rename Impact, Translations & Scaf
     });
 
     test('computes read-only Rename Impact Preview and Translation Catalogue Lookup over live LSP', async () => {
-        const api = await activateAndWaitForReady();
-        const client = api.getClient()!;
+        const client = ctx.client;
 
         const impact = await client.sendRequest<{
             target_kind: string;
@@ -105,8 +97,7 @@ suite('Editor - Jinja Templates, SQL Preview, Rename Impact, Translations & Scaf
     });
 
     test('prepares all 5 scaffold plans via frappe/scaffolds/prepare and rejects outside workspace root', async () => {
-        const api = await activateAndWaitForReady();
-        const client = api.getClient()!;
+        const client = ctx.client;
 
         const patchPlan = await client.sendRequest<{ ok: boolean; operations: unknown[] }>('frappe/scaffolds/prepare', {
             kind: 'new_patch',

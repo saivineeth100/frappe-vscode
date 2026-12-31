@@ -5,7 +5,7 @@ import * as http from 'node:http';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { activateAndWaitForReady, getE2eEnv, waitFor } from '../_helpers';
+import { useE2eLifecycle, waitFor } from '../_helpers';
 
 function postJsonRpc(
     endpointUrl: string,
@@ -61,15 +61,11 @@ function postJsonRpc(
 }
 
 suite('AI, MCP & CI - Embedded HTTP MCP Server, MCP stdio Launcher, Skills & Headless CI', () => {
-    const env = getE2eEnv();
-
-    suiteSetup(async () => {
-        await activateAndWaitForReady();
-    });
+    const ctx = useE2eLifecycle();
+    const { env } = ctx;
 
     test('serves authenticated Streamable HTTP MCP requests (tools, resources, prompts) and rejects unauthorized callers', async () => {
-        const api = await activateAndWaitForReady();
-        const endpoint = await waitFor('embedded MCP endpoint ready', () => api.getMcpEndpoint(), 30_000, 300);
+        const endpoint = await waitFor('embedded MCP endpoint ready', () => ctx.api.getMcpEndpoint(), 30_000, 300);
         assert.ok(endpoint.url.startsWith('http://127.0.0.1:'));
         assert.ok(endpoint.token.length >= 16);
 
@@ -193,8 +189,7 @@ suite('AI, MCP & CI - Embedded HTTP MCP Server, MCP stdio Launcher, Skills & Hea
     });
 
     test('launches generated MCP stdio shim and completes real JSON-RPC handshake + tool call', async () => {
-        const api = await activateAndWaitForReady();
-        const launcher = path.join(api.getStorageDir(), 'launch_mcp_stdio.py');
+        const launcher = path.join(ctx.api.getStorageDir(), 'launch_mcp_stdio.py');
         assert.ok(fs.existsSync(launcher), `Expected generated MCP stdio launcher at ${launcher}`);
 
         const inputLines =
@@ -219,7 +214,7 @@ suite('AI, MCP & CI - Embedded HTTP MCP Server, MCP stdio Launcher, Skills & Hea
 
         const proc = spawnSync(
             env.pythonExe,
-            [launcher, '--bench', env.benchDir, '--storage-dir', api.getStorageDir()],
+            [launcher, '--bench', env.benchDir, '--storage-dir', ctx.api.getStorageDir()],
             {
                 input: inputLines,
                 encoding: 'utf-8',
