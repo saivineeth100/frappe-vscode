@@ -1,7 +1,8 @@
 import * as assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as http from 'node:http';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { activateAndWaitForReady, getE2eEnv, waitFor } from '../_helpers';
@@ -242,28 +243,52 @@ suite('AI, MCP & CI - Embedded HTTP MCP Server, MCP stdio Launcher, Skills & Hea
         const ext = vscode.extensions.getExtension('saivineeth.frappe-vscode');
         const extRoot = ext ? ext.extensionPath : env.repoRoot;
         const validateCiScript = path.join(extRoot, 'python', 'validate_ci.py');
-        const stdout = execFileSync(
-            env.pythonExe,
-            [validateCiScript, '--bench', env.benchDir, '--app', 'e2e_demo', '--format', 'ndjson'],
-            {
-                cwd: extRoot,
-                encoding: 'utf-8',
-                timeout: 60_000,
-                env: {
-                    ...process.env,
-                    PYTHONPATH: `${path.join(extRoot, 'python')}${path.delimiter}${path.join(extRoot, 'bundled', 'libs')}`,
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'frappe-e2e-ci-'));
+        const settingsPath = path.join(tmpDir, 'settings.json');
+        fs.writeFileSync(settingsPath, '{}\n', 'utf-8');
+
+        try {
+            const proc = spawnSync(
+                env.pythonExe,
+                [
+                    validateCiScript,
+                    '--workspace',
+                    path.join(env.benchDir, 'apps', 'e2e_demo'),
+                    '--settings',
+                    settingsPath,
+                ],
+                {
+                    cwd: extRoot,
+                    encoding: 'utf-8',
+                    timeout: 60_000,
+                    env: {
+                        ...process.env,
+                        PYTHONPATH: `${path.join(extRoot, 'python')}${path.delimiter}${path.join(extRoot, 'bundled', 'libs')}`,
+                    },
                 },
-            },
-        );
-        const lines = stdout
-            .trim()
-            .split(/\r?\n/)
-            .filter(Boolean)
-            .map((line) => JSON.parse(line) as { kind?: string; status?: string });
-        assert.ok(lines.length >= 1, `Expected NDJSON output from validate_ci.py, got: ${stdout}`);
-        assert.ok(
-            lines.some((entry) => entry.kind === 'summary' || entry.status !== undefined),
-            `Expected summary record in validate_ci.py NDJSON output: ${stdout.slice(0, 400)}`,
-        );
+            );
+            assert.ok(
+                proc.status === 0 || proc.status === 1,
+                `Expected validate_ci.py exit code 0 or 1, got ${proc.status} (stderr: ${proc.stderr})`,
+            );
+            const lines = (proc.stdout ?? '')
+                .trim()
+                .split(/\r?\n/)
+                .filter(Boolean)
+                .map((line) => JSON.parse(line) as { type?: string; status?: string; eligible?: number });
+            assert.ok(lines.length >= 1, `Expected NDJSON output from validate_ci.py, got: ${proc.stdout}`);
+            const terminal = lines.find((entry) => entry.type === 'terminal');
+            assert.ok(
+                terminal,
+                `Expected terminal record in validate_ci.py NDJSON output: ${proc.stdout.slice(0, 400)}`,
+            );
+            assert.equal(terminal.status, 'complete');
+            assert.ok(
+                (terminal.eligible ?? 0) >= 1,
+                `Expected >= 1 eligible source in e2e_demo: ${JSON.stringify(terminal)}`,
+            );
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
     });
 });

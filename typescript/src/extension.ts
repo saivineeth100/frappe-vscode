@@ -77,6 +77,7 @@ function registerBenchFileWatcher(
                   new vscode.RelativePattern(watchRoot, 'sites/apps.txt'),
                   new vscode.RelativePattern(watchRoot, 'sites/apps.json'),
                   new vscode.RelativePattern(watchRoot, 'sites/currentsite.txt'),
+                  new vscode.RelativePattern(watchRoot, 'sites/common_site_config.json'),
                   new vscode.RelativePattern(watchRoot, 'sites/*/apps.txt'),
                   new vscode.RelativePattern(watchRoot, 'sites/*/site_config.json'),
               ]

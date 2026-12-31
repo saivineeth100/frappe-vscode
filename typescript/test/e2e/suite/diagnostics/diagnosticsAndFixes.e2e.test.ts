@@ -93,17 +93,17 @@ suite('Diagnostics - Live Rules, Suppression, CodeActions, Fix All & Policy Sett
         const fixableSrc = [
             'import frappe',
             '',
-            'def read_setting():',
-            '    return frappe.db.get_value("E2E Demo Settings", None, "default_prefix")',
+            'def read_items():',
+            '    return frappe.get_all("E2E Demo Item", limit_start=0)',
             '',
         ].join('\n');
 
         await withTempBenchFile(fixTemp, fixableSrc, async (_fp, doc) => {
             await waitFor(
-                'FR-DT-004 diagnostic on Single DocType get_value',
+                'FR-API-003 diagnostic on deprecated limit_start kwarg',
                 () => {
                     const codes = getDiagnosticCodes(doc.uri);
-                    return codes.includes('FR-DT-004') ? codes : undefined;
+                    return codes.includes('FR-API-003') ? codes : undefined;
                 },
                 25_000,
                 300,
@@ -111,12 +111,12 @@ suite('Diagnostics - Live Rules, Suppression, CodeActions, Fix All & Policy Sett
 
             await vscode.commands.executeCommand('frappe-vscode.fixAllDiagnostics');
             await waitFor(
-                'fixAllDiagnostics rewrites frappe.db.get_value to get_single_value',
-                () => (doc.getText().includes('get_single_value') ? true : undefined),
+                'fixAllDiagnostics rewrites limit_start to offset',
+                () => (doc.getText().includes('offset=0') ? true : undefined),
                 15_000,
                 250,
             );
-            assert.ok(doc.getText().includes('get_single_value'));
+            assert.ok(doc.getText().includes('offset=0'));
         });
     });
 

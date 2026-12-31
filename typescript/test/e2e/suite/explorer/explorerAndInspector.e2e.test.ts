@@ -91,16 +91,24 @@ suite('Explorer - TreeView, FTS5 Search, DocType Inspector, Graph & Reports', ()
         assert.ok((inspPayload.tabs.hooks.extend_doctype_class ?? []).length >= 1);
         assert.ok(inspPayload.tabs.graph.edges.length >= 1);
 
-        const graphPayload = await client.sendRequest<{ root: string; nodes: unknown[]; edges: unknown[] }>(
-            'frappe/doctypeGraph',
-            { doctype: 'E2E Demo Item' },
-        );
-        assert.equal(graphPayload.root, 'E2E Demo Item');
-        assert.ok(graphPayload.nodes.length >= 2);
+        const graphPayload = await client.sendRequest<{
+            center?: { doctype?: string };
+            outgoing?: unknown[];
+            incoming?: unknown[];
+        }>('frappe/doctypeGraph', { doctype: 'E2E Demo Item' });
+        assert.equal(graphPayload.center?.doctype, 'E2E Demo Item');
+        assert.ok(Array.isArray(graphPayload.outgoing) && graphPayload.outgoing.length >= 2);
 
+        const reportJsonPath = path.join(
+            env.e2eAppPkg,
+            'e2e_demo',
+            'report',
+            'e2e_sales_report',
+            'e2e_sales_report.json',
+        );
         const reportPayload = await client.sendRequest<{ report_name?: string; name?: string; ref_doctype?: string }>(
             'frappe/reportDetail',
-            { report: 'E2E Sales Report' },
+            { jsonPath: reportJsonPath },
         );
         assert.equal(reportPayload.ref_doctype, 'E2E Demo Item');
 

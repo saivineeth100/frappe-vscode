@@ -1,5 +1,5 @@
 import * as assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
@@ -48,14 +48,14 @@ suite('Testing & Logs - Real Frappe Test Explorer & Bench Logs', () => {
         assert.ok(labels.includes('test_item_code_exists_in_meta'));
 
         await vscode.commands.executeCommand('frappe-vscode.ungroupTestsByModule');
-        assert.equal(ctrl.treeLayout, 'flat');
+        assert.equal(ctrl.treeLayout, 'flatFiles');
 
         await vscode.commands.executeCommand('frappe-vscode.groupTestsByModule');
-        assert.equal(ctrl.treeLayout, 'module');
+        assert.equal(ctrl.treeLayout, 'byModule');
     });
 
     test('executes real bench run-tests for e2e_demo on live MariaDB + Redis and verifies bench logs', async () => {
-        const output = execFileSync(
+        const proc = spawnSync(
             'bench',
             [
                 '--site',
@@ -70,7 +70,9 @@ suite('Testing & Logs - Real Frappe Test Explorer & Bench Logs', () => {
                 timeout: 90_000,
             },
         );
-        assert.match(output, /OK|Ran 1 test/i, `Expected passing real Frappe test output, got:\n${output}`);
+        const combined = `${proc.stdout ?? ''}\n${proc.stderr ?? ''}`;
+        assert.equal(proc.status, 0, `Expected bench run-tests exit code 0, got ${proc.status}:\n${combined}`);
+        assert.match(combined, /OK|Ran 1 test/i, `Expected passing real Frappe test output, got:\n${combined}`);
 
         const webLog = path.join(env.benchDir, 'logs', 'web.log');
         assert.ok(fs.existsSync(webLog), `Expected bench log file at ${webLog}`);

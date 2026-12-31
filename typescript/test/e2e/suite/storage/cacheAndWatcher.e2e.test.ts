@@ -59,8 +59,8 @@ suite('Storage - Cache Management, Index Statistics & Incremental File Watcher',
                 'utf-8',
             );
 
-            await withTempBenchFile(probePy, 'import frappe\nfrappe.get_all("")\n', async (_fp, doc) => {
-                const pos = new vscode.Position(1, doc.lineAt(1).text.indexOf('""') + 1);
+            await withTempBenchFile(probePy, 'import frappe\nfrappe.get_all("E2E Watcher")\n', async (_fp, doc) => {
+                const pos = new vscode.Position(1, doc.lineAt(1).text.indexOf('"E2E Watcher"') + '"E2E Watcher'.length);
                 await waitFor(
                     'E2E Watcher Doc to appear in live LSP completions via file watcher',
                     async () => {
@@ -68,7 +68,6 @@ suite('Storage - Cache Management, Index Statistics & Incremental File Watcher',
                             'vscode.executeCompletionItemProvider',
                             doc.uri,
                             pos,
-                            '"',
                         );
                         const labels = (res?.items ?? []).map((i) =>
                             typeof i.label === 'string' ? i.label : i.label.label,

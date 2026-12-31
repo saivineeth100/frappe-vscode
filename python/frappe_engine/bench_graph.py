@@ -358,13 +358,16 @@ def _read_apps_txt(sites_dir: pathlib.Path, roots: Sequence[str]) -> list[str]:
 
 def _read_current_site(sites_dir: pathlib.Path, roots: Sequence[str]) -> str | None:
     site_file = sites_dir / "currentsite.txt"
-    if not site_file.is_file():
-        return None
-    try:
-        val = safe_read_text(site_file, roots, max_bytes=4096).strip()
-        return val or None
-    except (OSError, SensitivePathError, FileTooLargeError):
-        return None
+    if site_file.is_file():
+        try:
+            val = safe_read_text(site_file, roots, max_bytes=4096).strip()
+            if val:
+                return val
+        except (OSError, SensitivePathError, FileTooLargeError):
+            pass
+    from .site_context import read_common_default_site
+
+    return read_common_default_site(sites_dir)
 
 
 def _locate_installed_package_root(pkg_name: str) -> pathlib.Path | None:

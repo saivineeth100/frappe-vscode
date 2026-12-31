@@ -73,6 +73,7 @@ start = max(0, int(sys.argv[5])) if len(sys.argv) > 5 else 0
 fields = json.loads(fields_json)
 limit = max(1, min(100, int(limit_str)))
 import frappe
+import frappe.client
 frappe.init(site=site_name)
 frappe.connect()
 try:

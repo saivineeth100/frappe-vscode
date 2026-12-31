@@ -109,6 +109,29 @@ class TestBenchEngine(unittest.TestCase):
             self.assertIn("solo_app", solo_disc.app_order)
             self.assertEqual(solo_disc.app_versions["solo_app"], "1.0.0")
 
+    def test_discover_bench_reads_v16_default_site_from_common_site_config(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bench = pathlib.Path(tmp) / "frappe-bench"
+            _write(bench / "Procfile", "web: bench serve\n")
+            _write(bench / "sites" / "apps.txt", "frappe\n")
+            _write(bench / "sites" / "v16.localhost" / "site_config.json", json.dumps({"db_name": "test"}))
+            _write(
+                bench / "sites" / "common_site_config.json",
+                json.dumps({"default_site": "v16.localhost", "db_password": "secret"}),
+            )
+            _write(bench / "apps" / "frappe" / "frappe" / "__init__.py", '__version__ = "16.0.0"\n')
+
+            disc = discover_bench([str(bench)])
+            self.assertEqual(disc.default_site, "v16.localhost")
+
+            # Invalid traversal site name in common_site_config.json is safely rejected
+            _write(
+                bench / "sites" / "common_site_config.json",
+                json.dumps({"default_site": "../etc"}),
+            )
+            disc_bad = discover_bench([str(bench)])
+            self.assertIsNone(disc_bad.default_site)
+
     def test_sqlite_wal_cache_schema_rebuild_and_pruning(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)

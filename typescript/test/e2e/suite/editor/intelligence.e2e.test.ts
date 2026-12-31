@@ -18,13 +18,14 @@ suite('Editor - Language Intelligence (Completions, Hover, Navigation, Symbols, 
         doc: vscode.TextDocument,
         line: number,
         needle: string,
-        trigger: string,
+        trigger: string | undefined,
         expected: string[],
+        cursorOffsetInNeedle = 1,
     ): Promise<void> {
         const lineText = doc.lineAt(line).text;
-        const col = lineText.indexOf(needle) + 1;
-        assert.ok(col > 0, `Could not find ${needle} on line ${line}: ${lineText}`);
-        const pos = new vscode.Position(line, col);
+        const startIdx = lineText.indexOf(needle);
+        assert.ok(startIdx >= 0, `Could not find ${needle} on line ${line}: ${lineText}`);
+        const pos = new vscode.Position(line, startIdx + cursorOffsetInNeedle);
         const list = await waitFor(
             `completions for ${needle} on line ${line}`,
             async () => {
@@ -59,31 +60,33 @@ suite('Editor - Language Intelligence (Completions, Hover, Navigation, Symbols, 
         const pySrc = [
             'import frappe',
             'frappe.get_all("")',
-            "frappe.get_all('')",
+            'frappe.get_all("E2E")',
+            "frappe.get_all('Use')",
             'frappe.get_all("E2E Demo Item", fields=[""])',
             'frappe.get_doc({"doctype": "E2E Demo Item", ""})',
-            'frappe.get_all("E2E Demo Item", filters=[[""]])',
+            'frappe.get_all("E2E Demo Item", filters=[["E2E Demo Item", ""]])',
             '',
         ].join('\n');
 
         await withTempBenchFile(pyTemp, pySrc, async (_fp, doc) => {
-            await assertQuotedCompletions(doc, 1, '""', '"', ['E2E Demo Item', 'User', 'ToDo']);
-            await assertQuotedCompletions(doc, 2, "''", "'", ['E2E Demo Item', 'User']);
-            await assertQuotedCompletions(doc, 3, '""', '"', ['item_code', 'amount', 'custom_priority']);
-            await assertQuotedCompletions(doc, 4, '""}', '"', ['item_code', 'amount', 'custom_priority']);
-            await assertQuotedCompletions(doc, 5, '""', '"', ['item_code', 'User']);
+            await assertQuotedCompletions(doc, 1, '""', '"', ['Access Log', 'Activity Log']);
+            await assertQuotedCompletions(doc, 2, '"E2E"', undefined, ['E2E Demo Item'], 4);
+            await assertQuotedCompletions(doc, 3, "'Use'", undefined, ['User'], 4);
+            await assertQuotedCompletions(doc, 4, '""', '"', ['item_code', 'amount', 'custom_priority']);
+            await assertQuotedCompletions(doc, 5, '""}', '"', ['item_code', 'amount', 'custom_priority']);
+            await assertQuotedCompletions(doc, 6, '""', '"', ['item_code', 'amount', 'custom_priority']);
         });
 
         const jsTemp = path.join(env.e2eAppPkg, '_e2e_tmp_completions.js');
         const jsSrc = [
-            'frappe.ui.form.on("")',
+            'frappe.ui.form.on("E2E")',
             'frappe.db.get_list("E2E Demo Item", { fields: [""] })',
             'frappe.ui.form.on("E2E Demo Item", { refresh(frm) { frm.set_value("", 1); } });',
             '',
         ].join('\n');
 
         await withTempBenchFile(jsTemp, jsSrc, async (_fp, doc) => {
-            await assertQuotedCompletions(doc, 0, '""', '"', ['E2E Demo Item', 'User']);
+            await assertQuotedCompletions(doc, 0, '"E2E"', undefined, ['E2E Demo Item'], 4);
             await assertQuotedCompletions(doc, 1, '""', '"', ['item_code', 'amount', 'custom_priority']);
             await assertQuotedCompletions(doc, 2, '""', '"', ['item_code', 'amount', 'custom_priority']);
         });

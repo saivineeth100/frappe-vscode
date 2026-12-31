@@ -285,6 +285,7 @@ class TestLiveWorkbenchDecouplingAndRoutes(unittest.TestCase):
         self.assertNotIn("frappe.get_all", _HARDCODED_READONLY_CUSTOMIZATIONS_SCRIPT)
         self.assertNotIn("ignore_permissions", _HARDCODED_READONLY_CUSTOMIZATIONS_SCRIPT)
         self.assertIn("frappe.get_list", _HARDCODED_READONLY_CUSTOMIZATIONS_SCRIPT)
+        self.assertIn("import frappe.client", _HARDCODED_READONLY_PEEK_SCRIPT)
         self.assertIn("frappe.client.get_list", _HARDCODED_READONLY_PEEK_SCRIPT)
         self.assertIn("limit_start=start", _HARDCODED_READONLY_PEEK_SCRIPT)
 

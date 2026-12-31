@@ -1,7 +1,7 @@
 import * as assert from 'node:assert/strict';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { activateAndWaitForReady, getE2eEnv, openAndShow, waitFor } from '../_helpers';
+import { activateAndWaitForReady, getE2eEnv, openAndShow, waitFor, withTempBenchFile } from '../_helpers';
 
 suite('Editor - Jinja Templates, SQL Preview, Rename Impact, Translations & Scaffolds', () => {
     const env = getE2eEnv();
@@ -35,28 +35,42 @@ suite('Editor - Jinja Templates, SQL Preview, Rename Impact, Translations & Scaf
     });
 
     test('opens Static SQL Preview markdown for both mariadb and postgres dialects', async () => {
-        const pyPath = path.join(env.e2eAppPkg, 'e2e_demo', 'doctype', 'e2e_demo_item', 'e2e_demo_item.py');
-        const { doc, editor } = await openAndShow(pyPath);
-        const sqlLine = doc
-            .getText()
-            .split(/\r?\n/)
-            .findIndex((l) => l.includes('frappe.get_all('));
-        assert.ok(sqlLine >= 0, 'e2e_demo_item.py must contain a frappe.get_all call');
-        editor.selection = new vscode.Selection(sqlLine, 16, sqlLine, 16);
+        const sqlTemp = path.join(env.e2eAppPkg, '_e2e_tmp_sql_preview.py');
+        const staticQuerySrc = [
+            'import frappe',
+            '',
+            'def query_demo():',
+            '    return frappe.get_all(',
+            '        "E2E Demo Item",',
+            '        fields=["name", "item_code", "amount"],',
+            '        filters={"item_code": "E2E-ITEM-001"},',
+            '        limit=5,',
+            '    )',
+            '',
+        ].join('\n');
 
-        await vscode.commands.executeCommand('frappe-vscode.previewStaticSql', 'mariadb');
-        const mariaDoc = vscode.workspace.textDocuments.find(
-            (d) => d.languageId === 'markdown' && d.getText().includes('tabE2E Demo Item'),
-        );
-        assert.ok(mariaDoc, 'Expected mariadb static SQL preview containing tabE2E Demo Item');
+        await withTempBenchFile(sqlTemp, staticQuerySrc, async (fp, doc, editor) => {
+            const sqlLine = doc
+                .getText()
+                .split(/\r?\n/)
+                .findIndex((l) => l.includes('frappe.get_all('));
+            assert.ok(sqlLine >= 0, 'temp file must contain a static frappe.get_all call');
+            editor.selection = new vscode.Selection(sqlLine, 15, sqlLine, 15);
 
-        await openAndShow(pyPath);
-        vscode.window.activeTextEditor!.selection = new vscode.Selection(sqlLine, 16, sqlLine, 16);
-        await vscode.commands.executeCommand('frappe-vscode.previewStaticSql', 'postgres');
-        const pgDoc = vscode.workspace.textDocuments.find(
-            (d) => d.languageId === 'markdown' && d.getText().includes('"tabE2E Demo Item"'),
-        );
-        assert.ok(pgDoc, 'Expected postgres static SQL preview containing quoted "tabE2E Demo Item"');
+            await vscode.commands.executeCommand('frappe-vscode.previewStaticSql', 'mariadb');
+            const mariaDoc = vscode.workspace.textDocuments.find(
+                (d) => d.languageId === 'markdown' && d.getText().includes('`tabE2E Demo Item`'),
+            );
+            assert.ok(mariaDoc, 'Expected mariadb static SQL preview containing `tabE2E Demo Item`');
+
+            await openAndShow(fp);
+            vscode.window.activeTextEditor!.selection = new vscode.Selection(sqlLine, 15, sqlLine, 15);
+            await vscode.commands.executeCommand('frappe-vscode.previewStaticSql', 'postgres');
+            const pgDoc = vscode.workspace.textDocuments.find(
+                (d) => d.languageId === 'markdown' && d.getText().includes('"tabE2E Demo Item"'),
+            );
+            assert.ok(pgDoc, 'Expected postgres static SQL preview containing quoted "tabE2E Demo Item"');
+        });
     });
 
     test('computes read-only Rename Impact Preview and Translation Catalogue Lookup over live LSP', async () => {
@@ -95,7 +109,7 @@ suite('Editor - Jinja Templates, SQL Preview, Rename Impact, Translations & Scaf
         const client = api.getClient()!;
 
         const patchPlan = await client.sendRequest<{ ok: boolean; operations: unknown[] }>('frappe/scaffolds/prepare', {
-            kind: 'patch',
+            kind: 'new_patch',
             params: { app: 'e2e_demo', name: 'backfill_codes', phase: 'post_model_sync' },
         });
         assert.equal(patchPlan.ok, true);
