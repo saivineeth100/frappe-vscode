@@ -137,6 +137,7 @@ export default defineConfig({
         '--disable-updates',
         '--no-sandbox',
         '--disable-gpu',
+        '--disable-dev-shm-usage',
     ],
     env: {
         FRAPPE_E2E_BENCH: benchDir,

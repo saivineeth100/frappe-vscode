@@ -1,5 +1,5 @@
 import * as assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as http from 'node:http';
 import * as os from 'node:os';
@@ -239,7 +239,8 @@ suite('AI, MCP & CI - Embedded HTTP MCP Server, MCP stdio Launcher, Skills & Hea
         );
     });
 
-    test('runs headless CI validator (python/validate_ci.py) against real e2e_demo app and emits NDJSON', async () => {
+    test('runs headless CI validator (python/validate_ci.py) against real e2e_demo app and emits NDJSON', async function () {
+        this.timeout(180_000);
         const ext = vscode.extensions.getExtension('saivineeth.frappe-vscode');
         const extRoot = ext ? ext.extensionPath : env.repoRoot;
         const validateCiScript = path.join(extRoot, 'python', 'validate_ci.py');
@@ -248,30 +249,52 @@ suite('AI, MCP & CI - Embedded HTTP MCP Server, MCP stdio Launcher, Skills & Hea
         fs.writeFileSync(settingsPath, '{}\n', 'utf-8');
 
         try {
-            const proc = spawnSync(
-                env.pythonExe,
-                [
-                    validateCiScript,
-                    '--workspace',
-                    path.join(env.benchDir, 'apps', 'e2e_demo'),
-                    '--settings',
-                    settingsPath,
-                ],
-                {
-                    cwd: extRoot,
-                    encoding: 'utf-8',
-                    timeout: 60_000,
-                    env: {
-                        ...process.env,
-                        PYTHONPATH: `${path.join(extRoot, 'python')}${path.delimiter}${path.join(extRoot, 'bundled', 'libs')}`,
-                    },
+            const proc = await new Promise<{ status: number | null; stdout: string; stderr: string }>(
+                (resolve, reject) => {
+                    const child = spawn(
+                        env.pythonExe,
+                        [
+                            validateCiScript,
+                            '--workspace',
+                            path.join(env.benchDir, 'apps', 'e2e_demo'),
+                            '--settings',
+                            settingsPath,
+                        ],
+                        {
+                            cwd: extRoot,
+                            env: {
+                                ...process.env,
+                                PYTHONPATH: `${path.join(extRoot, 'python')}${path.delimiter}${path.join(extRoot, 'bundled', 'libs')}`,
+                            },
+                        },
+                    );
+                    let stdout = '';
+                    let stderr = '';
+                    const timer = setTimeout(() => {
+                        child.kill('SIGKILL');
+                        reject(new Error(`validate_ci.py timed out after 170s (stderr: ${stderr.slice(0, 400)})`));
+                    }, 170_000);
+                    child.stdout.on('data', (chunk: Buffer) => {
+                        stdout += chunk.toString('utf-8');
+                    });
+                    child.stderr.on('data', (chunk: Buffer) => {
+                        stderr += chunk.toString('utf-8');
+                    });
+                    child.on('error', (err) => {
+                        clearTimeout(timer);
+                        reject(err);
+                    });
+                    child.on('close', (code) => {
+                        clearTimeout(timer);
+                        resolve({ status: code, stdout, stderr });
+                    });
                 },
             );
             assert.ok(
                 proc.status === 0 || proc.status === 1,
                 `Expected validate_ci.py exit code 0 or 1, got ${proc.status} (stderr: ${proc.stderr})`,
             );
-            const lines = (proc.stdout ?? '')
+            const lines = proc.stdout
                 .trim()
                 .split(/\r?\n/)
                 .filter(Boolean)

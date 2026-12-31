@@ -28,6 +28,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+    shm_size: 512mb
     user: root
     command: >
       bash -c 'chown -R frappe:frappe /home/frappe/bench-data /workspace/frappe-vscode/.venv && exec sleep infinity'

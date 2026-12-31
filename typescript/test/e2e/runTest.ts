@@ -395,6 +395,7 @@ async function main(): Promise<void> {
                 '--disable-updates',
                 '--no-sandbox',
                 '--disable-gpu',
+                '--disable-dev-shm-usage',
             ],
             extensionTestsEnv: {
                 FRAPPE_E2E_BENCH: benchDir,
