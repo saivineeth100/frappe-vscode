@@ -83,3 +83,18 @@ test('AGENTS.md TDD section documents the useE2eLifecycle E2E pattern', () => {
         'AGENTS.md must warn against wrapping suite/test so VS Code Test Explorer discovery keeps working',
     );
 });
+
+test('.vscode-test.mjs uses --flag=value syntax for extensions-dir and user-data-dir so Debug mode opens a single folder', () => {
+    const cfgPath = path.join(REPO_ROOT, '.vscode-test.mjs');
+    const src = fs.readFileSync(cfgPath, 'utf-8');
+    assert.match(
+        src,
+        /`--extensions-dir=\$\{extensionsDir\}`/,
+        '.vscode-test.mjs must pass --extensions-dir=${extensionsDir} as a single arg (split args make Debug mode open an Untitled Workspace that blocks window close)',
+    );
+    assert.match(
+        src,
+        /`--user-data-dir=\$\{userDataDir\}`/,
+        '.vscode-test.mjs must pass --user-data-dir=${userDataDir} as a single arg (split args make Debug mode open an Untitled Workspace that blocks window close)',
+    );
+});

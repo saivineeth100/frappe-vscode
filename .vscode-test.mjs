@@ -129,10 +129,11 @@ export default defineConfig({
         timeout: 120_000,
     },
     launchArgs: [
-        '--extensions-dir',
-        extensionsDir,
-        '--user-data-dir',
-        userDataDir,
+        // Must use `--flag=value` (single arg) because VS Code's extensionHost debugger
+        // (rawDebugSession.ts) only parses `--key=value`; split args turn the paths into
+        // extra workspace folders, creating an "Untitled (Workspace)" that prompts on close.
+        `--extensions-dir=${extensionsDir}`,
+        `--user-data-dir=${userDataDir}`,
         '--disable-workspace-trust',
         '--skip-welcome',
         '--skip-release-notes',
