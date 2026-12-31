@@ -16,6 +16,79 @@ export const FRAPPE_NB_ERROR_MARKER = '__FRAPPE_NB_ERROR__:';
 export const MAX_NOTEBOOK_TABLE_ROWS = 100;
 const MAX_TABLE_CELL_CHARS = 120;
 
+export const ISOLATED_CELL_HARNESS = `
+import ast, json, sys, traceback
+site_name = sys.argv[1]
+code = sys.stdin.read()
+import frappe
+frappe.init(site=site_name)
+frappe.connect()
+def _default_json(obj):
+    if hasattr(obj, "as_dict") and callable(obj.as_dict):
+        try:
+            return obj.as_dict()
+        except Exception:
+            pass
+    return str(obj)
+try:
+    ns = {"frappe": frappe, "__name__": "__main__"}
+    tree = ast.parse(code, "<frappe-notebook-cell>", "exec")
+    last_expr = None
+    if tree.body and isinstance(tree.body[-1], ast.Expr):
+        last_expr = ast.Expression(tree.body.pop().value)
+    if tree.body:
+        exec(compile(tree, "<frappe-notebook-cell>", "exec"), ns, ns)
+    if last_expr is not None:
+        val = eval(compile(last_expr, "<frappe-notebook-cell>", "eval"), ns, ns)
+        if val is not None:
+            sys.stdout.flush()
+            print(${JSON.stringify(FRAPPE_NB_RESULT_MARKER)} + json.dumps(val, default=_default_json), flush=True)
+except Exception as exc:
+    sys.stdout.flush()
+    err_payload = {
+        "name": type(exc).__name__,
+        "message": str(exc),
+        "stack": traceback.format_exc(),
+    }
+    print(${JSON.stringify(FRAPPE_NB_ERROR_MARKER)} + json.dumps(err_payload), flush=True)
+    sys.exit(1)
+finally:
+    frappe.destroy()
+`.trim();
+
+export interface NotebookCellStatusBarDescriptor {
+    readonly text: string;
+    readonly tooltip: string;
+    readonly alignment: 'left' | 'right';
+    readonly command?: string;
+}
+
+/**
+ * Pure status bar model for `.frappenb` Python cells so the active-site badge
+ * links directly to the registered `${serverId}.switchSite` command.
+ */
+export function buildNotebookCellStatusBarModel(
+    serverId: string,
+    activeSite?: string,
+): [NotebookCellStatusBarDescriptor, NotebookCellStatusBarDescriptor] {
+    const site = activeSite?.trim() || undefined;
+    return [
+        {
+            text: site ? `$(globe) Site: ${site}` : '$(warning) Select Frappe Site',
+            tooltip: site
+                ? `Active Frappe site for isolated cell execution (${site}). Click to switch site.`
+                : 'No active Frappe site selected. Click to choose a site.',
+            alignment: 'left',
+            command: `${serverId}.switchSite`,
+        },
+        {
+            text: '$(shield) Isolated · Confirms',
+            tooltip: 'Each cell runs in a fresh isolated bench Python process after explicit confirmation.',
+            alignment: 'right',
+        },
+    ];
+}
+
 export interface FrappeNotebookCell {
     id: string;
     language: 'python' | 'markdown';

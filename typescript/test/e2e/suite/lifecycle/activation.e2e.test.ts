@@ -44,6 +44,21 @@ suite('Lifecycle - Activation, Commands, Restart & App Toggles', () => {
             assert.equal(resolvedExtPath, resolvedRepoRoot);
         }
 
+        const requiredWebviewAssets = [
+            path.join('dist', 'webview', 'frappe-webview.js'),
+            path.join('dist', 'webview', 'frappe-webview.css'),
+            path.join('dist', 'webview', 'view-bench-dashboard.js'),
+            path.join('dist', 'webview', 'view-doctype-inspector.js'),
+            path.join('dist', 'webview', 'view-doctype-graph.js'),
+            path.join('dist', 'webview', 'view-site-workbench.js'),
+        ];
+        for (const relAsset of requiredWebviewAssets) {
+            assert.ok(
+                fs.existsSync(path.join(resolvedExtPath, relAsset)),
+                `Active extension payload missing required React webview asset: ${relAsset}`,
+            );
+        }
+
         const pkgPath = path.join(resolvedExtPath, 'package.json');
         const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8')) as {
             contributes: { commands: Array<{ command: string }> };
@@ -57,6 +72,10 @@ suite('Lifecycle - Activation, Commands, Restart & App Toggles', () => {
         const registered = new Set(await vscode.commands.getCommands(true));
         const missing = contributedCommands.filter((cmd) => !registered.has(cmd));
         assert.deepEqual(missing, [], `Missing registered commands in Extension Host: ${missing.join(', ')}`);
+        assert.ok(
+            registered.has('frappe-vscode.switchSite'),
+            'frappe-vscode.switchSite must be registered for notebook cell status bar site switching',
+        );
 
         const helper = api.getTreeViewHelper()!;
         assert.ok(helper.lastAppCount >= 2, `Expected >= 2 real apps (frappe + e2e_demo), got ${helper.lastAppCount}`);

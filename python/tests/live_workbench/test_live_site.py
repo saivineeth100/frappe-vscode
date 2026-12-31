@@ -461,5 +461,91 @@ class TestLiveWorkbenchDecouplingAndRoutes(unittest.TestCase):
             self.assertFalse(r_cmp["ok"])
             self.assertIn("timed out", r_cmp["error"].lower())
 
+    def test_react_workbench_protocol_response_contracts(self) -> None:
+        # 1. Peek pagination contract (`start`, `rows`, `truncated`, `byte_length`)
+        def fake_peek_runner(cmd, **kwargs):
+            return _LwNS(
+                returncode=0,
+                stdout='__FRAPPE_JSON__:{"rows": [{"name": "TD-21", "description": "Page 2"}]}',
+                stderr="",
+            )
+
+        bridge = _LwBridge(self.engine, allow_bench_execution=True, runner=fake_peek_runner)
+        peeked = handle_peek_records(
+            self.engine,
+            {
+                "site": "dev.local",
+                "doctype": "ToDo",
+                "fields": ["name", "description"],
+                "limit": 20,
+                "start": 20,
+                "execute": True,
+                "userConfirmed": True,
+            },
+            bridge=bridge,
+        )
+        self.assertTrue(peeked["ok"])
+        self.assertEqual(peeked["start"], 20)
+        self.assertIsInstance(peeked["byte_length"], int)
+        self.assertIn("truncated", peeked)
+        self.assertEqual(peeked["rows"][0]["name"], "TD-21")
+
+        # 2. Zero-diff compareMetadata response contract
+        in_sync = handle_compare_metadata(
+            self.engine,
+            {
+                "site": "dev.local",
+                "doctype": "ToDo",
+                "liveFields": [
+                    {"fieldname": "description", "fieldtype": "Data", "label": "Description"},
+                ],
+            },
+            bridge=bridge,
+        )
+        self.assertTrue(in_sync["ok"])
+        self.assertEqual(in_sync["diffs"], [])
+
+        # 3. Diff entry fields match MetadataDiffEntry in site_workbench/protocol.ts
+        drifted = handle_compare_metadata(
+            self.engine,
+            {
+                "site": "dev.local",
+                "doctype": "ToDo",
+                "liveFields": [
+                    {"fieldname": "description", "fieldtype": "Data", "label": "Live Description"},
+                ],
+            },
+            bridge=bridge,
+        )
+        self.assertTrue(drifted["ok"])
+        self.assertGreaterEqual(len(drifted["diffs"]), 1)
+        diff_item = drifted["diffs"][0]
+        for key in (
+            "kind",
+            "fieldname",
+            "property_name",
+            "workspace_present",
+            "workspace_value",
+            "live_present",
+            "live_value",
+        ):
+            self.assertIn(key, diff_item)
+
+        # 4. prepareEndpoint contract fields match EndpointPreparedData
+        prep = handle_prepare_endpoint(
+            self.engine,
+            {
+                "origin": "http://localhost:8000",
+                "site": "dev.local",
+                "principal": "Administrator",
+                "dottedEndpoint": "frappe.desk.query_report.run",
+                "verb": "POST",
+            },
+        )
+        self.assertTrue(prep["ok"])
+        for key in ("confirmation_id", "url", "method", "site", "dotted_endpoint", "resolved_endpoint"):
+            self.assertIn(key, prep)
+
+
 if __name__ == "__main__":
     unittest.main()

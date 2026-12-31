@@ -229,3 +229,72 @@ test('SLA-4 Webview lifecycle memory check: 1,000 open/close cycles stay <= 64 M
     assert.equal(registry.activeCount, 0);
     assert.ok(growthMiB <= 64, `SLA-4 breached: 1,000 webview cycles grew heap by ${growthMiB.toFixed(2)} MiB`);
 });
+
+test('renderReactWebviewHtml enforces strict nonce CSP, preloads active chunk, filters rootDataAttrs, and never leaks nonce in data-*', async () => {
+    const { renderReactWebviewHtml, VIEW_CHUNK_FILE, WEBVIEW_ENTRY_JS, WEBVIEW_STYLE_CSS, WebviewKind } =
+        await import('../../src/views/webview_shell_html.ts');
+
+    const security = buildStrictCsp('vscode-webview://origin');
+    const html = renderReactWebviewHtml({
+        viewKind: WebviewKind.DocTypeGraph,
+        title: 'Graph "Quotes" <script>alert(1)</script>',
+        loadingMessage: 'Loading <b>graph</b>…',
+        security,
+        assets: {
+            scriptUri: `vscode-webview://origin/dist/webview/${WEBVIEW_ENTRY_JS}`,
+            styleUri: `vscode-webview://origin/dist/webview/${WEBVIEW_STYLE_CSS}`,
+            assetBaseUri: 'vscode-webview://origin/dist/webview/',
+            chunkUri: `vscode-webview://origin/dist/webview/${VIEW_CHUNK_FILE[WebviewKind.DocTypeGraph]}`,
+        },
+        rootDataAttrs: {
+            'initial-mode': 'graph',
+            'bad key" onclick="evil': 'ignored',
+        },
+    });
+
+    // Strict CSP keeps single quotes intact (never entity-encoded as &#39;)
+    assert.match(html, /content="default-src 'none';[^"]*script-src 'nonce-[A-Za-z0-9+/=]+'/);
+    assert.ok(!html.includes('&#39;nonce-'), 'CSP single quotes must never be HTML-encoded');
+    assert.ok(html.includes('data-view="doctype-graph"'));
+    assert.ok(html.includes('data-asset-base="vscode-webview://origin/dist/webview/"'));
+    assert.ok(html.includes('data-initial-mode="graph"'));
+    assert.ok(!html.includes('onclick'), 'Unsafe rootDataAttrs keys must be dropped');
+    assert.ok(!html.includes('data-nonce'), 'CSP nonce must never be duplicated into data-* attributes');
+    assert.match(
+        html,
+        new RegExp(
+            `<link rel="preload" as="script" nonce="${security.nonce.replace(/[+/=]/g, '\\$&')}" href="vscode-webview://origin/dist/webview/view-doctype-graph\\.js" />`,
+        ),
+    );
+    assert.ok(!html.includes('<script>alert(1)</script>'));
+    assert.ok(!html.includes('<b>graph</b>'));
+});
+
+test('unified React webview entrypoint lazy-loads every WebviewKind chunk and reads nonce via document.currentScript', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const { VIEW_CHUNK_FILE, WebviewKind } = await import('../../src/views/webview_shell_html.ts');
+    const { REPO_ROOT } = await import('../_helpers/paths.ts');
+
+    const indexSrc = fs.readFileSync(path.join(REPO_ROOT, 'typescript', 'webview', 'index.tsx'), 'utf8');
+    const bootstrapSrc = fs.readFileSync(path.join(REPO_ROOT, 'typescript', 'webview', 'webpackBootstrap.ts'), 'utf8');
+    const kindSrc = fs.readFileSync(path.join(REPO_ROOT, 'typescript', 'src', 'views', 'webview_kind.ts'), 'utf8');
+
+    assert.ok(
+        indexSrc.trimStart().startsWith("import './webpackBootstrap';"),
+        'webpackBootstrap must be imported first before any dynamic import()',
+    );
+    assert.ok(bootstrapSrc.includes('document.currentScript'), 'webpackBootstrap must read nonce from currentScript');
+    assert.ok(bootstrapSrc.includes('__webpack_nonce__'), 'webpackBootstrap must set __webpack_nonce__');
+    assert.ok(bootstrapSrc.includes('__webpack_public_path__'), 'webpackBootstrap must set __webpack_public_path__');
+    assert.ok(!kindSrc.includes('node:'), 'webview_kind.ts must remain browser-safe with zero Node imports');
+    assert.ok(!kindSrc.includes("'vscode'"), 'webview_kind.ts must remain browser-safe with zero vscode imports');
+
+    for (const kind of Object.values(WebviewKind)) {
+        const chunkBase = VIEW_CHUNK_FILE[kind].replace(/\.js$/, '');
+        assert.ok(
+            indexSrc.includes(`webpackChunkName: "${chunkBase}"`),
+            `typescript/webview/index.tsx must lazy-load chunk "${chunkBase}" for WebviewKind "${kind}"`,
+        );
+    }
+});

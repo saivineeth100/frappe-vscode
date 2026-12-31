@@ -5,12 +5,12 @@ import * as vscode from 'vscode';
 import { EffectGateway } from '../commands/effects';
 import { requestThemedApproval } from '../common/approvalPrompt';
 import {
+    buildNotebookCellStatusBarModel,
     buildStructuredNotebookOutputs,
     deserializeFrappeNotebook,
     executeNotebookCellWithConfirmation,
-    FRAPPE_NB_ERROR_MARKER,
-    FRAPPE_NB_RESULT_MARKER,
     FrappeNotebookCell,
+    ISOLATED_CELL_HARNESS,
     NotebookCellConfirmationContext,
     NotebookOutputKind,
     parseIsolatedCellOutput,
@@ -20,46 +20,6 @@ import {
 
 export const FRAPPE_NOTEBOOK_TYPE = 'frappe-vscode.notebook';
 export const FRAPPE_NOTEBOOK_CONTROLLER_ID = 'frappe-vscode.notebook.controller';
-
-const ISOLATED_CELL_HARNESS = `
-import ast, json, sys, traceback
-site_name = sys.argv[1]
-code = sys.stdin.read()
-import frappe
-frappe.init(site=site_name)
-frappe.connect()
-def _default_json(obj):
-    if hasattr(obj, "as_dict") and callable(obj.as_dict):
-        try:
-            return obj.as_dict()
-        except Exception:
-            pass
-    return str(obj)
-try:
-    ns = {"frappe": frappe, "__name__": "__main__"}
-    tree = ast.parse(code, "<frappe-notebook-cell>", "exec")
-    last_expr = None
-    if tree.body and isinstance(tree.body[-1], ast.Expr):
-        last_expr = ast.Expression(tree.body.pop().value)
-    if tree.body:
-        exec(compile(tree, "<frappe-notebook-cell>", "exec"), ns, ns)
-    if last_expr is not None:
-        val = eval(compile(last_expr, "<frappe-notebook-cell>", "eval"), ns, ns)
-        if val is not None:
-            sys.stdout.flush()
-            print(${JSON.stringify(FRAPPE_NB_RESULT_MARKER)} + json.dumps(val, default=_default_json), flush=True)
-except Exception as exc:
-    sys.stdout.flush()
-    err_payload = {
-        "name": type(exc).__name__,
-        "message": str(exc),
-        "stack": traceback.format_exc(),
-    }
-    print(${JSON.stringify(FRAPPE_NB_ERROR_MARKER)} + json.dumps(err_payload), flush=True)
-    sys.exit(1)
-finally:
-    frappe.destroy()
-`.trim();
 
 /**
  * Native VS Code NotebookSerializer for `.frappenb` files (F066).
@@ -270,23 +230,18 @@ export class FrappeNotebookCellStatusBarProvider
         if (cell.kind !== vscode.NotebookCellKind.Code || cell.document.languageId !== 'python') {
             return [];
         }
-        const site = this.getActiveSite();
-        const siteItem = new vscode.NotebookCellStatusBarItem(
-            site ? `$(globe) Site: ${site}` : '$(warning) Select Frappe Site',
-            vscode.NotebookCellStatusBarAlignment.Left,
-        );
-        siteItem.tooltip = site
-            ? `Active Frappe site for isolated cell execution (${site}). Click to switch site.`
-            : 'No active Frappe site selected. Click to choose a site.';
-        siteItem.command = `${this.serverId}.selectSite`;
-
-        const safetyItem = new vscode.NotebookCellStatusBarItem(
-            '$(shield) Isolated · Confirms',
-            vscode.NotebookCellStatusBarAlignment.Right,
-        );
-        safetyItem.tooltip = 'Each cell runs in a fresh isolated bench Python process after explicit confirmation.';
-
-        return [siteItem, safetyItem];
+        return buildNotebookCellStatusBarModel(this.serverId, this.getActiveSite()).map((desc) => {
+            const alignment =
+                desc.alignment === 'left'
+                    ? vscode.NotebookCellStatusBarAlignment.Left
+                    : vscode.NotebookCellStatusBarAlignment.Right;
+            const item = new vscode.NotebookCellStatusBarItem(desc.text, alignment);
+            item.tooltip = desc.tooltip;
+            if (desc.command) {
+                item.command = desc.command;
+            }
+            return item;
+        });
     }
 
     public dispose(): void {

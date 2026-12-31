@@ -522,5 +522,116 @@ class TestDocTypeInspectorExtendedGraph(unittest.TestCase):
             finally:
                 engine.close()
 
+    def test_inspector_and_graph_react_payload_contracts(self) -> None:
+        from frappe_engine.bench_graph import FrappeEngine
+        from frappe_vscode.codelens_service import build_doctype_inspector_payload
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bench = make_mini_bench(_ci_pathlib.Path(tmpdir))
+            app_pkg = bench / "apps" / "demo_app" / "demo_app"
+            dt_dir = app_pkg / "demo_module" / "doctype" / "sales_order_test"
+            dt_dir.mkdir(parents=True)
+            (dt_dir / "sales_order_test.json").write_text(
+                json.dumps(
+                    {
+                        "doctype": "DocType",
+                        "name": "Sales Order Test",
+                        "module": "Demo Module",
+                        "istable": 0,
+                        "issingle": 0,
+                        "is_submittable": 1,
+                        "is_tree": 1,
+                        "fields": [
+                            {"fieldname": "demo_link", "fieldtype": "Link", "options": "Demo Doc", "label": "Demo", "reqd": 1},
+                            {"fieldname": "status", "fieldtype": "Select", "options": "Draft\nSubmitted", "label": "Status"},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (dt_dir / "sales_order_test.py").write_text(
+                "class SalesOrderTest:\n"
+                "    def validate(self):\n"
+                "        self.runtime_total = 100\n",
+                encoding="utf-8",
+            )
+            (dt_dir / "sales_order_test.js").write_text(
+                'frappe.ui.form.on("Sales Order Test", { refresh(frm) {} });\n',
+                encoding="utf-8",
+            )
+            (dt_dir / "test_sales_order_test.py").write_text("class TestSalesOrderTest:\n    pass\n", encoding="utf-8")
+            (app_pkg / "fixtures" / "custom_field.json").write_text(
+                json.dumps(
+                    [
+                        {
+                            "doctype": "Custom Field",
+                            "dt": "Sales Order Test",
+                            "fieldname": "custom_tag",
+                            "fieldtype": "Data",
+                            "label": "Custom Tag",
+                        }
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            (app_pkg / "fixtures" / "property_setter.json").write_text(
+                json.dumps(
+                    [
+                        {
+                            "doctype": "Property Setter",
+                            "doc_type": "Sales Order Test",
+                            "field_name": "status",
+                            "property": "reqd",
+                            "value": "1",
+                        }
+                    ]
+                ),
+                encoding="utf-8",
+            )
+
+            engine = FrappeEngine(storage_dir=str(_ci_pathlib.Path(tmpdir) / "cache"))
+            try:
+                engine.initialize([str(bench)], force_reindex=True)
+                payload = build_doctype_inspector_payload(engine, "Sales Order Test")
+                self.assertIsNotNone(payload)
+                assert payload is not None
+                self.assertEqual(payload["doctype"], "Sales Order Test")
+                self.assertEqual(payload["app_name"], "demo_app")
+                self.assertEqual(payload["module"], "Demo Module")
+                self.assertIs(payload["istable"], False)
+                self.assertIs(payload["issingle"], False)
+                self.assertIs(payload["is_submittable"], True)
+                self.assertIs(payload["read_only_static"], True)
+
+                tabs = payload["tabs"]
+                self.assertGreaterEqual(tabs["property_overrides"], 1)
+                by_name = {f["fieldname"]: f for f in tabs["fields"]}
+                self.assertIn("demo_link", by_name)
+                self.assertTrue(by_name["demo_link"]["reqd"])
+                self.assertFalse(by_name["demo_link"]["is_custom"])
+                self.assertIn("custom_tag", by_name)
+                self.assertTrue(by_name["custom_tag"]["is_custom"])
+                self.assertEqual(len(tabs["files"]), 3)
+                self.assertEqual(len(tabs["tests"]), 1)
+                self.assertTrue(any(e["to"] == "Demo Doc" for e in tabs["graph"]["edges"]))
+
+                graph = engine.get_doctype_graph("Sales Order Test")
+                self.assertIsNotNone(graph)
+                assert graph is not None
+                center = graph["center"]
+                self.assertEqual(center["doctype"], "Sales Order Test")
+                self.assertIs(center["is_submittable"], True)
+                self.assertIs(center["is_tree"], True)
+                self.assertIs(center["istable"], False)
+                self.assertIs(center["issingle"], False)
+                self.assertGreaterEqual(center["field_count"], 3)
+                self.assertTrue(any(o["target_doctype"] == "Demo Doc" for o in graph["outgoing"]))
+                cust = graph["customizations"]
+                self.assertEqual(cust["custom_fields_by_app"].get("demo_app"), 1)
+                self.assertGreaterEqual(cust["property_setter_count"], 1)
+            finally:
+                engine.close()
+
+
 if __name__ == "__main__":
     unittest.main()

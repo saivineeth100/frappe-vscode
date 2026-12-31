@@ -34,7 +34,15 @@ suite('Bench - Dashboard, Sites, Backups & Real Non-Destructive Bench Commands',
 
     test('opens Bench Dashboard cleanly and runs real bench clear-cache against live Redis', async () => {
         await vscode.commands.executeCommand('frappe-vscode.showBenchDashboard');
-        assert.ok(vscode.window.tabGroups.all.length > 0, 'Bench Dashboard tab should open cleanly');
+        await vscode.commands.executeCommand('frappe-vscode.showBenchDashboard');
+        const dashboardTabs = vscode.window.tabGroups.all
+            .flatMap((g) => g.tabs)
+            .filter((t) => t.label === 'Frappe Bench Dashboard');
+        assert.equal(
+            dashboardTabs.length,
+            1,
+            `Expected single reused Frappe Bench Dashboard tab, found ${dashboardTabs.length}`,
+        );
 
         // Tier-1 non-destructive command runs directly against the active site's real Redis without modal confirmation
         await vscode.commands.executeCommand('frappe-vscode.benchClearCache');

@@ -256,3 +256,84 @@ test('DocTypeInspectorApp renders 5 accessible tabs, trait badges, clean action 
     assert.ok(graphMarkup.includes('Payment Entry'));
     assert.ok(graphMarkup.includes('Dynamic Link'));
 });
+
+test('DocTypeInspectorApp renders progressive row windowing (>80 fields), Child Table/Single badges, truncated graph notice, and empty states', () => {
+    const manyFields = Array.from({ length: 120 }, (_, idx) => ({
+        fieldname: `field_${idx}`,
+        fieldtype: 'Data',
+        label: `Field ${idx}`,
+        options: '',
+        reqd: idx % 10 === 0,
+        is_custom: false,
+        source_app: 'erpnext',
+    }));
+    const bigPayload = tokenizeInspectorPayload(
+        buildSamplePayload({
+            istable: true,
+            issingle: true,
+            is_submittable: false,
+            tabs: {
+                ...buildSamplePayload().tabs,
+                fields: manyFields,
+                hooks: {
+                    doc_events: [],
+                    override_doctype_class: [],
+                    extend_doctype_class: [],
+                    workflow: [],
+                    client_scripts: [],
+                    permission_hooks: [],
+                    has_ambiguous_chain: false,
+                },
+                files: [],
+                tests: [],
+                graph: {
+                    root: 'Sales Invoice',
+                    nodes: [],
+                    edges: [],
+                    incoming: [],
+                    truncated: true,
+                },
+            },
+        }),
+        (fp) => `nav:${fp.length}`,
+    );
+
+    const fieldsHtml = renderToStaticMarkup(
+        React.createElement(DocTypeInspectorApp, {
+            payload: bigPayload,
+            activeTab: InspectorTab.Fields,
+            onSelectTab: () => {},
+            onAction: () => {},
+        }),
+    );
+    assert.ok(fieldsHtml.includes('Child Table'), 'Should show Child Table badge when isTable=true');
+    assert.ok(fieldsHtml.includes('Single'), 'Should show Single badge when isSingle=true');
+    assert.ok(
+        fieldsHtml.includes('Showing <strong>80</strong> of <strong>120</strong>'),
+        'Should progressively window >80 fields',
+    );
+    assert.ok(fieldsHtml.includes('Load More'), 'Should render Load More button');
+    assert.ok(fieldsHtml.includes('Show All (120)'), 'Should render Show All button');
+
+    for (const tab of [InspectorTab.Hooks, InspectorTab.Files, InspectorTab.Tests, InspectorTab.Graph]) {
+        const html = renderToStaticMarkup(
+            React.createElement(DocTypeInspectorApp, {
+                payload: bigPayload,
+                activeTab: tab,
+                onSelectTab: () => {},
+                onAction: () => {},
+            }),
+        );
+        assert.ok(html.includes(`id="tab-${tab}"`), `Empty ${tab} tab must render cleanly`);
+    }
+
+    const graphHtml = renderToStaticMarkup(
+        React.createElement(DocTypeInspectorApp, {
+            payload: bigPayload,
+            activeTab: InspectorTab.Graph,
+            onSelectTab: () => {},
+            onAction: () => {},
+        }),
+    );
+    assert.ok(graphHtml.includes('(bounded preview)'), 'Should warn when graph payload is truncated');
+});

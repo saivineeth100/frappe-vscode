@@ -160,3 +160,139 @@ test('SiteWorkbenchApp renders all 3 accessible tabs, clean labels, structured t
     assert.ok(endpointHtml.includes('Business OK'));
     assert.ok(endpointHtml.includes('pong'));
 });
+
+test('SiteWorkbenchApp renders in-sync diff banner, multi-kind filter pills, Frappe exception/redirect-blocked badges, and peek edge states', () => {
+    const baseInit = {
+        activeMode: WorkbenchMode.Compare,
+        site: 'dev.local',
+        doctype: 'ToDo',
+        endpoint: 'demo.api.ping',
+        origin: 'http://localhost:8000',
+    };
+
+    // 1. Metadata Diff: 0 differences in-sync banner
+    const inSyncHtml = renderToStaticMarkup(
+        React.createElement(SiteWorkbenchApp, {
+            initialState: baseInit,
+            activeMode: WorkbenchMode.Compare,
+            onModeChange: () => {},
+            compareResult: { ok: true, diffs: [] },
+            peekStart: 0,
+            onRunPeek: () => {},
+            onRunCompare: () => {},
+            onPrepareEndpoint: () => {},
+            onSendEndpoint: () => {},
+        }),
+    );
+    assert.ok(inSyncHtml.includes('0 differences'));
+
+    // 2. Metadata Diff: multiple diff kinds render kind filter pills
+    const multiDiffHtml = renderToStaticMarkup(
+        React.createElement(SiteWorkbenchApp, {
+            initialState: baseInit,
+            activeMode: WorkbenchMode.Compare,
+            onModeChange: () => {},
+            compareResult: {
+                ok: true,
+                diffs: [
+                    {
+                        kind: 'added_in_live',
+                        fieldname: 'custom_x',
+                        workspace_present: false,
+                        live_present: true,
+                        live_value: 'Data',
+                    },
+                    {
+                        kind: 'modified',
+                        fieldname: 'status',
+                        property_name: 'label',
+                        workspace_present: true,
+                        workspace_value: 'Status',
+                        live_present: true,
+                        live_value: 'State',
+                    },
+                ],
+            },
+            peekStart: 0,
+            onRunPeek: () => {},
+            onRunCompare: () => {},
+            onPrepareEndpoint: () => {},
+            onSendEndpoint: () => {},
+        }),
+    );
+    assert.ok(multiDiffHtml.includes('All (2)'));
+    assert.ok(multiDiffHtml.includes('added in live'));
+    assert.ok(multiDiffHtml.includes('(absent)'));
+
+    // 3a. Endpoint Workbench: Redirect Blocked + Truncated + Redacted Headers + Prepared Error
+    const redirectEndpointHtml = renderToStaticMarkup(
+        React.createElement(SiteWorkbenchApp, {
+            initialState: baseInit,
+            activeMode: WorkbenchMode.Endpoint,
+            onModeChange: () => {},
+            preparedError: { ok: false, error: 'Request body exceeds cap' },
+            endpointResponse: {
+                ok: true,
+                httpStatus: 302,
+                businessOk: false,
+                redirectBlocked: true,
+                truncated: true,
+                byteLength: 1024 * 1024,
+                redactedResponseHeaders: { 'set-cookie': '<redacted>', 'x-custom': '1' },
+                bodyPreview: '{"exc_type":"PermissionError"}',
+            },
+            peekStart: 0,
+            onRunPeek: () => {},
+            onRunCompare: () => {},
+            onPrepareEndpoint: () => {},
+            onSendEndpoint: () => {},
+        }),
+    );
+    assert.ok(redirectEndpointHtml.includes('Request body exceeds cap'));
+    assert.ok(redirectEndpointHtml.includes('Redirect Blocked'));
+    assert.ok(redirectEndpointHtml.includes('Truncated at 1 MiB'));
+    assert.ok(redirectEndpointHtml.includes('&lt;redacted&gt;'));
+
+    // 3b. Endpoint Workbench: HTTP 200 with Frappe Exception (businessOk=false)
+    const excEndpointHtml = renderToStaticMarkup(
+        React.createElement(SiteWorkbenchApp, {
+            initialState: baseInit,
+            activeMode: WorkbenchMode.Endpoint,
+            onModeChange: () => {},
+            endpointResponse: {
+                ok: true,
+                httpStatus: 200,
+                businessOk: false,
+                redirectBlocked: false,
+                truncated: false,
+                byteLength: 32,
+                redactedResponseHeaders: {},
+                bodyPreview: '{"exc_type":"PermissionError"}',
+            },
+            peekStart: 0,
+            onRunPeek: () => {},
+            onRunCompare: () => {},
+            onPrepareEndpoint: () => {},
+            onSendEndpoint: () => {},
+        }),
+    );
+    assert.ok(excEndpointHtml.includes('Frappe Exception'));
+    assert.ok(excEndpointHtml.includes('HTTP 200'));
+
+    // 4. Record Peeker: empty rows + cancelled state + pagination with peekStart > 0
+    const emptyPeekHtml = renderToStaticMarkup(
+        React.createElement(SiteWorkbenchApp, {
+            initialState: baseInit,
+            activeMode: WorkbenchMode.Peek,
+            onModeChange: () => {},
+            peekResult: { ok: true, rows: [], truncated: true, byte_length: 0, start: 20 },
+            peekStart: 20,
+            onRunPeek: () => {},
+            onRunCompare: () => {},
+            onPrepareEndpoint: () => {},
+            onSendEndpoint: () => {},
+        }),
+    );
+    assert.ok(emptyPeekHtml.includes('Zero authorized rows returned'));
+    assert.ok(emptyPeekHtml.includes('id="btn-peek-prev"'));
+});

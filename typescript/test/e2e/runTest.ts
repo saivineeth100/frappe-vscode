@@ -318,6 +318,12 @@ function installPackagedVsix(
     const unpackedDir = path.join(extensionsDir, installedName);
     const requiredPaths = [
         path.join('dist', 'extension.js'),
+        path.join('dist', 'webview', 'frappe-webview.js'),
+        path.join('dist', 'webview', 'frappe-webview.css'),
+        path.join('dist', 'webview', 'view-bench-dashboard.js'),
+        path.join('dist', 'webview', 'view-doctype-inspector.js'),
+        path.join('dist', 'webview', 'view-doctype-graph.js'),
+        path.join('dist', 'webview', 'view-site-workbench.js'),
         path.join('python', 'lsp_server.py'),
         path.join('bundled', 'libs'),
         path.join('bundled', 'native', 'manifest.json'),

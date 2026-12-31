@@ -76,28 +76,53 @@ suite('Explorer - TreeView, FTS5 Search, DocType Inspector, Graph & Reports', ()
 
         const inspPayload = await client.sendRequest<{
             doctype: string;
+            istable?: boolean;
+            issingle?: boolean;
+            is_submittable?: boolean;
+            read_only_static?: boolean;
             tabs: {
                 fields: Array<{ fieldname: string; is_custom?: boolean }>;
                 hooks: { extend_doctype_class?: unknown[]; doc_events?: unknown[] };
-                graph: { edges: unknown[] };
+                files: Array<{ label: string; path: string }>;
+                tests: unknown[];
+                graph: { edges: unknown[]; incoming?: unknown[] };
             };
         }>('frappe/doctypeInspector', { doctype: 'E2E Demo Item' });
         assert.equal(inspPayload.doctype, 'E2E Demo Item');
+        assert.equal(inspPayload.read_only_static, true);
+        assert.equal(typeof inspPayload.istable, 'boolean');
+        assert.equal(typeof inspPayload.issingle, 'boolean');
+        assert.equal(typeof inspPayload.is_submittable, 'boolean');
         assert.ok(inspPayload.tabs.fields.some((f) => f.fieldname === 'item_code'));
         assert.ok(
             inspPayload.tabs.fields.some((f) => f.fieldname === 'custom_priority' && f.is_custom === true),
             'DocType Inspector must include Custom Field custom_priority',
         );
         assert.ok((inspPayload.tabs.hooks.extend_doctype_class ?? []).length >= 1);
+        assert.ok(inspPayload.tabs.files.length >= 2, 'DocType Inspector must list schema & controller files');
+        assert.ok(Array.isArray(inspPayload.tabs.tests));
         assert.ok(inspPayload.tabs.graph.edges.length >= 1);
+        assert.ok(Array.isArray(inspPayload.tabs.graph.incoming));
 
         const graphPayload = await client.sendRequest<{
-            center?: { doctype?: string };
+            center?: {
+                doctype?: string;
+                field_count?: number;
+                istable?: boolean;
+                issingle?: boolean;
+                is_submittable?: boolean;
+                is_tree?: boolean;
+            };
             outgoing?: unknown[];
             incoming?: unknown[];
+            customizations?: Record<string, unknown>;
         }>('frappe/doctypeGraph', { doctype: 'E2E Demo Item' });
         assert.equal(graphPayload.center?.doctype, 'E2E Demo Item');
+        assert.ok((graphPayload.center?.field_count ?? 0) >= 2);
+        assert.equal(typeof graphPayload.center?.is_submittable, 'boolean');
         assert.ok(Array.isArray(graphPayload.outgoing) && graphPayload.outgoing.length >= 2);
+        assert.ok(Array.isArray(graphPayload.incoming));
+        assert.ok(graphPayload.customizations && typeof graphPayload.customizations === 'object');
 
         const reportJsonPath = path.join(
             env.e2eAppPkg,
@@ -112,9 +137,20 @@ suite('Explorer - TreeView, FTS5 Search, DocType Inspector, Graph & Reports', ()
         );
         assert.equal(reportPayload.ref_doctype, 'E2E Demo Item');
 
+        // Opening the same DocType Inspector twice must reuse a single panel without duplicates
+        await vscode.commands.executeCommand('frappe-vscode.openDocTypeInspector', 'E2E Demo Item');
         await vscode.commands.executeCommand('frappe-vscode.openDocTypeInspector', 'E2E Demo Item');
         await vscode.commands.executeCommand('frappe-vscode.showDocTypeGraph', 'E2E Demo Item');
         await vscode.commands.executeCommand('frappe-vscode.openReportDetail', 'E2E Sales Report');
-        assert.ok(vscode.window.tabGroups.all.length > 0);
+
+        const allTabs = vscode.window.tabGroups.all.flatMap((g) => g.tabs);
+        const inspectorTabs = allTabs.filter((t) => t.label === 'DocType: E2E Demo Item');
+        const graphTabs = allTabs.filter((t) => t.label === 'DocType Graph: E2E Demo Item');
+        assert.equal(
+            inspectorTabs.length,
+            1,
+            `Expected single reused DocType Inspector tab, found ${inspectorTabs.length}`,
+        );
+        assert.equal(graphTabs.length, 1, `Expected single DocType Graph tab, found ${graphTabs.length}`);
     });
 });
