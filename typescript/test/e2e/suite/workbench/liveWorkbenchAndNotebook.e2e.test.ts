@@ -1,8 +1,9 @@
 import * as assert from 'node:assert/strict';
+import type { ChildProcess } from 'node:child_process';
 import * as http from 'node:http';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { activateAndWaitForReady, getE2eEnv } from '../_helpers';
+import { activateAndWaitForReady, ensureLiveBenchWebServer, getE2eEnv, stopBenchWebServer } from '../_helpers';
 
 function httpGetJson(url: string): Promise<{ status: number; body: Record<string, unknown> }> {
     return new Promise((resolve, reject) => {
@@ -25,12 +26,17 @@ function httpGetJson(url: string): Promise<{ status: number; body: Record<string
 
 suite('Workbench - .frappenb Notebooks & Live-Site Workbench (MariaDB + bench serve)', () => {
     const env = getE2eEnv();
+    let webServerChild: ChildProcess | undefined;
 
     suiteSetup(async () => {
         await activateAndWaitForReady();
+        const live = await ensureLiveBenchWebServer(env.benchDir, env.webOrigin);
+        webServerChild = live.child;
     });
 
     suiteTeardown(async () => {
+        stopBenchWebServer(webServerChild);
+        webServerChild = undefined;
         await vscode.commands.executeCommand('workbench.action.closeAllEditors');
     });
 

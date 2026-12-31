@@ -1,5 +1,7 @@
 import * as assert from 'node:assert/strict';
+import { spawn, type ChildProcess } from 'node:child_process';
 import * as fs from 'node:fs';
+import * as http from 'node:http';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 
@@ -156,5 +158,69 @@ export async function withTempBenchFile<T>(
         } catch {
             // ignore
         }
+    }
+}
+
+function probeHttpPing(origin: string): Promise<boolean> {
+    return new Promise((resolve) => {
+        const req = http.get(`${origin}/api/method/ping`, { timeout: 1500 }, (res) => {
+            res.resume();
+            resolve(res.statusCode !== undefined && res.statusCode >= 200 && res.statusCode < 500);
+        });
+        req.on('error', () => resolve(false));
+        req.on('timeout', () => {
+            req.destroy();
+            resolve(false);
+        });
+    });
+}
+
+/**
+ * Ensure a real `bench serve` HTTP server is listening at `webOrigin` (needed when E2E tests
+ * are launched directly via VS Code Extension Test Runner / `.vscode-test.mjs` without `bench start`).
+ */
+export async function ensureLiveBenchWebServer(
+    benchDir: string,
+    webOrigin: string,
+): Promise<{ origin: string; child?: ChildProcess }> {
+    if (await probeHttpPing(webOrigin)) {
+        return { origin: webOrigin };
+    }
+    const parsedPort = Number.parseInt(new URL(webOrigin).port || '8000', 10);
+    const port = Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 8000;
+    const spawnEnv = { ...process.env };
+    delete spawnEnv.VIRTUAL_ENV;
+    const child = spawn('bench', ['serve', '--port', String(port)], {
+        cwd: benchDir,
+        env: spawnEnv,
+        stdio: 'ignore',
+        detached: process.platform !== 'win32',
+    });
+
+    const deadline = Date.now() + 45_000;
+    while (Date.now() < deadline) {
+        if (child.exitCode !== null) {
+            break;
+        }
+        if (await probeHttpPing(webOrigin)) {
+            return { origin: webOrigin, child };
+        }
+        await new Promise((r) => setTimeout(r, 400));
+    }
+    return { origin: webOrigin, child };
+}
+
+export function stopBenchWebServer(child: ChildProcess | undefined): void {
+    if (!child || child.exitCode !== null) {
+        return;
+    }
+    try {
+        if (process.platform !== 'win32' && child.pid) {
+            process.kill(-child.pid, 'SIGTERM');
+        } else {
+            child.kill('SIGTERM');
+        }
+    } catch {
+        // Already exited
     }
 }
