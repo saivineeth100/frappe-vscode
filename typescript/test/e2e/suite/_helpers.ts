@@ -158,3 +158,35 @@ export async function withTempBenchFile<T>(
         }
     }
 }
+
+/**
+ * Wait for VS Code's Extension Host tab model (`tabGroups.all`) to sync a newly
+ * created webview tab from the renderer process and assert no duplicates exist.
+ */
+export async function waitForSingleWebviewTab(label: string, timeoutMs: number = 15_000): Promise<vscode.Tab> {
+    let lastLabels: string[] = [];
+    let matching: vscode.Tab[];
+    try {
+        matching = await waitFor(
+            `webview tab "${label}"`,
+            () => {
+                const allTabs = vscode.window.tabGroups.all.flatMap((g) => g.tabs);
+                lastLabels = allTabs.map((t) => t.label);
+                const found = allTabs.filter((t) => t.label === label);
+                return found.length > 0 ? found : undefined;
+            },
+            timeoutMs,
+            150,
+        );
+    } catch (err) {
+        throw new Error(
+            `${err instanceof Error ? err.message : String(err)} (observed tabs: ${JSON.stringify(lastLabels)})`,
+        );
+    }
+    assert.equal(
+        matching.length,
+        1,
+        `Expected single reused "${label}" tab, found ${matching.length} (observed tabs: ${JSON.stringify(lastLabels)})`,
+    );
+    return matching[0];
+}

@@ -2,7 +2,7 @@ import * as assert from 'node:assert/strict';
 import * as http from 'node:http';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { activateAndWaitForReady, getE2eEnv } from '../_helpers';
+import { activateAndWaitForReady, getE2eEnv, waitForSingleWebviewTab } from '../_helpers';
 
 function httpGetJson(url: string): Promise<{ status: number; body: Record<string, unknown> }> {
     return new Promise((resolve, reject) => {
@@ -74,19 +74,13 @@ suite('Workbench - .frappenb Notebooks & Live-Site Workbench (MariaDB + bench se
             entityName: 'E2E Demo Item',
             label: 'E2E Demo Item',
         });
+        await waitForSingleWebviewTab('Frappe Live-Site Workbench');
         await vscode.commands.executeCommand('frappe-vscode.compareSiteMetadata', {
             entityName: 'E2E Demo Item',
             label: 'E2E Demo Item',
         });
         await vscode.commands.executeCommand('frappe-vscode.openEndpointWorkbench', 'e2e_demo.api.public_ping');
-        const workbenchTabs = vscode.window.tabGroups.all
-            .flatMap((g) => g.tabs)
-            .filter((t) => t.label === 'Frappe Live-Site Workbench');
-        assert.equal(
-            workbenchTabs.length,
-            1,
-            `Expected single reused Frappe Live-Site Workbench tab, found ${workbenchTabs.length}`,
-        );
+        await waitForSingleWebviewTab('Frappe Live-Site Workbench');
 
         // Real live read against MariaDB via confirmed LSP route
         const peekRes = await client.sendRequest<{

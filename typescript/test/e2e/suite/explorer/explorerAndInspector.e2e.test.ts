@@ -1,7 +1,7 @@
 import * as assert from 'node:assert/strict';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { activateAndWaitForReady, getE2eEnv } from '../_helpers';
+import { activateAndWaitForReady, getE2eEnv, waitForSingleWebviewTab } from '../_helpers';
 
 suite('Explorer - TreeView, FTS5 Search, DocType Inspector, Graph & Reports', () => {
     const env = getE2eEnv();
@@ -139,18 +139,13 @@ suite('Explorer - TreeView, FTS5 Search, DocType Inspector, Graph & Reports', ()
 
         // Opening the same DocType Inspector twice must reuse a single panel without duplicates
         await vscode.commands.executeCommand('frappe-vscode.openDocTypeInspector', 'E2E Demo Item');
+        await waitForSingleWebviewTab('DocType: E2E Demo Item');
         await vscode.commands.executeCommand('frappe-vscode.openDocTypeInspector', 'E2E Demo Item');
-        await vscode.commands.executeCommand('frappe-vscode.showDocTypeGraph', 'E2E Demo Item');
-        await vscode.commands.executeCommand('frappe-vscode.openReportDetail', 'E2E Sales Report');
+        await waitForSingleWebviewTab('DocType: E2E Demo Item');
 
-        const allTabs = vscode.window.tabGroups.all.flatMap((g) => g.tabs);
-        const inspectorTabs = allTabs.filter((t) => t.label === 'DocType: E2E Demo Item');
-        const graphTabs = allTabs.filter((t) => t.label === 'DocType Graph: E2E Demo Item');
-        assert.equal(
-            inspectorTabs.length,
-            1,
-            `Expected single reused DocType Inspector tab, found ${inspectorTabs.length}`,
-        );
-        assert.equal(graphTabs.length, 1, `Expected single DocType Graph tab, found ${graphTabs.length}`);
+        await vscode.commands.executeCommand('frappe-vscode.showDocTypeGraph', 'E2E Demo Item');
+        await waitForSingleWebviewTab('DocType Graph: E2E Demo Item');
+
+        await vscode.commands.executeCommand('frappe-vscode.openReportDetail', 'E2E Sales Report');
     });
 });
