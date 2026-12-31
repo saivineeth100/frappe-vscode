@@ -16,8 +16,12 @@
     "include": [
         "webview/**/*.ts",
         "webview/**/*.tsx",
+        "src/views/webview_kind.ts",
         "src/views/bench_dashboard/protocol.ts",
         "src/views/bench_dashboard/state.ts",
-        "src/views/bench_dashboard/activity.ts"
+        "src/views/bench_dashboard/activity.ts",
+        "src/views/doctype_inspector/protocol.ts",
+        "src/views/doctype_graph/protocol.ts",
+        "src/views/site_workbench/protocol.ts"
     ]
 }

@@ -25,15 +25,15 @@ The Explorer helps you find source files without searching the whole repository 
 
 ## Inspect a DocType
 
-Open the single-instance **DocType Inspector** from a supported source location or Explorer entry (**Open DocType Inspector**). It keeps the same DocType, source revision and persisted view state (`getState`/`setState`) as you switch tabs or hide and reveal the panel.
+Open the single-instance **DocType Inspector** from a supported source location or Explorer entry (**Open DocType Inspector**). The header displays DocType trait badges (`Submittable`, `Child Table`, `Single`), quick-open buttons for source files, and actions for **Interactive Graph**, **Compare with Live Site**, and **Open in Desk**. It keeps the same DocType, source revision and persisted view state (`getState`/`setState`) as you switch tabs or hide and reveal the panel.
 
 | Tab | Use it to |
 |---|---|
-| Fields | Compare the base schema with source-effective fields, including Custom Fields and Property Setters; see field types, options, required flags, labels, order and source. |
-| Hooks | Follow registrations and execution chains; inspect unresolved ordering and definitions. |
-| Files | Open the actual related source artifacts. |
+| Fields | Compare the base schema with source-effective fields, including Custom Fields and Property Setters; filter by search text, provenance (`Effective` / `Base Only` / `Custom Only`), `Required Only`, or field type; click `Link` / `Table` options to jump directly to the target DocType Inspector. |
+| Hooks | Follow registrations and execution chains across `doc_events`, `override_doctype_class`, `extend_doctype_class`, Workflows, Client Scripts, and Permission Hooks; inspect ambiguous chains and jump to source definitions. |
+| Files | Open the actual related source artifacts (`.json`, `.py`, `.js`). |
 | Tests | See native Test Explorer discovery and status. Run or debug only through a separately selected test action. |
-| Graph | Inspect relationships in a visual graph or accessible list. |
+| Graph | Inspect outgoing and incoming relationships, jump directly to linked DocTypes, or open the interactive graph canvas. |
 
 The base schema and source-effective schema are different views. Missing, explicit null and actual values stay distinct. If app order or merge precedence cannot be determined, the effective schema is marked incomplete. A required field, Link or permission hook does not prove live permission. Switching tabs never changes sites or queries live records.
 
@@ -45,9 +45,9 @@ Workflow and role-related source links are for inspection, not evaluating permis
 
 ### Inspect relationships
 
-The graph shows Link, Table, Table MultiSelect and supported Dynamic Link relationships. For example, a `customer` Link and an `items` Table are separate edges to their respective schemas. Incoming links use the same source relationships in reverse. Parallel fields retain separate provenance; cycles, including a child referring to its parent, are shown without expanding forever.
+The interactive **DocType Relationship Graph** shows Link, Table, Table MultiSelect and supported Dynamic Link relationships with a dynamic auto-sized SVG canvas, pan/zoom controls (`−`, `+`, `Fit`, `Reset`), edge kind and direction filters, and an accessible **List** view. For example, a `customer` Link and an `items` Table are separate edges to their respective schemas. Incoming links use the same source relationships in reverse. Parallel fields retain separate provenance; cycles, including a child referring to its parent, are shown without expanding forever.
 
-A Dynamic Link with an unknown selector stays unresolved; a declared default is not a live record target. Dashboard and other nonstandard relationships have their own kind. Focus, expand, search and inspect nodes, or use the list with the same filters. A bounded partial graph does not mean there are no more relationships.
+A Dynamic Link with an unknown selector stays unresolved; a declared default is not a live record target. Dashboard and other nonstandard relationships have their own kind. Focus, search, filter, click nodes to re-center, open the current DocType in the Inspector, or use the list with the same filters. A bounded partial graph does not mean there are no more relationships.
 
 Opening a node checks the current source and authorized target; switching context discards old results.
 

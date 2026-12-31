@@ -1,7 +1,17 @@
 import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import test from 'node:test';
-import { renderDocTypeInspectorHtml, type DocTypeInspectorPayload } from '../../src/views/doctype_inspector_html.ts';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import {
+    InspectorTab,
+    renderDocTypeInspectorHtml,
+    tokenizeInspectorPayload,
+    type DocTypeInspectorPayload,
+} from '../../src/views/doctype_inspector_html.ts';
 import { createWebviewPanelOptions } from '../../src/views/webview_session.ts';
+import { DocTypeInspectorApp } from '../../webview/doctype-inspector/DocTypeInspectorApp.tsx';
 
 test('F063 5-Tab DocType Inspector enforces retainContextWhenHidden=false, strict CSP, escaping, and explicit F069 handoff', () => {
     const opts = createWebviewPanelOptions();
@@ -46,16 +56,40 @@ test('F063 5-Tab DocType Inspector enforces retainContextWhenHidden=false, stric
     const html = renderDocTypeInspectorHtml(payload, 'vscode-webview:');
     assert.match(html, /script-src 'nonce-[A-Za-z0-9+/=]+'/);
     assert.ok(!html.includes('<script>alert(1)</script>'), 'XSS payload must be escaped');
-    assert.match(html, /role="tablist"/);
-    assert.match(html, /id="tab-fields"[^>]*role="tabpanel"/);
-    assert.match(html, /id="tab-hooks"[^>]*role="tabpanel"/);
-    assert.match(html, /id="tab-files"[^>]*role="tabpanel"/);
-    assert.match(html, /id="tab-tests"[^>]*role="tabpanel"/);
-    assert.match(html, /id="tab-graph"[^>]*role="tabpanel"/);
-    assert.match(html, /aria-selected/);
-    assert.match(html, /ArrowRight/);
-    assert.match(html, /compareSiteMetadata/);
-    assert.match(html, /vscode\.getState\(\)/);
+
+    const tokenized = tokenizeInspectorPayload(payload, (fp) => `nav:${fp.length}`);
+    for (const tab of [
+        InspectorTab.Fields,
+        InspectorTab.Hooks,
+        InspectorTab.Files,
+        InspectorTab.Tests,
+        InspectorTab.Graph,
+    ]) {
+        const markup = renderToStaticMarkup(
+            React.createElement(DocTypeInspectorApp, {
+                payload: tokenized,
+                activeTab: tab,
+                onSelectTab: () => {},
+                onAction: () => {},
+            }),
+        );
+        assert.ok(!markup.includes('<script>alert(1)</script>'), 'XSS payload must be escaped in React markup');
+        assert.match(markup, /role="tablist"/);
+        assert.match(markup, new RegExp(`id="tab-${tab}"[^>]*role="tabpanel"`));
+        assert.match(markup, /aria-selected/);
+    }
+
+    const shellSrc = fs.readFileSync(
+        path.resolve(process.cwd(), 'typescript', 'webview', 'doctype-inspector', 'DocTypeInspectorShell.tsx'),
+        'utf8',
+    );
+    const tabBarSrc = fs.readFileSync(
+        path.resolve(process.cwd(), 'typescript', 'webview', 'shared', 'TabBar.tsx'),
+        'utf8',
+    );
+    assert.match(tabBarSrc, /ArrowRight/);
+    assert.match(shellSrc, /compareSiteMetadata/);
+    assert.match(shellSrc, /vscode\.getState\(\)/);
 });
 
 test('SLA-4 zero retainContextWhenHidden: true anywhere in typescript/src and apps_webview.ts is retired', async () => {

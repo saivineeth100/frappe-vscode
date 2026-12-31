@@ -2,7 +2,7 @@ import React from 'react';
 import { DashboardActionKind } from '../../../src/views/bench_dashboard/protocol';
 import type { BenchDashboardState } from '../../../src/views/bench_dashboard/state';
 import type { ActionDispatcher } from '../types';
-import { StatusBadge } from './UiPrimitives';
+import { StatusBadge } from '../../shared/UiPrimitives';
 
 export function HealthTab({ state, onAction }: { state: BenchDashboardState; onAction: ActionDispatcher }) {
     return (

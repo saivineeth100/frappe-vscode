@@ -9,12 +9,16 @@ import {
     parseSafeHttpOrigin,
     renderSiteWorkbenchHtml,
     SingleUseTicketStore,
+    type SiteWorkbenchInitialState,
     WORKBENCH_ALLOWED_MESSAGES,
     WorkbenchMode,
 } from './site_workbench_core';
 import { createWebviewPanelOptions, WebviewRegistry, WebviewSession } from './webview_session';
+import { WebviewKind } from './webview_shell_html';
+import { resolveReactWebviewAssets } from './webview_utils';
 
 export interface SiteWorkbenchDeps {
+    extensionUri: vscode.Uri;
     webviewRegistry: WebviewRegistry;
     getClient: () => FrappeLanguageClient | undefined;
     getActiveBenchRoot: () => string | undefined;
@@ -69,6 +73,8 @@ export class SiteWorkbenchPanel implements vscode.Disposable {
     private panel: vscode.WebviewPanel | undefined;
     private session: WebviewSession | undefined;
     private activeHttpController: AbortController | undefined;
+    private latestInitState: SiteWorkbenchInitialState | undefined;
+    private webviewReady = false;
     private readonly deps: SiteWorkbenchDeps;
     private readonly tickets = new SingleUseTicketStore();
 
@@ -81,13 +87,16 @@ export class SiteWorkbenchPanel implements vscode.Disposable {
         const origin = resolveSiteOrigin(this.deps.getActiveBenchRoot(), site);
         const doctype = prefill?.doctype ?? '';
         const endpoint = prefill?.endpoint ?? '';
+        const nextInit: SiteWorkbenchInitialState = { activeMode: mode, site, doctype, endpoint, origin };
+        this.latestInitState = nextInit;
 
         if (!this.panel || !this.session || this.session.isDisposed) {
+            const webviewDistDir = vscode.Uri.joinPath(this.deps.extensionUri, 'dist', 'webview');
             const panel = vscode.window.createWebviewPanel(
                 SiteWorkbenchPanel.viewId,
                 'Frappe Live-Site Workbench',
                 vscode.ViewColumn.Beside,
-                createWebviewPanelOptions(),
+                createWebviewPanelOptions<vscode.Uri>([webviewDistDir]),
             );
             const session = new WebviewSession({
                 viewId: SiteWorkbenchPanel.viewId,
@@ -105,6 +114,12 @@ export class SiteWorkbenchPanel implements vscode.Disposable {
             session.registerDisposable(
                 panel.onDidChangeViewState((ev) => {
                     session.handleVisibilityChange(ev.webviewPanel.visible);
+                    if (ev.webviewPanel.visible && this.webviewReady && this.latestInitState) {
+                        session.postProjection(session.currentGeneration, {
+                            type: 'init',
+                            data: this.latestInitState,
+                        });
+                    }
                 }),
             );
             session.registerDisposable(
@@ -125,19 +140,28 @@ export class SiteWorkbenchPanel implements vscode.Disposable {
                 session.dispose();
                 this.panel = undefined;
                 this.session = undefined;
+                this.webviewReady = false;
             });
 
             this.panel = panel;
             this.session = session;
+            this.webviewReady = false;
+            this.session.nextGeneration();
+            const { security, assets } = resolveReactWebviewAssets(
+                panel.webview,
+                this.deps.extensionUri,
+                WebviewKind.SiteWorkbench,
+            );
+            panel.webview.html = renderSiteWorkbenchHtml(nextInit, panel.webview.cspSource, { security, assets });
         } else {
             this.panel.reveal(vscode.ViewColumn.Beside);
+            if (this.webviewReady) {
+                this.session.postProjection(this.session.currentGeneration, {
+                    type: 'init',
+                    data: nextInit,
+                });
+            }
         }
-
-        this.session.nextGeneration();
-        this.panel.webview.html = renderSiteWorkbenchHtml(
-            { activeMode: mode, site, doctype, endpoint, origin },
-            this.panel.webview.cspSource,
-        );
     }
 
     private async handleMessage(
@@ -145,8 +169,18 @@ export class SiteWorkbenchPanel implements vscode.Disposable {
         validated: { type: string; payload?: unknown },
     ): Promise<void> {
         const { type, payload } = validated;
-        // Switching tabs is purely visual and must not bump generation or abort an in-flight confirmed HTTP request.
+        // Switching tabs or handshake is purely visual and must not bump generation or abort an in-flight confirmed HTTP request.
         if (type === 'switchMode') {
+            return;
+        }
+        if (type === 'ready') {
+            this.webviewReady = true;
+            if (this.latestInitState) {
+                session.postProjection(session.currentGeneration, {
+                    type: 'init',
+                    data: this.latestInitState,
+                });
+            }
             return;
         }
 

@@ -64,17 +64,28 @@ test('10c.5: executeConfirmedEndpointHttp catches synchronous transport.request 
     }
 });
 
-test('10c.5: renderSiteWorkbenchHtml does not mutate peekStart before confirmation result', () => {
+test('10c.5: Site Workbench does not mutate peekStart before confirmation result', async () => {
+    const { applyPeekResultPagination } = await import('../src/views/site_workbench/protocol.ts');
     const html = renderSiteWorkbenchHtml(
         { activeMode: 'peek', site: 'demo.local', doctype: 'User', origin: 'http://localhost:8000', endpoint: '' },
         'vscode-resource:',
     );
-    const triggerMatch = html.match(/function triggerPeek\(startOffset\)\s*\{[\s\S]*?\n\s*\}/);
-    assert.ok(triggerMatch, 'expected triggerPeek function in workbench HTML');
-    assert.ok(
-        !/peekStart\s*=/.test(triggerMatch[0]),
-        'triggerPeek must not mutate peekStart before peekResult confirms pagination',
+    assert.ok(html.includes('data-view="site-workbench"'));
+
+    // Cancelling or failing a page turn leaves peekStart unchanged
+    const afterCancel = applyPeekResultPagination(
+        { peekStart: 0, pendingPeekStart: 20 },
+        { ok: false, cancelled: true, error: 'Cancelled' },
     );
+    assert.equal(afterCancel.peekStart, 0);
+    assert.equal(afterCancel.pendingPeekStart, null);
+
+    // Confirming a successful page turn advances peekStart
+    const afterOk = applyPeekResultPagination(
+        { peekStart: 0, pendingPeekStart: 20 },
+        { ok: true, rows: [], start: 20 },
+    );
+    assert.equal(afterOk.peekStart, 20);
 });
 
 test('10c.5: log_streamer_core redacts JSON cookie/Set-Cookie, buffers partial lines, and enforces traceback containment', () => {

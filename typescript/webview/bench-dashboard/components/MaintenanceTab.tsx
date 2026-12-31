@@ -8,7 +8,7 @@ import {
 } from '../../../src/views/bench_dashboard/protocol';
 import type { BenchDashboardState } from '../../../src/views/bench_dashboard/state';
 import type { ActionDispatcher, PersistedDashboardUiState } from '../types';
-import { InlineResultBanner, TierMarker } from './UiPrimitives';
+import { InlineResultBanner, TierMarker } from '../../shared/UiPrimitives';
 
 export function MaintenanceTab({
     state,

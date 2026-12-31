@@ -18,7 +18,7 @@ import { MaintenanceTab } from './components/MaintenanceTab';
 import { OverviewTab } from './components/OverviewTab';
 import { ProcessesTab } from './components/ProcessesTab';
 import { SitesTab } from './components/SitesTab';
-import { TabBar, type TabDescriptor } from './components/TabBar';
+import { TabBar, type TabDescriptor } from '../shared/TabBar';
 import {
     createDefaultUiState,
     type ActionDispatcher,
@@ -82,7 +82,7 @@ export function BenchDashboardApp({
         [state.processes, state.externalServerDetected],
     );
 
-    const tabs: readonly TabDescriptor[] = useMemo(
+    const tabs: readonly TabDescriptor<DashboardTabId>[] = useMemo(
         () => [
             { id: DashboardTab.Overview, label: 'Overview' },
             { id: DashboardTab.Sites, label: 'Sites', badge: state.availableSites.length },
@@ -195,7 +195,12 @@ export function BenchDashboardApp({
         <div className="fb-shell">
             <header className="fb-header">
                 <Header state={state} onAction={onAction} />
-                <TabBar tabs={tabs} activeTab={ui.activeTab} onSelect={(tab) => updateUi({ activeTab: tab })} />
+                <TabBar
+                    tabs={tabs}
+                    activeTab={ui.activeTab}
+                    onSelect={(tab) => updateUi({ activeTab: tab })}
+                    ariaLabel="Bench Dashboard Sections"
+                />
             </header>
 
             <main className="fb-main">{renderBody()}</main>

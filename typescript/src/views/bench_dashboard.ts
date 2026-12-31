@@ -13,7 +13,8 @@ import {
 import type { BenchDashboardState, DashboardActivityEntry } from './bench_dashboard/state';
 import { renderBenchDashboardHtml } from './bench_dashboard_html';
 import { WebviewRegistry, WebviewSession, createWebviewPanelOptions } from './webview_session';
-import { createWebviewCsp } from './webview_utils';
+import { WebviewKind } from './webview_shell_html';
+import { resolveReactWebviewAssets } from './webview_utils';
 
 export interface BenchDashboardDelegate {
     loadState(signal: AbortSignal): Promise<Omit<BenchDashboardState, 'generation'>>;
@@ -88,13 +89,11 @@ export class BenchDashboardPanel implements vscode.Disposable {
         this.session = session;
         this.webviewReady = false;
 
-        const security = createWebviewCsp(panel.webview);
-        const scriptUri = panel.webview
-            .asWebviewUri(vscode.Uri.joinPath(webviewDistDir, 'bench-dashboard.js'))
-            .toString();
-        const styleUri = panel.webview
-            .asWebviewUri(vscode.Uri.joinPath(webviewDistDir, 'bench-dashboard.css'))
-            .toString();
+        const { security, assets } = resolveReactWebviewAssets(
+            panel.webview,
+            this.extensionUri,
+            WebviewKind.BenchDashboard,
+        );
 
         const bootGen = session.nextGeneration();
         panel.webview.html = renderBenchDashboardHtml(
@@ -108,7 +107,7 @@ export class BenchDashboardPanel implements vscode.Disposable {
                 statusMessage: 'Loading Bench state…',
             },
             security,
-            { scriptUri, styleUri },
+            assets,
         );
 
         session.registerDisposable(

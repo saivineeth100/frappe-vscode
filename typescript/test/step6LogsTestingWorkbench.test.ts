@@ -234,20 +234,62 @@ test('Step 6: Site Workbench enforces 256 KiB body cap, AbortSignal cancellation
         server.close();
     }
 
-    const html = renderSiteWorkbenchHtml(
-        {
-            activeMode: 'endpoint',
-            site: 'dev.local',
-            doctype: 'ToDo',
-            endpoint: 'demo.api.ping',
-            origin: 'http://localhost:8000',
-        },
-        'vscode-webview:',
+    const initState = {
+        activeMode: 'endpoint' as const,
+        site: 'dev.local',
+        doctype: 'ToDo',
+        endpoint: 'demo.api.ping',
+        origin: 'http://localhost:8000',
+    };
+    const html = renderSiteWorkbenchHtml(initState, 'vscode-webview:');
+    assert.match(html, /data-initial-mode="endpoint"/);
+
+    const React = await import('react');
+    const { renderToStaticMarkup } = await import('react-dom/server');
+    const { SiteWorkbenchApp } = await import('../webview/site-workbench/SiteWorkbenchApp.tsx');
+    const peekMarkup = renderToStaticMarkup(
+        React.createElement(SiteWorkbenchApp, {
+            initialState: initState,
+            activeMode: 'peek',
+            onModeChange: () => {},
+            peekStart: 0,
+            onRunPeek: () => {},
+            onRunCompare: () => {},
+            onPrepareEndpoint: () => {},
+            onSendEndpoint: () => {},
+        }),
     );
-    assert.match(html, /const initialMode = "endpoint" \|\| saved\.activeMode/);
-    assert.match(html, /id="table-peek"/);
-    assert.match(html, /id="btn-peek-next"/);
-    assert.match(html, /id="table-compare"/);
-    assert.match(html, /id="ep-auth"/);
-    assert.match(html, /ArrowRight/);
+    const compareMarkup = renderToStaticMarkup(
+        React.createElement(SiteWorkbenchApp, {
+            initialState: initState,
+            activeMode: 'compare',
+            onModeChange: () => {},
+            peekStart: 0,
+            onRunPeek: () => {},
+            onRunCompare: () => {},
+            onPrepareEndpoint: () => {},
+            onSendEndpoint: () => {},
+        }),
+    );
+    const endpointMarkup = renderToStaticMarkup(
+        React.createElement(SiteWorkbenchApp, {
+            initialState: initState,
+            activeMode: 'endpoint',
+            onModeChange: () => {},
+            peekStart: 0,
+            onRunPeek: () => {},
+            onRunCompare: () => {},
+            onPrepareEndpoint: () => {},
+            onSendEndpoint: () => {},
+        }),
+    );
+    assert.match(peekMarkup, /id="table-peek"/);
+    assert.match(peekMarkup, /id="btn-peek-next"/);
+    assert.match(compareMarkup, /id="table-compare"/);
+    assert.match(endpointMarkup, /id="ep-auth"/);
+    const tabBarSrc = fs.readFileSync(
+        path.resolve(process.cwd(), 'typescript', 'webview', 'shared', 'TabBar.tsx'),
+        'utf8',
+    );
+    assert.match(tabBarSrc, /ArrowRight/);
 });

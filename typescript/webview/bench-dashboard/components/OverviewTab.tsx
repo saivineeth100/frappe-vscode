@@ -7,7 +7,7 @@ import {
 } from '../../../src/views/bench_dashboard/protocol';
 import type { BenchDashboardState, DashboardSiteRow } from '../../../src/views/bench_dashboard/state';
 import type { ActionDispatcher } from '../types';
-import { ModeSwitchRow, StatusBadge, TierMarker } from './UiPrimitives';
+import { ModeSwitchRow, StatusBadge, TierMarker } from '../../shared/UiPrimitives';
 
 export function OverviewTab({
     state,

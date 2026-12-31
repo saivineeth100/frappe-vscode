@@ -265,16 +265,32 @@ test('webpack webviewConfig replaces process.env.NODE_ENV and avoids eval or CSP
         'Webview devtool must not use eval (violates strict nonce CSP)',
     );
 
-    const builtBundle = path.resolve(process.cwd(), 'dist', 'webview', 'bench-dashboard.js');
+    const webviewDist = path.resolve(process.cwd(), 'dist', 'webview');
+    const builtBundle = path.join(webviewDist, 'frappe-webview.js');
     if (fs.existsSync(builtBundle)) {
-        const raw = fs.readFileSync(builtBundle, 'utf8');
-        assert.equal(/\bprocess\.env\b/.test(raw), false, 'Compiled webview bundle must not reference process.env');
+        const expectedAssets = [
+            'frappe-webview.js',
+            'frappe-webview.css',
+            'view-bench-dashboard.js',
+            'view-doctype-inspector.js',
+            'view-doctype-graph.js',
+            'view-site-workbench.js',
+        ];
+        for (const asset of expectedAssets) {
+            const assetPath = path.join(webviewDist, asset);
+            assert.ok(fs.existsSync(assetPath), `Missing built webview asset: ${asset}`);
+            if (asset.endsWith('.js')) {
+                const raw = fs.readFileSync(assetPath, 'utf8');
+                assert.equal(
+                    /\bprocess\.env\b/.test(raw),
+                    false,
+                    `Compiled webview bundle ${asset} must not reference process.env`,
+                );
+            }
+        }
     }
 
-    const css = fs.readFileSync(
-        path.resolve(process.cwd(), 'typescript', 'webview', 'bench-dashboard', 'styles.css'),
-        'utf8',
-    );
+    const css = fs.readFileSync(path.resolve(process.cwd(), 'typescript', 'webview', 'shared', 'styles.css'), 'utf8');
     assert.equal(
         /\bbutton\.fb-btn\b/.test(css),
         false,
