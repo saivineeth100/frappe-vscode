@@ -117,6 +117,36 @@ function ensureLocalE2eProfile() {
 
 const { extensionsDir, userDataDir } = ensureLocalE2eProfile();
 
+// `ms-vscode.extension-test-runner` invokes `--timeout=0 --list-configuration` exclusively
+// when launching Debug mode (`vscode.debug.startDebugging({ type: 'extensionHost' })`).
+// Debug mode opens an Extension Development Host window on the user's *host* VS Code connected
+// to the Dev Container: passing container-local `--extensions-dir` / `--user-data-dir` breaks
+// Remote-Containers authority resolution (the host profile lacks those container paths and
+// VS Code does not support independent `--user-data-dir` in extensionHost debug — microsoft/vscode#130504).
+// Headless Run / Coverage runs inside the container under Xvfb and still need the isolated shim profile.
+const timeoutFlagIdx = process.argv.indexOf('--timeout');
+const isDebugConfigDiscovery =
+    process.argv.includes('--list-configuration') &&
+    (process.argv.includes('--timeout=0') || (timeoutFlagIdx !== -1 && process.argv[timeoutFlagIdx + 1] === '0'));
+
+const baseLaunchArgs = [
+    '--disable-workspace-trust',
+    '--skip-welcome',
+    '--skip-release-notes',
+    '--disable-updates',
+];
+
+const launchArgs = isDebugConfigDiscovery
+    ? baseLaunchArgs
+    : [
+          `--extensions-dir=${extensionsDir}`,
+          `--user-data-dir=${userDataDir}`,
+          ...baseLaunchArgs,
+          '--no-sandbox',
+          '--disable-gpu',
+          '--disable-dev-shm-usage',
+      ];
+
 export default defineConfig({
     label: 'Frappe VS Code E2E',
     files: 'out/test/e2e/suite/**/*.e2e.test.js',
@@ -128,20 +158,7 @@ export default defineConfig({
         ui: 'tdd',
         timeout: 120_000,
     },
-    launchArgs: [
-        // Must use `--flag=value` (single arg) because VS Code's extensionHost debugger
-        // (rawDebugSession.ts) only parses `--key=value`; split args turn the paths into
-        // extra workspace folders, creating an "Untitled (Workspace)" that prompts on close.
-        `--extensions-dir=${extensionsDir}`,
-        `--user-data-dir=${userDataDir}`,
-        '--disable-workspace-trust',
-        '--skip-welcome',
-        '--skip-release-notes',
-        '--disable-updates',
-        '--no-sandbox',
-        '--disable-gpu',
-        '--disable-dev-shm-usage',
-    ],
+    launchArgs,
     env: {
         FRAPPE_E2E_BENCH: benchDir,
         FRAPPE_E2E_SITE: siteName,
