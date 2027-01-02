@@ -134,4 +134,54 @@ const webviewConfig = {
     },
 };
 
-module.exports = [extensionConfig, webviewConfig];
+/** @type WebpackConfig */
+const notebookRendererConfig = {
+    name: 'notebook-renderer',
+    target: 'web',
+    mode: 'development',
+    entry: './typescript/webview/notebook-renderer/renderer.ts',
+    experiments: {
+        outputModule: true,
+    },
+    output: {
+        path: path.resolve(__dirname, 'dist', 'notebook-renderer'),
+        filename: 'renderer.js',
+        library: {
+            type: 'module',
+        },
+        clean: true,
+        devtoolModuleFilenameTemplate: '../../[resource-path]',
+    },
+    resolve: {
+        extensions: ['.ts', '.js'],
+    },
+    module: {
+        rules: [
+            {
+                test: /\.ts$/,
+                exclude: /node_modules/,
+                use: [
+                    {
+                        loader: 'ts-loader',
+                        options: {
+                            configFile: path.resolve(__dirname, 'typescript', 'tsconfig.webview.json'),
+                        },
+                    },
+                ],
+            },
+            {
+                test: /\.css$/,
+                type: 'asset/source',
+            },
+        ],
+    },
+    devtool: 'hidden-source-map',
+    performance: {
+        hints: false,
+    },
+    infrastructureLogging: {
+        level: 'log',
+    },
+};
+
+module.exports = [extensionConfig, webviewConfig, notebookRendererConfig];
