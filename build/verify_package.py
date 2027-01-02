@@ -118,6 +118,7 @@ def verify_vsix(vsix_path: pathlib.Path, *, require_verified: bool = False) -> l
             "extension/dist/webview/view-doctype-inspector.js",
             "extension/dist/webview/view-doctype-graph.js",
             "extension/dist/webview/view-site-workbench.js",
+            "extension/dist/notebook-renderer/renderer.js",
             "extension/python/lsp_server.py",
             "extension/python/validate_ci.py",
             "extension/bundled/native/manifest.json",
@@ -230,6 +231,7 @@ def verify_command_reachability(repo_root: pathlib.Path) -> list[str]:
         "benchExecuteCallable",
         "runBenchCommand",
         "openReportDetail",
+        "revokeNotebookSession",
     }
 
     for cmd_id in contributed_cmds:

@@ -116,6 +116,8 @@ Commands marked **Tier 1** run directly against the visible active site; **Tier 
 | Command ID | Title | Safety | Guide |
 |---|---|---|---|
 | `frappe-vscode.newSiteNotebook` | Frappe: Bench: New Site Notebook (.frappenb) | Tier 2 on cell run | [Live-site workbench](live-site-workbench.md) |
+| `frappe-vscode.exportSiteNotebook` | Frappe: Bench: Export Site Notebook (.ipynb / .py) | Tier 0 (source only) | [Live-site workbench](live-site-workbench.md) |
+| `frappe-vscode.revokeNotebookSession` | Frappe: Revoke Notebook Session Approval | Tier 0 (status pill) | [Live-site workbench](live-site-workbench.md) |
 | `frappe-vscode.peekRecords` | Frappe: Bench: Quick Record Peeker | Tier 0 (server ACL) | [Live-site workbench](live-site-workbench.md) |
 | `frappe-vscode.compareSiteMetadata` | Frappe: Bench: Compare Site Metadata with Workspace | Tier 0 (explicit read) | [Live-site workbench](live-site-workbench.md) |
 | `frappe-vscode.openEndpointWorkbench` | Frappe: Bench: Open Endpoint HTTP Workbench | Tier 2 on Send | [Live-site workbench](live-site-workbench.md) |
@@ -127,7 +129,7 @@ Commands marked **Tier 1** run directly against the visible active site; **Tier 
 ## 3. Views, Notebooks & Semantic Tokens
 
 - **Activity Bar Views:** `frappe_explorer` (native App Explorer TreeView; the legacy `frappe_apps` webview tree has been retired) and `frappe_ai_mcp` (AI & MCP view).
-- **Panels & Notebooks:** `frappe.doctypeInspector` (5-tab DocType Inspector), Bench Dashboard, Relationship Graph, Site Workbench, and `.frappenb` Notebook (`frappe-vscode.notebook`).
+- **Panels & Notebooks:** `frappe.doctypeInspector` (5-tab DocType Inspector), Bench Dashboard, Relationship Graph, Site Workbench, and `.frappenb` Notebook (`frappe-vscode.notebook`) with the zero-messaging `frappe-vscode.table-renderer` (`application/vnd.frappe-vscode.table+json`).
 - **Semantic Token Types:** `frappeDocType` (`class`), `frappeField` (`property`), `frappeEndpoint` (`function`), `frappeHook` (`event`).
 - **Semantic Token Modifiers:** `frappeCustom` (Custom Field), `frappeWhitelisted` (`@frappe.whitelist`), `frappeGuest` (`allow_guest=True`).
 - **AI Contributions:** `mcpServerDefinitionProviders` (`frappe-vscode.mcp`), `chatInstructions` (`skills/frappe-workspace.instructions.md`), and 5 `chatSkills` (`frappe-controllers`, `erpnext-safe-extensions`, `frappe-queries-and-perf`, `frappe-client-scripts`, `frappe-patches-and-fixtures`).

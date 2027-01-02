@@ -138,6 +138,7 @@ class TestNativePackagingGuards(unittest.TestCase):
                 zf.writestr("extension/dist/webview/view-doctype-inspector.js", "// chunk")
                 zf.writestr("extension/dist/webview/view-doctype-graph.js", "// chunk")
                 zf.writestr("extension/dist/webview/view-site-workbench.js", "// chunk")
+                zf.writestr("extension/dist/notebook-renderer/renderer.js", "// renderer")
                 zf.writestr("extension/python/lsp_server.py", "# py")
                 zf.writestr("extension/python/validate_ci.py", "# ci")
                 zf.writestr("extension/snippets/python.json", "{}")
@@ -155,6 +156,7 @@ class TestNativePackagingGuards(unittest.TestCase):
             "extension/dist/webview/view-doctype-inspector.js",
             "extension/dist/webview/view-doctype-graph.js",
             "extension/dist/webview/view-site-workbench.js",
+            "extension/dist/notebook-renderer/renderer.js",
         )
         with tempfile.TemporaryDirectory() as tmp:
             for omitted in required_webview_assets:
@@ -269,6 +271,7 @@ class TestPackagingVerificationAndWorkflows(unittest.TestCase):
                     zf.writestr("extension/dist/webview/view-doctype-inspector.js", "")
                     zf.writestr("extension/dist/webview/view-doctype-graph.js", "")
                     zf.writestr("extension/dist/webview/view-site-workbench.js", "")
+                    zf.writestr("extension/dist/notebook-renderer/renderer.js", "")
                     zf.writestr("extension/python/lsp_server.py", "")
                     zf.writestr("extension/python/validate_ci.py", "")
                     zf.writestr("extension/snippets/frappe.json", "{}")

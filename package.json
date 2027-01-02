@@ -112,6 +112,17 @@
                 ]
             }
         ],
+        "notebookRenderer": [
+            {
+                "id": "frappe-vscode.table-renderer",
+                "displayName": "Frappe Data Table",
+                "entrypoint": "./dist/notebook-renderer/renderer.js",
+                "mimeTypes": [
+                    "application/vnd.frappe-vscode.table+json"
+                ],
+                "requiresMessaging": "never"
+            }
+        ],
         "snippets": [
             {
                 "language": "python",
@@ -625,6 +636,17 @@
                 "command": "frappe-vscode.newSiteNotebook"
             },
             {
+                "title": "Bench: Export Site Notebook (.ipynb / .py)",
+                "category": "Frappe",
+                "icon": "$(export)",
+                "command": "frappe-vscode.exportSiteNotebook"
+            },
+            {
+                "title": "Revoke Notebook Session Approval",
+                "category": "Frappe",
+                "command": "frappe-vscode.revokeNotebookSession"
+            },
+            {
                 "title": "Bench: Quick Record Peeker",
                 "category": "Frappe",
                 "command": "frappe-vscode.peekRecords"
@@ -721,6 +743,10 @@
             "commandPalette": [
                 {
                     "command": "frappe-vscode.openDocTypeController",
+                    "when": "false"
+                },
+                {
+                    "command": "frappe-vscode.revokeNotebookSession",
                     "when": "false"
                 },
                 {
@@ -1046,6 +1072,13 @@
                     "command": "frappe-vscode.showDocTypeGraph",
                     "when": "frappe-vscode.isBenchWorkspace && (resourceExtname == .py || resourceExtname == .js || resourceExtname == .json)",
                     "group": "navigation@10"
+                }
+            ],
+            "notebook/toolbar": [
+                {
+                    "command": "frappe-vscode.exportSiteNotebook",
+                    "when": "notebookType == frappe-vscode.notebook",
+                    "group": "navigation@1"
                 }
             ]
         }

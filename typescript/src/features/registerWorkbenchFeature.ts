@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { EffectGateway } from '../commands/effects';
 import { registerCommand } from '../common';
 import {
+    exportActiveFrappeNotebook,
     FRAPPE_NOTEBOOK_TYPE,
     FrappeNotebookCellStatusBarProvider,
     FrappeNotebookController,
@@ -30,19 +31,26 @@ export interface WorkbenchFeatureHandle {
 
 /**
  * Domain registrar for Live-Site Workbench features (Plan 09-C: F066, F067, F069, F080).
- * Enforces explicit user intent and Tier-2 modal confirmation before any live read or effect.
+ * Enforces explicit user intent and Tier-2 confirmation before any live read or effect.
  */
 export function registerWorkbenchFeature(deps: WorkbenchFeatureDeps): WorkbenchFeatureHandle {
     const serverId = deps.serverId || 'frappe-vscode';
 
+    let cellStatusBarProvider: FrappeNotebookCellStatusBarProvider | undefined;
     const notebookController = new FrappeNotebookController({
         getActiveBenchRoot: deps.getActiveBenchRoot,
         getActiveSite: deps.getActiveSite,
         getActiveInterpreterPath: deps.getActiveInterpreterPath,
         gateway: deps.gateway,
+        onContextChanged: () => cellStatusBarProvider?.refresh(),
     });
 
-    const cellStatusBarProvider = new FrappeNotebookCellStatusBarProvider(serverId, deps.getActiveSite);
+    cellStatusBarProvider = new FrappeNotebookCellStatusBarProvider(
+        serverId,
+        deps.getActiveSite,
+        (notebook) => notebookController.getSessionRemainingMs(notebook),
+        (cell) => notebookController.getCellDurationMs(cell),
+    );
 
     const workbenchPanel = new SiteWorkbenchPanel({
         extensionUri: deps.extensionUri,
@@ -73,6 +81,16 @@ export function registerWorkbenchFeature(deps: WorkbenchFeatureDeps): WorkbenchF
                 new vscode.NotebookData(starterCells),
             );
             await vscode.window.showNotebookDocument(doc);
+        }),
+        registerCommand(`${serverId}.exportSiteNotebook`, async () => {
+            await exportActiveFrappeNotebook();
+        }),
+        registerCommand(`${serverId}.revokeNotebookSession`, () => {
+            const active = vscode.window.activeNotebookEditor?.notebook;
+            notebookController.revokeSession(active);
+            void vscode.window.showInformationMessage(
+                'Notebook session approval revoked. Next cell run will prompt for confirmation.',
+            );
         }),
         registerCommand(
             `${serverId}.peekRecords`,
@@ -156,7 +174,7 @@ export function registerWorkbenchFeature(deps: WorkbenchFeatureDeps): WorkbenchF
         disposables,
         refreshNotebookContext: () => {
             notebookController.updateContext();
-            cellStatusBarProvider.refresh();
+            cellStatusBarProvider?.refresh();
         },
     };
 }

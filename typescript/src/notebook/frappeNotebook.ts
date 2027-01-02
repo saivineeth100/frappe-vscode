@@ -2,24 +2,33 @@ import * as cp from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { EffectGateway } from '../commands/effects';
-import { requestThemedApproval } from '../common/approvalPrompt';
+import { EffectGateway, MAX_OUTPUT_RING_BYTES, RedactedOutputRing, redactSecrets } from '../commands/effects';
+import { ApprovalInputKind, openApprovalDialog } from '../common/approvalPrompt';
 import {
     buildNotebookCellStatusBarModel,
     buildStructuredNotebookOutputs,
     deserializeFrappeNotebook,
     executeNotebookCellWithConfirmation,
+    formatNotebookAsIpynb,
+    formatNotebookAsPython,
+    NOTEBOOK_TABLE_MIME,
     FrappeNotebookCell,
     ISOLATED_CELL_HARNESS,
+    MAX_NOTEBOOK_MARKDOWN_ROWS,
     NotebookCellConfirmationContext,
     NotebookOutputKind,
+    NotebookSessionApprovalKey,
+    NotebookSessionApprovalStore,
     parseIsolatedCellOutput,
     serializeFrappeNotebook,
     StructuredNotebookOutput,
 } from './frappeNotebookCore';
+import { tableToJsonRecords, tableToMarkdown } from './tablePayload';
 
 export const FRAPPE_NOTEBOOK_TYPE = 'frappe-vscode.notebook';
 export const FRAPPE_NOTEBOOK_CONTROLLER_ID = 'frappe-vscode.notebook.controller';
+const STREAM_FLUSH_INTERVAL_MS = 100;
+const MAX_PENDING_STDOUT_LINE_CHARS = 2 * 1024 * 1024;
 
 /**
  * Native VS Code NotebookSerializer for `.frappenb` files (F066).
@@ -53,6 +62,7 @@ export interface FrappeNotebookControllerDeps {
     getActiveSite: () => string | undefined;
     getActiveInterpreterPath: () => string | undefined;
     gateway?: EffectGateway;
+    onContextChanged?: () => void;
 }
 
 export function resolveBenchPython(benchRoot: string, configuredInterpreter?: string): string | undefined {
@@ -109,6 +119,8 @@ function runIsolatedBenchCell(
     site: string,
     source: string,
     signal: AbortSignal,
+    onStdoutStream: (chunk: string) => void,
+    onStderrStream: (chunk: string) => void,
 ): Promise<{ exitCode: number | null; output: string }> {
     const sitesDir = path.join(benchRoot, 'sites');
     const cwd = fs.existsSync(sitesDir) ? sitesDir : benchRoot;
@@ -120,17 +132,28 @@ function runIsolatedBenchCell(
             stdio: ['pipe', 'pipe', 'pipe'],
         });
 
-        let combined = '';
-        const append = (chunk: Buffer | string) => {
-            const text = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
-            // Bound in-flight buffer to 2 MiB before final 1 MiB redacted ring trim.
-            if (combined.length < 2 * 1024 * 1024) {
-                combined += text;
-            }
-        };
+        let spawned = true;
+        let lineBytes = 0;
 
-        child.stdout?.on('data', append);
-        child.stderr?.on('data', append);
+        child.stdout?.on('data', (chunk: Buffer | string) => {
+            const text = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+            // Guard against unbounded single-line stdout without breaking normal JSON envelopes.
+            const lastNl = text.lastIndexOf('\n');
+            if (lastNl >= 0) {
+                lineBytes = text.length - lastNl - 1;
+                onStdoutStream(text);
+                return;
+            }
+            lineBytes += text.length;
+            if (lineBytes <= MAX_PENDING_STDOUT_LINE_CHARS) {
+                onStdoutStream(text);
+            }
+        });
+
+        child.stderr?.on('data', (chunk: Buffer | string) => {
+            const text = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+            onStderrStream(text);
+        });
 
         let killTimer: NodeJS.Timeout | undefined;
         const clearKillTimer = () => {
@@ -162,15 +185,20 @@ function runIsolatedBenchCell(
         }
 
         child.on('error', (err) => {
+            spawned = false;
             clearKillTimer();
             signal.removeEventListener('abort', onAbort);
-            resolve({ exitCode: null, output: err.message });
+            onStderrStream(err.message);
+            resolve({ exitCode: null, output: '' });
         });
 
         child.on('close', (code) => {
+            if (!spawned) {
+                return;
+            }
             clearKillTimer();
             signal.removeEventListener('abort', onAbort);
-            resolve({ exitCode: code, output: combined });
+            resolve({ exitCode: code, output: '' });
         });
 
         child.stdin?.on('error', () => {
@@ -187,15 +215,12 @@ function toNotebookOutputs(descriptors: readonly StructuredNotebookOutput[]): vs
                 return new vscode.NotebookCellOutput([vscode.NotebookCellOutputItem.stdout(desc.text)]);
             case NotebookOutputKind.Stderr:
                 return new vscode.NotebookCellOutput([vscode.NotebookCellOutputItem.stderr(desc.text)]);
-            case NotebookOutputKind.TableAndJson:
+            case NotebookOutputKind.Table:
+                // Interactive table/chart renderer first, Markdown & JSON tree kept as Change Presentation options.
                 return new vscode.NotebookCellOutput([
+                    vscode.NotebookCellOutputItem.json(desc.table, NOTEBOOK_TABLE_MIME),
                     vscode.NotebookCellOutputItem.text(desc.markdown, 'text/markdown'),
                     vscode.NotebookCellOutputItem.json(desc.json),
-                ]);
-            case NotebookOutputKind.Json:
-                return new vscode.NotebookCellOutput([
-                    vscode.NotebookCellOutputItem.json(desc.json),
-                    vscode.NotebookCellOutputItem.text(desc.plainText, 'text/plain'),
                 ]);
             case NotebookOutputKind.Error: {
                 const errObj = new Error(desc.message);
@@ -207,9 +232,22 @@ function toNotebookOutputs(descriptors: readonly StructuredNotebookOutput[]): vs
     });
 }
 
+function makeApprovalKey(
+    notebook: vscode.NotebookDocument,
+    benchRoot: string,
+    site: string,
+): NotebookSessionApprovalKey {
+    return {
+        notebookUri: notebook.uri.toString(),
+        hostId: vscode.env.remoteName || 'local',
+        benchRoot,
+        site,
+    };
+}
+
 /**
- * Cell status bar provider displaying active site (clickable to switch) and isolated
- * execution safety indicator directly on `.frappenb` Python cells.
+ * Cell status bar provider displaying active site (clickable to switch),
+ * isolation/session-approval badge (clickable to revoke), and last-run duration.
  */
 export class FrappeNotebookCellStatusBarProvider
     implements vscode.NotebookCellStatusBarItemProvider, vscode.Disposable
@@ -220,6 +258,8 @@ export class FrappeNotebookCellStatusBarProvider
     constructor(
         private readonly serverId: string,
         private readonly getActiveSite: () => string | undefined,
+        private readonly getSessionRemainingMs: (notebook: vscode.NotebookDocument) => number,
+        private readonly getCellDurationMs: (cell: vscode.NotebookCell) => number | undefined,
     ) {}
 
     public refresh(): void {
@@ -230,7 +270,11 @@ export class FrappeNotebookCellStatusBarProvider
         if (cell.kind !== vscode.NotebookCellKind.Code || cell.document.languageId !== 'python') {
             return [];
         }
-        return buildNotebookCellStatusBarModel(this.serverId, this.getActiveSite()).map((desc) => {
+        const descriptors = buildNotebookCellStatusBarModel(this.serverId, this.getActiveSite(), {
+            sessionRemainingMs: this.getSessionRemainingMs(cell.notebook),
+            lastDurationMs: this.getCellDurationMs(cell),
+        });
+        return descriptors.map((desc) => {
             const alignment =
                 desc.alignment === 'left'
                     ? vscode.NotebookCellStatusBarAlignment.Left
@@ -250,20 +294,88 @@ export class FrappeNotebookCellStatusBarProvider
 }
 
 /**
+ * Export the active `.frappenb` notebook as source-only `.ipynb` or `# %%` `.py`.
+ * Never writes outputs, site bindings, or credentials.
+ */
+export async function exportActiveFrappeNotebook(targetNotebook?: vscode.NotebookDocument): Promise<void> {
+    const notebook = targetNotebook ?? vscode.window.activeNotebookEditor?.notebook;
+    if (!notebook || notebook.notebookType !== FRAPPE_NOTEBOOK_TYPE) {
+        void vscode.window.showInformationMessage('Open a Frappe Site Notebook (.frappenb) to export.');
+        return;
+    }
+
+    const choice = await vscode.window.showQuickPick(
+        [
+            {
+                label: '$(notebook) Jupyter Notebook (.ipynb)',
+                description: 'nbformat 4.5, source only (empty outputs, no site/secrets)',
+                format: 'ipynb' as const,
+            },
+            {
+                label: '$(file-code) Python Script (.py)',
+                description: 'Jupytext # %% cells, source only (no site/secrets)',
+                format: 'py' as const,
+            },
+        ],
+        { placeHolder: 'Select source-only export format for this .frappenb notebook' },
+    );
+    if (!choice) {
+        return;
+    }
+
+    const baseName = notebook.isUntitled
+        ? 'frappe_notebook'
+        : path.basename(notebook.uri.fsPath, path.extname(notebook.uri.fsPath));
+    const defaultDir = notebook.isUntitled
+        ? vscode.workspace.workspaceFolders?.[0]?.uri
+        : vscode.Uri.file(path.dirname(notebook.uri.fsPath));
+    const defaultName = `${baseName}.${choice.format}`;
+    const defaultUri = defaultDir ? vscode.Uri.joinPath(defaultDir, defaultName) : undefined;
+
+    const saveUri = await vscode.window.showSaveDialog({
+        defaultUri,
+        saveLabel: 'Export Source Only',
+        filters: choice.format === 'ipynb' ? { 'Jupyter Notebook': ['ipynb'] } : { 'Python Script': ['py'] },
+    });
+    if (!saveUri) {
+        return;
+    }
+
+    const cells: FrappeNotebookCell[] = notebook.getCells().map((cell, idx) => ({
+        id: typeof cell.metadata?.id === 'string' ? cell.metadata.id : `cell-${idx + 1}`,
+        language: cell.kind === vscode.NotebookCellKind.Markup ? 'markdown' : 'python',
+        source: cell.document.getText(),
+    }));
+    const serialized = choice.format === 'ipynb' ? formatNotebookAsIpynb(cells) : formatNotebookAsPython(cells);
+    await vscode.workspace.fs.writeFile(saveUri, new TextEncoder().encode(serialized));
+    void vscode.window.showInformationMessage(
+        `Exported source-only ${choice.format.toUpperCase()} to ${path.basename(saveUri.fsPath)}.`,
+    );
+}
+
+/**
  * Native VS Code NotebookController for `.frappenb` files (F066).
- * Enforces Workspace Trust + Tier-2 themed confirmation per cell execution,
- * single-cell execution lock + EffectGateway bench lease, verified bench venv Python
- * (never ambient python3), isolated fresh subprocess execution, secret redaction,
- * inert Markdown/JSON/Error outputs, 1 MiB output cap, and zero automatic retry.
+ * Enforces Workspace Trust, Tier-2 themed confirmation (with optional 15-minute
+ * notebook+site session approval), single-cell execution lock + EffectGateway bench
+ * lease, verified bench venv Python, isolated fresh subprocess execution, live
+ * stdout/stderr streaming, stream-safe secret redaction, inert table/chart/JSON
+ * outputs, and zero automatic retry.
  */
 export class FrappeNotebookController implements vscode.Disposable {
     private readonly controller: vscode.NotebookController;
     private readonly deps: FrappeNotebookControllerDeps;
+    private readonly sessionApprovals = new NotebookSessionApprovalStore();
+    private readonly cellDurationsMs = new Map<string, number>();
+    private readonly closeSub: vscode.Disposable;
     private executionOrder = 0;
     private isExecutingCell = false;
+    private lastBenchRoot: string | undefined;
+    private lastSite: string | undefined;
 
     constructor(deps: FrappeNotebookControllerDeps) {
         this.deps = deps;
+        this.lastBenchRoot = deps.getActiveBenchRoot();
+        this.lastSite = deps.getActiveSite();
         this.controller = vscode.notebooks.createNotebookController(
             FRAPPE_NOTEBOOK_CONTROLLER_ID,
             FRAPPE_NOTEBOOK_TYPE,
@@ -273,38 +385,106 @@ export class FrappeNotebookController implements vscode.Disposable {
         this.controller.supportsExecutionOrder = true;
         this.updateContext();
         this.controller.executeHandler = (cells) => this.executeCells(cells);
+        this.closeSub = vscode.workspace.onDidCloseNotebookDocument((doc) => {
+            if (doc.notebookType !== FRAPPE_NOTEBOOK_TYPE) {
+                return;
+            }
+            const uri = doc.uri.toString();
+            this.sessionApprovals.revokeNotebook(uri);
+            for (const key of Array.from(this.cellDurationsMs.keys())) {
+                if (key.startsWith(`${uri}::`)) {
+                    this.cellDurationsMs.delete(key);
+                }
+            }
+        });
+    }
+
+    public getSessionRemainingMs(notebook: vscode.NotebookDocument): number {
+        const benchRoot = this.deps.getActiveBenchRoot() ?? '';
+        const site = this.deps.getActiveSite() ?? '';
+        if (!benchRoot || !site || !vscode.workspace.isTrusted) {
+            return 0;
+        }
+        return this.sessionApprovals.getRemainingMs(makeApprovalKey(notebook, benchRoot, site));
+    }
+
+    public getCellDurationMs(cell: vscode.NotebookCell): number | undefined {
+        return this.cellDurationsMs.get(this.durationKey(cell));
+    }
+
+    public revokeSession(notebook?: vscode.NotebookDocument): void {
+        if (notebook) {
+            this.sessionApprovals.revokeNotebook(notebook.uri.toString());
+        } else {
+            this.sessionApprovals.revokeAll();
+        }
+        this.deps.onContextChanged?.();
     }
 
     public updateContext(): void {
+        const benchRoot = this.deps.getActiveBenchRoot();
         const site = this.deps.getActiveSite();
+        if (benchRoot !== this.lastBenchRoot || site !== this.lastSite) {
+            this.sessionApprovals.revokeAll();
+            this.lastBenchRoot = benchRoot;
+            this.lastSite = site;
+        }
         this.controller.description = site
-            ? `Site: ${site} · Isolated · Tier-2 confirmed`
-            : 'No active site · Isolated · Tier-2 confirmed';
+            ? `Site: ${site} · Isolated · Table/Chart`
+            : 'No active site · Isolated · Table/Chart';
+    }
+
+    private durationKey(cell: vscode.NotebookCell): string {
+        const cellId = typeof cell.metadata?.id === 'string' ? cell.metadata.id : String(cell.index);
+        return `${cell.notebook.uri.toString()}::${cellId}`;
     }
 
     private async confirmCell(
+        notebook: vscode.NotebookDocument,
         ctx: NotebookCellConfirmationContext,
         cancellation?: vscode.CancellationToken,
     ): Promise<boolean> {
-        return requestThemedApproval(
-            {
-                title: `Run Frappe Notebook Cell on "${ctx.site}"`,
-                confirmLabel: 'Run Cell',
-                confirmIcon: 'play',
-                cancelLabel: 'Cancel',
-                summary:
-                    'Arbitrary Python can modify database, filesystem, or external systems. Each cell runs once in an isolated bench process with no automatic retry.',
-                contextFacts: [
-                    { label: 'Host', value: ctx.hostId },
-                    { label: 'Site', value: ctx.site },
-                    { label: 'Bench', value: ctx.benchRoot },
-                    { label: 'Cell', value: ctx.cellId },
-                    { label: 'Mode', value: 'Isolated · No Auto-Retry' },
-                ],
-                commandPreview: ctx.redactedSourcePreview || '(empty cell)',
-            },
-            cancellation,
-        );
+        const dialog = openApprovalDialog(`Run Frappe Notebook Cell on "${ctx.site}"`);
+        try {
+            const response = await dialog.promptWithInputs(
+                {
+                    title: `Run Frappe Notebook Cell on "${ctx.site}"`,
+                    confirmLabel: 'Run Cell',
+                    confirmIcon: 'play',
+                    cancelLabel: 'Cancel',
+                    summary:
+                        'Arbitrary Python can modify database, filesystem, or external systems. Each cell runs once in an isolated bench process with no automatic retry.',
+                    contextFacts: [
+                        { label: 'Host', value: ctx.hostId },
+                        { label: 'Site', value: ctx.site },
+                        { label: 'Bench', value: ctx.benchRoot },
+                        { label: 'Cell', value: ctx.cellId },
+                        { label: 'Mode', value: 'Isolated · No Auto-Retry' },
+                    ],
+                    commandPreview: ctx.redactedSourcePreview || '(empty cell)',
+                    inputs: [
+                        {
+                            name: 'trustSession',
+                            label: 'Approve this notebook on this site for 15 minutes (skip repeated prompts)',
+                            hint: 'Automatically revoked on site/bench change, Workspace Trust loss, notebook close, or clicking the status pill.',
+                            kind: ApprovalInputKind.Checkbox,
+                            checked: false,
+                        },
+                    ],
+                },
+                cancellation,
+            );
+            if (!response.approved) {
+                return false;
+            }
+            if (response.values.trustSession === 'true') {
+                this.sessionApprovals.grant(makeApprovalKey(notebook, ctx.benchRoot, ctx.site));
+                this.deps.onContextChanged?.();
+            }
+            return true;
+        } finally {
+            dialog.close();
+        }
     }
 
     private async executeCells(cells: vscode.NotebookCell[]): Promise<void> {
@@ -313,9 +493,10 @@ export class FrappeNotebookController implements vscode.Disposable {
             if (queueAborted) {
                 break;
             }
+            const startedAt = Date.now();
             const execution = this.controller.createNotebookCellExecution(cell);
             execution.executionOrder = ++this.executionOrder;
-            execution.start(Date.now());
+            execution.start(startedAt);
 
             if (this.isExecutingCell) {
                 const busyItem = vscode.NotebookCellOutputItem.stderr(
@@ -327,6 +508,7 @@ export class FrappeNotebookController implements vscode.Disposable {
             }
 
             if (!vscode.workspace.isTrusted) {
+                this.sessionApprovals.revokeAll();
                 const untrustedItem = vscode.NotebookCellOutputItem.stderr(
                     'Workspace is untrusted; live Frappe notebook execution is disabled.',
                 );
@@ -367,8 +549,64 @@ export class FrappeNotebookController implements vscode.Disposable {
                 abortController.abort();
             });
 
+            const liveStdout = new RedactedOutputRing(MAX_OUTPUT_RING_BYTES);
+            const liveStderr = new RedactedOutputRing(MAX_OUTPUT_RING_BYTES);
+            const liveOutputs: vscode.NotebookCellOutput[] = [];
+            let stdoutOutputIdx = -1;
+            let stderrOutputIdx = -1;
+            let flushTimer: NodeJS.Timeout | undefined;
+            let flushInFlight = false;
+            let flushDirty = false;
+
+            const renderLiveSnapshot = async () => {
+                if (flushInFlight) {
+                    flushDirty = true;
+                    return;
+                }
+                flushInFlight = true;
+                try {
+                    const snapshot: vscode.NotebookCellOutput[] = [...liveOutputs];
+                    const outText = liveStdout.toString();
+                    if (outText) {
+                        const outCell = new vscode.NotebookCellOutput([vscode.NotebookCellOutputItem.stdout(outText)]);
+                        if (stdoutOutputIdx >= 0 && stdoutOutputIdx < snapshot.length) {
+                            snapshot[stdoutOutputIdx] = outCell;
+                        } else {
+                            snapshot.unshift(outCell);
+                        }
+                    }
+                    const errText = liveStderr.toString();
+                    if (errText) {
+                        const errCell = new vscode.NotebookCellOutput([vscode.NotebookCellOutputItem.stderr(errText)]);
+                        if (stderrOutputIdx >= 0 && stderrOutputIdx < snapshot.length) {
+                            snapshot[stderrOutputIdx] = errCell;
+                        } else {
+                            snapshot.push(errCell);
+                        }
+                    }
+                    await execution.replaceOutput(snapshot);
+                } finally {
+                    flushInFlight = false;
+                    if (flushDirty) {
+                        flushDirty = false;
+                        void renderLiveSnapshot();
+                    }
+                }
+            };
+
+            const scheduleFlush = () => {
+                if (flushTimer) {
+                    return;
+                }
+                flushTimer = setTimeout(() => {
+                    flushTimer = undefined;
+                    void renderLiveSnapshot();
+                }, STREAM_FLUSH_INTERVAL_MS);
+            };
+
             try {
                 const cellId = typeof cell.metadata?.id === 'string' ? cell.metadata.id : `cell-${cell.index + 1}`;
+                const approvalKey = makeApprovalKey(cell.notebook, benchRoot, site);
                 const result = await executeNotebookCellWithConfirmation(
                     {
                         hostId,
@@ -379,29 +617,92 @@ export class FrappeNotebookController implements vscode.Disposable {
                     },
                     {
                         isWorkspaceTrusted: () => vscode.workspace.isTrusted,
-                        confirmTier2: (ctx) => this.confirmCell(ctx, execution.token),
+                        hasSessionApproval: () => this.sessionApprovals.getRemainingMs(approvalKey) > 0,
+                        confirmTier2: (ctx) => this.confirmCell(cell.notebook, ctx, execution.token),
                         isContextUnchanged: (req) =>
                             (this.deps.getActiveBenchRoot() ?? '') === req.benchRoot &&
                             (this.deps.getActiveSite() ?? '') === req.site,
-                        runCell: (req, sig) =>
-                            runIsolatedBenchCell(pythonExe, req.benchRoot, req.site, req.source, sig),
+                        onStdoutChunk: (chunk) => {
+                            liveStdout.append(chunk);
+                            if (stdoutOutputIdx < 0 && liveOutputs.length === 0) {
+                                stdoutOutputIdx = 0;
+                            }
+                            scheduleFlush();
+                        },
+                        onResultEnvelope: (entry) => {
+                            if (entry.kind === 'table') {
+                                liveOutputs.push(
+                                    new vscode.NotebookCellOutput([
+                                        vscode.NotebookCellOutputItem.json(entry.table, NOTEBOOK_TABLE_MIME),
+                                        vscode.NotebookCellOutputItem.text(
+                                            tableToMarkdown(entry.table, MAX_NOTEBOOK_MARKDOWN_ROWS),
+                                            'text/markdown',
+                                        ),
+                                        vscode.NotebookCellOutputItem.json(
+                                            entry.table.shape === 'key-value'
+                                                ? Object.fromEntries(entry.table.rows.map((r) => [String(r[0]), r[1]]))
+                                                : tableToJsonRecords(entry.table),
+                                        ),
+                                    ]),
+                                );
+                            } else {
+                                liveOutputs.push(
+                                    new vscode.NotebookCellOutput([
+                                        vscode.NotebookCellOutputItem.stdout(String(entry.value)),
+                                    ]),
+                                );
+                            }
+                            scheduleFlush();
+                        },
+                        runCell: (req, sig, onStream) =>
+                            runIsolatedBenchCell(
+                                pythonExe,
+                                req.benchRoot,
+                                req.site,
+                                req.source,
+                                sig,
+                                (stdoutChunk) => onStream?.(stdoutChunk),
+                                (stderrChunk) => {
+                                    liveStderr.append(redactSecrets(stderrChunk));
+                                    scheduleFlush();
+                                },
+                            ),
                     },
                     abortController.signal,
                 );
 
-                const parsed = parseIsolatedCellOutput(result.output);
+                if (flushTimer) {
+                    clearTimeout(flushTimer);
+                    flushTimer = undefined;
+                }
+
+                const parsed = result.parsed ?? parseIsolatedCellOutput(result.output);
                 const descriptors = buildStructuredNotebookOutputs(
                     parsed,
                     result.status,
                     result.omittedBytes,
                     result.reason,
                 );
-                await execution.replaceOutput(toNotebookOutputs(descriptors));
-                execution.end(result.status === 'succeeded', Date.now());
+                const finalOutputs = toNotebookOutputs(descriptors);
+                const stderrText = liveStderr.toString().trim();
+                if (stderrText) {
+                    finalOutputs.push(
+                        new vscode.NotebookCellOutput([vscode.NotebookCellOutputItem.stderr(stderrText)]),
+                    );
+                }
+                await execution.replaceOutput(finalOutputs);
+
+                const endedAt = Date.now();
+                this.cellDurationsMs.set(this.durationKey(cell), endedAt - startedAt);
+                this.deps.onContextChanged?.();
+                execution.end(result.status === 'succeeded', endedAt);
                 if (result.status === 'cancelled' || execution.token.isCancellationRequested) {
                     queueAborted = true;
                 }
             } finally {
+                if (flushTimer) {
+                    clearTimeout(flushTimer);
+                }
                 cancelSub.dispose();
                 this.isExecutingCell = false;
                 releaseBenchLock?.();
@@ -410,6 +711,9 @@ export class FrappeNotebookController implements vscode.Disposable {
     }
 
     public dispose(): void {
+        this.closeSub.dispose();
+        this.sessionApprovals.revokeAll();
+        this.cellDurationsMs.clear();
         this.controller.dispose();
     }
 }

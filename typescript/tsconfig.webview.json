@@ -22,6 +22,7 @@
         "src/views/bench_dashboard/activity.ts",
         "src/views/doctype_inspector/protocol.ts",
         "src/views/doctype_graph/protocol.ts",
-        "src/views/site_workbench/protocol.ts"
+        "src/views/site_workbench/protocol.ts",
+        "src/notebook/tablePayload.ts"
     ]
 }

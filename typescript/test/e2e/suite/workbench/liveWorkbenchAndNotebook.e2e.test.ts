@@ -1,8 +1,21 @@
 import * as assert from 'node:assert/strict';
+import * as cp from 'node:child_process';
+import * as fs from 'node:fs';
 import * as http from 'node:http';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { useE2eLifecycle, waitForSingleWebviewTab } from '../_helpers';
+
+function extractIsolatedHarness(repoRoot: string): string {
+    const src = fs.readFileSync(path.join(repoRoot, 'typescript', 'src', 'notebook', 'frappeNotebookCore.ts'), 'utf8');
+    const match = src.match(/export const ISOLATED_CELL_HARNESS = `([\s\S]*?)`\.trim\(\);/);
+    assert.ok(match, 'Could not locate ISOLATED_CELL_HARNESS in frappeNotebookCore.ts');
+    return match[1]
+        .replace('${JSON.stringify(FRAPPE_NB_RESULT_MARKER)}', JSON.stringify('__FRAPPE_NB_RESULT__:'))
+        .replace('${JSON.stringify(FRAPPE_NB_ERROR_MARKER)}', JSON.stringify('__FRAPPE_NB_ERROR__:'))
+        .trim();
+}
 
 function httpGetJson(url: string): Promise<{ status: number; body: Record<string, unknown> }> {
     return new Promise((resolve, reject) => {
@@ -47,15 +60,124 @@ suite('Workbench - .frappenb Notebooks & Live-Site Workbench (MariaDB + bench se
         assert.equal(introCell.kind, vscode.NotebookCellKind.Markup);
         assert.equal(introCell.document.languageId, 'markdown');
         assert.ok(introCell.document.getText().includes('# Frappe Site Notebook'));
+        assert.ok(introCell.document.getText().includes('Table / Chart / JSON'));
+        assert.ok(introCell.document.getText().includes('display('));
         assert.equal(introCell.outputs.length, 0);
         assert.equal(codeCell.kind, vscode.NotebookCellKind.Code);
         assert.equal(codeCell.document.languageId, 'python');
+        assert.ok(codeCell.document.getText().includes('import frappe'), 'Starter cell must include import frappe');
         assert.ok(codeCell.document.getText().includes('frappe.get_list'));
         assert.ok(
             !codeCell.document.getText().includes(env.siteName),
             'Starter notebook cell must never hardcode active site name',
         );
         assert.equal(codeCell.outputs.length, 0);
+    });
+
+    test('registers notebook renderer bundle, export/revoke commands, and strips outputs on serializer round-trip', async () => {
+        const commands = new Set(await vscode.commands.getCommands(true));
+        assert.ok(commands.has('frappe-vscode.exportSiteNotebook'), 'exportSiteNotebook must be registered');
+        assert.ok(commands.has('frappe-vscode.revokeNotebookSession'), 'revokeNotebookSession must be registered');
+        await vscode.commands.executeCommand('frappe-vscode.revokeNotebookSession');
+
+        const ext = vscode.extensions.getExtension('saivineeth.frappe-vscode');
+        assert.ok(ext, 'Expected saivineeth.frappe-vscode extension to be loaded');
+        const pkg = ext.packageJSON as {
+            contributes?: {
+                notebookRenderer?: Array<{
+                    id: string;
+                    entrypoint: string;
+                    mimeTypes: string[];
+                    requiresMessaging?: string;
+                }>;
+            };
+        };
+        const renderer = (pkg.contributes?.notebookRenderer ?? []).find((r) => r.id === 'frappe-vscode.table-renderer');
+        assert.ok(renderer, 'Expected frappe-vscode.table-renderer contribution');
+        assert.deepEqual(renderer.mimeTypes, ['application/vnd.frappe-vscode.table+json']);
+        assert.equal(renderer.requiresMessaging, 'never');
+        const entryFile = path.join(ext.extensionPath, renderer.entrypoint);
+        assert.ok(fs.existsSync(entryFile), `Renderer bundle missing at ${entryFile}`);
+
+        // Verify serializer writes strictly {version:1, cells:[{id,language,source}]} with zero outputs/secrets
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'frappe-nb-e2e-'));
+        try {
+            const target = path.join(tmpDir, 'roundtrip.frappenb');
+            fs.writeFileSync(
+                target,
+                JSON.stringify({
+                    version: 1,
+                    site: env.siteName,
+                    secret: 'should_not_survive',
+                    cells: [
+                        { id: 'c1', language: 'markdown', source: '# Notes', outputs: ['leaked'] },
+                        { id: 'c2', language: 'python', source: 'import frappe\n1 + 1', outputs: ['leaked2'] },
+                    ],
+                }),
+                'utf8',
+            );
+            const doc = await vscode.workspace.openNotebookDocument(vscode.Uri.file(target));
+            assert.equal(doc.cellCount, 2);
+            assert.equal(doc.cellAt(0).outputs.length, 0);
+            assert.equal(doc.cellAt(1).outputs.length, 0);
+            const edit = new vscode.WorkspaceEdit();
+            edit.set(doc.uri, [vscode.NotebookEdit.updateCellMetadata(0, { id: 'c1', leaked: 'strip_me' })]);
+            assert.equal(await vscode.workspace.applyEdit(edit), true);
+            await doc.save();
+            const saved = JSON.parse(fs.readFileSync(target, 'utf8')) as {
+                version: number;
+                cells: Array<Record<string, unknown>>;
+            } & Record<string, unknown>;
+            assert.equal(saved.version, 1);
+            assert.equal('site' in saved, false, 'Serializer must never persist site binding');
+            assert.equal('secret' in saved, false, 'Serializer must never persist extra metadata');
+            for (const cell of saved.cells) {
+                assert.deepEqual(Object.keys(cell).sort(), ['id', 'language', 'source']);
+            }
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+    });
+
+    test('executes notebook harness against real MariaDB site for records, SQL tuples, get_doc, and display()', function () {
+        const harnessFile = path.join(env.repoRoot, 'typescript', 'src', 'notebook', 'frappeNotebookCore.ts');
+        if (!fs.existsSync(harnessFile)) {
+            this.skip();
+        }
+        const harness = extractIsolatedHarness(env.repoRoot);
+        const cellCode = [
+            'import frappe',
+            'display(frappe.db.sql("SELECT name, item_code FROM `tabE2E Demo Item` LIMIT 5"), title="SQL", columns=["name", "item_code"])',
+            'display(frappe.get_doc("E2E Demo Item", "E2E-ITEM-001"), title="Doc")',
+            'frappe.get_list("E2E Demo Item", fields=["name", "item_code", "amount"], limit_page_length=10)',
+        ].join('\n');
+        const proc = cp.spawnSync(env.pythonExe, ['-c', harness, env.siteName], {
+            cwd: path.join(env.benchDir, 'sites'),
+            input: cellCode,
+            encoding: 'utf8',
+            timeout: 20_000,
+        });
+        assert.equal(proc.status, 0, `Harness failed against real site: ${proc.stderr || proc.stdout}`);
+        const envelopes = proc.stdout
+            .split(/\r?\n/)
+            .filter((ln) => ln.startsWith('__FRAPPE_NB_RESULT__:'))
+            .map(
+                (ln) =>
+                    JSON.parse(ln.slice('__FRAPPE_NB_RESULT__:'.length)) as {
+                        kind: string;
+                        table: { shape: string; title?: string; columns: Array<{ name: string }>; rows: unknown[][] };
+                    },
+            );
+        assert.equal(envelopes.length, 3, `Expected 3 structured outputs (2 display + trailing), got: ${proc.stdout}`);
+        assert.equal(envelopes[0].table.shape, 'tuples');
+        assert.equal(envelopes[0].table.title, 'SQL');
+        assert.equal(envelopes[1].table.shape, 'key-value');
+        assert.equal(envelopes[1].table.title, 'Doc');
+        assert.equal(envelopes[2].table.shape, 'records');
+        assert.ok(
+            envelopes[2].table.rows.some((r) => r.includes('E2E-ITEM-001')),
+            `Expected seeded E2E-ITEM-001 in real MariaDB notebook table: ${JSON.stringify(envelopes[2].table)}`,
+        );
     });
 
     test('opens Site Workbench modes and runs real MariaDB peekRecords, compareMetadata & live bench serve endpoint', async () => {

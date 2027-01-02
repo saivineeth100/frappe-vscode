@@ -87,6 +87,7 @@ _REQUIRED_VSIX_PATTERNS = (
     r"^dist/webview/view-doctype-inspector\.js$",
     r"^dist/webview/view-doctype-graph\.js$",
     r"^dist/webview/view-site-workbench\.js$",
+    r"^dist/notebook-renderer/renderer\.js$",
     r"^skills/",
     r"^python/mcp_server\.py$",
     r"^bundled/libs/parso/",
